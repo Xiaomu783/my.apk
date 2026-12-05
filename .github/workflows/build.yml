@@ -15,7 +15,7 @@ jobs:
       - name: Checkout 本仓库
         uses: actions/checkout@v4
       - name: 克隆源码（从自己的 Fork）
-        run: git clone --depth 1 https://github.com/moonbbin/AVBox.git avbox
+        run: git clone --depth 1 https://github.com/Xiaomu783/AVBox.git avbox
       - name: 设置版本号
         run: bash .github/scripts/00_version.sh "${{ inputs.version }}"
       - name: 应用清风品牌修改
@@ -131,22 +131,4 @@ jobs:
         run: |
           cd avbox
           chmod +x gradlew
-                    ./gradlew assembleDebug --stacktrace
-      - name: 编译错误摘要
-        if: failure()
-        run: |
-          cd avbox
-          ./gradlew assembleDebug 2>&1 | grep "^e: " | head -30 || echo "未找到 e: 错误行"
-      - name: 重命名 APK
-        if: success()
-        run: |
-          cd avbox
-          APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -1)
-          cp "$APK" "../harbox_${{ inputs.version }}.apk"
-      - name: 发布到 Releases
-        if: success()
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ inputs.version }}
-          name: HarBox ${{ inputs.version }}
-          files: harbox_${{ inputs.version }}.apk
+          ./gradlew a
