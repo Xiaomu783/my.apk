@@ -1,0 +1,134 @@
+name: Build APK
+"on":
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号'
+        required: true
+        default: 'g1.0.0'
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout 本仓库
+        uses: actions/checkout@v4
+      - name: 克隆源码（从自己的 Fork）
+        run: git clone --depth 1 https://github.com/moonbbin/AVBox.git avbox
+      - name: 设置版本号
+        run: bash .github/scripts/00_version.sh "${{ inputs.version }}"
+      - name: 应用清风品牌修改
+        run: bash .github/scripts/01_branding.sh
+      - name: 修改设置页顶部应用名
+        run: bash .github/scripts/02_settings_appname.sh
+      - name: 设置页头像改为圆形猫咪
+        run: bash .github/scripts/03_cat_avatar.sh
+      - name: 修改首页左上角图标（改小+圆角）
+        run: bash .github/scripts/04_home_icon.sh
+      - name: 添加音乐tab和隐藏开关
+        run: bash .github/scripts/05_music_tab.sh
+      - name: 写入正确的图标文件
+        run: bash .github/scripts/06_icons.sh
+      - name: 写入固定签名
+        run: bash .github/scripts/07_keystore.sh
+      - name: 替换应用图标为 Hello（含 round）
+        run: bash .github/scripts/09_appicon.sh
+      - name: 修复 Android 12+ 启动图标
+        run: bash .github/scripts/10_splash_icon.sh
+      - name: 写入洛雪音乐脚本引擎
+        run: bash .github/scripts/11_music_engine.sh
+      - name: 写入音乐 UI
+        run: bash .github/scripts/12_music_ui.sh
+      - name: 添加音乐播放器
+        run: bash .github/scripts/13_music_player.sh      
+      - name: 添加真搜索
+        run: bash .github/scripts/14_music_search.sh
+      - name: 添加音乐专区
+        run: bash .github/scripts/15_music_home.sh
+      - name: App 启动预热音乐引擎
+        run: bash .github/scripts/16_music_startup.sh
+      - name: 真实封面依赖
+        run: bash .github/scripts/17_music_cover.sh
+      - name: pyramid pip 重试
+        run: bash .github/scripts/19_pyramid_pip_retry.sh
+      - name: 接入音乐全局主题
+        run: bash .github/scripts/20_music_theme.sh
+      - name: 音乐音质验货
+        run: bash .github/scripts/21_music_bitrate_guard.sh
+      - name: 主题颜色源统一
+        run: bash .github/scripts/23_music_theme_unify.sh
+      - name: 排行榜页 RankScreen
+        run: bash .github/scripts/24_music_rank_screen.sh
+      - name: 三页面注入 + 导航接线
+        run: bash .github/scripts/25_music_pages_wire.sh
+      - name: 排行榜精修 5 项
+        run: bash .github/scripts/26_music_rank_polish.sh
+      - name: 歌单封面 Coil
+        run: bash .github/scripts/27_music_playlist_cover.sh
+      - name: 榜单名胶囊加深
+        run: bash .github/scripts/28_music_rank_capsule.sh
+      - name: 胶囊颜色修复
+        run: bash .github/scripts/29_music_rank_capsule_fix.sh
+      - name: 搜索结果页 UI
+        run: bash .github/scripts/31_music_search_result.sh
+      - name: 深色/浅色主题切换
+        run: bash .github/scripts/32_music_theme_dark_light.sh
+      - name: 33_search_page_polish
+        run: bash .github/scripts/33_search_page_polish.sh    
+      - name: 35_player_baseline
+        run: bash .github/scripts/35_player_baseline.sh
+      - name: 36_user_playlist
+        run: bash .github/scripts/36_user_playlist.sh
+      - name: 37_eq_settings
+        run: bash .github/scripts/37_eq_settings.sh
+      - name: 38_eq_dsp
+        run: bash .github/scripts/38_eq_dsp.sh
+      - name: 39_wallpaper
+        run: bash .github/scripts/39_wallpaper.sh
+      - name: 40_recommend
+        run: bash .github/scripts/40_recommend.sh
+      - name: 41_recommend_logic
+        run: bash .github/scripts/41_recommend_logic.sh
+      - name: 42_onetap_fx
+        run: bash .github/scripts/42_onetap_fx.sh
+      - name: 43_car_lyric_wire
+        run: bash .github/scripts/43_car_lyric_wire.sh
+      - name: 44_lyric_fallback
+        run: bash .github/scripts/44_lyric_fallback.sh
+      - name: 45_kuwo_playlist_wire
+        run: bash .github/scripts/45_kuwo_playlist_wire.sh
+      - name: 46_sub_music_bridge
+        run: bash .github/scripts/46_sub_music_bridge.sh
+      - name: 48_mymusic_implant
+        run: bash .github/scripts/48_mymusic_implant.sh
+      - name: 49_shortdrama
+        run: bash .github/scripts/49_shortdrama.sh
+      - name: 应用内检查更新
+        run: bash .github/scripts/50_update_check.sh
+      - name: 51_tmdb_default_key
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: bash .github/scripts/51_tmdb_default_key.sh
+      - name: 52_half_screen_player
+        run: bash .github/scripts/52_half_screen_player.sh
+      - name: 54_gesture_tap_fix
+        run: bash .github/scripts/54_gesture_tap_fix.sh
+      - name: 设置 JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - name: 安装 Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: 安装 SDK 组件
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+      - name: 构建
+        run: |
+          cd avbox
+          chmod +x gradlew
+          ./gradlew as
