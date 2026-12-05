@@ -131,4 +131,22 @@ jobs:
         run: |
           cd avbox
           chmod +x gradlew
-          ./gradlew a
+                    ./gradlew assembleDebug --stacktrace
+      - name: 编译错误摘要
+        if: failure()
+        run: |
+          cd avbox
+          ./gradlew assembleDebug 2>&1 | grep "^e: " | head -30 || echo "未找到 e: 错误行"
+      - name: 重命名 APK
+        if: success()
+        run: |
+          cd avbox
+          APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -1)
+          cp "$APK" "../harbox_${{ inputs.version }}.apk"
+      - name: 发布到 Releases
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.version }}
+          name: HarBox ${{ inputs.version }}
+          files: harbox_${{ inputs.version }}.apk
