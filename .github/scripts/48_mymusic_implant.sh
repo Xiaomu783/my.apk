@@ -1,0 +1,3718 @@
+#!/bin/bash
+# [48v1] myMusic 植入：把 mytv-android/myMusic（HEAD 1c14ca28）完整植入 moonbbin/AVBox
+#
+# 用法：由 .github/workflows/build.yml 在全新 clone 后调用（build.yml 调用行由用户在网页端加，
+#       App 无 workflows 权限）。脚本在仓库根目录执行，内部 cd 到 avbox/ 操作。
+#       构建顺序：48 与音乐专区解耦（Tab 已改锚 [48v2]，不再依赖 05），放 46 之后即可。
+#
+# 覆盖范围（6 大项 + G9）：
+#   ① Application 合并：.base.App 继承 MyMusicApp；super.onCreate() 落点为 initParams() 之后、
+#      HttpClients.init() 之前（application_merge.md §2/§3，按真实 App.kt 重写）。
+#   ② Tab 入口 MYMUSIC：[48v2]（stage48/tab_entry_v2.sh 原样嵌入，两态仿真已过）。
+#   ③ Manifest 合并：权限 +5、uses-feature +2、queries +8 intent、application 属性 +3、
+#      lyricon meta-data +4、组件 +6（MainActivity/PlaybackService/ResumeButtonReceiver/
+#      FloatingLyricsService/SubsonicCoverProvider/InitializationProvider）。
+#   ④ 依赖：catalog 新增 15 个版本键 + 26 个库别名 + 1 个插件别名；app build.gradle.kts
+#      新增 24 行 implementation/ksp + 1 行插件；Room 双版本共存（roomLegacy 2.8.5 + room3 3.0.3）。
+#   ⑤ 资源：java 源码整树 + assets 整树 + res 选择性合并（values 合并进 mymusic_values.xml、
+#      file_paths 9 条并集、app_name 改名 mymusic_app_name、启动图标改名）。
+#   ⑥ 原生库：lib-runtime-lx / lib-decoder-flac 两模块原样拷进工程根目录 + settings include +
+#      app implementation(project(...))；NDK/CMake/buildTools 键显式检查。
+#   ⑦ G9：CI fresh clone 里 grep "playback" 字符串字面量，确认 AVBox 无 filesDir/playback 占用。
+#
+# 重要：本脚本按“跳过本地仿真、直接推让 CI 验”路子编写（用户 2026-11-27 12:13 授权，接受变红风险）。
+#   未做全链仿真（取 AVBox HEAD 建基线被安全分类器拦掉，见 stage48/BASELINE_BLOCKED.md）。
+#   每个锚点都标 [已核实] 或 [未核实]：
+#     [已核实] = G1G6_VERIFY.md 有 HEAD 66b1691f 的文件/行号直接证据，或 myMusic 侧本地同提交
+#                clone（HEAD 1c14ca28）直读。
+#     [未核实] = 依据本地旧检出或草案，未对 HEAD 66b1691f 复核；脚本用 grep 特征字符串锚点
+#                + fail-fast（未命中即 exit 1 报明），CI 红了按 STAGE48_WRITE.md 修。
+#   现有音乐专区一点不动（不改 05/11/12/13/14/15/16/17 及 LxPlayerManager/LxMusicSearchApi）。
+#
+# 约定：set -e；UTF-8/LF；幂等可重入（重跑只跳过已完成的步骤，不报错）；
+#       注入的 UI 代码遵守 UI_SPEC（禁写死颜色——本脚本不注入任何 Compose UI 代码，
+#       Tab 入口只复用 [48v2] 的现有 ic_music_page 图标与 tab_home 字符串）。
+#       版本标记：本脚本首版各块标 [48v1]；Tab 块保留已仿真的 [48v2] 标记不动。
+set -e
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+AVBOX_DIR="${REPO_ROOT}/avbox"
+MYMUSIC_SRC="${REPO_ROOT}/mymusic-src"
+MYMUSIC_SHA="3cb7b0615e40f084ef2dbbc8b60a792b3629e6aa"
+MYMUSIC_TARBALL="https://github.com/mytv-android/myMusic/archive/${MYMUSIC_SHA}.tar.gz"
+
+die() { echo "[48] ERROR: $*" >&2; exit 1; }
+info() { echo "[48] $*"; }
+
+# 断言：文件 $1 中固定字符串 $2 出现行数 == $3（grep -F -c，按行计）。不符即 exit 1 报明。
+assert_count() {
+  local file="$1" pattern="$2" expected="$3" label="$4"
+  local n
+  n="$(grep -F -c -- "$pattern" "$file" || true)"
+  if [ "$n" != "$expected" ]; then
+    die "锚点不符 [$label]：文件 $file 中 '$pattern' 出现 $n 行，期望 $expected 行"
+  fi
+}
+
+# 断言：文件 $1 中固定字符串 $2 出现行数 >= $3。不符即 exit 1 报明。
+assert_at_least() {
+  local file="$1" pattern="$2" expected="$3" label="$4"
+  local n
+  n="$(grep -F -c -- "$pattern" "$file" || true)"
+  if [ "$n" -lt "$expected" ]; then
+    die "锚点不符 [$label]：文件 $file 中 '$pattern' 出现 $n 行，期望至少 $expected 行"
+  fi
+}
+
+# 若文件 $1 中不存在固定字符串 $2，则把 $3 追加到文件末尾（幂等）。
+append_if_absent() {
+  local file="$1" pattern="$2" line="$3" label="$4"
+  if grep -F -q -- "$pattern" "$file"; then
+    info "已存在，跳过 [$label]"
+  else
+    printf '%s\n' "$line" >> "$file"
+    info "已追加 [$label]"
+  fi
+}
+
+# ============ 1. 取 myMusic 源码（pin HEAD 1c14ca28） ============
+# 源文件策略：CI 里下载 myMusic 指定提交 tarball（精确 pin，不用 git clone 取最新 HEAD）；
+# push-files 推不了二进制，故源码不在 48 脚本里 base64，改在 CI 构建时现取。
+info "== 1. 取 myMusic 源码（pin ${MYMUSIC_SHA}） =="
+if [ -f "${MYMUSIC_SRC}/app/src/main/java/com/mytv/mymusic/MyMusicApp.kt" ]; then
+  info "myMusic 源码已存在，跳过下载：${MYMUSIC_SRC}"
+else
+  info "下载 tarball：${MYMUSIC_TARBALL}"
+  # 注意：此处不要 mkdir -p mymusic-src——目标目录若已存在，mv 会把 myMusic-<sha> 移进它里面，
+  # 变成 mymusic-src/myMusic-<sha>/，导致后续关键文件校验失败（2026-11-27 首轮 CI 红根因）。
+  # 不建目录时，mv 直接把 myMusic-<sha> 重命名为 mymusic-src。
+  curl -fsSL --retry 3 -o "${REPO_ROOT}/mymusic.tar.gz" "${MYMUSIC_TARBALL}" \
+    || die "下载 myMusic tarball 失败：${MYMUSIC_TARBALL}（网络或该提交已被 force-push？）"
+  tar -xzf "${REPO_ROOT}/mymusic.tar.gz" -C "${REPO_ROOT}" \
+    || die "解压 myMusic tarball 失败"
+  # GitHub archive tarball 顶层目录名为 myMusic-<sha>
+  mv "${REPO_ROOT}/myMusic-${MYMUSIC_SHA}" "${MYMUSIC_SRC}" \
+    || die "移动 myMusic 源码目录失败（顶层目录名与预期 myMusic-${MYMUSIC_SHA} 不符？）"
+  rm -f "${REPO_ROOT}/mymusic.tar.gz"
+  info "myMusic 源码已下载到 ${MYMUSIC_SRC}"
+fi
+# 校验关键文件在位（myMusic 侧，[已核实]：本地同提交 clone 直读）
+for f in \
+  "app/src/main/java/com/mytv/mymusic/MyMusicApp.kt" \
+  "app/src/main/java/com/mytv/mymusic/MainActivity.kt" \
+  "app/src/main/java/com/mytv/mymusic/ui/settings/AboutScreen.kt" \
+  "app/src/main/AndroidManifest.xml" \
+  "app/src/main/res/xml/file_paths.xml" \
+  "app/src/main/res/values/strings.xml" \
+  "app/src/main/res/values/colors.xml" \
+  "app/src/main/res/values/themes.xml" \
+  "app/src/main/res/values/lyricon.xml" \
+  "app/src/main/res/values-night/colors.xml" \
+  "gradle/libs.versions.toml" \
+  "app/build.gradle.kts" \
+  "lib-runtime-lx/build.gradle.kts" \
+  "lib-decoder-flac/build.gradle.kts" \
+  ; do
+  [ -f "${MYMUSIC_SRC}/${f}" ] || die "myMusic 源码缺关键文件：${f}"
+done
+info "myMusic 源码关键文件齐全"
+
+# ============ 2. G9：确认 AVBox 无 filesDir/playback 占用 ============
+# 必须在拷源码之前跑：拷入后 avbox/ 里会有 myMusic 自己的 File(filesDir, "playback")，
+# 再 grep 会自报自撞。G9 真正要查的是 AVBox 原生代码是否占用该目录。
+info "== 2. G9 检查（AVBox 侧，须在拷源码前跑） =="
+[ -d "${AVBOX_DIR}" ] || die "AVBox clone 不在 ${AVBOX_DIR}（build.yml 须先 clone 到 avbox/）"
+cd "${AVBOX_DIR}"
+# 说明：裸 grep -rn playback 会误报 AVBox 自身的 PlaybackService（类名/注释含 playback）。
+# G9 真正要查的是“filesDir 下名为 playback 的目录”是否被 AVBox 占用（与 myMusic 的
+# QueueStore.kt File(filesDir, "playback") 撞）。因此只查字符串字面量 "playback"。
+# [未核实]：FileUtils.kt 全文无 playback（G1G6 §8.1，HEAD 直读）；其余文件未逐个核对。
+if grep -rn --include='*.kt' --include='*.java' -F '"playback"' app/src/main/java/ ; then
+  die "G9 命中：AVBox 已有 filesDir/playback 用途（见上方 grep 结果），与 myMusic QueueStore 冲突，须改 myMusic 侧目录名后再推"
+fi
+info "G9 通过：AVBox 无 filesDir/playback 占用"
+
+# ============ 3. 拷 myMusic 源码树与 assets ============
+info "== 3. 拷 myMusic 源码树与 assets =="
+# 3a. java 源码整树（包名 com.mytv.mymusic，与 AVBox 的 com.github.avbox.osc 无重叠）
+#     [已核实] myMusic 侧 378 文件（本地同提交 clone 直读）；AVBox 侧无 com/mytv 目录
+#     （G1G6 未逐文件核对，但包名前缀不同，冲突概率极低；脚本做在位检查）。
+if [ -f "app/src/main/java/com/mytv/mymusic/MyMusicApp.kt" ]; then
+  info "myMusic 源码树已在位，跳过拷贝"
+else
+  [ -d "app/src/main/java/com/mytv" ] && die "app/src/main/java/com/mytv 已存在但非 myMusic 源码（MyMusicApp.kt 不在位），须人工确认"
+  cp -r "${MYMUSIC_SRC}/app/src/main/java/com/mytv" "app/src/main/java/com/" \
+    || die "拷贝 myMusic java 源码树失败"
+  info "已拷贝 java 源码树"
+fi
+assert_count "app/src/main/java/com/mytv/mymusic/MyMusicApp.kt" "class MyMusicApp" 1 "MyMusicApp.kt 类声明"
+
+# 3b. assets 整树（resource_conflicts.md：22 vs 22，零重叠——[未核实]，AVBox 侧以本地旧检出为准；
+#     脚本做逐文件碰撞检查：内容一致视为已在位（重跑），内容不同即 exit 1）
+info "检查 assets 碰撞…"
+collision=""
+while IFS= read -r -d '' f; do
+  rel="${f#${MYMUSIC_SRC}/app/src/main/assets/}"
+  if [ -e "app/src/main/assets/${rel}" ]; then
+    if ! cmp -s "$f" "app/src/main/assets/${rel}"; then
+      collision="${collision} ${rel}"
+    fi
+  fi
+done < <(find "${MYMUSIC_SRC}/app/src/main/assets" -type f -print0)
+if [ -n "${collision}" ]; then
+  die "assets 文件名碰撞（AVBox 已有同名但内容不同的文件）：${collision}"
+fi
+cp -r "${MYMUSIC_SRC}/app/src/main/assets/." "app/src/main/assets/" \
+  || die "拷贝 myMusic assets 失败"
+info "已拷贝 assets（零碰撞）"
+
+# 3c. R 直接导入：植入后 R 类随 app 模块生成（包名 = AVBox 的 namespace），myMusic 源码里
+#     的 R 引用一律改成直接 import 该 R 类，不再用 typealias。
+#     （2026-11-27 第五轮 CI 红根因之一：44 个编译错里大半是 Unresolved reference 'R'；
+#     第七轮 CI 红：typealias 写法下 R 本身解析了，但 R.drawable/R.string 在 myMusic 文件里
+#     仍报 Unresolved reference——typealias 到生成 R 类的嵌套类访问不可靠，改直接导入。
+#     资源已在第 8 节并进 app 的 res/，故 app 的 R 类含 myMusic 全部资源。）
+NS="$(sed -n 's/^[[:space:]]*namespace[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
+[ -n "$NS" ] || die "app/build.gradle.kts 无 namespace，无法生成 R 导入"
+RKT="app/src/main/java/com/mytv/mymusic/R.kt"
+rm -f "${RKT}"  # 旧版 typealias 文件若在，删掉（直接导入后不再需要）
+python3 - "${NS}" <<'PYEOF'
+import sys, os, re
+ns = sys.argv[1]
+root = "app/src/main/java/com/mytv/mymusic"
+# 匹配 app R 引用（R.drawable/R.string/...），排除 android.R.*（框架 R，不用改）
+r_pat = re.compile(r"(?<!android\.)\bR\.(drawable|string|color|layout|id|mipmap|raw|anim|font|style|dimen|bool|integer|array|attr|plurals)\b")
+changed = 0
+for dirpath, _, files in os.walk(root):
+    for fn in sorted(files):
+        if not fn.endswith(".kt"):
+            continue
+        p = os.path.join(dirpath, fn)
+        s = open(p, encoding="utf-8").read()
+        if not r_pat.search(s):
+            continue
+        if "import com.mytv.mymusic.R" in s:
+            assert s.count("import com.mytv.mymusic.R") == 1, f"[48v1] {p} import com.mytv.mymusic.R 出现次数 != 1"
+            s = s.replace("import com.mytv.mymusic.R", f"import {ns}.R")
+            print(f"[48v1] {p}: import 已改 -> {ns}.R")
+            changed += 1
+        elif f"import {ns}.R" not in s:
+            lines = s.split("\n")
+            pkg_idx = [i for i, ln in enumerate(lines) if ln.startswith("package ")]
+            assert len(pkg_idx) == 1, f"[48v1] {p} package 行不是唯一"
+            lines.insert(pkg_idx[0] + 1, f"import {ns}.R")
+            s = "\n".join(lines)
+            print(f"[48v1] {p}: import 已加 -> {ns}.R")
+            changed += 1
+        open(p, "w", encoding="utf-8").write(s)
+print(f"[48v1] R 直接导入完成，共改 {changed} 个文件")
+PYEOF
+info "R 直接导入已完成（namespace=${NS}）"
+
+# 3d. Buttons.kt：ToggleButtonDefaults.ContentPadding 在 AVBox 的 Material3 alpha29 里是
+#     private（myMusic 的 alpha25 里可访问），改成本地 PaddingValues。
+#     （2026-11-27 第七轮 CI 红根因之二：Buttons.kt:155/240 各 1 处。）
+BTN="app/src/main/java/com/mytv/mymusic/ui/components/Buttons.kt"
+if grep -F -q "DefaultTogglePadding" "${BTN}"; then
+  info "Buttons.kt 已用 DefaultTogglePadding，跳过"
+else
+  assert_count "${BTN}" "ToggleButtonDefaults.ContentPadding" 2 "Buttons.kt ContentPadding 引用"
+  python3 - "${BTN}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old = "ToggleButtonDefaults.ContentPadding"
+assert s.count(old) == 2, "ToggleButtonDefaults.ContentPadding 出现次数 != 2"
+s = s.replace(old, "DefaultTogglePadding")
+# 在 CompactTogglePadding 旁加本地默认值（Material3 ToggleButton 默认内边距近似值；
+# 水平 16.dp、垂直 8.dp，与 Compact 的垂直 8.dp 一致）
+anchor = "private val CompactTogglePadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)"
+assert s.count(anchor) == 1, "CompactTogglePadding 定义行不是唯一"
+s = s.replace(anchor, anchor + "\n\n// [48v1] myMusic 植入：Material3 alpha29 里该默认值已为 private，改本地值\nprivate val DefaultTogglePadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)")
+open(path, "w", encoding="utf-8").write(s)
+print("[48v1] Buttons.kt ContentPadding 已换 DefaultTogglePadding")
+PYEOF
+fi
+
+# 3e. LibraryScreen.kt：SplitButton 在 AVBox 的 Material3 alpha29 里已被改名/移除
+#     （2026-11-27 第八轮 CI 红根因：LibraryScreen.kt:78 import 与 :1225 调用报
+#     Unresolved reference 'SplitButton'，其余 3 错是级联的 @Composable 上下文错。
+#     myMusic 的 alpha25 有 SplitButton，alpha29 只剩 SplitButtonLayout——Buttons.kt
+#     的 PlayAllSplitButton 已用 SplitButtonLayout 且能编过，参数名完全一致，
+#     故此处改 SplitButton -> SplitButtonLayout，纯改名。）
+LIB="app/src/main/java/com/mytv/mymusic/ui/library/LibraryScreen.kt"
+if grep -F -q "import androidx.compose.material3.SplitButtonLayout" "${LIB}"; then
+  info "LibraryScreen.kt 已用 SplitButtonLayout，跳过"
+else
+  # 注意：SplitButtonDefaults 行含 SplitButton 子串，须按整行匹配（^...$），禁子串计数
+  [ "$(grep -c '^import androidx.compose.material3.SplitButton$' "${LIB}")" = "1" ] || die "LibraryScreen SplitButton import 不是 1 行"
+  python3 - "${LIB}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+# 整行匹配（含换行），避免误伤 SplitButtonDefaults 行
+old_imp = "import androidx.compose.material3.SplitButton\n"
+assert s.count(old_imp) == 1, "SplitButton import 整行出现次数 != 1"
+s = s.replace(old_imp, "import androidx.compose.material3.SplitButtonLayout\n")
+# 调用点：仅 NewPlaylistSplitButton 一处用 SplitButton(（其余 SplitButton( 均为自定义 PlayAllSplitButton）
+assert s.count("    SplitButton(\n") == 1, "SplitButton( 调用点出现次数 != 1"
+s = s.replace("    SplitButton(\n", "    SplitButtonLayout(\n")
+open(path, "w", encoding="utf-8").write(s)
+print("[48v1] LibraryScreen.kt SplitButton 已换 SplitButtonLayout")
+PYEOF
+fi
+
+# 3f. AboutScreen.kt：隐藏检查更新/问题反馈/Telegram群组/扫码访问，并关掉更新；
+#     更新卡片保留，改成移植说明静态卡片
+#     （2026-11-27 用户定：关于页里这 4 项不要，且更新要彻底关掉。
+#     原因：检查更新下的是独立 myMusic App 安装包（会另装一个 App，不更新 my.apk
+#     里植入的版本），留着误导。改法：删 3 个 ListRow（检查更新/问题反馈/Telegram
+#     群组）＋删 LinksCard 项（扫码访问段）；剩余 6 行重编号（count 9→6，index 按
+#     剩余顺序重排，否则 segmentShape 圆角错位）；MusicViewModel 的
+#     checkUpdatesInBackground() 改空实现，启动时与回到前台的自动检查都不再跑，
+#     故“新”徽标/更新弹窗都不会再出现；手动检查入口随检查更新行一起删，
+#     checkUpdatesNow() 只剩 AboutScreen 内部调用，已无界面可达。
+#     卡片：用户 19:52 截图定保留蓝色卡片，文字换成移植说明（文案用户 19:58 定稿，
+#     “想升版须改48脚本重新构建”改成“正版须去项目主页”）；调用点去条件化常显，
+#     新增 TransplantCard 静态卡片（同 tertiaryContainer 蓝底、同 28dp 圆角），
+#     “立即下载”按钮随旧 UpdateCard 一起不再使用。）
+ABOUT="app/src/main/java/com/mytv/mymusic/ui/settings/AboutScreen.kt"
+# 注意：守卫必须按 ListRow 标题行匹配（title = "检查更新"），不能只 grep "检查更新"——
+# 文件里注释与 ErrorBlock 也含“检查更新”，裸 grep 首跑后仍命中，二跑会误跑进 Python 断言失败
+if grep -F -q 'title = "检查更新"' "${ABOUT}"; then
+  python3 - "${ABOUT}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+
+def find_listrow_block(text, title):
+    key = 'title = "' + title + '"'
+    idx = text.find(key)
+    assert idx != -1, f"[48v2] AboutScreen 无标题 {title}"
+    start = text.rfind("ListRow(", 0, idx)
+    assert start != -1, f"[48v2] AboutScreen 找不到 {title} 的 ListRow("
+    paren = text.find("(", start)
+    depth = 1
+    i = paren + 1
+    while i < len(text) and depth > 0:
+        c = text[i]
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+        i += 1
+    assert depth == 0, f"[48v2] AboutScreen {title} 括号不平衡"
+    end = i
+    while end < len(text) and text[end] in " \t":
+        end += 1
+    if end < len(text) and text[end] == "\n":
+        end += 1
+    return start, end
+
+# 删 3 行
+for title in ["检查更新", "问题反馈", "Telegram 群组"]:
+    st, en = find_listrow_block(s, title)
+    s = s[:st] + s[en:]
+# 删扫码访问段（LinksCard 项，单行）
+links_key = 'item(key = "links", contentType = "linksCard") { LinksCard(openUri) }'
+assert s.count(links_key) == 1, "[48v2] AboutScreen links 项出现次数 != 1"
+s = s.replace(links_key + "\n", "")
+# 剩余 6 行重编号（count 9→6）
+reindex = [
+    ("GitHub 镜像源", 2, 0),
+    ("隐私说明", 3, 1),
+    ("开源许可", 4, 2),
+    ("项目主页", 5, 3),
+    ("复制诊断信息", 7, 4),
+    ("导出日志文件", 8, 5),
+]
+for title, old_idx, new_idx in reindex:
+    st, en = find_listrow_block(s, title)
+    block = s[st:en]
+    old_index = f"index = {old_idx},"
+    assert block.count(old_index) == 1, f"[48v2] AboutScreen {title} index {old_idx} 在块内出现次数 != 1"
+    block = block.replace(old_index, f"index = {new_idx},")
+    assert block.count("count = 9,") == 1, f"[48v2] AboutScreen {title} count 9 在块内出现次数 != 1"
+    block = block.replace("count = 9,", "count = 6,")
+    s = s[:st] + block + s[en:]
+# 更新卡片改成移植说明静态卡片：调用点去条件化常显，新增 TransplantCard
+# （注意：锚点必须含 UpdateCard 上方的 KDoc/@OptIn/@Composable 三行——2026-11-27
+#  首推红的根因：只锚函数签名行，卡片插进了 @Composable 与函数签名之间，
+#  致 TransplantCard 叠了两个 @Composable（"not repeatable"），UpdateCard 反而
+#  丢了 @Composable，级联 6 错；只含 @OptIn/@Composable 时 KDoc 会错挂到新卡片上。）
+old_call = (
+    '        if (showCard && info != null) {\n'
+    '            item(key = "update", contentType = "updateCard") {\n'
+    '                UpdateCard(update, actions, progress)\n'
+    '            }\n'
+    '        }\n'
+)
+assert s.count(old_call) == 1, "[48v2] AboutScreen 更新卡片调用点出现次数 != 1"
+new_call = (
+    '        item(key = "update", contentType = "updateCard") {\n'
+    '            TransplantCard()\n'
+    '        }\n'
+)
+s = s.replace(old_call, new_call)
+anchor = "/** 新版本卡片：更新说明、下载进度、校验和安装都在这里；下载和安装自动进行，系统对话框确认无法省略。 */\n@OptIn(ExperimentalLayoutApi::class)\n@Composable\nprivate fun UpdateCard(update: UpdateUiState, actions: MusicActions, progress: () -> Float) {"
+assert s.count(anchor) == 1, "[48v2] AboutScreen UpdateCard 锚点（含 KDoc/@OptIn/@Composable）出现次数 != 1"
+card = '''/** [48v2] 移植说明静态卡片：更新已关闭，此卡不再显示更新内容；文案用户 19:58 定稿。 */
+@Composable
+private fun TransplantCard() {
+    val scheme = MaterialTheme.colorScheme
+    val content = scheme.onTertiaryContainer
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+            .clip(RoundedCornerShape(28.dp))
+            .background(scheme.tertiaryContainer)
+            .padding(20.dp),
+    ) {
+        Text("移植说明", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = content)
+        Text(
+            "myMusic @ 1c14ca28 · 植入 my.apk",
+            style = MaterialTheme.typography.bodyMedium,
+            color = content.copy(alpha = 0.85f),
+        )
+        Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("· 本页 myMusic 由 AVBox 主体植入（源码 mytv-android/myMusic @ 1c14ca28），与原有音乐专区并存，互不影响。", style = MaterialTheme.typography.bodyMedium, color = content)
+            Text("· 本版不跟随上游自动更新；正版须去项目主页。", style = MaterialTheme.typography.bodyMedium, color = content)
+            Text("· 上方版本号 1.2.3-alpha001（构建 35）是宿主 AVBox 的版本，不是 myMusic 的版本。", style = MaterialTheme.typography.bodyMedium, color = content)
+            Text("· AGPL-3.0 开源。", style = MaterialTheme.typography.bodyMedium, color = content)
+        }
+    }
+}
+
+'''
+s = s.replace(anchor, card + anchor)
+open(path, "w", encoding="utf-8").write(s)
+print("[48v2] AboutScreen 已隐藏检查更新/问题反馈/Telegram群组/扫码访问，剩余 6 行已重编号，更新卡片已改移植说明")
+PYEOF
+else
+  info "AboutScreen.kt 无检查更新行，跳过"
+fi
+MVM="app/src/main/java/com/mytv/mymusic/ui/MusicViewModel.kt"
+if grep -F -q "[48v2] 更新已关闭" "${MVM}"; then
+  info "MusicViewModel 更新检查已关闭，跳过"
+else
+  python3 - "${MVM}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old = (
+    "    private fun checkUpdatesInBackground() {\n"
+    "        lastUpdateAttemptAt = SystemClock.elapsedRealtime()\n"
+    "        viewModelScope.launch {\n"
+    "            app.update.check(manual = false)\n"
+    "        }\n"
+    "    }\n"
+)
+assert s.count(old) == 1, "[48v2] MusicViewModel checkUpdatesInBackground 出现次数 != 1"
+new = (
+    "    private fun checkUpdatesInBackground() {\n"
+    "        // [48v2] 更新已关闭：不再自动检查更新\n"
+    "    }\n"
+)
+s = s.replace(old, new)
+open(path, "w", encoding="utf-8").write(s)
+print("[48v2] MusicViewModel 自动更新检查已关闭")
+PYEOF
+fi
+
+# 3g. TransplantCard 版本号改动态读取（2026-11-27 用户定“改”）
+#     （3f 的卡片里版本号是写死的“1.2.3-alpha001”，而宿主实际已是 alpha002，
+#     对不上。改法：TransplantCard 签名加 versionName/versionCode 两个参数，
+#     第三句用 $versionName/$versionCode 插值，调用点传
+#     update.currentVersionName.ifBlank { "1.0" } 与 update.currentVersionCode，
+#     与页眉副标题同一来源；以后宿主再升版，卡片自己跟着变。）
+ABOUT="app/src/main/java/com/mytv/mymusic/ui/settings/AboutScreen.kt"
+if grep -F -q "private fun TransplantCard(versionName" "${ABOUT}"; then
+  info "TransplantCard 版本号已动态，跳过"
+else
+  python3 - "${ABOUT}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old_sig = "private fun TransplantCard() {"
+assert s.count(old_sig) == 1, "[48v3] TransplantCard 签名出现次数 != 1"
+s = s.replace(old_sig, "private fun TransplantCard(versionName: String, versionCode: Long) {")
+old_line = 'Text("· 上方版本号 1.2.3-alpha001（构建 35）是宿主 AVBox 的版本，不是 myMusic 的版本。", style = MaterialTheme.typography.bodyMedium, color = content)'
+assert s.count(old_line) == 1, "[48v3] TransplantCard 版本行出现次数 != 1"
+new_line = 'Text("· 上方版本号 $versionName（构建 $versionCode）是宿主 AVBox 的版本，不是 myMusic 的版本。", style = MaterialTheme.typography.bodyMedium, color = content)'
+s = s.replace(old_line, new_line)
+old_call = "            TransplantCard()"
+assert s.count(old_call) == 1, "[48v3] TransplantCard 调用点出现次数 != 1"
+new_call = '            TransplantCard(update.currentVersionName.ifBlank { "1.0" }, update.currentVersionCode)'
+s = s.replace(old_call, new_call)
+open(path, "w", encoding="utf-8").write(s)
+print("[48v3] TransplantCard 版本号已改动态读取")
+PYEOF
+fi
+
+# 3h. 黑胶挂件移植（2026-11-27 用户定“把迷你播放条改成音乐专区旋转黑胶”）
+#     （32 v124-v134 最终态 → myMusic PhoneBottomBar.kt：废长条 MiniPlayer，
+#      只剩 48dp 可拖动旋转黑胶 + 液态控制台；状态走 MusicUiState/actions.transport，
+#      不引 LxPlayerManager；颜色走 MaterialTheme.colorScheme，不写死 Hex；
+#      图标用 myMusic 现成 PlayPauseButton + Material SkipPrevious/SkipNext/Close，
+#      不抄 32 的手搓 Canvas 图标——myMusic 已有带按压动画的 PlayPauseButton 且全 App
+#      都用 Material 图标，手搓是 32 为“禁 Unicode、100% tint”立的特例，此处不适用；
+#      三态同 32：点 X 隐藏至下一首、切歌关控制台、无歌隐藏；控制台 Box 内居中（v130，
+#      不用 Popup）、吸附用 positionInRoot 相减（v131/v132）、封面点按进播放页（v133）。
+#      注意：PhoneBottomBar 根改全尺寸 Box——父级 AnimatedVisibility 为 wrap content，
+#      全尺寸根会撑满内容区，导航栏贴底，黑胶宿主覆满整层；covered 时整层随之隐藏。
+#      MiniPlayer 的 sharedNowPlayingCover 共享元素随之废弃（黑胶/控制台不参与共享过渡，
+#      播放页正常打开、无动画而已）；phoneOverlayHeight 去掉迷你条 64dp（黑胶悬浮不占位）。）
+PBB="app/src/main/java/com/mytv/mymusic/ui/adaptive/PhoneBottomBar.kt"
+if grep -F -q "[48v4]" "${PBB}"; then
+  info "黑胶挂件已移植，跳过"
+else
+  python3 - "${PBB}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+
+def rep(old, new, tag, cnt=1):
+    global s
+    assert s.count(old) == cnt, "[48v4] 锚点: " + tag + " 数=" + str(s.count(old))
+    s = s.replace(old, new, cnt)
+
+# 1) imports：加黑胶要的（锚 import border 行，整行匹配）
+rep("import androidx.compose.foundation.border",
+"""import androidx.compose.foundation.border
+import androidx.compose.animation.core.Animatable // [48v4]
+import androidx.compose.animation.core.LinearEasing // [48v4]
+import androidx.compose.animation.core.animateOffsetAsState // [48v4]
+import androidx.compose.animation.core.tween // [48v4]
+import androidx.compose.foundation.BorderStroke // [48v4]
+import androidx.compose.foundation.clickable // [48v4]
+import androidx.compose.foundation.gestures.detectDragGestures // [48v4]
+import androidx.compose.foundation.interaction.MutableInteractionSource // [48v4]
+import androidx.compose.foundation.layout.BoxWithConstraints // [48v4]
+import androidx.compose.foundation.layout.Spacer // [48v4]
+import androidx.compose.foundation.layout.aspectRatio // [48v4]
+import androidx.compose.foundation.shape.CircleShape // [48v4]
+import androidx.compose.material.icons.filled.Close // [48v4]
+import androidx.compose.material.icons.filled.SkipPrevious // [48v4]
+import androidx.compose.material3.Surface // [48v4]
+import androidx.compose.runtime.LaunchedEffect // [48v4]
+import androidx.compose.runtime.mutableStateOf // [48v4]
+import androidx.compose.runtime.setValue // [48v4]
+import androidx.compose.ui.graphics.graphicsLayer // [48v4]
+import androidx.compose.ui.layout.onGloballyPositioned // [48v4]
+import androidx.compose.ui.layout.positionInRoot // [48v4]
+import androidx.compose.ui.platform.LocalConfiguration // [48v4]
+import androidx.compose.ui.zIndex // [48v4]
+import com.mytv.mymusic.data.Song // [48v4]
+import com.mytv.mymusic.ui.CoverBox // [48v4]""",
+    "黑胶 imports")
+
+# 2) imports：删迷你条独占的（逐行整行匹配，未用 import 只报 warning，但随函数一并清）
+for line, tag in [
+    ("import androidx.compose.ui.semantics.clearAndSetSemantics\n", "clearAndSetSemantics"),
+    ("import androidx.compose.animation.slideInVertically\n", "slideInVertically"),
+    ("import androidx.compose.animation.slideOutVertically\n", "slideOutVertically"),
+    ("import androidx.compose.foundation.ExperimentalFoundationApi\n", "ExperimentalFoundationApi"),
+    ("import androidx.compose.foundation.combinedClickable\n", "combinedClickable"),
+    ("import androidx.compose.foundation.gestures.detectHorizontalDragGestures\n", "detectHorizontalDragGestures"),
+    ("import androidx.compose.foundation.gestures.detectVerticalDragGestures\n", "detectVerticalDragGestures"),
+    ("import androidx.compose.material.icons.filled.MyLocation\n", "MyLocation"),
+    ("import androidx.compose.runtime.rememberUpdatedState\n", "rememberUpdatedState"),
+    ("import androidx.compose.ui.draw.drawBehind\n", "drawBehind"),
+    ("import androidx.compose.ui.geometry.Size\n", "Size"),
+    ("import androidx.compose.ui.semantics.CustomAccessibilityAction\n", "CustomAccessibilityAction"),
+    ("import androidx.compose.ui.semantics.contentDescription\n", "contentDescription"),
+    ("import androidx.compose.ui.semantics.customActions\n", "customActions"),
+    ("import androidx.compose.ui.semantics.semantics\n", "semantics"),
+    ("import androidx.compose.ui.text.font.FontWeight\n", "FontWeight"),
+    ("import com.mytv.mymusic.data.MiniPlayerTarget\n", "MiniPlayerTarget"),
+    ("import com.mytv.mymusic.ui.openLabel\n", "openLabel"),
+    ("import com.mytv.mymusic.ui.components.PlayButtonSize\n", "PlayButtonSize"),
+    ("import com.mytv.mymusic.ui.components.rememberSettlingOffsetState\n", "rememberSettlingOffsetState"),
+    ("import com.mytv.mymusic.ui.components.sharedNowPlayingCover\n", "sharedNowPlayingCover"),
+    ("import kotlin.math.abs\n", "abs"),
+]:
+    assert s.count(line) == 1, "[48v4] 删 import 锚点: " + tag + " 数=" + str(s.count(line))
+    s = s.replace(line, "")
+
+# 3) 常量：MiniHeight/MiniGap 随迷你条废弃（只在本文件用）
+rep("private val MiniHeight = 64.dp\nprivate val MiniGap = 8.dp\n", "", "删 MiniHeight/MiniGap")
+
+# 4) phoneOverlayHeight：迷你条 64dp 去掉（黑胶悬浮不占位）
+rep(""" * 浮层总高度（不含系统导航栏），列表底部要让出这么多。
+ * 有歌在播时是迷你播放器 + 短导航栏；没歌在播时只有浮动导航条，它离底边还有 16dp。
+ */
+fun phoneOverlayHeight(hasMini: Boolean): Dp =
+    if (hasMini) NavBarHeight + MiniHeight + MiniGap * 2 else NavBarHeight + FloatingMargin""",
+""" * 浮层总高度（不含系统导航栏），列表底部要让出这么多。
+ * [48v4] 长条迷你播放器已废，黑胶悬浮不占位：有歌时只剩短导航栏；
+ * 没歌时只有浮动导航条，它离底边还有 16dp。
+ */
+fun phoneOverlayHeight(hasMini: Boolean): Dp =
+    if (hasMini) NavBarHeight else NavBarHeight + FloatingMargin""",
+    "phoneOverlayHeight 去迷你条高度")
+
+# 5) PhoneBottomBar 体：Column + 迷你条 AnimatedVisibility → 全尺寸 Box + 黑胶宿主 + 贴底导航栏
+rep("""    Column(modifier.fillMaxWidth()) {
+        AnimatedVisibility(
+            visible = state.current != null,
+            enter = slideInVertically { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut(),
+        ) {
+            MiniPlayer(state, position, actions, onOpenQueue, Modifier.padding(horizontal = 12.dp, vertical = MiniGap))
+        }
+""",
+"""    // [48v4] 黑胶挂件要全屏浮层：根改全尺寸 Box，导航栏贴底，黑胶宿主覆满整层
+    Box(modifier.fillMaxSize()) {
+        VinylHost(state, position, actions, Modifier.fillMaxSize())
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+""",
+    "PhoneBottomBar 根改 Box + 黑胶宿主")
+
+# 6) PhoneBottomBar 尾：补内层 Column 的闭合（锚点含浮动导航条 KDoc，整行匹配）
+rep("""        }
+    }
+}
+
+/** 浮动导航条一项的宽""",
+"""        }
+        }
+    }
+}
+
+/** 浮动导航条一项的宽""",
+    "PhoneBottomBar 尾补闭合")
+
+# 6b) 缩进修正：第 5 步只换了头，内层 Column 里的 if/导航栏仍是旧缩进（少 4 空格，
+#     编译不报错但难读）。按花括号配对找到内层 Column 的起止，把中间行统一 +4 空格。
+col_open = "        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {"
+assert s.count(col_open) == 1, "[48v4] 内层 Column 锚点数=" + str(s.count(col_open))
+lines = s.split("\n")
+ci = next(i for i, l in enumerate(lines) if l == col_open)
+depth = 0
+cj = None
+for j in range(ci, len(lines)):
+    depth += lines[j].count("{") - lines[j].count("}")
+    if j > ci and depth == 0:
+        cj = j
+        break
+assert cj is not None, "[48v4] 内层 Column 闭合未找到"
+for k in range(ci + 1, cj):
+    if lines[k].strip():
+        lines[k] = "    " + lines[k]
+s = "\n".join(lines)
+
+# 7) MiniPlayer + miniPlayerProgress（文件尾）整体换黑胶三件套
+start_mark = """/**
+ * 悬浮胶囊迷你播放器。点按按设置打开播放页或海报墙，左滑下一首、右滑打开来源歌单并定位当前歌曲，
+ * 上滑总是展开播放页，长按打开队列；手势都有对应的按钮或读屏自定义操作，读屏用户不需要手势。
+ */"""
+assert s.count(start_mark) == 1, "[48v4] MiniPlayer 起始锚点数=" + str(s.count(start_mark))
+si = s.index(start_mark)
+old_tail = s[si:]
+assert "fun MiniPlayer(" in old_tail and "miniPlayerProgress" in old_tail, "[48v4] MiniPlayer 范围校验失败"
+new_code = '''// [48v4] 黑胶宿主：全屏 BoxWithConstraints + 三态（点 X 隐藏至下一首、切歌关控制台、无歌隐藏，
+// 同 32 v124）；控制台 Box 内居中（v130，不用 Popup）；吸附用 positionInRoot 相减（v131/v132）。
+@Composable
+private fun VinylHost(
+    state: MusicUiState,
+    position: State<Long>,
+    actions: MusicActions,
+    modifier: Modifier = Modifier,
+) {
+    val song = state.current
+    val progress = if (song != null && state.duration > 0) (position.value.toFloat() / state.duration.toFloat()).coerceIn(0f, 1f) else 0f
+    var vinylDismissed by remember { mutableStateOf(false) }
+    var showVinylConsole by remember { mutableStateOf(false) }
+    var cardPosInBox by remember { mutableStateOf<Offset?>(null) }
+    var boxRootPos by remember { mutableStateOf(Offset.Zero) }
+    LaunchedEffect(song?.key) {
+        if (song != null) vinylDismissed = false
+        if (song == null) showVinylConsole = false
+    }
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize()
+            .onGloballyPositioned { boxRootPos = it.positionInRoot() }
+    ) {
+        val density = LocalDensity.current
+        val maxWpx = with(density) { maxWidth.toPx() }
+        val maxHpx = with(density) { maxHeight.toPx() }
+        val sizePx = with(density) { 48.dp.toPx() }
+        var vinylOffset by remember { mutableStateOf<Offset?>(null) }
+        val vinylPos = vinylOffset ?: Offset(
+            maxWpx - sizePx - with(density) { 16.dp.toPx() },
+            maxHpx - sizePx - with(density) { 80.dp.toPx() }
+        )
+        var isDragging by remember { mutableStateOf(false) }
+        val snapInset = with(density) { 12.dp.toPx() }
+        val snapTarget: Offset? = if (showVinylConsole) {
+            cardPosInBox?.let { pos ->
+                Offset(
+                    (pos.x - snapInset).coerceIn(0f, maxWpx - sizePx),
+                    (pos.y - snapInset).coerceIn(0f, maxHpx - sizePx)
+                )
+            }
+        } else null
+        val animatedPos by animateOffsetAsState(
+            targetValue = snapTarget ?: vinylPos,
+            animationSpec = tween(durationMillis = 300), label = "vinylSnap"
+        )
+        val displayPos = if (isDragging) vinylPos else animatedPos
+        if (showVinylConsole) {
+            Box(
+                modifier = Modifier.fillMaxSize()
+                    .clickable(
+                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() }
+                    ) { showVinylConsole = false }
+            )
+        }
+        AnimatedVisibility(
+            visible = showVinylConsole,
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(200)),
+            modifier = Modifier.align(Alignment.Center)
+                .onGloballyPositioned { cardPosInBox = it.positionInRoot() - boxRootPos }
+        ) {
+            if (song != null) {
+                VinylConsole(
+                    song = song,
+                    isPlaying = state.playing,
+                    progress = progress,
+                    onPrev = { actions.transport("previous") },
+                    onNext = { actions.transport("next") },
+                    onTogglePlay = { actions.transport("play") },
+                    onClose = {
+                        showVinylConsole = false
+                        vinylDismissed = true
+                        if (state.playing) actions.transport("play")
+                    },
+                    onCoverClick = {
+                        showVinylConsole = false
+                        actions.openPlayer()
+                    },
+                )
+            }
+        }
+        if (song != null && !vinylDismissed) {
+            VinylWidget(
+                song = song,
+                isPlaying = state.playing,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset { IntOffset(displayPos.x.roundToInt(), displayPos.y.roundToInt()) }
+                    .zIndex(1f)
+                    .pointerInput(Unit) {
+                        detectDragGestures(
+                            onDragStart = { isDragging = true; showVinylConsole = false },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                vinylOffset = Offset(
+                                    (vinylPos.x + dragAmount.x).coerceIn(0f, maxWpx - sizePx),
+                                    (vinylPos.y + dragAmount.y).coerceIn(0f, maxHpx - sizePx)
+                                )
+                            },
+                            onDragEnd = { isDragging = false }
+                        )
+                    },
+                onClick = { showVinylConsole = true }
+            )
+        }
+    }
+}
+
+// [48v4] 悬浮黑胶挂件：48dp 圆形封面 + 匀速旋转（Animatable，暂停留角）
+@Composable
+private fun VinylWidget(
+    song: Song,
+    isPlaying: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val rotation = remember { Animatable(0f) }
+    LaunchedEffect(isPlaying) {
+        if (isPlaying) {
+            while (true) {
+                rotation.animateTo(
+                    rotation.value + 360f,
+                    tween(durationMillis = 15000, easing = LinearEasing)
+                )
+            }
+        }
+    }
+    Box(
+        modifier = modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Cover(
+            url = song.cover,
+            key = song.title,
+            size = 48.dp,
+            modifier = Modifier.graphicsLayer { rotationZ = rotation.value },
+            shape = CircleShape,
+        )
+    }
+}
+
+// [48v4] 液态控制台：surfaceContainer 0.85 + extraLarge + 描边 + shadow 16；
+// 顶行“正在播放”+ X，封面 0.7f 居中可点进播放页，进度条紧贴封面，底行上一首/播放/下一曲 40/56/40 对称。
+@Composable
+private fun VinylConsole(
+    song: Song,
+    isPlaying: Boolean,
+    progress: Float,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onClose: () -> Unit,
+    onCoverClick: () -> Unit,
+) {
+    val screenW = LocalConfiguration.current.screenWidthDp.dp
+    val cardW = screenW - 72.dp
+    Surface(
+        modifier = Modifier.width(cardW).shadow(16.dp, MaterialTheme.shapes.extraLarge),
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "正在播放",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Filled.Close, "关闭", tint = MaterialTheme.colorScheme.onSurface)
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            CoverBox(
+                url = song.cover,
+                key = song.title,
+                modifier = Modifier.fillMaxWidth(0.7f).align(Alignment.CenterHorizontally).aspectRatio(1f).clickable(onClick = onCoverClick),
+                shape = RoundedCornerShape(16.dp),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Box(modifier = Modifier.fillMaxWidth().height(2.dp).background(MaterialTheme.colorScheme.outlineVariant)) {
+                Box(
+                    modifier = Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(2.dp)
+                        .background(MaterialTheme.colorScheme.primary)
+                )
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onPrev, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Filled.SkipPrevious, "上一首", tint = MaterialTheme.colorScheme.onSurface)
+                }
+                PlayPauseButton(isPlaying, onTogglePlay)
+                IconButton(onClick = onNext, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Filled.SkipNext, "下一首", tint = MaterialTheme.colorScheme.onSurface)
+                }
+            }
+        }
+    }
+}
+'''
+s = s[:si] + new_code
+# 括号平衡校验
+assert s.count("(") == s.count(")"), "[48v4] 括号不平衡 ( " + str(s.count("(")) + "/" + str(s.count(")")) + ")"
+assert s.count("{") == s.count("}"), "[48v4] 花括号不平衡 { " + str(s.count("{")) + "/" + str(s.count("}")) + "}"
+open(path, "w", encoding="utf-8").write(s)
+print("[48v4] 黑胶挂件已移植：MiniPlayer 已废，VinylHost/VinylWidget/VinylConsole 已接")
+PYEOF
+fi
+
+# 3i. 液态控制台显示歌名/歌手（2026-11-27 用户定“显示歌名”）
+#     （3h 的控制台只有“正在播放”+ 封面，不显示歌名/歌手。改法：在封面与进度条之间
+#     加两行居中文字：歌名 titleMedium SemiBold、歌手 bodyMedium onSurfaceVariant，
+#     各单行省略；song 已是 VinylConsole 入参（song: Song），直接取 song.title/song.artist。）
+PBAR="app/src/main/java/com/mytv/mymusic/ui/adaptive/PhoneBottomBar.kt"
+if grep -F -q "text = song.title" "${PBAR}"; then
+  info "控制台已显示歌名，跳过"
+else
+  python3 - "${PBAR}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old = (
+    "            Spacer(modifier = Modifier.height(8.dp))\n"
+    "            Box(modifier = Modifier.fillMaxWidth().height(2.dp).background(MaterialTheme.colorScheme.outlineVariant)) {"
+)
+assert s.count(old) == 1, "[48v5] 控制台封面-进度锚点出现次数 != 1"
+new = (
+    "            Spacer(modifier = Modifier.height(12.dp))\n"
+    "            Text(\n"
+    "                text = song.title,\n"
+    "                style = MaterialTheme.typography.titleMedium,\n"
+    "                fontWeight = FontWeight.SemiBold,\n"
+    "                color = MaterialTheme.colorScheme.onSurface,\n"
+    "                maxLines = 1,\n"
+    "                overflow = TextOverflow.Ellipsis,\n"
+    "                textAlign = TextAlign.Center,\n"
+    "                modifier = Modifier.fillMaxWidth(),\n"
+    "            )\n"
+    "            Text(\n"
+    "                text = song.artist,\n"
+    "                style = MaterialTheme.typography.bodyMedium,\n"
+    "                color = MaterialTheme.colorScheme.onSurfaceVariant,\n"
+    "                maxLines = 1,\n"
+    "                overflow = TextOverflow.Ellipsis,\n"
+    "                textAlign = TextAlign.Center,\n"
+    "                modifier = Modifier.fillMaxWidth(),\n"
+    "            )\n"
+    "            Spacer(modifier = Modifier.height(8.dp))\n"
+    "            Box(modifier = Modifier.fillMaxWidth().height(2.dp).background(MaterialTheme.colorScheme.outlineVariant)) {"
+)
+s = s.replace(old, new)
+open(path, "w", encoding="utf-8").write(s)
+print("[48v5] 控制台已显示歌名/歌手")
+PYEOF
+fi
+
+# 3j. 控制台封面点击跟随“点按迷你播放器打开”设置（2026-11-27 用户问“迷你播放器和这些没通吗”）
+#     （3h 的 onCoverClick 写死 actions.openPlayer()，绕过了 miniPlayerTarget 设置；
+#     用户选了海报墙，点封面仍进播放页。改法：改调 actions.openNowPlaying()，
+#     它按设置分流（Player→openPlayer，PosterWall→openPosterWall），与原 MiniPlayer
+#     点按行为一致；上滑黑胶仍直通播放页，不动。）
+PBAR="app/src/main/java/com/mytv/mymusic/ui/adaptive/PhoneBottomBar.kt"
+if grep -F -q "actions.openNowPlaying()" "${PBAR}"; then
+  info "控制台封面点击已跟随设置，跳过"
+else
+  python3 - "${PBAR}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old = (
+    "                    onCoverClick = {\n"
+    "                        showVinylConsole = false\n"
+    "                        actions.openPlayer()\n"
+    "                    },"
+)
+assert s.count(old) == 1, "[48v6] onCoverClick 锚点出现次数 != 1"
+new = (
+    "                    onCoverClick = {\n"
+    "                        showVinylConsole = false\n"
+    "                        actions.openNowPlaying()\n"
+    "                    },"
+)
+s = s.replace(old, new)
+open(path, "w", encoding="utf-8").write(s)
+print("[48v6] 控制台封面点击已跟随“点按迷你播放器打开”设置")
+PYEOF
+fi
+
+# 3k. 车载蓝牙歌词默认开（2026-11-27 用户定“借”）
+#     （实测：v89 已有完整机制——MusicViewModel.syncNotificationLyrics 每 100ms 进度 tick
+#     取当前歌词行，setMediaArtist 用 player.replaceMediaItem 只换 artist（歌名/专辑/封面
+#     不动、HLS/DASH 跳过、切歌与无歌词时恢复真歌手），唯一缺口是开关 notificationLyrics
+#     默认 false。改法：三处默认值 false→true（AppStore DataStore 读默认、AppStore
+#     Settings 数据类默认、MusicViewModel UI state 默认），注释“默认关”→“默认开”；
+#     设置页开关保留，用户可手动关；已明确关过的用户 DataStore 存 false，不受默认值影响。）
+STORE="app/src/main/java/com/mytv/mymusic/data/AppStore.kt"
+if grep -F -q "notificationLyrics = values[notificationLyricsKey] ?: true" "${STORE}"; then
+  info "通知歌词默认已开，跳过"
+else
+  python3 - "${STORE}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old1 = "            notificationLyrics = values[notificationLyricsKey] ?: false,"
+assert s.count(old1) == 1, "[48v7] AppStore DataStore 读默认锚点出现次数 != 1"
+s = s.replace(old1, "            notificationLyrics = values[notificationLyricsKey] ?: true,")
+old2 = (
+    "    /** 系统媒体播放条第二行显示当前歌词（顶掉歌手名）；默认关。 */\n"
+    "    val notificationLyrics: Boolean = false,"
+)
+assert s.count(old2) == 1, "[48v7] AppStore 数据类默认锚点出现次数 != 1"
+s = s.replace(old2, (
+    "    /** 系统媒体播放条第二行显示当前歌词（顶掉歌手名）；默认开。 */\n"
+    "    val notificationLyrics: Boolean = true,"
+))
+open(path, "w", encoding="utf-8").write(s)
+print("[48v7] AppStore 通知歌词默认已开")
+PYEOF
+fi
+MVM="app/src/main/java/com/mytv/mymusic/ui/MusicViewModel.kt"
+if grep -F -q "val notificationLyrics: Boolean = true" "${MVM}"; then
+  info "MusicViewModel 通知歌词默认已开，跳过"
+else
+  python3 - "${MVM}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old = "    val notificationLyrics: Boolean = false,"
+assert s.count(old) == 1, "[48v7] MusicViewModel UI state 默认锚点出现次数 != 1"
+s = s.replace(old, "    val notificationLyrics: Boolean = true,")
+open(path, "w", encoding="utf-8").write(s)
+print("[48v7] MusicViewModel 通知歌词默认已开")
+PYEOF
+fi
+
+# 3l. 补控制台歌名/歌手缺失的两个 import（2026-11-27 23:29 构建红根因）
+#     （3h 删 import 列表里删了 FontWeight（旧长条在用）；3i 加了 fontWeight =
+#     FontWeight.SemiBold 与 textAlign = TextAlign.Center 却没补 import；v89 原文件
+#     本来就没有 TextAlign import。CI 报错 PhoneBottomBar.kt:391 FontWeight、
+#     :395/:404 TextAlign 未解析。补两行 import 即可。）
+PBAR="app/src/main/java/com/mytv/mymusic/ui/adaptive/PhoneBottomBar.kt"
+if grep -F -q "import androidx.compose.ui.text.TextAlign" "${PBAR}" && grep -F -q "import androidx.compose.ui.text.font.FontWeight" "${PBAR}"; then
+  info "控制台歌名 import 已补，跳过"
+else
+  python3 - "${PBAR}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old = "import androidx.compose.ui.text.style.TextOverflow\n"
+assert s.count(old) == 1, "[48v8] TextOverflow import 锚点出现次数 != 1"
+assert "import androidx.compose.ui.text.TextAlign" not in s, "[48v8] TextAlign import 已存在"
+assert "import androidx.compose.ui.text.font.FontWeight" not in s, "[48v8] FontWeight import 已存在"
+new = (
+    "import androidx.compose.ui.text.TextAlign\n"
+    "import androidx.compose.ui.text.font.FontWeight\n"
+    + old
+)
+s = s.replace(old, new)
+open(path, "w", encoding="utf-8").write(s)
+print("[48v8] 已补 FontWeight / TextAlign import")
+PYEOF
+fi
+
+# 3m. 纠正 3l 补错的 TextAlign import 包名（2026-11-27 23:55 构建红根因）
+#     （3l 把 TextAlign 写成 androidx.compose.ui.text.TextAlign，该包不存在——
+#     TextAlign 在 androidx.compose.ui.text.style，与 TextOverflow 同包；
+#     v89 源码 5 处均为 style.TextAlign。FontWeight 的包写对了，已解析。
+#     本步只改这一行 import，不动其他。）
+PBAR="app/src/main/java/com/mytv/mymusic/ui/adaptive/PhoneBottomBar.kt"
+if grep -F -q "import androidx.compose.ui.text.style.TextAlign" "${PBAR}"; then
+  info "TextAlign import 包名已纠正，跳过"
+else
+  python3 - "${PBAR}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old = "import androidx.compose.ui.text.TextAlign\n"
+assert s.count(old) == 1, "[48v9] 错包名 TextAlign import 锚点出现次数 != 1"
+assert "import androidx.compose.ui.text.style.TextAlign" not in s, "[48v9] 正确包名 TextAlign import 已存在"
+new = "import androidx.compose.ui.text.style.TextAlign\n"
+s = s.replace(old, new)
+open(path, "w", encoding="utf-8").write(s)
+print("[48v9] TextAlign import 包名已纠正为 style")
+PYEOF
+fi
+
+# 3n. 音乐专区 tab 默认隐藏、myMusic tab 改名“音乐”（2026-11-28 用户定）
+#     （方案说明：不删 MUSIC 枚举/分支。05 已实现 visibleTabs 过滤
+#     （insert_music_filter.py：pagerState、tabLabels、GlassTabItem、forEachIndexed、
+#     when 分发、NavMetrics 六处统一走 visibleTabs，AppTab.entries 只剩定义里一处），
+#     过滤条件是 it != AppTab.MUSIC || !navMusicHidden——删 MUSIC 枚举会把这行
+#     编译弄红，且 pager/tab/内容下标同步全靠它。本步只把 navMusicHidden 的默认
+#     从 false 翻成 true（KVKeySpec 注册默认＋UiSettingsState KV.get 默认两处），
+#     音乐专区代码与数据一字不动，设置页“导航栏隐藏音乐”开关仍可手动改回来。
+#     tab_mymusic 改名在第 5 节 [48v2] 的 sed 里改（myMusic→音乐），本步不碰。）
+USS="app/src/main/java/com/github/avbox/osc/ui/settings/UiSettingsState.kt"
+KKS="app/src/main/java/com/github/avbox/osc/util/kv/KVKeySpec.kt"
+if grep -F -q "register(KVKeys.NAV_MUSIC_HIDDEN, true)" "${KKS}" && grep -F -q "navMusicHidden = KV.get(KVKeys.NAV_MUSIC_HIDDEN, true)" "${USS}"; then
+  info "音乐专区 tab 默认已隐藏，跳过"
+else
+  python3 - "${KKS}" "${USS}" <<'PYEOF'
+import sys
+kks_path, uss_path = sys.argv[1], sys.argv[2]
+# KVKeySpec：注册默认 false→true
+c = open(kks_path, encoding="utf-8").read()
+old = "register(KVKeys.NAV_MUSIC_HIDDEN, false)"
+assert c.count(old) == 1, "[48v10] KVKeySpec NAV_MUSIC_HIDDEN 注册锚点出现次数 != 1"
+c = c.replace(old, "register(KVKeys.NAV_MUSIC_HIDDEN, true)")
+open(kks_path, "w", encoding="utf-8").write(c)
+print("[48v10] KVKeySpec NAV_MUSIC_HIDDEN 默认已改 true")
+# UiSettingsState：KV.get 默认 false→true
+c = open(uss_path, encoding="utf-8").read()
+old = "navMusicHidden = KV.get(KVKeys.NAV_MUSIC_HIDDEN, false),"
+assert c.count(old) == 1, "[48v10] UiSettingsState navMusicHidden KV.get 锚点出现次数 != 1"
+c = c.replace(old, "navMusicHidden = KV.get(KVKeys.NAV_MUSIC_HIDDEN, true),")
+open(uss_path, "w", encoding="utf-8").write(c)
+print("[48v10] UiSettingsState navMusicHidden 默认已改 true")
+PYEOF
+fi
+
+# 3o. 自定义背景搬进 myMusic（2026-11-28 用户定“把音乐专区自定义背景放到这里面”）
+#     （音乐专区 39 壁纸系统精简版：只搬开关/选图/不透明度/模糊四要素，不搬渐变/
+#      文字模式/Scrim/历史/在线库。myMusic 已有 DataStore + Coil + haze +
+#      OpenDocument，另起 SharedPreferences 与 Activity 反而风险大。
+#      模糊不用 haze：hazeEffect/hazeBlur 只模糊图层背后的内容，壁纸已是最底层、
+#      背后无物可糊；改用 Modifier.blur 直接糊图本身（Compose 自带，无新依赖）。
+#      注意：Library/Search 两页根部画了不透明 surface（LibraryScreen.kt:404、
+#      SearchScreen.kt:428），壁纸在那两页会被盖住；榜单页 surface 带 0.78
+#      透明度、壁纸可透出来。想让两页也透出来须另改那两页根背景，本步不动，
+#      待用户定夺。仿真只验代码改得对，不验真机显示；编译由 CI 验。）
+WP_STORE="app/src/main/java/com/mytv/mymusic/data/AppStore.kt"
+WP_APPEAR="app/src/main/java/com/mytv/mymusic/ui/theme/Appearance.kt"
+WP_MVM="app/src/main/java/com/mytv/mymusic/ui/MusicViewModel.kt"
+WP_NAV="app/src/main/java/com/mytv/mymusic/ui/AppNavigation.kt"
+WP_SETT="app/src/main/java/com/mytv/mymusic/ui/settings/SettingsSubScreens.kt"
+if grep -F -q "wallpaperEnabledKey" "${WP_STORE}"; then
+  info "AppStore 自定义背景键已加，跳过"
+else
+  python3 - "${WP_STORE}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old = """    private val githubMirrorKey = stringPreferencesKey("github_mirror")"""
+assert s.count(old) == 1, "[48v11] AppStore githubMirrorKey 锚点出现次数 != 1"
+new = """    private val githubMirrorKey = stringPreferencesKey("github_mirror")
+    // [48v11] 自定义背景（音乐专区 39 壁纸精简版：只搬开关/图片/不透明度/模糊四项）
+    private val wallpaperEnabledKey = booleanPreferencesKey("wallpaper_enabled")
+    private val wallpaperUrlKey = stringPreferencesKey("wallpaper_url")
+    private val wallpaperOpacityKey = intPreferencesKey("wallpaper_opacity")
+    private val wallpaperBlurKey = intPreferencesKey("wallpaper_blur")"""
+s = s.replace(old, new)
+old = """            lastSeed = values[lastSeedKey] ?: 0,"""
+assert s.count(old) == 1, "[48v11] AppStore 读设置 lastSeed 锚点出现次数 != 1"
+new = """            lastSeed = values[lastSeedKey] ?: 0,
+            wallpaperEnabled = values[wallpaperEnabledKey] ?: false,
+            wallpaperUrl = values[wallpaperUrlKey] ?: "",
+            wallpaperOpacity = (values[wallpaperOpacityKey] ?: 100).coerceIn(0, 100),
+            wallpaperBlur = (values[wallpaperBlurKey] ?: 0).coerceIn(0, 20),"""
+s = s.replace(old, new)
+old = """    val lastSeed: Int = 0,"""
+assert s.count(old) == 1, "[48v11] AppStore 数据类 lastSeed 锚点出现次数 != 1"
+new = """    val lastSeed: Int = 0,
+    /** 自定义背景：开关、图片 URI（OpenDocument 持久授权）、不透明度 0-100、模糊 0-20。 */
+    val wallpaperEnabled: Boolean = false,
+    val wallpaperUrl: String = "",
+    val wallpaperOpacity: Int = 100,
+    val wallpaperBlur: Int = 0,"""
+s = s.replace(old, new)
+old = """    suspend fun blurMode(value: String) = context.dataStore.edit { it[blurModeKey] = value }"""
+assert s.count(old) == 1, "[48v11] AppStore blurMode setter 锚点出现次数 != 1"
+new = """    suspend fun blurMode(value: String) = context.dataStore.edit { it[blurModeKey] = value }
+    suspend fun wallpaperEnabled(value: Boolean) = context.dataStore.edit { it[wallpaperEnabledKey] = value }
+    suspend fun wallpaperUrl(value: String) = context.dataStore.edit { it[wallpaperUrlKey] = value }
+    suspend fun wallpaperOpacity(value: Int) = context.dataStore.edit { it[wallpaperOpacityKey] = value.coerceIn(0, 100) }
+    suspend fun wallpaperBlur(value: Int) = context.dataStore.edit { it[wallpaperBlurKey] = value.coerceIn(0, 20) }"""
+s = s.replace(old, new)
+assert s.count("wallpaperEnabledKey") == 3, "[48v11] AppStore wallpaperEnabledKey 出现次数 != 3"
+assert s.count("(") == s.count(")"), "[48v11] AppStore 括号不平衡"
+assert s.count("{") == s.count("}"), "[48v11] AppStore 花括号不平衡"
+open(path, "w", encoding="utf-8").write(s)
+print("[48v11] AppStore 自定义背景键/读值/字段/setter 已加")
+PYEOF
+fi
+if grep -F -q "wallpaperEnabled: Boolean = false" "${WP_APPEAR}"; then
+  info "Appearance 自定义背景字段已加，跳过"
+else
+  python3 - "${WP_APPEAR}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old = """    val lastSeed: Int = 0,"""
+assert s.count(old) == 1, "[48v11] Appearance lastSeed 锚点出现次数 != 1"
+new = """    val lastSeed: Int = 0,
+    // [48v11] 自定义背景（与 AppSettings 同名同默认值，见 toAppearance 映射）
+    val wallpaperEnabled: Boolean = false,
+    val wallpaperUrl: String = "",
+    val wallpaperOpacity: Int = 100,
+    val wallpaperBlur: Int = 0,"""
+s = s.replace(old, new)
+assert s.count("wallpaperEnabled") == 1, "[48v11] Appearance wallpaperEnabled 出现次数 != 1"
+assert s.count("(") == s.count(")"), "[48v11] Appearance 括号不平衡"
+assert s.count("{") == s.count("}"), "[48v11] Appearance 花括号不平衡"
+open(path, "w", encoding="utf-8").write(s)
+print("[48v11] Appearance 自定义背景字段已加")
+PYEOF
+fi
+if grep -F -q "setWallpaperEnabled" "${WP_MVM}"; then
+  info "MusicViewModel 自定义背景映射/setter 已加，跳过"
+else
+  python3 - "${WP_MVM}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old = """    lastSeed = lastSeed,"""
+assert s.count(old) == 1, "[48v11] MusicViewModel toAppearance lastSeed 锚点出现次数 != 1"
+new = """    lastSeed = lastSeed,
+    wallpaperEnabled = wallpaperEnabled,
+    wallpaperUrl = wallpaperUrl,
+    wallpaperOpacity = wallpaperOpacity,
+    wallpaperBlur = wallpaperBlur,"""
+s = s.replace(old, new)
+old = """    fun setBlurMode(value: BlurMode) = viewModelScope.launch { app.settings.blurMode(value.name) }"""
+assert s.count(old) == 1, "[48v11] MusicViewModel setBlurMode 锚点出现次数 != 1"
+new = """    fun setBlurMode(value: BlurMode) = viewModelScope.launch { app.settings.blurMode(value.name) }
+    // [48v11] 自定义背景 setter（与 setBlurMode 同模式）
+    fun setWallpaperEnabled(value: Boolean) = viewModelScope.launch { app.settings.wallpaperEnabled(value) }
+    fun setWallpaperUrl(value: String) = viewModelScope.launch { app.settings.wallpaperUrl(value) }
+    fun setWallpaperOpacity(value: Int) = viewModelScope.launch { app.settings.wallpaperOpacity(value) }
+    fun setWallpaperBlur(value: Int) = viewModelScope.launch { app.settings.wallpaperBlur(value) }"""
+s = s.replace(old, new)
+assert s.count("setWallpaperEnabled") == 1, "[48v11] MusicViewModel setWallpaperEnabled 出现次数 != 1"
+assert s.count("wallpaperEnabled = wallpaperEnabled,") == 1, "[48v11] MusicViewModel toAppearance 映射出现次数 != 1"
+assert s.count("(") == s.count(")"), "[48v11] MusicViewModel 括号不平衡"
+assert s.count("{") == s.count("}"), "[48v11] MusicViewModel 花括号不平衡"
+open(path, "w", encoding="utf-8").write(s)
+print("[48v11] MusicViewModel toAppearance 映射与自定义背景 setter 已加")
+PYEOF
+fi
+if grep -F -q "state.appearance.wallpaperEnabled && state.appearance.wallpaperUrl" "${WP_NAV}"; then
+  info "AppNavigation 壁纸层已加，跳过"
+else
+  python3 - "${WP_NAV}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old = """import androidx.compose.ui.draw.drawBehind"""
+assert s.count(old) == 1, "[48v11] AppNavigation drawBehind import 锚点出现次数 != 1"
+new = """import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawBehind"""
+s = s.replace(old, new)
+old = """import androidx.compose.ui.platform.LocalDensity"""
+assert s.count(old) == 1, "[48v11] AppNavigation LocalDensity import 锚点出现次数 != 1"
+new = """import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity"""
+s = s.replace(old, new)
+old = """import com.mytv.mymusic.CrashReporter"""
+assert s.count(old) == 1, "[48v11] AppNavigation CrashReporter import 锚点出现次数 != 1"
+new = """import coil3.compose.AsyncImage
+import com.mytv.mymusic.CrashReporter"""
+s = s.replace(old, new)
+old = """        Box(Modifier.fillMaxSize()) {
+            // 手机横屏（≥600dp 走平板布局）时导航栏、挖孔在左右两侧，内容不能伸到下面"""
+assert s.count(old) == 1, "[48v11] AppNavigation 内容区 Box 锚点出现次数 != 1"
+new = """        Box(Modifier.fillMaxSize()) {
+            // [48v11] 自定义背景（音乐专区 39 壁纸精简版）：开关+图片走 DataStore，
+            // 只在开启且已选图时铺底。模糊不用 haze（haze 只模糊图层背后的内容，
+            // 壁纸已是最底层、背后无物可糊），改用 Modifier.blur 直接糊图本身；
+            // 不透明度用 alpha；颜色一律不写死，靠图片本身与主题底色。
+            if (state.appearance.wallpaperEnabled && state.appearance.wallpaperUrl.isNotBlank()) {
+                AsyncImage(
+                    model = state.appearance.wallpaperUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                        .alpha(state.appearance.wallpaperOpacity / 100f)
+                        .then(if (state.appearance.wallpaperBlur > 0) Modifier.blur(state.appearance.wallpaperBlur.dp) else Modifier),
+                )
+            }
+            // 手机横屏（≥600dp 走平板布局）时导航栏、挖孔在左右两侧，内容不能伸到下面"""
+s = s.replace(old, new)
+assert s.count("wallpaperEnabled && state.appearance.wallpaperUrl") == 1, "[48v11] AppNavigation 壁纸层出现次数 != 1"
+assert s.count("(") == s.count(")"), "[48v11] AppNavigation 括号不平衡"
+assert s.count("{") == s.count("}"), "[48v11] AppNavigation 花括号不平衡"
+open(path, "w", encoding="utf-8").write(s)
+print("[48v11] AppNavigation 壁纸层已加")
+PYEOF
+fi
+if grep -F -q "WallpaperSettings(" "${WP_SETT}"; then
+  info "设置页自定义背景段已加，跳过"
+else
+  python3 - "${WP_SETT}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+pairs = [
+    ("""import android.os.Build""", """import android.content.Intent
+import android.os.Build"""),
+    ("""import androidx.activity.compose.PredictiveBackHandler""", """import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts"""),
+    ("""import androidx.compose.material3.OutlinedTextField""", """import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider"""),
+    ("""import androidx.compose.ui.text.font.FontWeight""", """import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight"""),
+    ("""import kotlin.math.abs""", """import kotlin.math.abs
+import kotlin.math.roundToInt"""),
+]
+for old, new in pairs:
+    assert s.count(old) == 1, "[48v11] Settings import 锚点出现次数 != 1: " + old
+    s = s.replace(old, new)
+anchor = """        item(key = "blurNote", contentType = "note") {"""
+assert s.count(anchor) == 1, "[48v11] Settings blurNote 锚点出现次数 != 1"
+start = s.index(anchor)
+depth = 0
+i = start
+end = -1
+while i < len(s):
+    c = s[i]
+    if c == "{":
+        depth += 1
+    elif c == "}":
+        depth -= 1
+        if depth == 0:
+            end = i + 1
+            break
+    i += 1
+assert end != -1, "[48v11] Settings blurNote 块闭合未找到"
+items = """
+        item(key = "wallpaperHead", contentType = "sectionHeader") { SectionLabel("自定义背景") }
+        item(key = "wallpaper", contentType = "wallpaperSettings") { WallpaperSettings(state, actions, groupWidth) }"""
+s = s[:end] + items + s[end:]
+old = """private fun layoutModeHint(mode: LayoutMode): String = when (mode) {"""
+assert s.count(old) == 1, "[48v11] Settings layoutModeHint 锚点出现次数 != 1"
+comp = """/** [48v11] 自定义背景设置区（音乐专区 39 壁纸精简版）：开关 + 选图 + 不透明度/模糊滑杆。 */
+@Composable
+private fun WallpaperSettings(
+    state: MusicUiState,
+    actions: MusicActions,
+    modifier: Modifier = Modifier,
+) {
+    val appearance = state.appearance
+    val context = LocalContext.current
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            actions.setWallpaperUrl(uri.toString())
+        }
+    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SwitchRow(
+            title = "自定义背景",
+            checked = appearance.wallpaperEnabled,
+            onCheckedChange = { actions.setWallpaperEnabled(it) },
+            index = 0,
+            count = 1,
+            summary = "用自选图片做应用背景，关掉恢复主题底色",
+            icon = Icons.Filled.Palette,
+        )
+        if (appearance.wallpaperEnabled) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = { pickImage.launch(arrayOf("image/*")) }) { Text("选择图片") }
+                if (appearance.wallpaperUrl.isNotBlank()) {
+                    TextButton(onClick = { actions.setWallpaperUrl("") }) { Text("清除图片") }
+                }
+            }
+            SettingsNote(if (appearance.wallpaperUrl.isBlank()) "还没有选图片，点“选择图片”从文件里挑一张。" else "已选图片；重启后仍在，换图点“选择图片”。")
+            Text(
+                text = "不透明度 " + appearance.wallpaperOpacity + "%",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Slider(
+                value = appearance.wallpaperOpacity / 100f,
+                onValueChange = { v ->
+                    val pct = (v * 100).roundToInt().coerceIn(0, 100)
+                    if (pct != appearance.wallpaperOpacity) actions.setWallpaperOpacity(pct)
+                },
+                valueRange = 0f..1f,
+                steps = 99,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                text = "模糊 " + appearance.wallpaperBlur,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Slider(
+                value = appearance.wallpaperBlur / 20f,
+                onValueChange = { v ->
+                    val blur = (v * 20).roundToInt().coerceIn(0, 20)
+                    if (blur != appearance.wallpaperBlur) actions.setWallpaperBlur(blur)
+                },
+                valueRange = 0f..1f,
+                steps = 19,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+"""
+s = s.replace(old, comp + old)
+assert s.count("fun WallpaperSettings(") == 1, "[48v11] Settings WallpaperSettings 出现次数 != 1"
+assert s.count("(") == s.count(")"), "[48v11] Settings 括号不平衡"
+assert s.count("{") == s.count("}"), "[48v11] Settings 花括号不平衡"
+open(path, "w", encoding="utf-8").write(s)
+print("[48v11] 设置页自定义背景段已加")
+PYEOF
+fi
+# 3o 收尾断言：五文件各一标记在位
+grep -F -q "wallpaperEnabledKey" "${WP_STORE}" || die "3o 收尾：AppStore 无 wallpaperEnabledKey"
+grep -F -q "wallpaperEnabled: Boolean = false" "${WP_APPEAR}" || die "3o 收尾：Appearance 无 wallpaperEnabled 字段"
+grep -F -q "setWallpaperEnabled" "${WP_MVM}" || die "3o 收尾：MusicViewModel 无 setWallpaperEnabled"
+grep -F -q "state.appearance.wallpaperEnabled && state.appearance.wallpaperUrl" "${WP_NAV}" || die "3o 收尾：AppNavigation 无壁纸层"
+grep -F -q "fun WallpaperSettings(" "${WP_SETT}" || die "3o 收尾：设置页无 WallpaperSettings"
+info "[48v11] 自定义背景已搬进 myMusic（3o 完成）"
+
+# 3p. 在线壁纸库搬进 myMusic（2026-11-28 用户定“要”）
+#     （音乐专区 39 WallpaperLibraryActivity 移植：搜图神器聚合图池，
+#      HOST wallpaper.soutushenqi.com，签名 key 硬编码、无登录无 token 无 cookie，
+#      本地随机 device_id，可直接复用。改动点：① 不再是独立 Activity，改为
+#      全屏 Dialog，复用 myMusic 现成主题与 ViewModel；② 颜色全走
+#      MaterialTheme.colorScheme；③ 点选后走 48v11 的 setWallpaperUrl +
+#      setWallpaperEnabled，不另起存储；④ 图片加载用 myMusic 的 Coil 3。
+#      模糊与 3o 同理不用 haze。仿真只验代码改得对，不验编译与真机在线拉图。）
+WP_LIB="app/src/main/java/com/mytv/mymusic/ui/settings/WallpaperLibrary.kt"
+if grep -F -q "object WpApi" "${WP_LIB}" 2>/dev/null; then
+  info "在线壁纸库已加，跳过"
+else
+  TMPB64="$(mktemp)"
+  printf '%s' 'cGFja2FnZSBjb20ubXl0di5teW11c2ljLnVpLnNldHRpbmdzCgppbXBvcnQgYW5kcm9pZC5jb250' >> "$TMPB64"
+  printf '%s' 'ZW50LkNvbnRleHQKaW1wb3J0IGFuZHJvaWQud2lkZ2V0LlRvYXN0CmltcG9ydCBhbmRyb2lkeC5j' >> "$TMPB64"
+  printf '%s' 'b21wb3NlLmZvdW5kYXRpb24uYmFja2dyb3VuZAppbXBvcnQgYW5kcm9pZHguY29tcG9zZS5mb3Vu' >> "$TMPB64"
+  printf '%s' 'ZGF0aW9uLmNsaWNrYWJsZQppbXBvcnQgYW5kcm9pZHguY29tcG9zZS5mb3VuZGF0aW9uLmxheW91' >> "$TMPB64"
+  printf '%s' 'dC5BcnJhbmdlbWVudAppbXBvcnQgYW5kcm9pZHguY29tcG9zZS5mb3VuZGF0aW9uLmxheW91dC5C' >> "$TMPB64"
+  printf '%s' 'b3gKaW1wb3J0IGFuZHJvaWR4LmNvbXBvc2UuZm91bmRhdGlvbi5sYXlvdXQuQ29sdW1uCmltcG9y' >> "$TMPB64"
+  printf '%s' 'dCBhbmRyb2lkeC5jb21wb3NlLmZvdW5kYXRpb24ubGF5b3V0LlBhZGRpbmdWYWx1ZXMKaW1wb3J0' >> "$TMPB64"
+  printf '%s' 'IGFuZHJvaWR4LmNvbXBvc2UuZm91bmRhdGlvbi5sYXlvdXQuUm93CmltcG9ydCBhbmRyb2lkeC5j' >> "$TMPB64"
+  printf '%s' 'b21wb3NlLmZvdW5kYXRpb24ubGF5b3V0LmFzcGVjdFJhdGlvCmltcG9ydCBhbmRyb2lkeC5jb21w' >> "$TMPB64"
+  printf '%s' 'b3NlLmZvdW5kYXRpb24ubGF5b3V0LmZpbGxNYXhTaXplCmltcG9ydCBhbmRyb2lkeC5jb21wb3Nl' >> "$TMPB64"
+  printf '%s' 'LmZvdW5kYXRpb24ubGF5b3V0LmZpbGxNYXhXaWR0aAppbXBvcnQgYW5kcm9pZHguY29tcG9zZS5m' >> "$TMPB64"
+  printf '%s' 'b3VuZGF0aW9uLmxheW91dC5wYWRkaW5nCmltcG9ydCBhbmRyb2lkeC5jb21wb3NlLmZvdW5kYXRp' >> "$TMPB64"
+  printf '%s' 'b24ubGF6eS5MYXp5Um93CmltcG9ydCBhbmRyb2lkeC5jb21wb3NlLmZvdW5kYXRpb24ubGF6eS5n' >> "$TMPB64"
+  printf '%s' 'cmlkLkdyaWRDZWxscwppbXBvcnQgYW5kcm9pZHguY29tcG9zZS5mb3VuZGF0aW9uLmxhenkuZ3Jp' >> "$TMPB64"
+  printf '%s' 'ZC5HcmlkSXRlbVNwYW4KaW1wb3J0IGFuZHJvaWR4LmNvbXBvc2UuZm91bmRhdGlvbi5sYXp5Lmdy' >> "$TMPB64"
+  printf '%s' 'aWQuTGF6eVZlcnRpY2FsR3JpZAppbXBvcnQgYW5kcm9pZHguY29tcG9zZS5mb3VuZGF0aW9uLmxh' >> "$TMPB64"
+  printf '%s' 'enkuZ3JpZC5pdGVtcwppbXBvcnQgYW5kcm9pZHguY29tcG9zZS5mb3VuZGF0aW9uLmxhenkuaXRl' >> "$TMPB64"
+  printf '%s' 'bXMKaW1wb3J0IGFuZHJvaWR4LmNvbXBvc2UuZm91bmRhdGlvbi5zaGFwZS5Sb3VuZGVkQ29ybmVy' >> "$TMPB64"
+  printf '%s' 'U2hhcGUKaW1wb3J0IGFuZHJvaWR4LmNvbXBvc2UubWF0ZXJpYWwzLkJ1dHRvbgppbXBvcnQgYW5k' >> "$TMPB64"
+  printf '%s' 'cm9pZHguY29tcG9zZS5tYXRlcmlhbDMuQnV0dG9uRGVmYXVsdHMKaW1wb3J0IGFuZHJvaWR4LmNv' >> "$TMPB64"
+  printf '%s' 'bXBvc2UubWF0ZXJpYWwzLkNhcmQKaW1wb3J0IGFuZHJvaWR4LmNvbXBvc2UubWF0ZXJpYWwzLkNp' >> "$TMPB64"
+  printf '%s' 'cmN1bGFyUHJvZ3Jlc3NJbmRpY2F0b3IKaW1wb3J0IGFuZHJvaWR4LmNvbXBvc2UubWF0ZXJpYWwz' >> "$TMPB64"
+  printf '%s' 'Lk1hdGVyaWFsVGhlbWUKaW1wb3J0IGFuZHJvaWR4LmNvbXBvc2UubWF0ZXJpYWwzLlRleHQKaW1w' >> "$TMPB64"
+  printf '%s' 'b3J0IGFuZHJvaWR4LmNvbXBvc2UucnVudGltZS5Db21wb3NhYmxlCmltcG9ydCBhbmRyb2lkeC5j' >> "$TMPB64"
+  printf '%s' 'b21wb3NlLnJ1bnRpbWUuTGF1bmNoZWRFZmZlY3QKaW1wb3J0IGFuZHJvaWR4LmNvbXBvc2UucnVu' >> "$TMPB64"
+  printf '%s' 'dGltZS5nZXRWYWx1ZQppbXBvcnQgYW5kcm9pZHguY29tcG9zZS5ydW50aW1lLm11dGFibGVTdGF0' >> "$TMPB64"
+  printf '%s' 'ZU9mCmltcG9ydCBhbmRyb2lkeC5jb21wb3NlLnJ1bnRpbWUucmVtZW1iZXIKaW1wb3J0IGFuZHJv' >> "$TMPB64"
+  printf '%s' 'aWR4LmNvbXBvc2UucnVudGltZS5yZW1lbWJlckNvcm91dGluZVNjb3BlCmltcG9ydCBhbmRyb2lk' >> "$TMPB64"
+  printf '%s' 'eC5jb21wb3NlLnJ1bnRpbWUuc2V0VmFsdWUKaW1wb3J0IGFuZHJvaWR4LmNvbXBvc2UudWkuQWxp' >> "$TMPB64"
+  printf '%s' 'Z25tZW50CmltcG9ydCBhbmRyb2lkeC5jb21wb3NlLnVpLk1vZGlmaWVyCmltcG9ydCBhbmRyb2lk' >> "$TMPB64"
+  printf '%s' 'eC5jb21wb3NlLnVpLmRyYXcuY2xpcAppbXBvcnQgYW5kcm9pZHguY29tcG9zZS51aS5ncmFwaGlj' >> "$TMPB64"
+  printf '%s' 'cy5Db2xvcgppbXBvcnQgYW5kcm9pZHguY29tcG9zZS51aS5sYXlvdXQuQ29udGVudFNjYWxlCmlt' >> "$TMPB64"
+  printf '%s' 'cG9ydCBhbmRyb2lkeC5jb21wb3NlLnVpLnBsYXRmb3JtLkxvY2FsQ29udGV4dAppbXBvcnQgYW5k' >> "$TMPB64"
+  printf '%s' 'cm9pZHguY29tcG9zZS51aS50ZXh0LmZvbnQuRm9udFdlaWdodAppbXBvcnQgYW5kcm9pZHguY29t' >> "$TMPB64"
+  printf '%s' 'cG9zZS51aS50ZXh0LnN0eWxlLlRleHRPdmVyZmxvdwppbXBvcnQgYW5kcm9pZHguY29tcG9zZS51' >> "$TMPB64"
+  printf '%s' 'aS51bml0LmRwCmltcG9ydCBhbmRyb2lkeC5jb21wb3NlLnVpLndpbmRvdy5EaWFsb2cKaW1wb3J0' >> "$TMPB64"
+  printf '%s' 'IGFuZHJvaWR4LmNvbXBvc2UudWkud2luZG93LkRpYWxvZ1Byb3BlcnRpZXMKaW1wb3J0IGNvaWwz' >> "$TMPB64"
+  printf '%s' 'LmNvbXBvc2UuQXN5bmNJbWFnZQppbXBvcnQgamF2YS5uZXQuSHR0cFVSTENvbm5lY3Rpb24KaW1w' >> "$TMPB64"
+  printf '%s' 'b3J0IGphdmEubmV0LlVSTAppbXBvcnQgamF2YS5uZXQuVVJMRW5jb2RlcgppbXBvcnQgamF2YS5z' >> "$TMPB64"
+  printf '%s' 'ZWN1cml0eS5NZXNzYWdlRGlnZXN0CmltcG9ydCBqYXZhLnNlY3VyaXR5LlNlY3VyZVJhbmRvbQpp' >> "$TMPB64"
+  printf '%s' 'bXBvcnQga290bGlueC5jb3JvdXRpbmVzLkRpc3BhdGNoZXJzCmltcG9ydCBrb3RsaW54LmNvcm91' >> "$TMPB64"
+  printf '%s' 'dGluZXMubGF1bmNoCmltcG9ydCBrb3RsaW54LmNvcm91dGluZXMud2l0aENvbnRleHQKaW1wb3J0' >> "$TMPB64"
+  printf '%s' 'IG9yZy5qc29uLkpTT05PYmplY3QKCi8vIFs0OHYxMl0g5Zyo57q/5aOB57q45bqT77yI6Z+z5LmQ' >> "$TMPB64"
+  printf '%s' '5LiT5Yy6IDM5IFdhbGxwYXBlckxpYnJhcnlBY3Rpdml0eSDnp7vmpI3vvJoKLy8g5pCc5Zu+56We' >> "$TMPB64"
+  printf '%s' '5Zmo6IGa5ZCI5Zu+5rGg77yM562+5ZCN5Y2P6K6u5bey6YCG5ZCR6aqM6K+BIGNvZGU9MjAw77yb' >> "$TMPB64"
+  printf '%s' '5peg55m75b2V44CB5pegIHRva2Vu44CB5pegIGNvb2tpZe+8jAovLyDlj6rmnInnoaznvJbnoIEg' >> "$TMPB64"
+  printf '%s' 'U0lHTl9LRVkg5LiO5pys5Zyw6ZqP5py6IGRldmljZV9pZO+8jOWPr+ebtOaOpeWkjeeUqO+8ieOA' >> "$TMPB64"
+  printf '%s' 'ggovLyDmlLnliqjngrnvvIjnm7jlr7kgMzkg5Y6f54mI77yJ77yaCi8vIOKRoCDkuI3lho3mmK/n' >> "$TMPB64"
+  printf '%s' 'i6znq4sgQWN0aXZpdHnvvIzmlLnkuLrlhajlsY8gRGlhbG9n77yM5aSN55SoIG15TXVzaWMg546w' >> "$TMPB64"
+  printf '%s' '5oiQ5Li76aKY5LiOIFZpZXdNb2RlbO+8mwovLyDikaEg6aKc6Imy5YWo6LWwIE1hdGVyaWFsVGhl' >> "$TMPB64"
+  printf '%s' 'bWUuY29sb3JTY2hlbWXvvIzkuI3nlKjpn7PkuZDkuJPljLrnmoQgbXVzaWNDb2xvcnMoKe+8mwov' >> "$TMPB64"
+  printf '%s' 'LyDikaIg54K56YCJ5ZCO6LWwIG9uQXBwbHkg5Zue6LCD77yINDh2MTEg55qEIHNldFdhbGxwYXBl' >> "$TMPB64"
+  printf '%s' 'clVybCArIHNldFdhbGxwYXBlckVuYWJsZWTvvInvvIwKLy8gICAg5LiN6LWw6Z+z5LmQ5LiT5Yy6' >> "$TMPB64"
+  printf '%s' '55qEIFdhbGxwYXBlck1hbmFnZXLvvJvikaMg5Zu+54mH5Yqg6L2955SoIG15TXVzaWMg55qEIENv' >> "$TMPB64"
+  printf '%s' 'aWwgM+OAggpkYXRhIGNsYXNzIFdwSXRlbSgKICAgIHZhbCBpZDogTG9uZywKICAgIHZhbCB0aXRs' >> "$TMPB64"
+  printf '%s' 'ZTogU3RyaW5nLAogICAgdmFsIHRodW1iOiBTdHJpbmcsCiAgICB2YWwgbGFyZ2U6IFN0cmluZywK' >> "$TMPB64"
+  printf '%s' 'ICAgIHZhbCB3aWR0aDogSW50LAogICAgdmFsIGhlaWdodDogSW50LAopCgpkYXRhIGNsYXNzIFdw' >> "$TMPB64"
+  printf '%s' 'Q2F0KAogICAgdmFsIG5hbWU6IFN0cmluZywKICAgIHZhbCBwYXRoOiBTdHJpbmcsCiAgICB2YWwg' >> "$TMPB64"
+  printf '%s' 'YmFzZVBhcmFtczogTWFwPFN0cmluZywgU3RyaW5nPiwKICAgIHZhbCBwYWdlU2l6ZTogSW50LAop' >> "$TMPB64"
+  printf '%s' 'Cgpwcml2YXRlIGZ1biBmZWVkQ2F0KG5hbWU6IFN0cmluZywgc2l6ZVR5cGU6IFN0cmluZykgPSBX' >> "$TMPB64"
+  printf '%s' 'cENhdCgKICAgIG5hbWUsICIvdjIvaG9tZS9mZWVkIiwKICAgIG1hcE9mKAogICAgICAgICJzaXpl' >> "$TMPB64"
+  printf '%s' 'X3R5cGUiIHRvIHNpemVUeXBlLCAic29ydF90eXBlIiB0byAiNCIsCiAgICAgICAgImxhcmdlU2Nh' >> "$TMPB64"
+  printf '%s' 'bGUiIHRvICJmYWxzZSIsICJpc19sYXJnZV9zY2FsZSIgdG8gIjAiLAogICAgKSwKICAgIDYwLAop' >> "$TMPB64"
+  printf '%s' 'Cgpwcml2YXRlIGZ1biBwY0NhdChuYW1lOiBTdHJpbmcsIHNpemVUeXBlOiBTdHJpbmcpID0gV3BD' >> "$TMPB64"
+  printf '%s' 'YXQoCiAgICBuYW1lLCAiL3YxL3NlYXJjaC9wY1NjcmVlbiIsCiAgICBtYXBPZigKICAgICAgICAi' >> "$TMPB64"
+  printf '%s' 'c2l6ZV90eXBlIiB0byBzaXplVHlwZSwgInNvcnRfdHlwZSIgdG8gIjQiLAogICAgICAgICJsYXJn' >> "$TMPB64"
+  printf '%s' 'ZVNjYWxlIiB0byAidHJ1ZSIsICJpc19sYXJnZV9zY2FsZSIgdG8gIi0xIiwKICAgICksCiAgICAz' >> "$TMPB64"
+  printf '%s' 'MCwKKQoKcHJpdmF0ZSB2YWwgV1BfQ0FUUzogTGlzdDxXcENhdD4gPSBsaXN0T2YoCiAgICBmZWVk' >> "$TMPB64"
+  printf '%s' 'Q2F0KCLnsr7pgIkiLCAiMCIpLAogICAgZmVlZENhdCgi6auY5riFIiwgIjIxIiksCiAgICBmZWVk' >> "$TMPB64"
+  printf '%s' 'Q2F0KCLlhajpnaLlsY8iLCAiMSIpLAogICAgZmVlZENhdCgiMksiLCAiMiIpLAogICAgZmVlZENh' >> "$TMPB64"
+  printf '%s' 'dCgiNEsiLCAiNSIpLAogICAgZmVlZENhdCgiNUsiLCAiNiIpLAogICAgZmVlZENhdCgiOEsiLCAi' >> "$TMPB64"
+  printf '%s' 'NyIpLAogICAgZmVlZENhdCgiMUvmqKrlsY8iLCAiMyIpLAogICAgcGNDYXQoIueUteiEkeWjgee6' >> "$TMPB64"
+  printf '%s' 'uCIsICIwIiksCiAgICBwY0NhdCgiMkvmqKrlsY8iLCAiMjIiKSwKICAgIHBjQ2F0KCI0S+aoquWx' >> "$TMPB64"
+  printf '%s' 'jyIsICIyNiIpLAogICAgcGNDYXQoIjVL5qiq5bGPIiwgIjI5IiksCiAgICBwY0NhdCgiOEvmqKrl' >> "$TMPB64"
+  printf '%s' 'sY8iLCAiMzEiKSwKICAgIFdwQ2F0KAogICAgICAgICJBSee7mOeUuyIsICIvYXBpL3dhbGxwYXBl' >> "$TMPB64"
+  printf '%s' 'ci9jbGllbnQvYnlUYWciLAogICAgICAgIG1hcE9mKAogICAgICAgICAgICAidGFnIiB0byAiQUnn' >> "$TMPB64"
+  printf '%s' 'u5jnlLsiLCAic29ydF90eXBlIiB0byAiNCIsCiAgICAgICAgICAgICJpc19sYXJnZV9zY2FsZSIg' >> "$TMPB64"
+  printf '%s' 'dG8gIi0xIiwgImxhcmdlU2NhbGUiIHRvICJ0cnVlIiwKICAgICAgICAgICAgInNpemVfdHlwZV9s' >> "$TMPB64"
+  printf '%s' 'aXN0IiB0byAiWzIxLDIzLDI0LDI3LDMwLDMyXSIsICJzY2VuZV90eXBlX2xpc3QiIHRvICJbMF0i' >> "$TMPB64"
+  printf '%s' 'LAogICAgICAgICksCiAgICAgICAgMzAsCiAgICApLAogICAgV3BDYXQoCiAgICAgICAgIuW5s+ad' >> "$TMPB64"
+  printf '%s' 'vyIsICIvdjIvc2VhcmNoL2NvbW1vbkxpc3QiLAogICAgICAgIG1hcE9mKAogICAgICAgICAgICAi' >> "$TMPB64"
+  printf '%s' 'dGFibGVfdHlwZSIgdG8gIjgiLCAic29ydF90eXBlIiB0byAiNCIsCiAgICAgICAgICAgICJsYXJn' >> "$TMPB64"
+  printf '%s' 'ZVNjYWxlIiB0byAidHJ1ZSIsICJpc19sYXJnZV9zY2FsZSIgdG8gIi0xIiwgInNlYXJjaF93b3Jk' >> "$TMPB64"
+  printf '%s' 'IiB0byAiIiwKICAgICAgICApLAogICAgICAgIDMwLAogICAgKSwKICAgIFdwQ2F0KAogICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICLogYrlpKnog4zmma8iLCAiL3YyL3NlYXJjaC9jb21tb25MaXN0IiwKICAgICAgICBtYXBPZigK' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgInRhYmxlX3R5cGUiIHRvICI0IiwgInNvcnRfdHlwZSIgdG8gIjQiLAogICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAibGFyZ2VTY2FsZSIgdG8gInRydWUiLCAiaXNfbGFyZ2Vfc2NhbGUiIHRvICItMSIs' >> "$TMPB64"
+  printf '%s' 'ICJzZWFyY2hfd29yZCIgdG8gIiIsCiAgICAgICAgKSwKICAgICAgICAzMCwKICAgICksCikKCm9i' >> "$TMPB64"
+  printf '%s' 'amVjdCBXcEFwaSB7CiAgICBwcml2YXRlIGNvbnN0IHZhbCBIT1NUID0gImh0dHBzOi8vd2FsbHBh' >> "$TMPB64"
+  printf '%s' 'cGVyLnNvdXR1c2hlbnFpLmNvbSIKICAgIHByaXZhdGUgY29uc3QgdmFsIFNJR05fS0VZID0gImQ5' >> "$TMPB64"
+  printf '%s' 'ZmQzZWMzOTQiCgogICAgcHJpdmF0ZSBmdW4gZGV2aWNlSWQoY29udGV4dDogQ29udGV4dCk6IFN0' >> "$TMPB64"
+  printf '%s' 'cmluZyB7CiAgICAgICAgdmFsIHNwID0gY29udGV4dC5nZXRTaGFyZWRQcmVmZXJlbmNlcygibXlt' >> "$TMPB64"
+  printf '%s' 'dXNpY193YWxscGFwZXJfcHJlZnMiLCBDb250ZXh0Lk1PREVfUFJJVkFURSkKICAgICAgICB2YWwg' >> "$TMPB64"
+  printf '%s' 'c2F2ZWQgPSBzcC5nZXRTdHJpbmcoIndwX2RldmljZV9pZCIsIG51bGwpCiAgICAgICAgaWYgKCFz' >> "$TMPB64"
+  printf '%s' 'YXZlZC5pc051bGxPckJsYW5rKCkpIHJldHVybiBzYXZlZAogICAgICAgIHZhbCBieXRlcyA9IEJ5' >> "$TMPB64"
+  printf '%s' 'dGVBcnJheSgxNikKICAgICAgICBTZWN1cmVSYW5kb20oKS5uZXh0Qnl0ZXMoYnl0ZXMpCiAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgdmFsIGlkID0gYnl0ZXMuam9pblRvU3RyaW5nKCIiKSB7ICIlMDJ4Ii5mb3JtYXQoaXQpIH0K' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICBzcC5lZGl0KCkucHV0U3RyaW5nKCJ3cF9kZXZpY2VfaWQiLCBpZCkuYXBwbHkoKQog' >> "$TMPB64"
+  printf '%s' 'ICAgICAgIHJldHVybiBpZAogICAgfQoKICAgIHByaXZhdGUgZnVuIHNjcmFtYmxlZFRpbWUoKTog' >> "$TMPB64"
+  printf '%s' 'U3RyaW5nIHsKICAgICAgICB2YWwgcyA9IFN5c3RlbS5jdXJyZW50VGltZU1pbGxpcygpIC8gMTAw' >> "$TMPB64"
+  printf '%s' 'MAogICAgICAgIHJldHVybiAocyAqIDEwMDAgKyAoKHMgeG9yIDMzNEwpICUgMTAwMCkpLnRvU3Ry' >> "$TMPB64"
+  printf '%s' 'aW5nKCkKICAgIH0KCiAgICBwcml2YXRlIGZ1biBtZDUodGV4dDogU3RyaW5nKTogU3RyaW5nIHsK' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICB2YWwgZGlnZXN0ID0gTWVzc2FnZURpZ2VzdC5nZXRJbnN0YW5jZSgiTUQ1IikuZGln' >> "$TMPB64"
+  printf '%s' 'ZXN0KHRleHQudG9CeXRlQXJyYXkoQ2hhcnNldHMuVVRGXzgpKQogICAgICAgIHJldHVybiBkaWdl' >> "$TMPB64"
+  printf '%s' 'c3Quam9pblRvU3RyaW5nKCIiKSB7ICIlMDJ4Ii5mb3JtYXQoaXQpIH0KICAgIH0KCiAgICBzdXNw' >> "$TMPB64"
+  printf '%s' 'ZW5kIGZ1biBmZXRjaChjb250ZXh0OiBDb250ZXh0LCBjYXQ6IFdwQ2F0LCBwYWdlOiBJbnQpOiBS' >> "$TMPB64"
+  printf '%s' 'ZXN1bHQ8TGlzdDxXcEl0ZW0+PiA9CiAgICAgICAgd2l0aENvbnRleHQoRGlzcGF0Y2hlcnMuSU8p' >> "$TMPB64"
+  printf '%s' 'IHsKICAgICAgICAgICAgdHJ5IHsKICAgICAgICAgICAgICAgIHZhbCB0aW1lID0gc2NyYW1ibGVk' >> "$TMPB64"
+  printf '%s' 'VGltZSgpCiAgICAgICAgICAgICAgICB2YWwgcGFyYW1zID0gc29ydGVkTWFwT2Y8U3RyaW5nLCBT' >> "$TMPB64"
+  printf '%s' 'dHJpbmc+KCkKICAgICAgICAgICAgICAgIHBhcmFtc1sicGxhdGZvcm0iXSA9ICIwIgogICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgcGFyYW1zWyJ2ZXJzaW9uX2NvZGUiXSA9ICIxOTMiCiAgICAgICAgICAgICAgICBw' >> "$TMPB64"
+  printf '%s' 'YXJhbXNbInByb2R1Y3RfaWQiXSA9ICIyMDMiCiAgICAgICAgICAgICAgICBwYXJhbXNbImRldmlj' >> "$TMPB64"
+  printf '%s' 'ZV9pZCJdID0gZGV2aWNlSWQoY29udGV4dCkKICAgICAgICAgICAgICAgIHBhcmFtc1siaXNfZW5j' >> "$TMPB64"
+  printf '%s' 'cnlwdCJdID0gImZhbHNlIgogICAgICAgICAgICAgICAgcGFyYW1zWyJ0aW1lIl0gPSB0aW1lCiAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICBwYXJhbXMucHV0QWxsKGNhdC5iYXNlUGFyYW1zKQogICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgcGFyYW1zWyJwYWdlIl0gPSBwYWdlLnRvU3RyaW5nKCkKICAgICAgICAgICAgICAgIHBhcmFt' >> "$TMPB64"
+  printf '%s' 'c1sicGFnZV9zaXplIl0gPSBjYXQucGFnZVNpemUudG9TdHJpbmcoKQogICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'dmFsIHNpZ25TcmMgPSBwYXJhbXMuZW50cmllcy5qb2luVG9TdHJpbmcoIiYiKSB7ICIke2l0Lmtl' >> "$TMPB64"
+  printf '%s' 'eX09JHtpdC52YWx1ZX0iIH0gKwogICAgICAgICAgICAgICAgICAgICIma2V5PSIgKyBTSUdOX0tF' >> "$TMPB64"
+  printf '%s' 'WQogICAgICAgICAgICAgICAgcGFyYW1zWyJzaWduIl0gPSBtZDUoc2lnblNyYykKICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgIHZhbCBib2R5ID0gcGFyYW1zLmVudHJpZXMuam9pblRvU3RyaW5nKCImIikgewogICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICIke2l0LmtleX09JHtVUkxFbmNvZGVyLmVuY29kZShpdC52YWx1ZSwg' >> "$TMPB64"
+  printf '%s' 'IlVURi04Iil9IgogICAgICAgICAgICAgICAgfQogICAgICAgICAgICAgICAgdmFsIGNvbm4gPSBV' >> "$TMPB64"
+  printf '%s' 'UkwoSE9TVCArIGNhdC5wYXRoKS5vcGVuQ29ubmVjdGlvbigpIGFzIEh0dHBVUkxDb25uZWN0aW9u' >> "$TMPB64"
+  printf '%s' 'CiAgICAgICAgICAgICAgICBjb25uLnJlcXVlc3RNZXRob2QgPSAiUE9TVCIKICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgIGNvbm4uY29ubmVjdFRpbWVvdXQgPSAxMDAwMAogICAgICAgICAgICAgICAgY29ubi5yZWFk' >> "$TMPB64"
+  printf '%s' 'VGltZW91dCA9IDI1MDAwCiAgICAgICAgICAgICAgICBjb25uLmRvT3V0cHV0ID0gdHJ1ZQogICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgY29ubi5zZXRSZXF1ZXN0UHJvcGVydHkoIlVzZXItQWdlbnQiLCAib2todHRw' >> "$TMPB64"
+  printf '%s' 'LzMuMTIuNiIpCiAgICAgICAgICAgICAgICBjb25uLnNldFJlcXVlc3RQcm9wZXJ0eSgiQ29udGVu' >> "$TMPB64"
+  printf '%s' 'dC1UeXBlIiwgImFwcGxpY2F0aW9uL3gtd3d3LWZvcm0tdXJsZW5jb2RlZCIpCiAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICBjb25uLnNldFJlcXVlc3RQcm9wZXJ0eSgidGltZXN0YW1wIiwgdGltZSkKICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgIGNvbm4ub3V0cHV0U3RyZWFtLnVzZSB7IGl0LndyaXRlKGJvZHkudG9CeXRlQXJyYXko' >> "$TMPB64"
+  printf '%s' 'Q2hhcnNldHMuVVRGXzgpKSB9CiAgICAgICAgICAgICAgICB2YWwgdGV4dCA9IGNvbm4uaW5wdXRT' >> "$TMPB64"
+  printf '%s' 'dHJlYW0uYnVmZmVyZWRSZWFkZXIoKS5yZWFkVGV4dCgpCiAgICAgICAgICAgICAgICB2YWwganNv' >> "$TMPB64"
+  printf '%s' 'biA9IEpTT05PYmplY3QodGV4dCkKICAgICAgICAgICAgICAgIGlmIChqc29uLm9wdEludCgiY29k' >> "$TMPB64"
+  printf '%s' 'ZSIpICE9IDIwMCkgewogICAgICAgICAgICAgICAgICAgIHJldHVybkB3aXRoQ29udGV4dCBSZXN1' >> "$TMPB64"
+  printf '%s' 'bHQuZmFpbHVyZShFeGNlcHRpb24oanNvbi5vcHRTdHJpbmcoImVycm9yX21zZyIsICLmjqXlj6Pp' >> "$TMPB64"
+  printf '%s' 'lJnor68iKSkpCiAgICAgICAgICAgICAgICB9CiAgICAgICAgICAgICAgICB2YWwgYXJyID0ganNv' >> "$TMPB64"
+  printf '%s' 'bi5vcHRKU09OQXJyYXkoImRhdGEiKQogICAgICAgICAgICAgICAgICAgID86IHJldHVybkB3aXRo' >> "$TMPB64"
+  printf '%s' 'Q29udGV4dCBSZXN1bHQuc3VjY2VzcyhlbXB0eUxpc3QoKSkKICAgICAgICAgICAgICAgIHZhbCBv' >> "$TMPB64"
+  printf '%s' 'dXQgPSBBcnJheUxpc3Q8V3BJdGVtPigpCiAgICAgICAgICAgICAgICBmb3IgKGkgaW4gMCB1bnRp' >> "$TMPB64"
+  printf '%s' 'bCBhcnIubGVuZ3RoKCkpIHsKICAgICAgICAgICAgICAgICAgICB2YWwgbyA9IGFyci5vcHRKU09O' >> "$TMPB64"
+  printf '%s' 'T2JqZWN0KGkpID86IGNvbnRpbnVlCiAgICAgICAgICAgICAgICAgICAgdmFsIGxhcmdlID0gby5v' >> "$TMPB64"
+  printf '%s' 'cHRTdHJpbmcoImxhcmdlVXJsIikKICAgICAgICAgICAgICAgICAgICB2YWwgdGh1bWIgPSBvLm9w' >> "$TMPB64"
+  printf '%s' 'dFN0cmluZygidGh1bWJVcmwiKQogICAgICAgICAgICAgICAgICAgIGlmIChsYXJnZS5pc0JsYW5r' >> "$TMPB64"
+  printf '%s' 'KCkgJiYgdGh1bWIuaXNCbGFuaygpKSBjb250aW51ZQogICAgICAgICAgICAgICAgICAgIHZhbCB0' >> "$TMPB64"
+  printf '%s' 'aXRsZSA9IG8ub3B0U3RyaW5nKCJ0aXRsZSIpLnRha2VVbmxlc3MgeyBpdC5pc0JsYW5rKCkgfHwg' >> "$TMPB64"
+  printf '%s' 'aXQgPT0gIm51bGwiIH0KICAgICAgICAgICAgICAgICAgICAgICAgPzogby5vcHRTdHJpbmcoImRl' >> "$TMPB64"
+  printf '%s' 'dGFpbEluZm8iKS50YWtlVW5sZXNzIHsgaXQuaXNCbGFuaygpIHx8IGl0ID09ICJudWxsIiB9CiAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgID86ICLlo4HnurggIyR7by5vcHRMb25nKCJpZCIpfSIKICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICBvdXQuYWRkKAogICAgICAgICAgICAgICAgICAgICAgICBXcEl0ZW0o' >> "$TMPB64"
+  printf '%s' 'CiAgICAgICAgICAgICAgICAgICAgICAgICAgICBpZCA9IG8ub3B0TG9uZygiaWQiKSwKICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgIHRpdGxlID0gdGl0bGUsCiAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICB0aHVtYiA9IHRodW1iLmlmQmxhbmsgeyBsYXJnZSB9LAogICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgbGFyZ2UgPSBsYXJnZS5pZkJsYW5rIHsgdGh1bWIgfSwKICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgIHdpZHRoID0gby5vcHRJbnQoIndpZHRoIiksCiAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICBoZWlnaHQgPSBvLm9wdEludCgiaGVpZ2h0IiksCiAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICkKICAgICAgICAgICAgICAgICAgICApCiAgICAgICAgICAgICAgICB9CiAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICBSZXN1bHQuc3VjY2VzcyhvdXQpCiAgICAgICAgICAgIH0gY2F0Y2ggKGU6IEV4' >> "$TMPB64"
+  printf '%s' 'Y2VwdGlvbikgewogICAgICAgICAgICAgICAgUmVzdWx0LmZhaWx1cmUoZSkKICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'fQogICAgICAgIH0KfQoKQENvbXBvc2FibGUKZnVuIFdhbGxwYXBlckxpYnJhcnlEaWFsb2coCiAg' >> "$TMPB64"
+  printf '%s' 'ICBvbkFwcGx5OiAoU3RyaW5nKSAtPiBVbml0LAogICAgb25EaXNtaXNzOiAoKSAtPiBVbml0LAop' >> "$TMPB64"
+  printf '%s' 'IHsKICAgIHZhbCBjb250ZXh0ID0gTG9jYWxDb250ZXh0LmN1cnJlbnQKICAgIHZhbCBzY29wZSA9' >> "$TMPB64"
+  printf '%s' 'IHJlbWVtYmVyQ29yb3V0aW5lU2NvcGUoKQogICAgdmFsIHNjaGVtZSA9IE1hdGVyaWFsVGhlbWUu' >> "$TMPB64"
+  printf '%s' 'Y29sb3JTY2hlbWUKICAgIHZhciBjYXQgYnkgcmVtZW1iZXIgeyBtdXRhYmxlU3RhdGVPZihXUF9D' >> "$TMPB64"
+  printf '%s' 'QVRTWzBdKSB9CiAgICB2YXIgaXRlbXMgYnkgcmVtZW1iZXIgeyBtdXRhYmxlU3RhdGVPZjxMaXN0' >> "$TMPB64"
+  printf '%s' 'PFdwSXRlbT4+KGVtcHR5TGlzdCgpKSB9CiAgICB2YXIgbG9hZGluZyBieSByZW1lbWJlciB7IG11' >> "$TMPB64"
+  printf '%s' 'dGFibGVTdGF0ZU9mKGZhbHNlKSB9CiAgICB2YXIgZXJyb3IgYnkgcmVtZW1iZXIgeyBtdXRhYmxl' >> "$TMPB64"
+  printf '%s' 'U3RhdGVPZjxTdHJpbmc/PihudWxsKSB9CiAgICB2YXIgcGFnZSBieSByZW1lbWJlciB7IG11dGFi' >> "$TMPB64"
+  printf '%s' 'bGVTdGF0ZU9mKDEpIH0KICAgIHZhciBlbmRSZWFjaGVkIGJ5IHJlbWVtYmVyIHsgbXV0YWJsZVN0' >> "$TMPB64"
+  printf '%s' 'YXRlT2YoZmFsc2UpIH0KCiAgICBmdW4gbG9hZCh0YXJnZXQ6IFdwQ2F0LCB0YXJnZXRQYWdlOiBJ' >> "$TMPB64"
+  printf '%s' 'bnQsIGFwcGVuZDogQm9vbGVhbikgewogICAgICAgIGxvYWRpbmcgPSB0cnVlCiAgICAgICAgaWYg' >> "$TMPB64"
+  printf '%s' 'KCFhcHBlbmQpIGVycm9yID0gbnVsbAogICAgICAgIHNjb3BlLmxhdW5jaCB7CiAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'IHZhbCByZXN1bHQgPSBXcEFwaS5mZXRjaChjb250ZXh0LCB0YXJnZXQsIHRhcmdldFBhZ2UpCiAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgIGxvYWRpbmcgPSBmYWxzZQogICAgICAgICAgICByZXN1bHQub25TdWNjZXNzIHsg' >> "$TMPB64"
+  printf '%s' 'bGlzdCAtPgogICAgICAgICAgICAgICAgaXRlbXMgPSBpZiAoYXBwZW5kKSB7CiAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgdmFsIGtub3duID0gaXRlbXMubWFwIHsgaXQuaWQgfS50b0hhc2hTZXQoKQogICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgIGl0ZW1zICsgbGlzdC5maWx0ZXIgeyBpdC5pZCAhaW4ga25vd24gfQog' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgfSBlbHNlIHsKICAgICAgICAgICAgICAgICAgICBsaXN0CiAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICB9CiAgICAgICAgICAgICAgICBwYWdlID0gdGFyZ2V0UGFnZQogICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgZW5kUmVhY2hlZCA9IGxpc3Quc2l6ZSA8IHRhcmdldC5wYWdlU2l6ZQogICAgICAgICAgICB9' >> "$TMPB64"
+  printf '%s' 'Lm9uRmFpbHVyZSB7CiAgICAgICAgICAgICAgICBpZiAoIWFwcGVuZCkgZXJyb3IgPSAi5Yqg6L29' >> "$TMPB64"
+  printf '%s' '5aSx6LSl77yM6K+35qOA5p+l572R57uc5ZCO6YeN6K+VIgogICAgICAgICAgICB9CiAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'fQogICAgfQoKICAgIExhdW5jaGVkRWZmZWN0KGNhdCkgewogICAgICAgIGl0ZW1zID0gZW1wdHlM' >> "$TMPB64"
+  printf '%s' 'aXN0KCkKICAgICAgICBwYWdlID0gMQogICAgICAgIGVuZFJlYWNoZWQgPSBmYWxzZQogICAgICAg' >> "$TMPB64"
+  printf '%s' 'IGxvYWQoY2F0LCAxLCBmYWxzZSkKICAgIH0KCiAgICBEaWFsb2coCiAgICAgICAgb25EaXNtaXNz' >> "$TMPB64"
+  printf '%s' 'UmVxdWVzdCA9IG9uRGlzbWlzcywKICAgICAgICBwcm9wZXJ0aWVzID0gRGlhbG9nUHJvcGVydGll' >> "$TMPB64"
+  printf '%s' 'cyh1c2VQbGF0Zm9ybURlZmF1bHRXaWR0aCA9IGZhbHNlKSwKICAgICkgewogICAgICAgIENvbHVt' >> "$TMPB64"
+  printf '%s' 'bigKICAgICAgICAgICAgbW9kaWZpZXIgPSBNb2RpZmllcgogICAgICAgICAgICAgICAgLmZpbGxN' >> "$TMPB64"
+  printf '%s' 'YXhTaXplKCkKICAgICAgICAgICAgICAgIC5iYWNrZ3JvdW5kKHNjaGVtZS5zdXJmYWNlKQogICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICkgewogICAgICAgICAgICBSb3coCiAgICAgICAgICAgICAgICBtb2RpZmllciA9IE1vZGlm' >> "$TMPB64"
+  printf '%s' 'aWVyCiAgICAgICAgICAgICAgICAgICAgLmZpbGxNYXhXaWR0aCgpCiAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgLnBhZGRpbmcoc3RhcnQgPSA4LmRwLCBlbmQgPSAxNi5kcCwgdG9wID0gNDguZHAsIGJvdHRv' >> "$TMPB64"
+  printf '%s' 'bSA9IDguZHApLAogICAgICAgICAgICAgICAgdmVydGljYWxBbGlnbm1lbnQgPSBBbGlnbm1lbnQu' >> "$TMPB64"
+  printf '%s' 'Q2VudGVyVmVydGljYWxseSwKICAgICAgICAgICAgKSB7CiAgICAgICAgICAgICAgICBUZXh0KAog' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgIHRleHQgPSAi4oC5IiwKICAgICAgICAgICAgICAgICAgICBzdHls' >> "$TMPB64"
+  printf '%s' 'ZSA9IE1hdGVyaWFsVGhlbWUudHlwb2dyYXBoeS5oZWFkbGluZU1lZGl1bSwKICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICBjb2xvciA9IHNjaGVtZS5vblN1cmZhY2UsCiAgICAgICAgICAgICAgICAgICAgbW9k' >> "$TMPB64"
+  printf '%s' 'aWZpZXIgPSBNb2RpZmllcgogICAgICAgICAgICAgICAgICAgICAgICAuY2xpY2thYmxlIHsgb25E' >> "$TMPB64"
+  printf '%s' 'aXNtaXNzKCkgfQogICAgICAgICAgICAgICAgICAgICAgICAucGFkZGluZyhob3Jpem9udGFsID0g' >> "$TMPB64"
+  printf '%s' 'MTIuZHAsIHZlcnRpY2FsID0gNC5kcCksCiAgICAgICAgICAgICAgICApCiAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICBUZXh0KAogICAgICAgICAgICAgICAgICAgIHRleHQgPSAi5Zyo57q/5aOB57q45bqTIiwKICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICBzdHlsZSA9IE1hdGVyaWFsVGhlbWUudHlwb2dyYXBoeS50aXRsZUxh' >> "$TMPB64"
+  printf '%s' 'cmdlLmNvcHkoZm9udFdlaWdodCA9IEZvbnRXZWlnaHQuQm9sZCksCiAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgY29sb3IgPSBzY2hlbWUub25TdXJmYWNlLAogICAgICAgICAgICAgICAgKQogICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICB9CiAgICAgICAgICAgIExhenlSb3coCiAgICAgICAgICAgICAgICBjb250ZW50UGFkZGluZyA9' >> "$TMPB64"
+  printf '%s' 'IFBhZGRpbmdWYWx1ZXMoaG9yaXpvbnRhbCA9IDE2LmRwKSwKICAgICAgICAgICAgICAgIGhvcml6' >> "$TMPB64"
+  printf '%s' 'b250YWxBcnJhbmdlbWVudCA9IEFycmFuZ2VtZW50LnNwYWNlZEJ5KDEwLmRwKSwKICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgKSB7CiAgICAgICAgICAgICAgICBpdGVtcyhXUF9DQVRTLCBrZXkgPSB7IGl0Lm5hbWUgfSkg' >> "$TMPB64"
+  printf '%s' 'eyBjIC0+CiAgICAgICAgICAgICAgICAgICAgdmFsIHNlbGVjdGVkID0gYy5uYW1lID09IGNhdC5u' >> "$TMPB64"
+  printf '%s' 'YW1lCiAgICAgICAgICAgICAgICAgICAgQm94KAogICAgICAgICAgICAgICAgICAgICAgICBtb2Rp' >> "$TMPB64"
+  printf '%s' 'ZmllciA9IE1vZGlmaWVyCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAuY2xpcChSb3VuZGVk' >> "$TMPB64"
+  printf '%s' 'Q29ybmVyU2hhcGUoNTApKQogICAgICAgICAgICAgICAgICAgICAgICAgICAgLmJhY2tncm91bmQo' >> "$TMPB64"
+  printf '%s' 'aWYgKHNlbGVjdGVkKSBzY2hlbWUucHJpbWFyeSBlbHNlIHNjaGVtZS5zdXJmYWNlQ29udGFpbmVy' >> "$TMPB64"
+  printf '%s' 'SGlnaCkKICAgICAgICAgICAgICAgICAgICAgICAgICAgIC5jbGlja2FibGUgeyBjYXQgPSBjIH0K' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICAgICAgIC5wYWRkaW5nKGhvcml6b250YWwgPSAxOC5kcCwg' >> "$TMPB64"
+  printf '%s' 'dmVydGljYWwgPSA4LmRwKSwKICAgICAgICAgICAgICAgICAgICApIHsKICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgVGV4dCgKICAgICAgICAgICAgICAgICAgICAgICAgICAgIHRleHQgPSBjLm5hbWUs' >> "$TMPB64"
+  printf '%s' 'CiAgICAgICAgICAgICAgICAgICAgICAgICAgICBzdHlsZSA9IE1hdGVyaWFsVGhlbWUudHlwb2dy' >> "$TMPB64"
+  printf '%s' 'YXBoeS5ib2R5TWVkaXVtLAogICAgICAgICAgICAgICAgICAgICAgICAgICAgY29sb3IgPSBpZiAo' >> "$TMPB64"
+  printf '%s' 'c2VsZWN0ZWQpIHNjaGVtZS5vblByaW1hcnkgZWxzZSBzY2hlbWUub25TdXJmYWNlVmFyaWFudCwK' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICAgKQogICAgICAgICAgICAgICAgICAgIH0KICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgIH0KICAgICAgICAgICAgfQogICAgICAgICAgICBCb3gobW9kaWZpZXIgPSBNb2RpZmll' >> "$TMPB64"
+  printf '%s' 'ci5maWxsTWF4U2l6ZSgpKSB7CiAgICAgICAgICAgICAgICB3aGVuIHsKICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICBsb2FkaW5nICYmIGl0ZW1zLmlzRW1wdHkoKSAtPiB7CiAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgIENpcmN1bGFyUHJvZ3Jlc3NJbmRpY2F0b3IoCiAgICAgICAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICBjb2xvciA9IHNjaGVtZS5wcmltYXJ5LAogICAgICAgICAgICAgICAgICAgICAgICAgICAgbW9k' >> "$TMPB64"
+  printf '%s' 'aWZpZXIgPSBNb2RpZmllci5hbGlnbihBbGlnbm1lbnQuQ2VudGVyKSwKICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgKQogICAgICAgICAgICAgICAgICAgIH0KICAgICAgICAgICAgICAgICAgICBlcnJv' >> "$TMPB64"
+  printf '%s' 'ciAhPSBudWxsICYmIGl0ZW1zLmlzRW1wdHkoKSAtPiB7CiAgICAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'IENvbHVtbigKICAgICAgICAgICAgICAgICAgICAgICAgICAgIG1vZGlmaWVyID0gTW9kaWZpZXIu' >> "$TMPB64"
+  printf '%s' 'YWxpZ24oQWxpZ25tZW50LkNlbnRlciksCiAgICAgICAgICAgICAgICAgICAgICAgICAgICBob3Jp' >> "$TMPB64"
+  printf '%s' 'em9udGFsQWxpZ25tZW50ID0gQWxpZ25tZW50LkNlbnRlckhvcml6b250YWxseSwKICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgKSB7CiAgICAgICAgICAgICAgICAgICAgICAgICAgICBUZXh0KAogICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICAgICAgIHRleHQgPSBlcnJvciA/OiAiIiwKICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICBzdHlsZSA9IE1hdGVyaWFsVGhlbWUudHlwb2dyYXBoeS5i' >> "$TMPB64"
+  printf '%s' 'b2R5TWVkaXVtLAogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIGNvbG9yID0gc2NoZW1l' >> "$TMPB64"
+  printf '%s' 'Lm9uU3VyZmFjZVZhcmlhbnQsCiAgICAgICAgICAgICAgICAgICAgICAgICAgICApCiAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICBCdXR0b24oCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgb25DbGljayA9IHsgbG9hZChjYXQsIDEsIGZhbHNlKSB9LAogICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgIGNvbG9ycyA9IEJ1dHRvbkRlZmF1bHRzLmJ1dHRvbkNvbG9ycygKICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgY29udGFpbmVyQ29sb3IgPSBzY2hlbWUucHJp' >> "$TMPB64"
+  printf '%s' 'bWFyeSwKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgY29udGVudENvbG9yID0g' >> "$TMPB64"
+  printf '%s' 'c2NoZW1lLm9uUHJpbWFyeSwKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICApLAogICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICAgICAgIG1vZGlmaWVyID0gTW9kaWZpZXIucGFkZGluZyh0' >> "$TMPB64"
+  printf '%s' 'b3AgPSAxMi5kcCksCiAgICAgICAgICAgICAgICAgICAgICAgICAgICApIHsKICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICBUZXh0KHRleHQgPSAi6YeN6K+VIikKICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgIH0KICAgICAgICAgICAgICAgICAgICAgICAgfQogICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgIH0KICAgICAgICAgICAgICAgICAgICBlbHNlIC0+IHsKICAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgTGF6eVZlcnRpY2FsR3JpZCgKICAgICAgICAgICAgICAgICAgICAgICAgICAgIGNvbHVtbnMg' >> "$TMPB64"
+  printf '%s' 'PSBHcmlkQ2VsbHMuRml4ZWQoMiksCiAgICAgICAgICAgICAgICAgICAgICAgICAgICBjb250ZW50' >> "$TMPB64"
+  printf '%s' 'UGFkZGluZyA9IFBhZGRpbmdWYWx1ZXMoMTIuZHApLAogICAgICAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgaG9yaXpvbnRhbEFycmFuZ2VtZW50ID0gQXJyYW5nZW1lbnQuc3BhY2VkQnkoMTAuZHApLAog' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICAgICAgdmVydGljYWxBcnJhbmdlbWVudCA9IEFycmFuZ2Vt' >> "$TMPB64"
+  printf '%s' 'ZW50LnNwYWNlZEJ5KDEwLmRwKSwKICAgICAgICAgICAgICAgICAgICAgICAgKSB7CiAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICBpdGVtcyhpdGVtcywga2V5ID0geyBpdC5pZCB9KSB7IGl0ZW0g' >> "$TMPB64"
+  printf '%s' 'LT4KICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBDYXJkKHNoYXBlID0gUm91bmRlZENv' >> "$TMPB64"
+  printf '%s' 'cm5lclNoYXBlKDE0LmRwKSkgewogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBC' >> "$TMPB64"
+  printf '%s' 'b3ggewogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgQXN5bmNJbWFnZSgK' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBtb2RlbCA9IGl0ZW0u' >> "$TMPB64"
+  printf '%s' 'dGh1bWIsCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgY29udGVu' >> "$TMPB64"
+  printf '%s' 'dERlc2NyaXB0aW9uID0gbnVsbCwKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICBjb250ZW50U2NhbGUgPSBDb250ZW50U2NhbGUuQ3JvcCwKICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICAgICAgICBtb2RpZmllciA9IE1vZGlmaWVyCiAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIC5maWxsTWF4V2lkdGgoKQog' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAuYXNwZWN0UmF0' >> "$TMPB64"
+  printf '%s' 'aW8oMC41NmYpCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'IC5jbGlja2FibGUgewogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgb25BcHBseShpdGVtLmxhcmdlKQogICAgICAgICAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICAgVG9hc3QubWFrZVRleHQoY29udGV4dCwgIuWjgee6uOW3' >> "$TMPB64"
+  printf '%s' 'suW6lOeUqCIsIFRvYXN0LkxFTkdUSF9TSE9SVCkuc2hvdygpCiAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBvbkRpc21pc3MoKQogICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICB9LAogICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgKQogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgQ29sdW1uKAogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'IG1vZGlmaWVyID0gTW9kaWZpZXIKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgLmFsaWduKEFsaWdubWVudC5Cb3R0b21TdGFydCkKICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgLmZpbGxNYXhXaWR0aCgpCiAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIC5iYWNrZ3JvdW5kKENvbG9y' >> "$TMPB64"
+  printf '%s' 'LkJsYWNrLmNvcHkoYWxwaGEgPSAwLjY1ZikpCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgIC5wYWRkaW5nKGhvcml6b250YWwgPSA4LmRwLCB2ZXJ0aWNhbCA9' >> "$TMPB64"
+  printf '%s' 'IDUuZHApLAogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgKSB7CiAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgVGV4dCgKICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgdGV4dCA9IGl0ZW0udGl0bGUsCiAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIHN0eWxlID0gTWF0' >> "$TMPB64"
+  printf '%s' 'ZXJpYWxUaGVtZS50eXBvZ3JhcGh5LmxhYmVsTWVkaXVtLAogICAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICAgICBjb2xvciA9IENvbG9yLldoaXRlLAogICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBtYXhMaW5lcyA9IDEsCiAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIG92ZXJmbG93ID0gVGV4' >> "$TMPB64"
+  printf '%s' 'dE92ZXJmbG93LkVsbGlwc2lzLAogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICkKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBpZiAo' >> "$TMPB64"
+  printf '%s' 'aXRlbS53aWR0aCA+IDAgJiYgaXRlbS5oZWlnaHQgPiAwKSB7CiAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICAgICAgIFRleHQoCiAgICAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICAgICAgICB0ZXh0ID0gIiR7aXRlbS53aWR0aH3DlyR7aXRl' >> "$TMPB64"
+  printf '%s' 'bS5oZWlnaHR9IiwKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgIHN0eWxlID0gTWF0ZXJpYWxUaGVtZS50eXBvZ3JhcGh5LmxhYmVsU21hbGwsCiAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBjb2xvciA9IENv' >> "$TMPB64"
+  printf '%s' 'bG9yLldoaXRlLAogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICApCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgfQogICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgfQogICAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICB9CiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgfQogICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgfQogICAgICAgICAgICAgICAgICAgICAgICAgICAgaWYgKCFl' >> "$TMPB64"
+  printf '%s' 'bmRSZWFjaGVkKSB7CiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgaXRlbShzcGFuID0g' >> "$TMPB64"
+  printf '%s' 'eyBHcmlkSXRlbVNwYW4obWF4TGluZVNwYW4pIH0pIHsKICAgICAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgQnV0dG9uKAogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgb25DbGljayA9IHsgaWYgKCFsb2FkaW5nKSBsb2FkKGNhdCwgcGFnZSArIDEsIHRydWUpIH0s' >> "$TMPB64"
+  printf '%s' 'CiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBlbmFibGVkID0gIWxvYWRp' >> "$TMPB64"
+  printf '%s' 'bmcsCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBjb2xvcnMgPSBCdXR0' >> "$TMPB64"
+  printf '%s' 'b25EZWZhdWx0cy5idXR0b25Db2xvcnMoCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgY29udGFpbmVyQ29sb3IgPSBzY2hlbWUuc3VyZmFjZUNvbnRhaW5lckhpZ2gs' >> "$TMPB64"
+  printf '%s' 'CiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgY29udGVudENvbG9y' >> "$TMPB64"
+  printf '%s' 'ID0gc2NoZW1lLm9uU3VyZmFjZSwKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICksCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBtb2RpZmllciA9' >> "$TMPB64"
+  printf '%s' 'IE1vZGlmaWVyCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgLmZp' >> "$TMPB64"
+  printf '%s' 'bGxNYXhXaWR0aCgpCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'LnBhZGRpbmcodmVydGljYWwgPSA0LmRwKSwKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgKSB7CiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBUZXh0KHRl' >> "$TMPB64"
+  printf '%s' 'eHQgPSBpZiAobG9hZGluZykgIuWKoOi9veS4rS4uLiIgZWxzZSAi5Yqg6L295pu05aSaIikKICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgfQogICAgICAgICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgIH0KICAgICAgICAgICAgICAgICAgICAgICAgICAgIH0KICAgICAgICAgICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgICAgfQogICAgICAgICAgICAgICAgICAgIH0KICAgICAgICAgICAgICAgIH0KICAgICAg' >> "$TMPB64"
+  printf '%s' 'ICAgICAgfQogICAgICAgIH0KICAgIH0KfQo=' >> "$TMPB64"
+  base64 -d "$TMPB64" > "${WP_LIB}"
+  rm -f "$TMPB64"
+  grep -q 'object WpApi' "${WP_LIB}" || die "3p：WallpaperLibrary.kt 写入失败（无 WpApi）"
+  grep -q 'fun WallpaperLibraryDialog(' "${WP_LIB}" || die "3p：WallpaperLibrary.kt 写入失败（无 Dialog）"
+  echo "[48v12] 在线壁纸库文件已写入"
+fi
+
+# 3p-2. 设置页自定义背景段加“在线壁纸库”入口
+WP_SETT="app/src/main/java/com/mytv/mymusic/ui/settings/SettingsSubScreens.kt"
+if grep -F -q "在线壁纸库" "${WP_SETT}"; then
+  info "设置页在线壁纸库入口已加，跳过"
+else
+  python3 - "${WP_SETT}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old = """    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            actions.setWallpaperUrl(uri.toString())
+        }
+    }"""
+assert s.count(old) == 1, "[48v12] Settings pickImage 锚点出现次数 != 1"
+new = old + """
+    var showLibrary by remember { mutableStateOf(false) }"""
+s = s.replace(old, new)
+old = """                FilledTonalButton(onClick = { pickImage.launch(arrayOf("image/*")) }) { Text("选择图片") }"""
+assert s.count(old) == 1, "[48v12] Settings 选择图片按钮锚点出现次数 != 1"
+new = old + """
+                FilledTonalButton(onClick = { showLibrary = true }) { Text("在线壁纸库") }"""
+s = s.replace(old, new)
+old = """            SettingsNote(if (appearance.wallpaperUrl.isBlank()) "还没有选图片，点“选择图片”从文件里挑一张。" else "已选图片；重启后仍在，换图点“选择图片”。")"""
+assert s.count(old) == 1, "[48v12] Settings SettingsNote 锚点出现次数 != 1"
+new = """            if (showLibrary) {
+                WallpaperLibraryDialog(
+                    onApply = { url ->
+                        actions.setWallpaperUrl(url)
+                        actions.setWallpaperEnabled(true)
+                    },
+                    onDismiss = { showLibrary = false },
+                )
+            }
+""" + old
+s = s.replace(old, new)
+assert s.count("fun WallpaperLibraryDialog(") == 0, "[48v12] Settings 不应内含 Dialog 定义"
+assert s.count("(") == s.count(")"), "[48v12] Settings 括号不平衡"
+assert s.count("{") == s.count("}"), "[48v12] Settings 花括号不平衡"
+open(path, "w", encoding="utf-8").write(s)
+print("[48v12] 设置页在线壁纸库入口已加")
+PYEOF
+fi
+# 3p 收尾断言
+grep -F -q "object WpApi" "${WP_LIB}" || die "3p 收尾：无 WallpaperLibrary.kt"
+grep -F -q "在线壁纸库" "${WP_SETT}" || die "3p 收尾：设置页无在线壁纸库入口"
+info "[48v12] 在线壁纸库已搬进 myMusic（3p 完成）"
+
+# 3q. 补 MusicActions 的 4 个壁纸 setter 委托（2026-11-28 09:10 构建红根因）
+#     （3o 只把 setter 加到了 MusicViewModel，Settings 调的是 actions（MusicActions，
+#     AppUi.kt:121 的包装类，方法全是 fun setX = model.setX 委托），漏了这层，
+#     故 SettingsSubScreens.kt:325/333/344/350/366/381 全报 Unresolved reference。
+#     本步在 setBlurMode 之后补 4 行委托，与 3o 在 MusicViewModel 里的锚点同模式。）
+AUI="app/src/main/java/com/mytv/mymusic/ui/AppUi.kt"
+if grep -F -q "fun setWallpaperEnabled(value: Boolean) = model.setWallpaperEnabled(value)" "${AUI}"; then
+  info "MusicActions 壁纸 setter 已补，跳过"
+else
+  python3 - "${AUI}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old = "    fun setBlurMode(value: com.mytv.mymusic.ui.theme.BlurMode) = model.setBlurMode(value)\n"
+assert s.count(old) == 1, "[48v13] AppUi setBlurMode 锚点出现次数 != 1"
+assert "setWallpaperEnabled" not in s, "[48v13] setWallpaperEnabled 已存在"
+new = (
+    old
+    + "    // [48v13] 自定义背景 setter（委托给 MusicViewModel，与 setBlurMode 同模式）\n"
+    + "    fun setWallpaperEnabled(value: Boolean) = model.setWallpaperEnabled(value)\n"
+    + "    fun setWallpaperUrl(value: String) = model.setWallpaperUrl(value)\n"
+    + "    fun setWallpaperOpacity(value: Int) = model.setWallpaperOpacity(value)\n"
+    + "    fun setWallpaperBlur(value: Int) = model.setWallpaperBlur(value)\n"
+)
+s = s.replace(old, new)
+assert s.count("fun setWallpaperEnabled(value: Boolean) = model.setWallpaperEnabled(value)") == 1, "[48v13] setWallpaperEnabled 委托行出现次数 != 1"
+assert s.count("fun setWallpaperUrl(value: String) = model.setWallpaperUrl(value)") == 1, "[48v13] setWallpaperUrl 委托行出现次数 != 1"
+assert s.count("fun setWallpaperOpacity(value: Int) = model.setWallpaperOpacity(value)") == 1, "[48v13] setWallpaperOpacity 委托行出现次数 != 1"
+assert s.count("fun setWallpaperBlur(value: Int) = model.setWallpaperBlur(value)") == 1, "[48v13] setWallpaperBlur 委托行出现次数 != 1"
+assert s.count("(") == s.count(")"), "[48v13] AppUi 括号不平衡"
+assert s.count("{") == s.count("}"), "[48v13] AppUi 花括号不平衡"
+open(path, "w", encoding="utf-8").write(s)
+print("[48v13] MusicActions 壁纸 setter 已补")
+PYEOF
+fi
+
+# 3r. 设置页/我的/搜索根背景跟壁纸走（2026-11-28 用户定“设置页、我的、搜索一起改”）
+#     （根因已核实：壁纸层本身在画（3o，AppNavigation 根部 Box 首个孩子），盖住它的是三处
+#      不透明底色——① PageScaffold（Scaffolds.kt:83）的 Scaffold containerColor = surface，
+#      所有设置子页与榜单/歌单都走它（ChartsScreen:179、PlaylistsScreen:185 各调一次
+#      PageScaffold；设置子页走 SettingsPage → PageScaffold）；② LibraryScreen.kt:404
+#      根部 FoldRow 的 surface（“我的”）；③ SearchScreen.kt:428 根部 Box 的 surface（“搜索”）。
+#      纠正：ChartsScreen.kt:1114 的 0.78 是封面播放量小标签 PlayCountTag，不是页面背景，
+#      榜单页之前也被盖住、看不到；改 PageScaffold 一处就连榜单一起修，不另加消费点。
+#      做法：新增 LocalWallpaperOn（compositionLocalOf，默认 false；不用 static，
+#      开关拨动时页面要重组），AppNavigation 在 CompositionLocalProvider 里按与壁纸层
+#      相同的条件提供；三处根背景改成开着透明、关着回主题 surface；顶栏颜色不动（保可读性）；
+#      Color.Transparent 是 UI_SPEC 允许的例外。仿真只验代码改得对，不验真机显示；编译由 CI 验。）
+WP_WIN="app/src/main/java/com/mytv/mymusic/ui/components/Window.kt"
+WP_NAV="app/src/main/java/com/mytv/mymusic/ui/AppNavigation.kt"
+WP_SCAFF="app/src/main/java/com/mytv/mymusic/ui/components/Scaffolds.kt"
+WP_LIB="app/src/main/java/com/mytv/mymusic/ui/library/LibraryScreen.kt"
+WP_SRCH="app/src/main/java/com/mytv/mymusic/ui/search/SearchScreen.kt"
+if grep -F -q "val LocalWallpaperOn = compositionLocalOf { false }" "${WP_WIN}"; then
+  info "LocalWallpaperOn 已定义，跳过"
+else
+  python3 - "${WP_WIN}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old = """val LocalAppWindow = staticCompositionLocalOf { AppWindow(DeviceKind.Phone, 400, 800) }"""
+assert s.count(old) == 1, "[48v14] Window LocalAppWindow 锚点出现次数 != 1"
+new = """val LocalAppWindow = staticCompositionLocalOf { AppWindow(DeviceKind.Phone, 400, 800) }
+
+/** [48v14] 自定义背景是否在铺底：AppNavigation 按开关+已选图提供；设置页/我的/搜索根背景据此变透明。 */
+val LocalWallpaperOn = compositionLocalOf { false }"""
+s = s.replace(old, new)
+assert s.count("val LocalWallpaperOn = compositionLocalOf { false }") == 1, "[48v14] LocalWallpaperOn 定义出现次数 != 1"
+assert s.count("import androidx.compose.runtime.compositionLocalOf") == 1, "[48v14] Window 缺 compositionLocalOf import"
+assert s.count("(") == s.count(")"), "[48v14] Window 括号不平衡"
+assert s.count("{") == s.count("}"), "[48v14] Window 花括号不平衡"
+open(path, "w", encoding="utf-8").write(s)
+print("[48v14] LocalWallpaperOn 已定义")
+PYEOF
+fi
+if grep -F -q "LocalWallpaperOn provides" "${WP_NAV}"; then
+  info "AppNavigation 已提供 LocalWallpaperOn，跳过"
+else
+  python3 - "${WP_NAV}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old = """import com.mytv.mymusic.ui.components.LocalAppWindow"""
+assert s.count(old) == 1, "[48v14] AppNavigation LocalAppWindow import 锚点出现次数 != 1"
+new = """import com.mytv.mymusic.ui.components.LocalAppWindow
+import com.mytv.mymusic.ui.components.LocalWallpaperOn"""
+s = s.replace(old, new)
+old = """state.appearance.wallpaperEnabled && state.appearance.wallpaperUrl.isNotBlank()"""
+assert s.count(old) == 1, "[48v14] 依赖 3o 壁纸层未找到（3o 未跑？）"
+old = """        LocalPlayerBottomChrome provides playerChrome,
+    ) {"""
+assert s.count(old) == 1, "[48v14] AppNavigation CompositionLocalProvider 锚点出现次数 != 1"
+new = """        LocalPlayerBottomChrome provides playerChrome,
+        // [48v14] 自定义背景开关：壁纸开着时设置页/我的/搜索根背景变透明（与壁纸层同条件）
+        LocalWallpaperOn provides (state.appearance.wallpaperEnabled && state.appearance.wallpaperUrl.isNotBlank()),
+    ) {"""
+s = s.replace(old, new)
+assert s.count("LocalWallpaperOn provides (state.appearance.wallpaperEnabled && state.appearance.wallpaperUrl.isNotBlank())") == 1, "[48v14] LocalWallpaperOn 提供值出现次数 != 1"
+assert s.count("state.appearance.wallpaperEnabled && state.appearance.wallpaperUrl.isNotBlank()") == 2, "[48v14] 壁纸条件出现次数 != 2（壁纸层 + 提供值）"
+assert s.count("(") == s.count(")"), "[48v14] AppNavigation 括号不平衡"
+assert s.count("{") == s.count("}"), "[48v14] AppNavigation 花括号不平衡"
+open(path, "w", encoding="utf-8").write(s)
+print("[48v14] AppNavigation 已提供 LocalWallpaperOn")
+PYEOF
+fi
+if grep -F -q "LocalWallpaperOn.current" "${WP_SCAFF}"; then
+  info "PageScaffold 根背景已跟壁纸走，跳过"
+else
+  python3 - "${WP_SCAFF}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old = """import androidx.compose.ui.Modifier"""
+assert s.count(old) == 1, "[48v14] Scaffolds Modifier import 锚点出现次数 != 1"
+new = """import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color"""
+s = s.replace(old, new)
+old = """    Scaffold(
+        modifier = modifier.nestedScroll(scroll.nestedScrollConnection).semantics { paneTitle = title },
+        containerColor = MaterialTheme.colorScheme.surface,"""
+assert s.count(old) == 1, "[48v14] Scaffolds Scaffold containerColor 锚点出现次数 != 1"
+new = """    Scaffold(
+        modifier = modifier.nestedScroll(scroll.nestedScrollConnection).semantics { paneTitle = title },
+        containerColor = if (LocalWallpaperOn.current) Color.Transparent else MaterialTheme.colorScheme.surface, // [48v14] 壁纸开着时根背景透明，关着回主题底色"""
+s = s.replace(old, new)
+assert s.count("containerColor = if (LocalWallpaperOn.current) Color.Transparent else MaterialTheme.colorScheme.surface,") == 1, "[48v14] Scaffolds 透明 containerColor 出现次数 != 1"
+assert s.count("containerColor = MaterialTheme.colorScheme.surface,") == 1, "[48v14] Scaffolds 顶栏 containerColor 应仍为 1（未动顶栏）"
+assert s.count("import androidx.compose.ui.graphics.Color") == 1, "[48v14] Scaffolds Color import 出现次数 != 1"
+assert s.count("(") == s.count(")"), "[48v14] Scaffolds 括号不平衡"
+assert s.count("{") == s.count("}"), "[48v14] Scaffolds 花括号不平衡"
+open(path, "w", encoding="utf-8").write(s)
+print("[48v14] PageScaffold 根背景已跟壁纸走")
+PYEOF
+fi
+if grep -F -q "LocalWallpaperOn.current" "${WP_LIB}"; then
+  info "LibraryScreen 根背景已跟壁纸走，跳过"
+else
+  python3 - "${WP_LIB}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+assert s.count("import androidx.compose.ui.graphics.Color") == 1, "[48v14] Library 缺 Color import"
+old = """import com.mytv.mymusic.ui.components.LocalOverlayPadding"""
+assert s.count(old) == 1, "[48v14] Library LocalOverlayPadding import 锚点出现次数 != 1"
+new = """import com.mytv.mymusic.ui.components.LocalOverlayPadding
+import com.mytv.mymusic.ui.components.LocalWallpaperOn"""
+s = s.replace(old, new)
+old = """        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),"""
+assert s.count(old) == 1, "[48v14] Library 根背景锚点出现次数 != 1"
+new = """        modifier = Modifier.fillMaxSize().background(if (LocalWallpaperOn.current) Color.Transparent else MaterialTheme.colorScheme.surface), // [48v14] 壁纸开着时根背景透明，关着回主题底色"""
+s = s.replace(old, new)
+assert s.count("background(if (LocalWallpaperOn.current) Color.Transparent else MaterialTheme.colorScheme.surface)") == 1, "[48v14] Library 透明根背景出现次数 != 1"
+assert s.count("import com.mytv.mymusic.ui.components.LocalWallpaperOn") == 1, "[48v14] Library LocalWallpaperOn import 出现次数 != 1"
+assert s.count("(") == s.count(")"), "[48v14] Library 括号不平衡"
+assert s.count("{") == s.count("}"), "[48v14] Library 花括号不平衡"
+open(path, "w", encoding="utf-8").write(s)
+print("[48v14] LibraryScreen 根背景已跟壁纸走")
+PYEOF
+fi
+if grep -F -q "LocalWallpaperOn.current" "${WP_SRCH}"; then
+  info "SearchScreen 根背景已跟壁纸走，跳过"
+else
+  python3 - "${WP_SRCH}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old = """import androidx.compose.ui.graphics.SolidColor"""
+assert s.count(old) == 1, "[48v14] Search SolidColor import 锚点出现次数 != 1"
+new = """import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor"""
+s = s.replace(old, new)
+old = """import com.mytv.mymusic.ui.components.LocalOverlayPadding"""
+assert s.count(old) == 1, "[48v14] Search LocalOverlayPadding import 锚点出现次数 != 1"
+new = """import com.mytv.mymusic.ui.components.LocalOverlayPadding
+import com.mytv.mymusic.ui.components.LocalWallpaperOn"""
+s = s.replace(old, new)
+old = """            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            .graphicsLayer {"""
+assert s.count(old) == 1, "[48v14] Search 根背景锚点出现次数 != 1"
+new = """            .fillMaxSize()
+            .background(if (LocalWallpaperOn.current) Color.Transparent else MaterialTheme.colorScheme.surface) // [48v14] 壁纸开着时根背景透明，关着回主题底色
+            .graphicsLayer {"""
+s = s.replace(old, new)
+assert s.count("background(if (LocalWallpaperOn.current) Color.Transparent else MaterialTheme.colorScheme.surface)") == 1, "[48v14] Search 透明根背景出现次数 != 1"
+assert s.count("import androidx.compose.ui.graphics.Color") == 1, "[48v14] Search Color import 出现次数 != 1"
+assert s.count("import com.mytv.mymusic.ui.components.LocalWallpaperOn") == 1, "[48v14] Search LocalWallpaperOn import 出现次数 != 1"
+assert s.count("(") == s.count(")"), "[48v14] Search 括号不平衡"
+assert s.count("{") == s.count("}"), "[48v14] Search 花括号不平衡"
+open(path, "w", encoding="utf-8").write(s)
+print("[48v14] SearchScreen 根背景已跟壁纸走")
+PYEOF
+fi
+# 3r 收尾断言：五文件各一标记在位 + 四 tab 根背景全覆盖
+grep -F -q "val LocalWallpaperOn = compositionLocalOf { false }" "${WP_WIN}" || die "3r 收尾：Window.kt 无 LocalWallpaperOn"
+grep -F -q "LocalWallpaperOn provides (state.appearance.wallpaperEnabled && state.appearance.wallpaperUrl.isNotBlank())" "${WP_NAV}" || die "3r 收尾：AppNavigation 未提供 LocalWallpaperOn"
+grep -F -q "containerColor = if (LocalWallpaperOn.current) Color.Transparent else MaterialTheme.colorScheme.surface," "${WP_SCAFF}" || die "3r 收尾：PageScaffold 未跟壁纸走"
+grep -F -q "background(if (LocalWallpaperOn.current) Color.Transparent else MaterialTheme.colorScheme.surface)" "${WP_LIB}" || die "3r 收尾：LibraryScreen 根背景未跟壁纸走"
+grep -F -q "background(if (LocalWallpaperOn.current) Color.Transparent else MaterialTheme.colorScheme.surface)" "${WP_SRCH}" || die "3r 收尾：SearchScreen 根背景未跟壁纸走"
+info "[48v14] 设置页/我的/搜索根背景已跟壁纸走（3r 完成）"
+
+# 3s. 当前壁纸看得见（2026-11-28 用户问“选中壁纸，当前壁纸能看到吗”，定“像音乐专区一样”）
+#     （音乐专区做法已核实（39 脚本 HEAD 解码实测）：
+#      ① LxWallpaperSettingsActivity.kt:398-438 “历史壁纸” LazyRow：84.dp 缩略图，
+#      当前项 isCurrent = u == wpState.url，描边 Modifier.border(2.dp, musicColors().accent,
+#      RoundedCornerShape(12.dp))；② 同文件 :258-278 渐变预设行同款描边；③ URL 文本框预填当前
+#      wpState.url。④ 在线壁纸库 WallpaperLibraryActivity.kt 网格本身无任何选中标记（全文件
+#      无 isCurrent/border），当前可见全靠设置页那一行。
+#      myMusic 现状缺口（48v11/v12 实测）：设置页 WallpaperSettings 只有“已选图片”文字，
+#      无当前壁纸预览图；在线库 Dialog 网格里与当前 wallpaperUrl 相同的那张无任何标记。
+#      本步照搬音乐专区：① 设置段加当前壁纸预览——音乐专区历史行同款 84.dp 缩略图 +
+#      2.dp primary 描边（myMusic 无 history 存储，故只画当前这一张，不新开历史键）；
+#      ② 库网格加 isCurrent = item.large == currentUrl，同款 2.dp primary 描边（比对 large，
+#      因 onApply 存的就是 large；本地 content:// 图永不命中，正确无标记）。渐变模式 myMusic
+#      没有，不做。颜色一律走主题；仿真只验代码改得对，不验真机显示；编译由 CI 验。）
+WP_SETT="app/src/main/java/com/mytv/mymusic/ui/settings/SettingsSubScreens.kt"
+WP_LIB="app/src/main/java/com/mytv/mymusic/ui/settings/WallpaperLibrary.kt"
+if grep -F -q "[48v15] 当前壁纸预览" "${WP_SETT}" 2>/dev/null; then
+  info "设置页当前壁纸预览已加，跳过"
+else
+  python3 - "${WP_SETT}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old = """                if (appearance.wallpaperUrl.isNotBlank()) {
+                    TextButton(onClick = { actions.setWallpaperUrl("") }) { Text("清除图片") }
+                }
+            }"""
+assert s.count(old) == 1, "[48v15] Settings 清除图片行锚点出现次数 != 1"
+new = old + """
+            // [48v15] 当前壁纸预览（音乐专区 39 历史壁纸行同款：84.dp 缩略图，当前项 2.dp accent 描边）
+            if (appearance.wallpaperUrl.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .size(84.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp)),
+                ) {
+                    AsyncImage(
+                        model = appearance.wallpaperUrl,
+                        contentDescription = "当前壁纸",
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }"""
+s = s.replace(old, new)
+assert s.count('contentDescription = "当前壁纸"') == 1, "[48v15] Settings 当前壁纸预览出现次数 != 1"
+assert s.count("(") == s.count(")"), "[48v15] Settings 括号不平衡"
+assert s.count("{") == s.count("}"), "[48v15] Settings 花括号不平衡"
+open(path, "w", encoding="utf-8").write(s)
+print("[48v15] 设置页当前壁纸预览已加")
+PYEOF
+fi
+if grep -F -q "currentUrl = appearance.wallpaperUrl" "${WP_SETT}" 2>/dev/null; then
+  info "在线壁纸库调用点已传当前壁纸，跳过"
+else
+  python3 - "${WP_SETT}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old = """            if (showLibrary) {
+                WallpaperLibraryDialog(
+                    onApply = { url ->"""
+assert s.count(old) == 1, "[48v15] Settings 库调用点锚点出现次数 != 1"
+new = """            if (showLibrary) {
+                WallpaperLibraryDialog(
+                    currentUrl = appearance.wallpaperUrl, // [48v15] 传当前壁纸供网格标出当前项
+                    onApply = { url ->"""
+s = s.replace(old, new)
+assert s.count("currentUrl = appearance.wallpaperUrl") == 1, "[48v15] Settings 库调用点传参出现次数 != 1"
+assert s.count("(") == s.count(")"), "[48v15] Settings 括号不平衡"
+assert s.count("{") == s.count("}"), "[48v15] Settings 花括号不平衡"
+open(path, "w", encoding="utf-8").write(s)
+print("[48v15] 在线壁纸库调用点已传当前壁纸")
+PYEOF
+fi
+if grep -F -q 'currentUrl: String = ""' "${WP_LIB}" 2>/dev/null; then
+  info "在线壁纸库 Dialog 已有 currentUrl 参数，跳过"
+else
+  python3 - "${WP_LIB}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old = """fun WallpaperLibraryDialog(
+    onApply: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {"""
+assert s.count(old) == 1, "[48v15] Library Dialog 签名锚点出现次数 != 1"
+new = """fun WallpaperLibraryDialog(
+    onApply: (String) -> Unit,
+    onDismiss: () -> Unit,
+    currentUrl: String = "", // [48v15] 当前壁纸 URL，供网格标出当前项（音乐专区 39 历史行同款）
+) {"""
+s = s.replace(old, new)
+assert s.count('currentUrl: String = ""') == 1, "[48v15] Library currentUrl 参数出现次数 != 1"
+assert s.count("(") == s.count(")"), "[48v15] Library 括号不平衡"
+assert s.count("{") == s.count("}"), "[48v15] Library 花括号不平衡"
+open(path, "w", encoding="utf-8").write(s)
+print("[48v15] 在线壁纸库 Dialog 已加 currentUrl 参数")
+PYEOF
+fi
+if grep -F -q "import androidx.compose.foundation.border" "${WP_LIB}" 2>/dev/null; then
+  info "在线壁纸库 border import 已加，跳过"
+else
+  python3 - "${WP_LIB}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old = """import androidx.compose.foundation.background"""
+assert s.count(old) == 1, "[48v15] Library background import 锚点出现次数 != 1"
+new = """import androidx.compose.foundation.background
+import androidx.compose.foundation.border"""
+s = s.replace(old, new)
+assert s.count("import androidx.compose.foundation.border") == 1, "[48v15] Library border import 出现次数 != 1"
+assert s.count("(") == s.count(")"), "[48v15] Library 括号不平衡"
+assert s.count("{") == s.count("}"), "[48v15] Library 花括号不平衡"
+open(path, "w", encoding="utf-8").write(s)
+print("[48v15] 在线壁纸库 border import 已加")
+PYEOF
+fi
+if grep -F -q "val isCurrent = item.large == currentUrl" "${WP_LIB}" 2>/dev/null; then
+  info "在线壁纸库网格当前项描边已加，跳过"
+else
+  python3 - "${WP_LIB}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old = """                            items(items, key = { it.id }) { item ->
+                                Card(shape = RoundedCornerShape(14.dp)) {"""
+assert s.count(old) == 1, "[48v15] Library 网格卡片锚点出现次数 != 1"
+new = """                            items(items, key = { it.id }) { item ->
+                                val isCurrent = item.large == currentUrl // [48v15] 当前壁纸：与已存 wallpaperUrl 相同即当前项
+                                Card(
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.then(if (isCurrent) Modifier.border(2.dp, scheme.primary, RoundedCornerShape(14.dp)) else Modifier),
+                                ) {"""
+s = s.replace(old, new)
+assert s.count("val isCurrent = item.large == currentUrl") == 1, "[48v15] Library isCurrent 出现次数 != 1"
+assert s.count("Modifier.then(if (isCurrent) Modifier.border(2.dp, scheme.primary, RoundedCornerShape(14.dp)) else Modifier)") == 1, "[48v15] Library 当前项描边出现次数 != 1"
+assert s.count("(") == s.count(")"), "[48v15] Library 括号不平衡"
+assert s.count("{") == s.count("}"), "[48v15] Library 花括号不平衡"
+open(path, "w", encoding="utf-8").write(s)
+print("[48v15] 在线壁纸库网格当前项描边已加")
+PYEOF
+fi
+# 3s 收尾断言：两文件各标记在位
+grep -F -q 'contentDescription = "当前壁纸"' "${WP_SETT}" || die "3s 收尾：设置页无当前壁纸预览"
+grep -F -q "currentUrl = appearance.wallpaperUrl" "${WP_SETT}" || die "3s 收尾：库调用点未传当前壁纸"
+grep -F -q 'currentUrl: String = ""' "${WP_LIB}" || die "3s 收尾：Dialog 无 currentUrl 参数"
+grep -F -q "import androidx.compose.foundation.border" "${WP_LIB}" || die "3s 收尾：Library 无 border import"
+grep -F -q "val isCurrent = item.large == currentUrl" "${WP_LIB}" || die "3s 收尾：网格无当前项判定"
+info "[48v15] 当前壁纸已看得见（3s 完成）"
+
+# 3t. 榜单页壁纸效果修（2026-11-28 用户定“效果不行”，附榜单页截图）
+#     （截图问题：① PageScaffold 的 TopAppBar 还是不透明 surface，标题区与壁纸之间一条硬边
+#     （3r 只改了 Scaffold containerColor、顶栏特意没动）；② 未选中的来源 pill 是透明底＋深字，
+#     压在深色壁纸上看不清；③ 壁纸偏暗偏花，文字无罩纱。
+#     做法：① 顶栏 containerColor 与 scrolledContainerColor 壁纸开着时都改透明（跟 Scaffold
+#     容器同条件 LocalWallpaperOn.current），关着回 surface / surfaceContainer；② 在
+#     Scaffold 内容区顶部加一道 surface 底色的竖向渐变罩纱（0.85→0.45→0，320dp），盖住顶栏＋
+#     来源 pill 那一段，深字浅字都能读；罩纱只在壁纸开着时画，关壁纸时完全不画。颜色全走
+#     MaterialTheme.colorScheme，不写死 Hex；不动榜单页业务逻辑与 MusicChip。
+#     注意：罩纱是 Box 内先画的底层，content 后画在上层；高度 320dp 盖顶栏（展开约 150dp）＋
+#     pill 行（约 48dp）＋余量。）
+WP_SCAFF="app/src/main/java/com/mytv/mymusic/ui/components/Scaffolds.kt"
+if grep -F -q "scrolledContainerColor = if (LocalWallpaperOn.current) Color.Transparent" "${WP_SCAFF}"; then
+  info "PageScaffold 顶栏与罩纱已跟壁纸走，跳过"
+else
+  python3 - "${WP_SCAFF}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+# 前置：依赖 3r（Color import 与 LocalWallpaperOn 须已在，3r 未跑时大声失败）
+assert "import androidx.compose.ui.graphics.Color" in s, "[48v16] 依赖 3r：Scaffolds 缺 Color import（3r 未跑？）"
+assert "LocalWallpaperOn.current" in s, "[48v16] 依赖 3r：Scaffolds 未见 LocalWallpaperOn（3r 未跑？）"
+# 1) import：background / height / Brush（Color 与 LocalWallpaperOn 由 3r 已在）
+for imp in [
+    "import androidx.compose.foundation.background\n",
+    "import androidx.compose.foundation.layout.height\n",
+    "import androidx.compose.ui.graphics.Brush\n",
+]:
+    assert imp not in s, "[48v16] Scaffolds 已有 import: " + imp.strip()
+    anchor = "import androidx.compose.foundation.layout.fillMaxWidth\n"
+    assert s.count(anchor) == 1, "[48v16] Scaffolds fillMaxWidth import 锚点出现次数 != 1"
+    s = s.replace(anchor, anchor + imp)
+# 2) 顶栏颜色：两色壁纸开着都透明，关着回原值
+old = """    val colors = TopAppBarDefaults.topAppBarColors(
+        containerColor = MaterialTheme.colorScheme.surface,
+        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+    )"""
+assert s.count(old) == 1, "[48v16] Scaffolds 顶栏颜色锚点出现次数 != 1"
+new = """    val colors = TopAppBarDefaults.topAppBarColors(
+        containerColor = if (LocalWallpaperOn.current) Color.Transparent else MaterialTheme.colorScheme.surface, // [48v16] 壁纸开着时顶栏透明，关着回主题底色
+        scrolledContainerColor = if (LocalWallpaperOn.current) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer, // [48v16] 滚动时同上，别只改一个
+    )"""
+s = s.replace(old, new)
+# 3) 内容区顶部渐变罩纱：Box 包 content，罩纱先画在底层
+old = """    ) { inner ->
+        val direction = LocalLayoutDirection.current
+        content(
+            PaddingValues(
+                start = inner.calculateStartPadding(direction),
+                end = inner.calculateEndPadding(direction),
+                top = inner.calculateTopPadding(),
+                bottom = inner.calculateBottomPadding() + overlay.calculateBottomPadding() + 24.dp,
+            ),
+        )
+    }"""
+assert s.count(old) == 1, "[48v16] Scaffolds 内容区锚点出现次数 != 1"
+new = """    ) { inner ->
+        val direction = LocalLayoutDirection.current
+        Box(Modifier.fillMaxSize()) {
+            // [48v16] 壁纸开着时顶部渐变罩纱（surface 底色 0.85→0.45→0，320dp）：盖顶栏＋来源 pill，
+            // 深字在深图上能读；关壁纸时不画。罩纱先画在底层，content 后画在上层。
+            if (LocalWallpaperOn.current) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(320.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                0f to MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                0.7f to MaterialTheme.colorScheme.surface.copy(alpha = 0.45f),
+                                1f to MaterialTheme.colorScheme.surface.copy(alpha = 0f),
+                            ),
+                        ),
+                )
+            }
+            content(
+                PaddingValues(
+                    start = inner.calculateStartPadding(direction),
+                    end = inner.calculateEndPadding(direction),
+                    top = inner.calculateTopPadding(),
+                    bottom = inner.calculateBottomPadding() + overlay.calculateBottomPadding() + 24.dp,
+                ),
+            )
+        }
+    }"""
+s = s.replace(old, new)
+assert s.count("containerColor = if (LocalWallpaperOn.current) Color.Transparent else MaterialTheme.colorScheme.surface, // [48v16]") == 1, "[48v16] 顶栏 containerColor 出现次数 != 1"
+assert s.count("scrolledContainerColor = if (LocalWallpaperOn.current) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer, // [48v16]") == 1, "[48v16] 顶栏 scrolledContainerColor 出现次数 != 1"
+assert s.count("Brush.verticalGradient(") == 1, "[48v16] 渐变罩纱出现次数 != 1"
+assert s.count("import androidx.compose.foundation.background") == 1, "[48v16] background import 出现次数 != 1"
+assert s.count("import androidx.compose.foundation.layout.height") == 1, "[48v16] height import 出现次数 != 1"
+assert s.count("import androidx.compose.ui.graphics.Brush") == 1, "[48v16] Brush import 出现次数 != 1"
+assert s.count("(") == s.count(")"), "[48v16] Scaffolds 括号不平衡"
+assert s.count("{") == s.count("}"), "[48v16] Scaffolds 花括号不平衡"
+open(path, "w", encoding="utf-8").write(s)
+print("[48v16] PageScaffold 顶栏透明＋顶部渐变罩纱已加")
+PYEOF
+fi
+# 3t 收尾断言
+grep -F -q "scrolledContainerColor = if (LocalWallpaperOn.current) Color.Transparent" "${WP_SCAFF}" || die "3t 收尾：顶栏 scrolledContainerColor 未跟壁纸走"
+grep -F -q "Brush.verticalGradient(" "${WP_SCAFF}" || die "3t 收尾：顶部渐变罩纱未加"
+info "[48v16] 榜单页壁纸效果已修（3t 完成）"
+
+# 3u. QQ 扫码登录容错加固（2026-11-28 11:14 用户定“修”，[48v17]）
+#     （用户报“qq login missing p_skey”：扫码轮询已成功、拿到跳转地址，但跟完跳转链后
+#     cookie 里没有 p_skey。只改 QQProvider.kt 两处，不动登录流程与 WebView 通道：
+#     ① followQQRedirects 的 maxHops 8→16，跳转链变长时不再半路停；
+#     ② p_skey 缺失的报错带上已攒到的 cookie 名（只写名、不写值），下次再失败截图里
+#     就能看到链跟到了哪一步。注意：QQ 扫码无法本地复现（要真号真扫），这步是加固＋
+#     留诊断，不是包治；上游 v1.1.93 的 12 个 commit 全是收藏同步、没动登录流程。）
+QQP="app/src/main/java/com/mytv/mymusic/data/native/QQProvider.kt"
+if grep -F -q "maxHops: Int = 16" "${QQP}"; then
+  info "QQ 扫码登录容错已加，跳过"
+else
+  python3 - "${QQP}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+# 注意：QQProvider.kt 原文本身花括号 naive 计数就不平衡（597/596，字符串模板所致），
+# 故不用绝对平衡断言，改用差值断言：本次改动只加成对括号，{ 与 } 的差值、( 与 ) 的差值必须不变
+brace_diff = s.count("{") - s.count("}")
+paren_diff = s.count("(") - s.count(")")
+old = "        maxHops: Int = 8,\n"
+assert s.count(old) == 1, "[48v17] followQQRedirects maxHops 锚点出现次数 != 1"
+new = "        maxHops: Int = 16,\n"
+s = s.replace(old, new)
+old = "            if (pSkey.isEmpty()) return QRCheckResult(\"failed\", \"qq login missing p_skey\", \"\")\n"
+assert s.count(old) == 1, "[48v17] p_skey 报错锚点出现次数 != 1"
+new = (
+    "            if (pSkey.isEmpty()) {\n"
+    "                // [48v17] 报错带已攒到的 cookie 名（只写名、不写值），下次再失败截图就能看到链跟到了哪一步\n"
+    "                val got = cookies.keys.filter { cookies[it].orEmpty().isNotBlank() }\n"
+    "                val hint = if (got.isEmpty()) \"(cookies: none)\" else \"(cookies: \" + got.joinToString(\",\") + \")\"\n"
+    "                return QRCheckResult(\"failed\", \"qq login missing p_skey $hint\", \"\")\n"
+    "            }\n"
+)
+s = s.replace(old, new)
+assert s.count("maxHops: Int = 16") == 1, "[48v17] maxHops 16 出现次数 != 1"
+assert s.count("qq login missing p_skey $hint") == 1, "[48v17] p_skey 报错新行出现次数 != 1"
+assert s.count("qq login missing p_skey") == 1, "[48v17] p_skey 报错出现次数 != 1"
+assert s.count("{") - s.count("}") == brace_diff, "[48v17] QQProvider 花括号差值变了"
+assert s.count("(") - s.count(")") == paren_diff, "[48v17] QQProvider 圆括号差值变了"
+open(path, "w", encoding="utf-8").write(s)
+print("[48v17] QQ 扫码登录容错已加")
+PYEOF
+fi
+# 3u 收尾断言
+grep -F -q "maxHops: Int = 16" "${QQP}" || die "3u 收尾：maxHops 未改 16"
+grep -F -q "qq login missing p_skey \$hint" "${QQP}" || die "3u 收尾：p_skey 报错未带 cookie 名"
+grep -F -q "cookies: none" "${QQP}" || die "3u 收尾：无 cookie 的 hint 未加"
+info "[48v17] QQ 扫码登录容错已加固（3u 完成）"
+
+# 3v. QQ 扫码登录绕过 p_skey（2026-11-28 13:11 用户截图诊断，[48v18]）
+#     （48v17 的诊断已生效：报错里 18 个 cookie 有 pt_oauth_token（链已走到 graph.qq.com 的
+#     OAuth 环节）与 superuin/supertoken/superkey/pt2gguin（ptlogin 认证本身成功），但 p_skey
+#     与 skey 都没有。根因假说：OAuth 的 code 其实已经在跳转链的终点 URL 里了，但代码没去取——
+#     QQ_OAUTH_REDIRECT_URI 是 y.qq.com/portal/wx_redirect.html（静态页，OkHttp 不执行 JS），
+#     authorize 成功后 302 回跳到它并在 query 里带 code，链会在这里停住，finalUrl 里应保留 code；
+#     但 finishQqLogin 把 followQQRedirects 的返回值直接丢了，只拿 cookie 去调 authorizeQQMusicLogin，
+#     后者又要拿 p_skey 算 g_tk 再调一次 authorize 拿 code——p_skey 没有就死在这里。
+#     而 code 换 qm_keyst 那段（musicu.fcg，QQConnectLogin.LoginServer.QQLogin）本身不需要 p_skey。
+#     本步只改 QQProvider.kt：① finishQqLogin 接住 finalUrl 取 code 传给 authorizeQQMusicLogin
+#     （新可选参数 preCode，默认空）；② 有 preCode 时跳过 p_skey 检查与 authorize POST，直接用
+#     preCode 走 musicu.fcg 换 key；无 preCode 时走原有流程一字不动。若终点 URL 里没 code，
+#     流程原样回落到 p_skey 路径，不会更坏。注意：QQ 扫码无法本地复现，只能等用户装机实测。）
+QQP="app/src/main/java/com/mytv/mymusic/data/native/QQProvider.kt"
+if grep -F -q 'preCode: String = ""' "${QQP}"; then
+  info "QQ 扫码登录绕过 p_skey 已加，跳过"
+else
+  python3 - "${QQP}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+# 注意：QQProvider.kt 原文本身花括号 naive 计数就不平衡（597/596，字符串模板所致），
+# 故不用绝对平衡断言，改用差值断言：本次改动只加成对括号，{ 与 } 的差值、( 与 ) 的差值必须不变
+brace_diff = s.count("{") - s.count("}")
+paren_diff = s.count("(") - s.count(")")
+# 依赖 3u：p_skey 报错已是多行块形式（3u 未跑时下面锚点为 0，直接大声失败）
+assert s.count("            if (pSkey.isEmpty()) {\n") == 1, "[48v18] 依赖 3u：p_skey 检查行不是 3u 之后的多行块形式"
+# 1. finishQqLogin：接住 finalUrl，取 code 传给 authorizeQQMusicLogin
+old = "            followQQRedirects(redirectUrl, cookies, \"https://xui.ptlogin2.qq.com/\")\n            authorizeQQMusicLogin(cookies, message)\n"
+assert s.count(old) == 1, "[48v18] finishQqLogin 锚点出现次数 != 1"
+new = (
+    "            val finalUrl = followQQRedirects(redirectUrl, cookies, \"https://xui.ptlogin2.qq.com/\")\n"
+    "            // [48v18] 绕过 p_skey：OAuth authorize 成功后 302 回跳到 wx_redirect.html 并在 query 里带 code，\n"
+    "            // 终点 URL 里就可能已有 code；先取它，取到就不用再走 p_skey → authorize 拿 code 那段\n"
+    "            val preCode = uriQueryValue(runCatching { URI(finalUrl) }.getOrNull() ?: URI(QQ_OAUTH_AUTHORIZE), \"code\")\n"
+    "                .ifEmpty {\n"
+    "                    Regex(\"[?&]code=([^&\\\"'\\\\s]+)\").find(finalUrl)?.groupValues?.get(1).orEmpty()\n"
+    "                }\n"
+    "            authorizeQQMusicLogin(cookies, message, preCode)\n"
+)
+s = s.replace(old, new)
+# 2. authorizeQQMusicLogin 签名加可选参数 preCode
+old = "    private suspend fun authorizeQQMusicLogin(\n        cookies: MutableMap<String, String>,\n        message: String,\n    ): QRCheckResult {\n"
+assert s.count(old) == 1, "[48v18] authorizeQQMusicLogin 签名锚点出现次数 != 1"
+new = "    private suspend fun authorizeQQMusicLogin(\n        cookies: MutableMap<String, String>,\n        message: String,\n        preCode: String = \"\",\n    ): QRCheckResult {\n"
+s = s.replace(old, new)
+# 3. p_skey 检查：有 preCode 时不报缺失，直接往下走 preCode 分支
+old = "            if (pSkey.isEmpty()) {\n"
+assert s.count(old) == 1, "[48v18] p_skey 检查行锚点出现次数 != 1"
+new = "            if (pSkey.isEmpty() && preCode.isBlank()) {\n"
+s = s.replace(old, new)
+# 4. 有 preCode 时跳过 authorize POST：把 form→code 提取整段包进 else（按行缩进，不重打正文）
+lines = s.splitlines(keepends=True)
+assert sum(1 for l in lines if "val code = uriQueryValue" in l) == 1, "[48v18] val code 提取行不是 1 处"
+start = next(i for i, l in enumerate(lines) if l == "            val form = linkedMapOf(\n")
+assert lines[start + 1] == "                \"response_type\" to \"code\",\n", "[48v18] form 下一行不是 response_type"
+code_idx = next(i for i, l in enumerate(lines) if "val code = uriQueryValue(runCatching { URI(landing) }" in l)
+assert lines[code_idx + 1].strip() == ".ifEmpty {", "[48v18] code 提取下一行不是 .ifEmpty"
+assert "Regex(" in lines[code_idx + 2] and "authorize.body" in lines[code_idx + 2], "[48v18] code 提取正则行不对"
+assert lines[code_idx + 3] == "                }\n", "[48v18] code 提取收尾行不对"
+header = [
+    "            // [48v18] 有 preCode 时跳过 authorize POST，直接用 preCode 换 key；没有时走原有流程\n",
+    "            val code = if (preCode.isNotBlank()) {\n",
+    "                preCode.trim()\n",
+    "            } else {\n",
+]
+for i in range(start, code_idx + 4):
+    lines[i] = "    " + lines[i]
+lines[code_idx] = lines[code_idx].replace("val code = uriQueryValue", "uriQueryValue", 1)
+lines = lines[:start] + header + lines[start:code_idx + 4] + ["            }\n"] + lines[code_idx + 4:]
+s = "".join(lines)
+assert s.count("val finalUrl = followQQRedirects") == 1, "[48v18] finalUrl 出现次数 != 1"
+assert s.count("preCode: String = \"\"") == 1, "[48v18] preCode 参数出现次数 != 1"
+assert s.count("if (pSkey.isEmpty() && preCode.isBlank()) {") == 1, "[48v18] p_skey 检查新行出现次数 != 1"
+assert s.count("val code = if (preCode.isNotBlank()) {") == 1, "[48v18] preCode 分支出现次数 != 1"
+assert s.count("authorizeQQMusicLogin(cookies, message, preCode)") == 1, "[48v18] 新调用出现次数 != 1"
+assert s.count("authorizeQQMusicLogin(cookies, message)") == 0, "[48v18] 旧调用仍在"
+assert s.count("val code = uriQueryValue(runCatching { URI(landing) }") == 0, "[48v18] 旧 val code 行仍在"
+assert s.count("qq login missing p_skey $hint") == 1, "[48v18] 3u 的 p_skey 报错被动了"
+assert s.count("{") - s.count("}") == brace_diff, "[48v18] QQProvider 花括号差值变了"
+assert s.count("(") - s.count(")") == paren_diff, "[48v18] QQProvider 圆括号差值变了"
+open(path, "w", encoding="utf-8").write(s)
+print("[48v18] QQ 扫码登录绕过 p_skey 已加")
+PYEOF
+fi
+# 3v 收尾断言
+grep -F -q "val finalUrl = followQQRedirects" "${QQP}" || die "3v 收尾：finishQqLogin 未接 finalUrl"
+grep -F -q 'preCode: String = ""' "${QQP}" || die "3v 收尾：authorizeQQMusicLogin 未加 preCode 参数"
+grep -F -q "val code = if (preCode.isNotBlank())" "${QQP}" || die "3v 收尾：preCode 分支未加"
+grep -F -q "authorizeQQMusicLogin(cookies, message, preCode)" "${QQP}" || die "3v 收尾：finishQqLogin 未传 preCode"
+info "[48v18] QQ 扫码登录绕过 p_skey 已加（3v 完成）"
+
+# 3w. QQ 扫码登录 WebView 通道：页面死后重开（2026-11-28 19:13 用户报“登录页已关闭，
+#     请重试”，[48v19]）
+#     （用户切到 QQ 扫码、App 进后台，系统重建 Activity 后 QQLoginPage 的旧页就废了
+#     （isAlive 要求仍挂在当前前台 Activity 实例上），回来轮询时 checkQqWebLogin
+#     直接报“登录页已关闭，请重试”。这次走的是 WebView 通道（原生通道报的是 p_skey
+#     错），48v18 只修原生通道，不管这条路，48v18 本身没动 WebView，不要赖它。
+#     只改 QQProvider.kt 的 checkQqWebLogin 一处：页面已死时先试 QQLoginPage.begin
+#     重开一页（begin 会销毁旧页、等新码就绪；runCatching 包住，失败得 false），
+#     重开成功就继续往下走原有流程（后面的换图逻辑会把新码回给界面，用户扫新码即可）；
+#     重开失败才返回原报错，一字不动。注意：QQ 扫码无法本地复现（要真号真扫），重开后
+#     能不能登上、切 QQ 回来会不会再死，只能等用户装机实测；重开失败时行为与原来一致，
+#     不会更坏。）
+if grep -F -q "QQLoginPage.begin(qqLoginPageUrl())" "${QQP}"; then
+  info "QQ 登录页死后重开已加，跳过"
+else
+  python3 - "${QQP}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+brace_diff = s.count("{") - s.count("}")
+paren_diff = s.count("(") - s.count(")")
+old = """        // Activity 重建过，旧页面已经废了：明说，别让用户干等到超时
+        if (!QQLoginPage.isAlive()) return QRCheckResult("failed", "登录页已关闭，请重试", "")
+"""
+assert s.count(old) == 1, "[48v19] checkQqWebLogin 页面已死锚点出现次数 != 1"
+assert "QQLoginPage.begin(qqLoginPageUrl())" not in s, "[48v19] 重开调用已存在"
+new = """        // Activity 重建过，旧页面已经废了：先试着重开一页（切 QQ 扫码回来常撞上这个），
+        // 重开成功就继续往下走（后面的换图逻辑会把新码回给界面）；重开失败才报关闭
+        if (!QQLoginPage.isAlive()) {
+            val reopened = runCatching { QQLoginPage.begin(qqLoginPageUrl()) }.getOrDefault(false)
+            if (!reopened) return QRCheckResult("failed", "登录页已关闭，请重试", "")
+        }
+"""
+s = s.replace(old, new)
+assert s.count("QQLoginPage.begin(qqLoginPageUrl())") == 1, "[48v19] 重开调用出现次数 != 1"
+assert s.count('if (!reopened) return QRCheckResult("failed", "登录页已关闭，请重试", "")') == 1, "[48v19] 重开失败报错出现次数 != 1"
+assert s.count('if (!QQLoginPage.isAlive()) return QRCheckResult("failed", "登录页已关闭，请重试", "")') == 0, "[48v19] 旧单行报错仍在"
+assert s.count("{") - s.count("}") == brace_diff, "[48v19] QQProvider 花括号差值变了"
+assert s.count("(") - s.count(")") == paren_diff, "[48v19] QQProvider 圆括号差值变了"
+open(path, "w", encoding="utf-8").write(s)
+print("[48v19] QQ 登录页死后重开已加")
+PYEOF
+fi
+# 3w 收尾断言
+grep -F -q "QQLoginPage.begin(qqLoginPageUrl())" "${QQP}" || die "3w 收尾：checkQqWebLogin 未加页面重开"
+grep -F -q 'if (!reopened) return QRCheckResult("failed", "登录页已关闭，请重试", "")' "${QQP}" || die "3w 收尾：重开失败报错未加"
+info "[48v19] QQ 登录页死后重开已加（3w 完成）"
+
+# 3x. 移植说明卡片改名：AVBox -> HarBox（2026-12-01 用户定改名 HarBox，截图问“这里怎么还出现avbox”）
+#     （v2 卡片文案写死“AVBox 主体植入 / 宿主 AVBox”，01 只改 strings.xml 够不着这里；
+#      v3 只把版本号改动态，AVBox 字样原样留下来了。v20 在最终 AboutScreen.kt 上把两处
+#      AVBox 换成 HarBox；其余 AVBox 注释/代码引用不动，不是用户可见文案。）
+ABOUT20="app/src/main/java/com/mytv/mymusic/ui/settings/AboutScreen.kt"
+if grep -F -q "HarBox 主体植入" "${ABOUT20}"; then
+  info "TransplantCard 已是 HarBox，跳过"
+else
+  python3 - "${ABOUT20}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old1 = "由 AVBox 主体植入"
+assert s.count(old1) == 1, "[48v20] “由 AVBox 主体植入”出现次数 != 1"
+s = s.replace(old1, "由 HarBox 主体植入")
+old2 = "是宿主 AVBox 的版本"
+assert s.count(old2) == 1, "[48v20] “是宿主 AVBox 的版本”出现次数 != 1"
+s = s.replace(old2, "是宿主 HarBox 的版本")
+open(path, "w", encoding="utf-8").write(s)
+print("[48v20] TransplantCard 已改名 HarBox")
+PYEOF
+fi
+# 3x 收尾断言
+grep -F -q "HarBox 主体植入" "${ABOUT20}" || die "3x 收尾：TransplantCard 未改 HarBox 主体植入"
+grep -F -q "是宿主 HarBox 的版本" "${ABOUT20}" || die "3x 收尾：TransplantCard 未改宿主 HarBox"
+if grep -F -q "AVBox 主体植入" "${ABOUT20}"; then die "3x 收尾：TransplantCard 仍有 AVBox 主体植入"; fi
+if grep -F -q "宿主 AVBox" "${ABOUT20}"; then die "3x 收尾：TransplantCard 仍有宿主 AVBox"; fi
+
+# 3y. 关于页隐藏构建号（2026-12-01 用户问“构建747能不能不显示”）
+#     （页眉副标题、myMusic 下方版本行、移植说明卡片第三句都带“（构建 N）”；
+#      更新提示两处（有新版本/发现新版本）也一并去掉，更新虽已关闭、永不显示，
+#      留着格式不一致。改后只显示版本号，不动 versionCode 本身。）
+ABOUT21="app/src/main/java/com/mytv/mymusic/ui/settings/AboutScreen.kt"
+if ! grep -F -q "（构建" "${ABOUT21}"; then
+  info "AboutScreen 已无构建号显示，跳过"
+else
+  python3 - "${ABOUT21}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+pairs = [
+    ("版本 ${update.currentVersionName.ifBlank { \"1.0\" }}（构建 ${update.currentVersionCode}）", "版本 ${update.currentVersionName.ifBlank { \"1.0\" }}"),
+    ("版本 ${versionName.ifBlank { \"1.0\" }}（构建 $versionCode） · AGPL-3.0", "版本 ${versionName.ifBlank { \"1.0\" }} · AGPL-3.0"),
+    ("· 上方版本号 $versionName（构建 $versionCode）是宿主 HarBox 的版本", "· 上方版本号 $versionName 是宿主 HarBox 的版本"),
+    ("有新版本 ${info.versionName}（构建 ${info.versionCode}）", "有新版本 ${info.versionName}"),
+    ("发现新版本 ${info.versionName}（构建 ${info.versionCode}）", "发现新版本 ${info.versionName}"),
+]
+for old, new in pairs:
+    assert s.count(old) == 1, "[48v21] 锚点出现次数 != 1：" + old
+    s = s.replace(old, new)
+assert "（构建" not in s, "[48v21] 仍有构建号残留"
+open(path, "w", encoding="utf-8").write(s)
+print("[48v21] AboutScreen 构建号已隐藏")
+PYEOF
+fi
+# 3y 收尾断言
+if grep -F -q "（构建" "${ABOUT21}"; then die "3y 收尾：AboutScreen 仍有构建号显示"; fi
+grep -F -q 'subtitle = "版本 ${update.currentVersionName.ifBlank { "1.0" }}")' "${ABOUT21}" || die "3y 收尾：页眉副标题未改"
+grep -F -q '"版本 ${versionName.ifBlank { "1.0" }} · AGPL-3.0"' "${ABOUT21}" || die "3y 收尾：版本行未改"
+grep -F -q '· 上方版本号 $versionName 是宿主 HarBox 的版本' "${ABOUT21}" || die "3y 收尾：卡片第三句未改"
+
+# 3z. 车载蓝牙歌词改位：歌词改到歌名位置、歌手行改显示歌名（2026-12-01 用户定，配音乐专区 43 v4）
+#     （现状：syncNotificationLyrics 每 100ms 取当前歌词行，setMediaArtist 只换 artist（歌词借歌手行），
+#      歌名不动；车上歌手行字太小、看不清。改法：setMediaArtist 改成 setMediaTitleAndArtist，
+#      同时换 title 与 artist——有歌词行时 TITLE 写歌词行、ARTIST 写歌名；无歌词行/开关关时
+#      TITLE 写歌名、ARTIST 写歌手名；HLS/DASH 跳过、切歌与无歌词时恢复的逻辑不动；开关默认开不动。）
+MVM="app/src/main/java/com/mytv/mymusic/ui/MusicViewModel.kt"
+if grep -F -q "[48v22]" "${MVM}"; then
+  info "车载歌词已改歌名位置，跳过"
+else
+  python3 - "${MVM}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+def rep1(old, new, name):
+    global s
+    assert s.count(old) == 1, "[48v22] " + name
+    s = s.replace(old, new, 1)
+
+# 1) KDoc 改位说明
+rep1("""     * 系统媒体条只有两行：歌名和歌手。开关打开时把第二行换成当前这句歌词。
+     * 每个进度 tick（100ms）比对一次当前曲目的 artist，只在需要时替换；关掉开关后把歌手名换回来。""",
+"""     * 系统媒体条只有两行：歌名和歌手。开关打开时把第一行（歌名位置）换成当前这句歌词，第二行换成歌名。 // [48v22]
+     * 每个进度 tick（100ms）比对一次，只在需要时替换；关掉开关后把歌名歌手名换回来。""", "KDoc 改位说明")
+
+# 2) 开关关时恢复歌名+歌手
+rep1("""        if (!settingsState.value.notificationLyrics) {
+            setMediaArtist(item, song.artist)
+            return
+        }""",
+"""        if (!settingsState.value.notificationLyrics) {
+            setMediaTitleAndArtist(item, song.title, song.artist)
+            return
+        }""", "开关关恢复歌名歌手")
+
+# 3) 注释改位（歌词还是上一首的 / 算好之前这一行）
+rep1("""        // 歌词还是上一首的（新歌还没取回来）：先留着歌手名，免得显示串了的歌词""",
+"""        // 歌词还是上一首的（新歌还没取回来）：先留着歌名歌手名，免得显示串了的歌词""", "串词注释改位")
+rep1("""        // 按歌词文字设置拆双语、简转繁（罗马音这里用不上）；转换放后台，算好之前这一行先显示歌手名""",
+"""        // 按歌词文字设置拆双语、简转繁（罗马音这里用不上）；转换放后台，算好之前这一行先显示歌名歌手名""", "算好前注释改位")
+
+# 4) 有行写歌词行到 TITLE、歌名到 ARTIST；无行回落歌名/歌手
+rep1("""        val line = notifLyricLines.getOrNull(LyricsParser.activeLineIndex(notifLyricLines, positionMs))
+            ?.text?.trim().orEmpty()
+        setMediaArtist(item, line.ifBlank { song.artist })""",
+"""        val line = notifLyricLines.getOrNull(LyricsParser.activeLineIndex(notifLyricLines, positionMs))
+            ?.text?.trim().orEmpty()
+        if (line.isBlank()) {
+            setMediaTitleAndArtist(item, song.title, song.artist)
+        } else {
+            setMediaTitleAndArtist(item, line, song.title)
+        }""", "有行写 TITLE、无行回落")
+
+# 5) setMediaArtist 改成 setMediaTitleAndArtist（同时换标题和歌手）
+rep1("""    /** 只改当前曲目的 artist：地址和 mediaId 不变，ExoPlayer 走仅元数据更新，不会重新加载歌曲。 */
+    private fun setMediaArtist(item: MediaItem, artist: String) {
+        if (item.mediaMetadata.artist?.toString() == artist) return
+        // HLS / DASH / SmoothStreaming 源不支持仅更新元数据，替换会把整首歌重新加载，这类音源保持歌手名
+        val path = item.localConfiguration?.uri?.path.orEmpty().lowercase()
+        if (path.endsWith(".m3u8") || path.endsWith(".mpd") || path.endsWith(".ism") || path.endsWith(".sdp")) return
+        val player = controller ?: return
+        player.replaceMediaItem(
+            player.currentMediaItemIndex,
+            item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setArtist(artist).build()).build(),
+        )
+    }""",
+"""    /** 只改当前曲目的标题和歌手：地址和 mediaId 不变，ExoPlayer 走仅元数据更新，不会重新加载歌曲。 */ // [48v22]
+    private fun setMediaTitleAndArtist(item: MediaItem, title: String, artist: String) {
+        if (item.mediaMetadata.title?.toString() == title && item.mediaMetadata.artist?.toString() == artist) return
+        // HLS / DASH / SmoothStreaming 源不支持仅更新元数据，替换会把整首歌重新加载，这类音源保持歌名歌手名
+        val path = item.localConfiguration?.uri?.path.orEmpty().lowercase()
+        if (path.endsWith(".m3u8") || path.endsWith(".mpd") || path.endsWith(".ism") || path.endsWith(".sdp")) return
+        val player = controller ?: return
+        player.replaceMediaItem(
+            player.currentMediaItemIndex,
+            item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setTitle(title).setArtist(artist).build()).build(),
+        )
+    }""", "setMediaArtist 改 setMediaTitleAndArtist")
+
+assert s.count("[48v22]") == 2, "[48v22] 标记数异常"
+assert s.count("setMediaArtist") == 0, "[48v22] setMediaArtist 残留"
+assert s.count("setMediaTitleAndArtist") == 4, "[48v22] setMediaTitleAndArtist 调用/定义数异常"
+assert s.count("{") == s.count("}"), "[48v22] 花括号失衡"
+assert s.count("(") == s.count(")"), "[48v22] 圆括号失衡"
+open(path, "w", encoding="utf-8").write(s)
+print("[48v22] 车载歌词已改歌名位置")
+PYEOF
+fi
+# 3z 收尾断言
+grep -F -q "setMediaTitleAndArtist(item, line, song.title)" "${MVM}" || die "3z 收尾：歌词行写 TITLE 未落位"
+grep -F -q "setMediaTitleAndArtist(item, song.title, song.artist)" "${MVM}" || die "3z 收尾：回落歌名歌手未落位"
+if grep -F -q "setMediaArtist(" "${MVM}"; then die "3z 收尾：setMediaArtist 仍有残留"; fi
+
+info "== 4. Application 合并 =="
+# 4a. MyMusicApp 加 open（myMusic 侧，[已核实]：本地同提交 clone 直读 MyMusicApp.kt:50，
+#     类声明为 class MyMusicApp : Application()，上方有 @OptIn(UnstableApi::class)）
+MYAPP="app/src/main/java/com/mytv/mymusic/MyMusicApp.kt"
+if grep -F -q "open class MyMusicApp : Application()" "${MYAPP}"; then
+  info "MyMusicApp 已是 open，跳过"
+else
+  assert_count "${MYAPP}" "class MyMusicApp : Application()" 1 "MyMusicApp 类声明"
+  python3 - "${MYAPP}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old = "class MyMusicApp : Application()"
+new = "open class MyMusicApp : Application()"
+assert s.count(old) == 1, "MyMusicApp 类声明出现次数 != 1"
+s = s.replace(old, new)
+open(path, "w", encoding="utf-8").write(s)
+print("[48] MyMusicApp 已加 open")
+PYEOF
+fi
+
+# 4b. .base.App 继承 MyMusicApp（AVBox 侧，[已核实]：G1G6 §2，HEAD App.kt 类声明
+#     class App : Application()；包名 com.github.avbox.osc，文件在 base/App.kt）
+APPKT="app/src/main/java/com/github/avbox/osc/base/App.kt"
+[ -f "${APPKT}" ] || die "App.kt 不在 ${APPKT}（包名已改？G1G6 称 HEAD 包名为 com.github.avbox.osc）"
+if grep -F -q "class App : MyMusicApp()" "${APPKT}"; then
+  info ".base.App 已继承 MyMusicApp，跳过类声明改动"
+else
+  assert_count "${APPKT}" "class App : Application()" 1 "App 类声明"
+  python3 - "${APPKT}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old_decl = "class App : Application()"
+new_decl = "class App : MyMusicApp()"
+assert s.count(old_decl) == 1, "App 类声明出现次数 != 1"
+s = s.replace(old_decl, new_decl)
+if "import android.app.Application" in s:
+    assert s.count("import android.app.Application") == 1, "import android.app.Application 出现次数 != 1"
+    s = s.replace("import android.app.Application", "import com.mytv.mymusic.MyMusicApp")
+    print("[48] App.kt：import android.app.Application 已换成 MyMusicApp")
+else:
+    lines = s.split("\n")
+    pkg_idx = [i for i, ln in enumerate(lines) if ln.startswith("package ")]
+    assert len(pkg_idx) == 1, "package 行不是唯一"
+    lines.insert(pkg_idx[0] + 1, "import com.mytv.mymusic.MyMusicApp")
+    s = "\n".join(lines)
+    print("[48] App.kt：已在 package 行后插入 import MyMusicApp")
+open(path, "w", encoding="utf-8").write(s)
+print("[48] .base.App 已继承 MyMusicApp")
+PYEOF
+fi
+
+# 4c. super.onCreate() 落点：从 onCreate 开头移到 initParams() 之后、HttpClients.init() 之前
+#     [已核实]：G1G6 §2.2，HEAD App.kt onCreate：super.onCreate() 在首行，
+#     initParams() 在 BootGuard.install() 之后、Probe.trace("boot:httpClients") 之前。
+#     边缘风险（G1G6）：BootGuard 是 jar 源启动看门狗，com.mytv.mymusic.* 不在其忽略前缀里；
+#     myMusic 崩溃会被判源相关而写 marker，jar 加载期累计 3 次可能误禁用该 jar 源。
+#     列入首启验收检查项（见 STAGE48_WRITE.md），不是本脚本的否决项。
+if grep -F -q 'super.onCreate()  // [48v1]' "${APPKT}"; then
+  info "super.onCreate() 已移到 initParams() 之后，跳过"
+else
+  assert_count "${APPKT}" "super.onCreate()" 1 "App.kt super.onCreate()"
+  assert_count "${APPKT}" 'bootMark("initParams")' 1 "App.kt bootMark initParams"
+  python3 - "${APPKT}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+lines = open(path, encoding="utf-8").read().split("\n")
+idx_super = [i for i, ln in enumerate(lines) if "super.onCreate()" in ln]
+assert len(idx_super) == 1, "super.onCreate() 行数 != 1"
+del lines[idx_super[0]]
+idx_init = [i for i, ln in enumerate(lines) if 'bootMark("initParams")' in ln]
+assert len(idx_init) == 1, 'bootMark("initParams") 行数 != 1'
+indent = lines[idx_init[0]][:len(lines[idx_init[0]]) - len(lines[idx_init[0]].lstrip())]
+insert = indent + "super.onCreate()  // [48v1] MyMusicApp.onCreate：CrashReporter -> Room -> PlaybackService 等"
+lines.insert(idx_init[0] + 1, insert)
+open(path, "w", encoding="utf-8").write("\n".join(lines))
+print("[48] super.onCreate() 已移到 initParams() 之后")
+PYEOF
+fi
+# 4d. 收尾断言
+assert_count "${APPKT}" "class App : MyMusicApp()" 1 "App 继承 MyMusicApp"
+assert_count "${APPKT}" "super.onCreate()" 1 "App.kt super.onCreate() 唯一"
+assert_count "${APPKT}" "import com.mytv.mymusic.MyMusicApp" 1 "App.kt import MyMusicApp"
+info "Application 合并完成"
+
+# ============ 5. Tab 入口 MYMUSIC —— [48v2] 原样嵌入 ============
+# 以下为 stage48/tab_entry_v2.sh 原样嵌入（仅去掉独立脚本的 shebang / set -e /
+# SCRIPT_DIR / cd avbox——父脚本已做 set -e 且已 cd 到 avbox/；其余逻辑与注释逐字保留）。
+# 两态仿真（2026-11-27）：05 跑过与没跑各首跑 exit 0 + 幂等二跑零改动 + 反向 exit 1，
+# 共 4 个反向，全部通过。改锚说明见 tab_entry_v2.sh 头部注释。
+info "== 5. Tab 入口 MYMUSIC [48v2] =="
+MS=app/src/main/java/com/github/avbox/osc/ui/page/MainScreen.kt
+SX=app/src/main/res/values/strings.xml
+ICON_SRC=app/src/main/res/drawable/ic_music_page.xml
+ICON_DST=app/src/main/res/drawable/ic_tab_mymusic.xml
+
+# ---- 前置断言（HEAD 原生项，不依赖 05）----
+for f in "$MS" "$SX" "$ICON_SRC"; do
+    [ -f "$f" ] || { echo "[48v2] 缺失前置文件: $f" >&2; exit 1; }
+done
+# SETTINGS 枚举行（HEAD 原生，G1G6 §4.1 L90-95）必须唯一存在
+[ "$(grep -c 'SETTINGS(R.string.tab_mine' "$MS")" = "1" ] || { echo "[48v2] MainScreen.kt 未见唯一 SETTINGS 枚举行" >&2; exit 1; }
+# AppTab.SETTINGS -> 内容分支（HEAD 原生，G1G6 §4.1 L315-320）必须唯一存在
+[ "$(grep -c 'AppTab.SETTINGS ->' "$MS")" = "1" ] || { echo "[48v2] MainScreen.kt 未见唯一 AppTab.SETTINGS 分支" >&2; exit 1; }
+# tab_mine 字符串行（HEAD 原生，G1G6 §6 L207）必须唯一存在
+[ "$(grep -c 'name="tab_mine"' "$SX")" = "1" ] || { echo "[48v2] strings.xml 未见唯一 tab_mine 行" >&2; exit 1; }
+
+# ---- 1. MainScreen.kt：枚举 + 内容分支（python 做，避免 bash 引号问题）----
+python3 - "$MS" <<'PYEOF'
+import sys
+
+ms_file = sys.argv[1]
+with open(ms_file, 'r', encoding='utf-8') as f:
+    lines = f.read().split('\n')
+
+# 1a. AppTab 枚举加 MYMUSIC（插在 SETTINGS 行之后，即枚举末尾；行定位，不依赖后继项）
+#     [48v2] 改锚：原 [48v1] 锚 MUSIC 行（05 产物），现锚 SETTINGS 行（HEAD 原生）
+if any('MYMUSIC(R.string.tab_mymusic' in ln for ln in lines):
+    print("[48v2] 枚举 MYMUSIC 已存在，跳过")
+else:
+    idx = [i for i, ln in enumerate(lines) if 'SETTINGS(R.string.tab_mine' in ln]
+    assert len(idx) == 1, f"[48v2] SETTINGS 枚举行不是唯一：{len(idx)} 行"
+    i = idx[0]
+    indent = lines[i][:len(lines[i]) - len(lines[i].lstrip())]
+    lines.insert(i + 1, indent + 'MYMUSIC(R.string.tab_mymusic, R.drawable.ic_tab_mymusic), // [48v2]')
+    print("[48v2] 枚举 MYMUSIC 已添加")
+
+# 1b. 内容分支：点按钮起 myMusic MainActivity（无 extras；类名用全限定，
+#     避开与 AVBox 自身 com.github.avbox.osc.ui.MainActivity 的 import 冲突）
+#     [48v2] 改锚：原 [48v1] 锚 AppTab.MUSIC -> 分支（05 产物），现锚 AppTab.SETTINGS -> 分支（HEAD 原生）
+if any('AppTab.MYMUSIC ->' in ln for ln in lines):
+    print("[48v2] 内容分支 MYMUSIC 已存在，跳过")
+else:
+    idx = [i for i, ln in enumerate(lines) if 'AppTab.SETTINGS ->' in ln]
+    assert len(idx) == 1, f"[48v2] AppTab.SETTINGS 内容分支不是唯一：{len(idx)} 行"
+    i = idx[0]
+    indent = lines[i][:len(lines[i]) - len(lines[i].lstrip())]
+    branch = (indent + 'AppTab.MYMUSIC -> { val ctx = LocalContext.current; '
+              'Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { '
+              'Button(onClick = { ctx.startActivity(Intent(ctx, com.mytv.mymusic.MainActivity::class.java)) }) '
+              '{ Text("进入 myMusic") } } } // [48v2]')
+    lines.insert(i + 1, branch)
+    print("[48v2] 内容分支 MYMUSIC 已添加")
+
+# 1c. 所需 import（05 已加过时直接跳过；缺失才补，与 modify_mainscreen.py 同款做法）
+#     插在 package 行之后：MainScreen.kt:1 是 @file:OptIn(...)，插文件头会编译不过
+#     （G1G6_VERIFY §4.5；05 跑过后 6 个 import 已存在，正常不触发；05 没跑时 6 个全缺，在此补齐）
+missing = [imp for imp in ["import android.content.Intent",
+            "import androidx.compose.ui.platform.LocalContext",
+            "import androidx.compose.foundation.layout.Box",
+            "import androidx.compose.ui.Alignment",
+            "import androidx.compose.material3.Button",
+            "import androidx.compose.material3.Text"] if imp not in '\n'.join(lines)]
+if missing:
+    pkg = [i for i, ln in enumerate(lines) if ln.startswith('package ')]
+    assert len(pkg) == 1, f"[48v2] package 行不是唯一：{len(pkg)} 行"
+    for j, imp in enumerate(missing):
+        lines.insert(pkg[0] + 1 + j, imp)
+        print(f"[48v2] import 已补：{imp}")
+content = '\n'.join(lines)
+
+# 1d. 括号平衡校验（大段替换后必查；只数括号，不算验过分隔符——本行无多参数调用）
+pairs = [('{', '}'), ('(', ')'), ('[', ']')]
+for o, c in pairs:
+    assert content.count(o) == content.count(c), \
+        f"[48v2] 括号失衡 {o}{c}: {content.count(o)} vs {content.count(c)}"
+print(f"[48v2] 括号平衡通过：{{}}={content.count(chr(123))} ()={content.count(chr(40))} []={content.count(chr(91))}")
+
+with open(ms_file, 'w', encoding='utf-8') as f:
+    f.write(content)
+print("[48v2] MainScreen.kt 修改完成")
+PYEOF
+
+# ---- 2. 字符串资源：tab_mymusic（插在 HEAD 原生的 tab_mine 行之后）----
+# [48v2] 改锚：原 [48v1] 锚 05 的 tab_music 行，现锚 HEAD 原生的 tab_mine 行（G1G6 §6 L207）
+if grep -q 'name="tab_mymusic"' "$SX"; then
+    echo "[48v2] 字符串 tab_mymusic 已存在，跳过"
+else
+    sed -i 's|<string name="tab_mine">我的</string>|<string name="tab_mine">我的</string>\n    <string name="tab_mymusic">音乐</string> <!-- [48v2][48v10] -->|' "$SX"
+    grep -q 'name="tab_mymusic"' "$SX" || { echo "[48v2] tab_mymusic 写入失败" >&2; exit 1; }
+    echo "[48v2] 字符串 tab_mymusic 已添加"
+fi
+
+# ---- 3. 图标：复用 05 的做法（ic_music_page.xml 复制一份改名；不新画图）----
+# 注：ic_music_page.xml 是 AVBox HEAD 原生文件（G1G6 §9 已直读下载），不是 05 的产物，
+#     故 05 跑过与否均可复制。myMusic 自带品牌图标 res/drawable/ic_stat_mymusic.xml
+#     （屏幕框+音符）是更贴切的 Tab 图标，但它在 myMusic 源码树里，本脚本运行时源码合并
+#     脚本未必已跑；先用 05 同款复制做法保构建，待源码并入脚本落地后再换品牌图标。
+if [ -f "$ICON_DST" ]; then
+    echo "[48v2] 图标 ic_tab_mymusic.xml 已存在，跳过"
+else
+    cp "$ICON_SRC" "$ICON_DST"
+    echo "[48v2] 图标 ic_tab_mymusic.xml 已添加（复制自 ic_music_page.xml）"
+fi
+
+# ---- 4. 收尾断言 ----
+grep -q 'MYMUSIC(R.string.tab_mymusic' "$MS"
+grep -q 'AppTab.MYMUSIC ->' "$MS"
+grep -q 'name="tab_mymusic"' "$SX"
+[ -f "$ICON_DST" ]
+echo "[48v2] myMusic Tab 入口添加完成"
+
+# ============ 6. Manifest 合并 ============
+# 依据：stage1/manifest_merge.md + manifest_merge_draft.xml（myMusic 真实清单 253 行，HEAD 1c14ca28）。
+# AVBox 侧行号以本地旧检出（150 行清单）为准、未对 HEAD 66b1691f 复核——
+# 故锚点一律用特征字符串 grep（全文唯一断言），不用行号。
+# [已核实] 仅 android:name=".base.App"（G1G6 §2.1，HEAD Manifest L40）；
+# 其余 AVBox 侧锚点（权限行、FileProvider、queries）均为 [未核实]。
+info "== 6. Manifest 合并 =="
+MANIFEST="app/src/main/AndroidManifest.xml"
+[ -f "${MANIFEST}" ] || die "AndroidManifest.xml 不在 ${MANIFEST}"
+assert_count "${MANIFEST}" 'android:name=".base.App"' 1 "Manifest android:name=.base.App [已核实]"
+assert_count "${MANIFEST}" "<application" 1 "Manifest <application"
+assert_count "${MANIFEST}" "</application>" 1 "Manifest </application>"
+
+python3 - "${MANIFEST}" <<'PYEOF'
+import sys, re
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+orig = s
+def must_once(sub, label):
+    n = s.count(sub)
+    assert n == 1, f"[48v1] Manifest 锚点不符 [{label}]：'{sub}' 出现 {n} 次，期望 1 次"
+    return n
+def has(sub):
+    return sub in s
+
+# --- 6.0 xmlns:tools（InitializationProvider 用 tools:node，须有该命名空间）---
+# [未核实]：manifest_merge.md 称 AVBox 清单已有 xmlns:tools（本地旧检出）；缺失则补。
+if not has("xmlns:tools="):
+    m = re.search(r"<manifest\b", s)
+    assert m, "[48v1] 未找到 <manifest 标签"
+    # 在 <manifest 之后插入命名空间声明
+    s = s[:m.end()] + '\n    xmlns:tools="http://schemas.android.com/tools"' + s[m.end():]
+    print("[48v1] 已补 xmlns:tools 命名空间")
+else:
+    print("[48v1] xmlns:tools 已存在，跳过")
+
+# --- 6.1 权限 +5（插在 <application 之前；已存在则跳过）---
+# [未核实]：AVBox 清单无对应项（本地旧检出）；每条按权限名去重。
+perms = [
+    "android.permission.WAKE_LOCK",
+    "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+    "android.permission.SYSTEM_ALERT_WINDOW",
+    "android.permission.MODIFY_AUDIO_SETTINGS",
+    "android.permission.RECORD_AUDIO",
+]
+app_idx = s.index("<application")
+add_perms = []
+for p in perms:
+    if not has('android:name="%s"' % p):
+        add_perms.append('    <uses-permission android:name="%s" /> <!-- [48v1] -->' % p)
+    else:
+        print(f"[48v1] 权限已存在，跳过：{p}")
+if add_perms:
+    s = s[:app_idx] + "\n".join(add_perms) + "\n" + s[app_idx:]
+    print(f"[48v1] 已加权限 {len(add_perms)} 条")
+
+# --- 6.1b WRITE_EXTERNAL_STORAGE：AVBox 已有 maxSdkVersion=32 则不动；整条缺失才补（32）---
+# [未核实]：AVBox :15 有该权限 maxSdkVersion=32（本地旧检出）；myMusic 的 28 不另加（防合并冲突）。
+if not has('android:name="android.permission.WRITE_EXTERNAL_STORAGE"'):
+    app_idx = s.index("<application")
+    line = '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="32" /> <!-- [48v1] -->'
+    s = s[:app_idx] + line + "\n" + s[app_idx:]
+    print("[48v1] WRITE_EXTERNAL_STORAGE 缺失，已补 maxSdkVersion=32")
+else:
+    print("[48v1] WRITE_EXTERNAL_STORAGE 已存在，保留 AVBox 的 maxSdkVersion，不另加")
+
+# --- 6.2 uses-feature +2（插在 <application 之前）---
+# [未核实]：touchscreen 一项 AVBox 已有，不重复；leanback/microphone 新增。
+features = [
+    ('android.software.leanback', '    <uses-feature android:name="android.software.leanback" android:required="false" /> <!-- [48v1] -->'),
+    ('android.hardware.microphone', '    <uses-feature android:name="android.hardware.microphone" android:required="false" /> <!-- [48v1] -->'),
+]
+app_idx = s.index("<application")
+add_feat = []
+for name, line in features:
+    if not has('android:name="%s"' % name):
+        add_feat.append(line)
+    else:
+        print(f"[48v1] uses-feature 已存在，跳过：{name}")
+if add_feat:
+    s = s[:app_idx] + "\n".join(add_feat) + "\n" + s[app_idx:]
+    print(f"[48v1] 已加 uses-feature {len(add_feat)} 条")
+
+# --- 6.3 queries +8 intent ---
+# [未核实]：AVBox 现有 queries（本地旧检出 :43-54）是 1 个 VIEW/https intent + 5 个播放器包名，
+# 无冲突。去重键按 action/data：VIEW+apk 与 INSTALL_PACKAGE+apk 共用 apk mimeType 键；
+# SEND+json 与 CREATE_DOCUMENT+json 共用 application/json 键。
+INTENTS = [
+    ("android.speech.RecognitionService",
+     '        <intent>\n            <action android:name="android.speech.RecognitionService" />\n        </intent>'),
+    ("android.speech.action.RECOGNIZE_SPEECH",
+     '        <intent>\n            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />\n        </intent>'),
+    ("application/vnd.android.package-archive",
+     '        <intent>\n            <action android:name="android.intent.action.VIEW" />\n            <data android:mimeType="application/vnd.android.package-archive" />\n        </intent>\n'
+     '        <intent>\n            <action android:name="android.intent.action.INSTALL_PACKAGE" />\n            <data android:mimeType="application/vnd.android.package-archive" />\n        </intent>'),
+    ("android.intent.action.OPEN_DOCUMENT_TREE",
+     '        <intent>\n            <action android:name="android.intent.action.OPEN_DOCUMENT_TREE" />\n        </intent>'),
+    ("application/json",
+     '        <intent>\n            <action android:name="android.intent.action.SEND" />\n            <data android:mimeType="application/json" />\n        </intent>\n'
+     '        <intent>\n            <action android:name="android.intent.action.CREATE_DOCUMENT" />\n            <data android:mimeType="application/json" />\n        </intent>'),
+    ("android.intent.action.OPEN_DOCUMENT",
+     '        <intent>\n            <action android:name="android.intent.action.OPEN_DOCUMENT" />\n            <data android:mimeType="*/*" />\n        </intent>'),
+]
+add_intents = []
+for key, block in INTENTS:
+    if has(key):
+        print(f"[48v1] queries intent 已存在，跳过（键：{key}）")
+    else:
+        add_intents.append(block)
+if add_intents:
+    if "<queries>" in s:
+        assert s.count("</queries>") == 1, "[48v1] </queries> 不是唯一"
+        q_idx = s.index("</queries>")
+        s = s[:q_idx] + "\n".join(add_intents) + "\n    " + s[q_idx:]
+        print(f"[48v1] 已向现有 <queries> 追加 intent {len(add_intents)} 组")
+    else:
+        app_idx = s.index("<application")
+        block = "    <queries>\n" + "\n".join(add_intents) + "\n    </queries>\n"
+        s = s[:app_idx] + block + s[app_idx:]
+        print(f"[48v1] AVBox 无 <queries>，已新建并写入 intent {len(add_intents)} 组")
+
+# --- 6.4 <application> 属性 +3（插在 android:name=".base.App" 之后；逐项去重）---
+# [已核实] android:name=".base.App"（G1G6 §2.1，HEAD L40）；三属性为 myMusic 有、AVBox 无。
+attrs = [
+    ('android:dataExtractionRules="@xml/data_extraction_rules"', '        android:dataExtractionRules="@xml/data_extraction_rules"'),
+    ('android:fullBackupContent="@xml/backup_rules"', '        android:fullBackupContent="@xml/backup_rules"'),
+    ('android:enableOnBackInvokedCallback="true"', '        android:enableOnBackInvokedCallback="true"'),
+]
+anchor = 'android:name=".base.App"'
+must_once(anchor, 'android:name=".base.App"')
+missing_attrs = [line for key, line in attrs if not has(key)]
+for key, line in attrs:
+    if has(key):
+        print(f"[48v1] application 属性已存在，跳过：{key}")
+if missing_attrs:
+    s = s.replace(anchor, anchor + "\n" + "\n".join(missing_attrs), 1)
+    print(f"[48v1] 已加 application 属性 {len(missing_attrs)} 项")
+
+# --- 6.5 lyricon meta-data +4（插在 </application> 之前；逐项去重）---
+# [未核实]：myMusic 真实清单行 95-100；AVBox 无。
+lyricon = [
+    ('lyricon_module"', '    <meta-data android:name="lyricon_module" android:value="true" /> <!-- [48v1] -->'),
+    ('lyricon_module_author', '    <meta-data android:name="lyricon_module_author" android:value="mytv-android" /> <!-- [48v1] -->'),
+    ('lyricon_module_description', '    <meta-data\n        android:name="lyricon_module_description"\n        android:value="myMusic 歌曲、歌词与播放状态" /> <!-- [48v1] -->'),
+    ('lyricon_module_tags', '    <meta-data android:name="lyricon_module_tags" android:resource="@array/lyricon_module_tags" /> <!-- [48v1] -->'),
+]
+add_meta = []
+for key, line in lyricon:
+    if has(key):
+        print(f"[48v1] lyricon meta-data 已存在，跳过：{key}")
+    else:
+        add_meta.append(line)
+
+# --- 6.6 组件 +6（插在 </application> 之前；逐项按 android:name 去重）---
+# [未核实]：myMusic 真实清单原文；MainActivity 已删整个 intent-filter（只留一个桌面入口）。
+components = [
+    ("com.mytv.mymusic.MainActivity",
+     '    <activity\n        android:name="com.mytv.mymusic.MainActivity"\n        android:exported="true"\n        android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize" /> <!-- [48v1] -->'),
+    ("com.mytv.mymusic.playback.PlaybackService",
+     '    <service\n        android:name="com.mytv.mymusic.playback.PlaybackService"\n        android:exported="true"\n        android:foregroundServiceType="mediaPlayback">\n        <intent-filter>\n            <action android:name="androidx.media3.session.MediaSessionService" />\n        </intent-filter>\n    </service> <!-- [48v1] -->'),
+    ("com.mytv.mymusic.playback.ResumeButtonReceiver",
+     '    <receiver\n        android:name="com.mytv.mymusic.playback.ResumeButtonReceiver"\n        android:exported="true">\n        <intent-filter>\n            <action android:name="android.intent.action.MEDIA_BUTTON" />\n        </intent-filter>\n    </receiver> <!-- [48v1] -->'),
+    ("com.mytv.mymusic.overlay.FloatingLyricsService",
+     '    <service\n        android:name="com.mytv.mymusic.overlay.FloatingLyricsService"\n        android:exported="false" /> <!-- [48v1] -->'),
+    ("com.mytv.mymusic.data.subsonic.SubsonicCoverProvider",
+     '    <provider\n        android:name="com.mytv.mymusic.data.subsonic.SubsonicCoverProvider"\n        android:authorities="${applicationId}.subsonic-covers"\n        android:exported="false"\n        android:grantUriPermissions="false" /> <!-- [48v1] -->'),
+    ("androidx.startup.InitializationProvider",
+     '    <provider\n        android:name="androidx.startup.InitializationProvider"\n        android:authorities="${applicationId}.androidx-startup"\n        android:exported="false"\n        tools:node="merge">\n        <meta-data\n            android:name="androidx.work.WorkManagerInitializer"\n            android:value="androidx.startup"\n            tools:node="remove" />\n    </provider> <!-- [48v1] -->'),
+]
+add_comp = []
+for name, block in components:
+    if has('android:name="%s"' % name):
+        print(f"[48v1] 组件已存在，跳过：{name}")
+    else:
+        add_comp.append(block)
+
+# --- 6.7 FileProvider：AVBox 已有则不动；缺失才按标准块补一个（file_paths 内容见第 8 节合并）---
+# [未核实]：AVBox 清单 :128-136 有 FileProvider（本地旧检出）；若 HEAD 缺失才补。
+if has("androidx.core.content.FileProvider"):
+    print("[48v1] FileProvider 已存在，保留 AVBox 的写法，不另加")
+else:
+    add_comp.append(
+     '    <provider\n        android:name="androidx.core.content.FileProvider"\n        android:authorities="${applicationId}.fileprovider"\n        android:exported="false"\n        android:grantUriPermissions="true">\n        <meta-data\n            android:name="android.support.FILE_PROVIDER_PATHS"\n            android:resource="@xml/file_paths" />\n    </provider> <!-- [48v1] AVBox 原无 FileProvider 时补 -->')
+    print("[48v1] AVBox 无 FileProvider，已按标准块补一个")
+
+# --- 6.5+6.6+6.7 统一插在 </application> 之前 ---
+to_insert = add_meta + add_comp
+if to_insert:
+    assert s.count("</application>") == 1, "[48v1] </application> 不是唯一"
+    idx = s.index("</application>")
+    s = s[:idx] + "\n".join(to_insert) + "\n" + s[idx:]
+    print(f"[48v1] 已向 </application> 前插入 {len(to_insert)} 块（meta-data {len(add_meta)} + 组件 {len(add_comp)}）")
+
+# --- 6.8 XML 良构校验 ---
+import xml.etree.ElementTree as ET
+try:
+    ET.fromstring(s)
+except ET.ParseError as e:
+    open("/tmp/manifest_48v1_broken.xml", "w", encoding="utf-8").write(s)
+    print(f"[48v1] Manifest XML 解析失败：{e}；破损版已存 /tmp/manifest_48v1_broken.xml", file=sys.stderr)
+    sys.exit(1)
+print("[48v1] Manifest XML 良构校验通过")
+if s != orig:
+    open(path, "w", encoding="utf-8").write(s)
+    print("[48v1] AndroidManifest.xml 已写入")
+else:
+    print("[48v1] Manifest 无改动（全部已在位）")
+PYEOF
+# 6.9 收尾断言（grep 特征字符串）
+assert_count "${MANIFEST}" 'android.permission.WAKE_LOCK' 1 "Manifest WAKE_LOCK"
+assert_count "${MANIFEST}" 'android.permission.RECORD_AUDIO' 1 "Manifest RECORD_AUDIO"
+assert_count "${MANIFEST}" 'android.software.leanback' 1 "Manifest leanback"
+assert_count "${MANIFEST}" 'android.hardware.microphone' 1 "Manifest microphone"
+# 注意：锚点必须带 android:name="..." 的闭合引号——4 条 lyricon meta-data
+# （lyricon_module / _author / _description / _tags）都含 lyricon_module 前缀，
+# 裸串会数出 4 行（2026-11-27 第二轮 CI 红根因）；带闭合引号只命中第一条。
+assert_count "${MANIFEST}" 'android:name="lyricon_module"' 1 "Manifest lyricon_module"
+assert_count "${MANIFEST}" 'com.mytv.mymusic.MainActivity' 1 "Manifest MainActivity"
+assert_count "${MANIFEST}" 'com.mytv.mymusic.playback.PlaybackService' 1 "Manifest PlaybackService"
+assert_count "${MANIFEST}" 'androidx.startup.InitializationProvider' 1 "Manifest InitializationProvider"
+assert_at_least "${MANIFEST}" 'android.speech.RecognitionService' 1 "Manifest queries RecognitionService"
+info "Manifest 合并完成"
+
+# ============ 7. 依赖 ============
+# 依据：stage0/dependencies.md（myMusic 真实 catalog/app build.gradle.kts，HEAD 1c14ca28；
+#       AVBox 侧以本地旧检出为准，[未核实]）。catalog 锚点用特征字符串 grep + fail-fast。
+# 路线（已定，见 STAGE48_WRITE.md）：
+#   - material3 不加 strictly，按 AVBox 的 alpha29 编（AVBox 现有代码按 alpha29 写）；
+#   - MaterialKolor 统一到 6.0.0（2026-11-27 第十轮 CI 红根因：5.0.1 的 material-kolor
+#     与 6.0.0 的 material-kolor-core-android 同含 Contrast/MaterialKolors，
+#     checkDebugDuplicateClasses 报错。不同坐标不能共存，必须统一版本。
+#     改法：AVBox 现有 materialKolor 版本键 5.0.1 -> 6.0.0，materialkolor 别名
+#     模块 material-kolor -> material-kolor-material3；myMusic 的两个别名改指
+#     同一版本键 materialKolor，不再另起 materialKolor6）；
+#   - QuickJS 不另加 2.4.0 依赖，沿用 AVBox 现有 :quickjs 模块（导出 wrapper-android 3.2.3）；
+#   - Room 按 dependencies.md §3 双版本共存（roomLegacy 2.8.5 + 双 KSP，sqlite 默认解析 2.7.1 不强制）。
+info "== 7. 依赖 =="
+CATALOG="gradle/libs.versions.toml"
+APPBG="app/build.gradle.kts"
+[ -f "${CATALOG}" ] || die "libs.versions.toml 不在 ${CATALOG}"
+[ -f "${APPBG}" ] || die "app/build.gradle.kts 不在 ${APPBG}"
+assert_count "${CATALOG}" "[versions]" 1 "catalog [versions]"
+assert_count "${CATALOG}" "[libraries]" 1 "catalog [libraries]"
+assert_count "${CATALOG}" "[plugins]" 1 "catalog [plugins]"
+# 模块构建必需的既有别名/版本键（[未核实]：本地旧检出称 AVBox 有；缺失即 exit 1）
+assert_count "${CATALOG}" "android-library" 1 "catalog android-library 插件别名"
+assert_at_least "${CATALOG}" "compileSdk" 1 "catalog compileSdk 版本键"
+assert_at_least "${CATALOG}" "minSdk" 1 "catalog minSdk 版本键"
+assert_at_least "${CATALOG}" 'media3 = ' 1 "catalog media3 版本键"
+assert_at_least "${CATALOG}" 'kotlin = ' 1 "catalog kotlin 版本键"
+assert_count "${APPBG}" "dependencies {" 1 "app build.gradle.kts dependencies 块"
+assert_count "${APPBG}" "plugins {" 1 "app build.gradle.kts plugins 块"
+# QuickJS：沿用 AVBox 现有 :quickjs 模块（[未核实]：本地旧检出称 app build.gradle.kts 有 project(":quickjs")）
+assert_at_least "${APPBG}" 'project(":quickjs")' 1 "app build.gradle.kts :quickjs 模块"
+
+python3 - "${CATALOG}" <<'PYEOF'
+import sys, re
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+orig = s
+lines = s.split("\n")
+
+def section_range(header):
+    idx = [i for i, ln in enumerate(lines) if ln.strip() == header]
+    assert len(idx) == 1, f"[48v1] catalog {header} 不是唯一"
+    start = idx[0]
+    end = len(lines)
+    for j in range(start + 1, len(lines)):
+        if lines[j].startswith("[") and lines[j].strip().endswith("]"):
+            end = j
+            break
+    return start, end
+
+def version_key_exists(key):
+    return any(re.match(rf"^{re.escape(key)}\s*=", ln) for ln in lines)
+
+def alias_exists(alias):
+    return any(re.match(rf"^{re.escape(alias)}\s*=", ln) for ln in lines)
+
+def version_ref_of_module(module):
+    # 若该 module 已在 catalog 里（别名可能不同），返回其 version.ref（或 inline version）
+    for ln in lines:
+        if module in ln:
+            m = re.search(r'version\.ref\s*=\s*"([^"]+)"', ln)
+            if m:
+                return m.group(1)
+            m = re.search(r'version\s*=\s*"([^"]+)"', ln)
+            if m:
+                return ("inline", m.group(1))
+    return None
+
+# --- 7.1 版本键（插在 [libraries] 之前；已存在则跳过）---
+v_start, v_end = section_range("[versions]")
+lib_start, lib_end = section_range("[libraries]")
+new_versions = [
+    ("navigationCompose", '"2.9.8"'),
+    ("datastore", '"1.2.1"'),
+    ("work", '"2.10.5"'),
+    ("glance", '"1.2.0"'),
+    ("haze", '"2.0.1"'),
+    ("lyricon", '"0.1.70"'),
+    ("roomLegacy", '"2.8.5"'),
+    ("window", '"1.5.1"'),
+    ("profileinstaller", '"1.4.1"'),
+    ("kotlinxSerialization", '"1.11.0"'),
+    ("kotlinxCoroutines", '"1.10.2"'),
+    ("coreKtx", '"1.19.1"'),
+    ("checkerQual", '"3.42.0"'),
+    ("buildTools", '"37.0.0"'),
+]
+added_v = []
+for key, val in new_versions:
+    if version_key_exists(key):
+        print(f"[48v1] 版本键已存在，跳过：{key}")
+    else:
+        lines.insert(lib_start, f'{key} = {val}')
+        lib_start += 1
+        added_v.append(key)
+        print(f"[48v1] 版本键已加：{key} = {val}")
+print(f"[48v1] 版本键共加 {len(added_v)} 个")
+
+# --- 7.2 库别名（插在 [plugins] 之前；已存在则跳过）---
+plug_start, plug_end = section_range("[plugins]")
+# annotation 的 version.ref：优先 AVBox 现有 androidxAnnotation（1.11.0），否则新键 annotation
+if not version_key_exists("androidxAnnotation") and not version_key_exists("annotation"):
+    lines.insert(lib_start, 'annotation = "1.11.0"')
+    lib_start += 1
+    plug_start += 1
+    print('[48v1] 版本键已加：annotation = "1.11.0"（AVBox 无 androidxAnnotation 键时补）')
+if version_key_exists("androidxAnnotation"):
+    annotation_ref = "androidxAnnotation"
+else:
+    annotation_ref = "annotation"
+new_libs = [
+    ("androidx-navigation-compose", "androidx.navigation:navigation-compose", "navigationCompose"),
+    ("androidx-datastore-preferences", "androidx.datastore:datastore-preferences", "datastore"),
+    ("androidx-work-runtime-ktx", "androidx.work:work-runtime-ktx", "work"),
+    ("androidx-glance-appwidget", "androidx.glance:glance-appwidget", "glance"),
+    # 注意：别名不能叫 haze / haze-blur——Gradle 里别名若是另一别名的前缀，libs.haze 会
+    # 生成成组访问器（HazeLibraryAccessors）而非依赖，implementation(libs.haze) 报
+    # "Cannot convert ... HazeLibraryAccessors"（2026-11-27 第四轮 CI 红根因，app
+    # build.gradle.kts:119）。改叫 haze-core / haze-blur-core，三个别名互不为前缀。
+    ("haze-core", "dev.chrisbanes.haze:haze", "haze"),
+    ("haze-blur-core", "dev.chrisbanes.haze:haze-blur", "haze"),
+    ("haze-blur-materials", "dev.chrisbanes.haze:haze-blur-materials", "haze"),
+    ("lyricon-provider", "io.github.proify.lyricon:provider", "lyricon"),
+    ("lyricon-subscriber", "io.github.proify.lyricon:subscriber", "lyricon"),
+    ("androidx-media3-common", "androidx.media3:media3-common", "media3"),
+    ("androidx-media3-datasource-okhttp", "androidx.media3:media3-datasource-okhttp", "media3"),
+    ("androidx-media3-decoder", "androidx.media3:media3-decoder", "media3"),
+    ("androidx-media3-session", "androidx.media3:media3-session", "media3"),
+    ("androidx-room-legacy-runtime", "androidx.room:room-runtime", "roomLegacy"),
+    ("androidx-room-legacy-ktx", "androidx.room:room-ktx", "roomLegacy"),
+    ("androidx-room-legacy-compiler", "androidx.room:room-compiler", "roomLegacy"),
+    ("androidx-window", "androidx.window:window", "window"),
+    ("androidx-profileinstaller", "androidx.profileinstaller:profileinstaller", "profileinstaller"),
+    ("kotlinx-serialization-json", "org.jetbrains.kotlinx:kotlinx-serialization-json", "kotlinxSerialization"),
+    ("kotlinx-coroutines-android", "org.jetbrains.kotlinx:kotlinx-coroutines-android", "kotlinxCoroutines"),
+    ("androidx-core-ktx", "androidx.core:core-ktx", "coreKtx"),
+    ("checker-qual", "org.checkerframework:checker-qual", "checkerQual"),
+    ("material-kolor-material3", "com.materialkolor:material-kolor-material3", "materialKolor"),
+    ("material-kolor-palette", "com.materialkolor:material-kolor-palette", "materialKolor"),
+]
+added_l = []
+for alias, module, ref in new_libs:
+    if alias_exists(alias):
+        print(f"[48v1] 库别名已存在，跳过：{alias}")
+    else:
+        lines.insert(plug_start, f'{alias} = {{ module = "{module}", version.ref = "{ref}" }}')
+        plug_start += 1
+        added_l.append(alias)
+        print(f"[48v1] 库别名已加：{alias}")
+print(f"[48v1] 库别名共加 {len(added_l)} 个")
+# media3-exoplayer / annotation：模块构建必需的 accessor；若 AVBox 已有该 module 但别名不同，
+# 补一个同名别名（与既有条目同版本），否则按给定 version.ref 新建。
+for alias, module, default_ref in [
+    ("androidx-media3-exoplayer", "androidx.media3:media3-exoplayer", "media3"),
+    ("androidx-annotation", "androidx.annotation:annotation", annotation_ref),
+]:
+    if alias_exists(alias):
+        print(f"[48v1] 库别名已存在，跳过：{alias}")
+        continue
+    existing_ref = version_ref_of_module(module)
+    if isinstance(existing_ref, tuple):
+        # 既有条目用 inline version；新别名用同名版本键（media3/annotation 键必存在，否则下面断言会拦）
+        ref = default_ref
+        print(f"[48v1] {module} 已有 inline 版本 {existing_ref[1]}，新别名 {alias} 用 version.ref={ref}")
+    elif existing_ref:
+        ref = existing_ref
+        print(f"[48v1] {module} 已有 version.ref={ref}，新别名 {alias} 沿用")
+    else:
+        ref = default_ref
+        print(f"[48v1] {module} 不在 catalog，新别名 {alias} 用 version.ref={ref}")
+    assert version_key_exists(ref), f"[48v1] 版本键缺失：{ref}（{alias} 的 version.ref 无此键）"
+    lines.insert(plug_start, f'{alias} = {{ module = "{module}", version.ref = "{ref}" }}')
+    plug_start += 1
+    added_l.append(alias)
+    print(f"[48v1] 库别名已加：{alias}")
+
+# --- 7.3 插件别名 kotlin-serialization（追加到文件末尾；已存在则跳过）---
+if alias_exists("kotlin-serialization"):
+    print("[48v1] 插件别名已存在，跳过：kotlin-serialization")
+else:
+    assert version_key_exists("kotlin"), "[48v1] 版本键缺失：kotlin（kotlin-serialization 的 version.ref）"
+    lines.append('kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }')
+    print("[48v1] 插件别名已加：kotlin-serialization")
+
+s = "\n".join(lines)
+if s != orig:
+    open(path, "w", encoding="utf-8").write(s)
+    print("[48v1] libs.versions.toml 已写入")
+else:
+    print("[48v1] libs.versions.toml 无改动（全部已在位）")
+PYEOF
+
+# 7.4 app/build.gradle.kts：插件 + 依赖（插在 plugins { / dependencies { 块内第一行）
+python3 - "${APPBG}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+orig = s
+lines = s.split("\n")
+def find_block(header):
+    idx = [i for i, ln in enumerate(lines) if header in ln]
+    assert len(idx) == 1, f"[48v1] {header} 不是唯一"
+    return idx[0]
+# 插件：alias(libs.plugins.kotlin.serialization)（myMusic app build.gradle.kts:7）
+plug_alias = "alias(libs.plugins.kotlin.serialization)"
+if plug_alias in s:
+    print("[48v1] 插件 alias 已存在，跳过：kotlin.serialization")
+else:
+    pi = find_block("plugins {")
+    lines.insert(pi + 1, "    " + plug_alias + " // [48v1]")
+    print("[48v1] 插件 alias 已加：kotlin.serialization")
+    s = "\n".join(lines)
+    lines = s.split("\n")
+# 依赖：新依赖插在 dependencies { 块内第一行（gradle 依赖注入铁律）
+deps = [
+    'implementation(libs.androidx.navigation.compose)',
+    'implementation(libs.androidx.datastore.preferences)',
+    'implementation(libs.androidx.work.runtime.ktx)',
+    'implementation(libs.androidx.glance.appwidget)',
+    'implementation(libs.haze.core)',
+    'implementation(libs.haze.blur.core)',
+    'implementation(libs.haze.blur.materials)',
+    'implementation(libs.lyricon.provider)',
+    'implementation(libs.lyricon.subscriber)',
+    'implementation(libs.androidx.media3.common)',
+    'implementation(libs.androidx.media3.datasource.okhttp)',
+    'implementation(libs.androidx.media3.session)',
+    'implementation(libs.material.kolor.material3)',
+    'implementation(libs.material.kolor.palette)',
+    'implementation(libs.kotlinx.serialization.json)',
+    'implementation(libs.kotlinx.coroutines.android)',
+    'implementation(libs.androidx.core.ktx)',
+    'implementation(libs.androidx.window)',
+    'implementation(libs.androidx.profileinstaller)',
+    'implementation(libs.androidx.room.legacy.runtime)',
+    'implementation(libs.androidx.room.legacy.ktx)',
+    'ksp(libs.androidx.room.legacy.compiler)',
+    'implementation(project(":lib-decoder-flac"))',
+    'implementation(project(":lib-runtime-lx"))',
+]
+di = find_block("dependencies {")
+added = 0
+# 从后往前插，保证最终顺序与 deps 列表一致
+for dep in reversed(deps):
+    if dep in s:
+        print(f"[48v1] 依赖已存在，跳过：{dep}")
+    else:
+        lines.insert(di + 1, "    " + dep + " // [48v1]")
+        added += 1
+        s = "\n".join(lines)
+        lines = s.split("\n")
+print(f"[48v1] app/build.gradle.kts 依赖共加 {added} 行")
+s = "\n".join(lines)
+if s != orig:
+    open(path, "w", encoding="utf-8").write(s)
+    print("[48v1] app/build.gradle.kts 已写入")
+else:
+    print("[48v1] app/build.gradle.kts 无改动（全部已在位）")
+PYEOF
+
+# 7.4b app/build.gradle.kts：material3 实验 API opt-in（myMusic app build.gradle.kts:84-87
+#      模块层 opt-in；AVBox app build 无此 opt-in，myMusic 源码里 ExperimentalMaterial3Api /
+#      Expressive 用法全报 e: "This material3 API is experimental..."。
+#      2026-11-27 第五轮 CI 红根因之一。）
+python3 - "${APPBG}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+lines = s.split("\n")
+if "ExperimentalMaterial3Api" in s:
+    print("[48v1] material3 opt-in 已存在，跳过")
+else:
+    idx = [i for i, ln in enumerate(lines) if "compilerOptions {" in ln]
+    assert len(idx) == 1, "[48v1] compilerOptions { 不是唯一"
+    ci = idx[0]
+    optin = [
+        '        // [48v1] myMusic 植入：opt-in 实验性 Material3 API（myMusic 模块层同款）',
+        '        freeCompilerArgs.addAll(',
+        '            "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api",',
+        '            "-opt-in=androidx.compose.material3.ExperimentalMaterial3ExpressiveApi",',
+        '        )',
+    ]
+    lines[ci+1:ci+1] = optin
+    open(path, "w", encoding="utf-8").write("\n".join(lines))
+    print("[48v1] material3 opt-in 已加：ExperimentalMaterial3Api + ExpressiveApi")
+PYEOF
+
+# 7.5 gradle.properties：保留 android.uniquePackageNames=false 豁免
+# [未核实]：dependencies.md C5 称 AVBox 已有该行（本地旧检出），理由是本地 :quickjs 模块与
+# wrapper-android 同包名 com.whl.quickjs.wrapper；myMusic 的 LxSources 同样走此包，豁免仍需保留。
+# 缺失则补（否则合并后构建报重复类）。
+GP="gradle.properties"
+if [ -f "${GP}" ]; then
+  append_if_absent "${GP}" "android.uniquePackageNames=false" "android.uniquePackageNames=false # [48v1] myMusic 植入：保留，:quickjs 模块与 wrapper-android 同包名" "gradle.properties uniquePackageNames"
+else
+  echo "[48] 警告：gradle.properties 不存在，未补 uniquePackageNames 豁免（[未核实]）" >&2
+fi
+# 7.6 收尾断言
+assert_count "${CATALOG}" 'roomLegacy = "2.8.5"' 1 "catalog roomLegacy 版本键"
+assert_count "${CATALOG}" 'androidx-room-legacy-runtime' 1 "catalog room-legacy-runtime 别名"
+assert_count "${CATALOG}" 'androidx-media3-decoder' 1 "catalog media3-decoder 别名"
+assert_count "${CATALOG}" 'checker-qual' 1 "catalog checker-qual 别名"
+assert_count "${CATALOG}" 'kotlin-serialization' 1 "catalog kotlin-serialization 插件别名"
+assert_count "${APPBG}" 'alias(libs.plugins.kotlin.serialization)' 1 "app kotlin.serialization 插件"
+assert_count "${APPBG}" 'libs.androidx.room.legacy.compiler' 1 "app room legacy compiler"
+assert_count "${APPBG}" 'project(":lib-runtime-lx")' 1 "app lib-runtime-lx"
+assert_count "${APPBG}" 'project(":lib-decoder-flac")' 1 "app lib-decoder-flac"
+info "依赖合并完成"
+
+# 7.7 AppThemeState.kt：PaletteStyle.valueOf 在 MaterialKolor 6.0.0 解析下不可用
+#     （2026-11-27 第七轮 CI 红根因之三：AppThemeState.kt:34 两错——Cannot infer 'R' 与
+#     Unresolved reference 'valueOf'。48 脚本引入的 material-kolor 6.0.0 与 AVBox 自带
+#     的 5.0.1 同含 com.materialkolor.PaletteStyle，解析到的 6.0.0 版无 valueOf。
+#     改法：把 valueOf(<arg>) 换成按名字查表的 when 表达式（枚举与密封类都适用），
+#     不依赖 valueOf。括号平衡扫描处理嵌套括号。）
+ATS="app/src/main/java/com/github/avbox/osc/ui/theme/AppThemeState.kt"
+if [ -f "${ATS}" ]; then
+  if grep -F -q "PaletteStyle.valueOf(" "${ATS}"; then
+    python3 - "${ATS}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+key = "PaletteStyle.valueOf("
+assert s.count(key) == 1, "[48v1] AppThemeState.kt PaletteStyle.valueOf 出现次数 != 1"
+idx = s.find(key)
+start = idx + len(key)
+depth = 1
+i = start
+while i < len(s) and depth > 0:
+    if s[i] == "(":
+        depth += 1
+    elif s[i] == ")":
+        depth -= 1
+    i += 1
+assert depth == 0, "[48v1] AppThemeState.kt valueOf 括号不平衡"
+arg = s[start:i-1]
+when_expr = (
+    "when (" + arg + ") {\n"
+    '        "TonalSpot" -> PaletteStyle.TonalSpot\n'
+    '        "Vibrant" -> PaletteStyle.Vibrant\n'
+    '        "Expressive" -> PaletteStyle.Expressive\n'
+    '        "Fidelity" -> PaletteStyle.Fidelity\n'
+    '        "Content" -> PaletteStyle.Content\n'
+    '        "Rainbow" -> PaletteStyle.Rainbow\n'
+    '        "FruitSalad" -> PaletteStyle.FruitSalad\n'
+    "        else -> DefaultPaletteStyle\n"
+    "    }"
+)
+s = s[:idx] + when_expr + s[i:]
+open(path, "w", encoding="utf-8").write(s)
+print("[48v1] AppThemeState.kt PaletteStyle.valueOf 已换 when 查表")
+PYEOF
+  else
+    info "AppThemeState.kt 无 PaletteStyle.valueOf 调用，跳过"
+  fi
+else
+  echo "[48] 警告：AppThemeState.kt 不在 ${ATS}，未修 valueOf（[未核实]路径）" >&2
+fi
+
+# 7.8 MaterialKolor 统一到 6.0.0（2026-11-27 第十轮 CI 红根因）
+#     :app:checkDebugDuplicateClasses 报 Duplicate class Contrast/MaterialKolors——
+#     5.0.1 的 material-kolor 与 6.0.0 的 material-kolor-core-android 同含这些类。
+#     改法：AVBox 现有 materialKolor 版本键 5.0.1 -> 6.0.0；materialkolor 别名模块
+#     material-kolor -> material-kolor-material3（6.0.0 已拆包，旧坐标不存在）；
+#     AppThemeState.kt 的 dynamicColorScheme 导入改到 material3 子包（6.0.0 的
+#     material3.dynamicColorScheme(seedColor/isDark/style) 签名与 5.0.1 顶层函数
+#     一致，其余参数均有默认值，调用点不用改；PaletteStyle 仍在顶层包，不动）。
+python3 - "${CATALOG}" <<'PYEOF'
+import sys, re
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+# 版本键：materialKolor = "5.0.1" -> "6.0.0"（已是 6.0.0 则跳过）
+if re.search(r'^materialKolor\s*=\s*"6\.0\.0"\s*$', s, re.M):
+    print("[48v1] materialKolor 已是 6.0.0，跳过")
+else:
+    assert len(re.findall(r'^materialKolor\s*=\s*"5\.0\.1"\s*$', s, re.M)) == 1, "[48v1] catalog materialKolor 5.0.1 不是唯一"
+    s = re.sub(r'^materialKolor\s*=\s*"5\.0\.1"\s*$', 'materialKolor = "6.0.0"', s, count=1, flags=re.M)
+    print("[48v1] materialKolor 5.0.1 已升 6.0.0")
+# 别名：materialkolor 的 name "material-kolor" -> "material-kolor-material3"（已改则跳过）
+if re.search(r'^materialkolor\s*=\s*\{[^}]*name\s*=\s*"material-kolor-material3"', s, re.M):
+    print("[48v1] materialkolor 别名已指 material-kolor-material3，跳过")
+else:
+    m = re.findall(r'^materialkolor\s*=\s*\{[^}]*name\s*=\s*"material-kolor"', s, re.M)
+    assert len(m) == 1, "[48v1] catalog materialkolor 别名（material-kolor）不是唯一"
+    s = re.sub(r'(^materialkolor\s*=\s*\{[^}]*name\s*=\s*)"material-kolor"', r'\1"material-kolor-material3"', s, count=1, flags=re.M)
+    print("[48v1] materialkolor 别名已改指 material-kolor-material3")
+open(path, "w", encoding="utf-8").write(s)
+PYEOF
+if [ -f "${ATS}" ]; then
+  if grep -F -q "import com.materialkolor.material3.dynamicColorScheme" "${ATS}"; then
+    info "AppThemeState.kt 已用 material3.dynamicColorScheme，跳过"
+  else
+    assert_count "${ATS}" "import com.materialkolor.dynamicColorScheme" 1 "AppThemeState.kt 顶层 dynamicColorScheme 导入"
+    python3 - "${ATS}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old = "import com.materialkolor.dynamicColorScheme"
+assert s.count(old) == 1, "[48v1] AppThemeState.kt 顶层 dynamicColorScheme 导入出现次数 != 1"
+s = s.replace(old, "import com.materialkolor.material3.dynamicColorScheme")
+open(path, "w", encoding="utf-8").write(s)
+print("[48v1] AppThemeState.kt dynamicColorScheme 已改 material3 子包")
+PYEOF
+  fi
+else
+  echo "[48] 警告：AppThemeState.kt 不在 ${ATS}，未修 dynamicColorScheme 导入（[未核实]路径）" >&2
+fi
+
+# ============ 8. 资源 ============
+# 依据：stage0/resource_conflicts.md（myMusic 侧本地同提交 clone 直读；AVBox 侧本地旧检出，[未核实]）。
+# 策略：res 选择性拷贝（排除 values/values-night/mipmap-*/冲突文件），values 合并进新文件，
+#       file_paths 取 9 条并集，app_name 改名，启动图标改名，network_security_config 留 AVBox 的。
+info "== 8. 资源 =="
+MYRES="${MYMUSIC_SRC}/app/src/main/res"
+AVRES="app/src/main/res"
+[ -d "${MYRES}" ] || die "myMusic res 目录不在 ${MYRES}"
+# 8.1 res 选择性拷贝（find + cp；排除项见注释）
+#     排除：values/* 与 values-night/*（8.3 合并进新文件，不覆盖 AVBox 的 values 文件）；
+#           mipmap-*/*（全部是 ic_launcher/ic_launcher_round 启动图标，丢弃）；
+#           drawable/ic_launcher_foreground.xml（8.2 改名另拷）；
+#           drawable/ic_launcher_monochrome.xml（丢弃，只被已丢弃的 mipmap 图标引用）；
+#           xml/file_paths.xml（8.4 并集，不覆盖）；xml/network_security_config.xml（留 AVBox 的）。
+find_res_files() {
+  find "${MYRES}" -type f \
+    ! -path "${MYRES}/values/*" ! -path "${MYRES}/values-night/*" \
+    ! -path "${MYRES}/mipmap-*/*" \
+    ! -name 'ic_launcher_foreground.xml' \
+    ! -name 'ic_launcher_monochrome.xml' \
+    ! -path "${MYRES}/xml/file_paths.xml" \
+    ! -path "${MYRES}/xml/network_security_config.xml" \
+    -print0
+}
+info "检查 res 碰撞…"
+collision=""
+while IFS= read -r -d '' f; do
+  rel="${f#${MYRES}/}"
+  if [ -e "${AVRES}/${rel}" ]; then
+    if ! cmp -s "$f" "${AVRES}/${rel}"; then
+      collision="${collision} ${rel}"
+    fi
+  fi
+done < <(find_res_files)
+if [ -n "${collision}" ]; then
+  die "res 文件名碰撞（AVBox 已有同名但内容不同的文件）：${collision}"
+fi
+copied=0
+while IFS= read -r -d '' f; do
+  rel="${f#${MYRES}/}"
+  mkdir -p "${AVRES}/$(dirname "${rel}")"
+  cp "$f" "${AVRES}/${rel}"
+  copied=$((copied + 1))
+done < <(find_res_files)
+info "已拷贝 res 文件 ${copied} 个（零碰撞）"
+
+# 8.2 启动图标改名 + AboutScreen 引用修正
+# [已核实] myMusic 侧：ic_launcher_foreground.xml 在 drawable/（本地 clone 直读）；
+# R.drawable.ic_launcher_foreground 全仓唯一引用在 AboutScreen.kt:468（本地 clone grep 仅 1 处）。
+# ic_launcher_background.xml 保留原名（N1：R.drawable 与 R.color 可共存，无冲突）。
+if [ -f "${AVRES}/drawable/mymusic_ic_launcher_foreground.xml" ]; then
+  info "mymusic_ic_launcher_foreground.xml 已在位，跳过"
+else
+  cp "${MYRES}/drawable/ic_launcher_foreground.xml" "${AVRES}/drawable/mymusic_ic_launcher_foreground.xml" \
+    || die "拷贝 ic_launcher_foreground.xml 失败"
+  info "启动图标已改名：mymusic_ic_launcher_foreground.xml"
+fi
+ABOUT="app/src/main/java/com/mytv/mymusic/ui/settings/AboutScreen.kt"
+if grep -F -q "R.drawable.mymusic_ic_launcher_foreground" "${ABOUT}"; then
+  info "AboutScreen.kt 引用已改名，跳过"
+else
+  assert_count "${ABOUT}" "R.drawable.ic_launcher_foreground" 1 "AboutScreen ic_launcher_foreground 引用"
+  python3 - "${ABOUT}" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old = "R.drawable.ic_launcher_foreground"
+new = "R.drawable.mymusic_ic_launcher_foreground"
+assert s.count(old) == 1, "R.drawable.ic_launcher_foreground 出现次数 != 1"
+s = s.replace(old, new)
+open(path, "w", encoding="utf-8").write(s)
+print("[48] AboutScreen.kt 引用已改名")
+PYEOF
+fi
+
+# 8.3 values 合并：myMusic 的 values/*.xml → values/mymusic_values.xml（新文件，不覆盖 AVBox 的）；
+#     values-night/*.xml → values-night/mymusic_values.xml；app_name 改名 mymusic_app_name。
+# [已核实] myMusic 侧 values 仅 4 文件 + values-night 1 文件（本地 clone 直读）；
+# app_name="myMusic" 与 AVBox 的 app_name="AVBox" 冲突（G1G6 §6，HEAD strings.xml:2，[已核实]）。
+# 其余资源名无冲突（resource_conflicts.md，AVBox 侧本地旧检出，[未核实]——脚本逐名复核）。
+python3 - "${MYRES}" "${AVRES}" <<'PYEOF'
+import sys, re, os
+myres, avres = sys.argv[1], sys.argv[2]
+def inner(xml_text):
+    m = re.search(r"<resources[^>]*>(.*)</resources>", xml_text, re.S)
+    assert m, "[48v1] values 文件无 <resources> 包裹"
+    return m.group(1).strip()
+def names_of(inner_text):
+    return re.findall(r'name="([^"]+)"', inner_text)
+# 收集 AVBox 现有 values 资源名（用于碰撞复核）
+av_names = set()
+for d in ("values", "values-night"):
+    vd = os.path.join(avres, d)
+    if os.path.isdir(vd):
+        for fn in os.listdir(vd):
+            if fn.endswith(".xml") and fn != "mymusic_values.xml":  # 排除本脚本上次生成的合并文件，否则重跑自撞
+                txt = open(os.path.join(vd, fn), encoding="utf-8").read()
+                av_names.update(names_of(txt))
+for src_dir, dst_file in (("values", "values/mymusic_values.xml"),
+                          ("values-night", "values-night/mymusic_values.xml")):
+    src = os.path.join(myres, src_dir)
+    parts = []
+    for fn in sorted(os.listdir(src)):
+        if not fn.endswith(".xml"):
+            continue
+        txt = open(os.path.join(src, fn), encoding="utf-8").read()
+        body = inner(txt)
+        # app_name 改名（只在 values/strings.xml 里出现；values-night 无此项）
+        body = body.replace('name="app_name"', 'name="mymusic_app_name"')
+        for nm in names_of(body):
+            if nm == "mymusic_app_name":
+                continue
+            assert nm not in av_names, f"[48v1] values 资源名碰撞：{nm}（AVBox 已有同名资源）"
+        parts.append(f"    <!-- 来自 myMusic {src_dir}/{fn} [48v1] -->\n" + body)
+    dst = os.path.join(avres, dst_file)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    content = '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n' + "\n".join(parts) + "\n</resources>\n"
+    if os.path.exists(dst) and open(dst, encoding="utf-8").read() == content:
+        print(f"[48v1] {dst_file} 内容一致，跳过")
+    else:
+        open(dst, "w", encoding="utf-8").write(content)
+        print(f"[48v1] {dst_file} 已写入（合并自 myMusic {src_dir}/*.xml）")
+PYEOF
+assert_count "${AVRES}/values/mymusic_values.xml" 'name="mymusic_app_name"' 1 "mymusic_values.xml app_name 改名"
+assert_count "${AVRES}/values/mymusic_values.xml" 'name="app_name"' 0 "mymusic_values.xml 无残留 app_name"
+
+# 8.4 file_paths 并集 9 条（AVBox 5 条 + myMusic 4 条，name 不重叠）
+# [未核实]：AVBox 5 条（vod_cache_path/vod_external_path/vod_external_cache_path/
+# beta_external_path/beta_external_files_path）来自本地旧检出；脚本读 HEAD 现行文件做并集，
+# name 撞上即 exit 1。myMusic 4 条：updates/logs/share/exports（cache-path）。
+python3 - "${MYRES}/xml/file_paths.xml" "${AVRES}/xml/file_paths.xml" <<'PYEOF'
+import sys, re, os
+my_fp, av_fp = sys.argv[1], sys.argv[2]
+def inner_paths(txt):
+    m = re.search(r"<paths[^>]*>(.*)</paths>", txt, re.S)
+    assert m, "[48v1] file_paths.xml 无 <paths> 包裹"
+    return m.group(1).strip()
+def names_of(body):
+    return re.findall(r'name="([^"]+)"', body)
+my_txt = open(my_fp, encoding="utf-8").read()
+my_body = inner_paths(my_txt)
+my_names = names_of(my_body)
+assert len(my_names) == 4, f"[48v1] myMusic file_paths 应为 4 条，实为 {len(my_names)} 条：{my_names}"
+if not os.path.exists(av_fp):
+    open(av_fp, "w", encoding="utf-8").write(my_txt)
+    print("[48v1] AVBox 无 file_paths.xml，已直接采用 myMusic 的 4 条")
+    sys.exit(0)
+av_txt = open(av_fp, encoding="utf-8").read()
+av_body = inner_paths(av_txt)
+av_names = names_of(av_body)
+if all(n in av_names for n in my_names):
+    print("[48v1] file_paths 已含 myMusic 4 条，跳过")
+    sys.exit(0)
+overlap = set(my_names) & set(av_names)
+assert not overlap, f"[48v1] file_paths name 碰撞：{sorted(overlap)}"
+merged = '<?xml version="1.0" encoding="utf-8"?>\n<paths>\n' + av_body + "\n" + my_body + "\n</paths>\n"
+open(av_fp, "w", encoding="utf-8").write(merged)
+print(f"[48v1] file_paths 已合并：AVBox {len(av_names)} 条 + myMusic {len(my_names)} 条 = {len(av_names) + len(my_names)} 条")
+PYEOF
+info "资源合并完成"
+
+# ============ 9. 原生库 ============
+# 依据：stage48/native_modules_check.md。两模块目录原样拷进工程根目录（C++ 源码，非 .so 二进制；
+# 禁止把 .so 二进制 base64 进脚本——.so 由 Gradle 在 CI 里现编）。
+# [已核实] myMusic 侧：两模块 build.gradle.kts 存在（本地同提交 clone 直读）；
+# 两模块能在 CI 里编出 .so（本地已有一次完整绿构建为证，20 个 .so 实物）。
+# [未核实]：NDK 27.0.12077973 vs AVBox 27.2.12479018、CMake 3.22.1、catalog buildTools 键——
+# 须 CI 验证，脚本做显式检查（见 9.3）。
+info "== 9. 原生库 =="
+# 9.1 两模块目录原样拷进 AVBox 工程根目录（即 avbox/，与 settings.gradle.kts 同级）
+for mod in lib-runtime-lx lib-decoder-flac; do
+  if [ -f "${AVBOX_DIR}/${mod}/build.gradle.kts" ]; then
+    info "模块 ${mod} 已在 AVBox 工程根目录，跳过拷贝"
+  else
+    [ -d "${MYMUSIC_SRC}/${mod}" ] || die "myMusic 源码缺模块目录：${mod}"
+    cp -r "${MYMUSIC_SRC}/${mod}" "${AVBOX_DIR}/" || die "拷贝模块 ${mod} 失败"
+    info "模块 ${mod} 已拷进 AVBox 工程根目录"
+  fi
+  [ -f "${AVBOX_DIR}/${mod}/build.gradle.kts" ] || die "模块 ${mod} 缺 build.gradle.kts"
+done
+# 9.1b lib-runtime-lx 加 kotlin.android 插件：该模块唯一 Kotlin 源码 LxQuickJsInterrupt.kt，
+#      但 build.gradle.kts 只 apply 了 android.library，未 apply Kotlin 插件——Kotlin 源码
+#      不编译，app 侧 import com.mytv.mymusic.lxruntime.LxQuickJsInterrupt 报 Unresolved
+#      reference（2026-11-27 第五轮 CI 红根因之一）。lib-decoder-flac 无 Kotlin 源码，不用加。
+#      AVBox catalog 有 kotlin-android 别名（app 模块即用它）。
+assert_count "${CATALOG}" 'kotlin-android = ' 1 "catalog kotlin-android 插件别名（lib-runtime-lx 必需）"
+python3 - "${AVBOX_DIR}/lib-runtime-lx/build.gradle.kts" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+lines = s.split("\n")
+alias = "alias(libs.plugins.kotlin.android)"
+if alias in s:
+    print("[48v1] lib-runtime-lx kotlin.android 插件已存在，跳过")
+else:
+    idx = [i for i, ln in enumerate(lines) if ln.strip() == "alias(libs.plugins.android.library)"]
+    assert len(idx) == 1, "[48v1] lib-runtime-lx plugins 块里 android.library 不是唯一"
+    lines.insert(idx[0] + 1, "    " + alias + " // [48v1] myMusic 植入：模块含 Kotlin 源码，须 apply Kotlin 插件才编译")
+    open(path, "w", encoding="utf-8").write("\n".join(lines))
+    print("[48v1] lib-runtime-lx kotlin.android 插件已加")
+PYEOF
+# 9.1c lib-runtime-lx 的 Java/Kotlin JVM 目标对齐到 21（与 AVBox app 一致）：
+#      9.1b 补了 kotlin.android 插件后，Kotlin 编译任务默认 jvmTarget=21（跟随 JDK 21），
+#      而模块无 compileOptions、Java 编译任务默认 11——Gradle 报 Inconsistent JVM Target
+#      Compatibility（2026-11-27 第六轮 CI 红根因，:lib-runtime-lx:compileDebugKotlin）。
+#      AVBox app 为 Java 21 / JVM_21，此处对齐到 21（不用 myMusic 的 17，以宿主工程为准）。
+python3 - "${AVBOX_DIR}/lib-runtime-lx/build.gradle.kts" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+lines = s.split("\n")
+if "sourceCompatibility = JavaVersion.VERSION_21" in s:
+    print("[48v1] lib-runtime-lx compileOptions 已存在，跳过")
+else:
+    idx = [i for i, ln in enumerate(lines) if ln.strip() == "android {"]
+    assert len(idx) == 1, "[48v1] lib-runtime-lx android { 不是唯一"
+    ai = idx[0]
+    co = [
+        "    compileOptions {",
+        "        sourceCompatibility = JavaVersion.VERSION_21",
+        "        targetCompatibility = JavaVersion.VERSION_21",
+        "    }",
+    ]
+    lines[ai+1:ai+1] = co
+    s = "\n".join(lines)
+    lines = s.split("\n")
+    print("[48v1] lib-runtime-lx compileOptions 已加：Java 21")
+if "jvmTarget" in s:
+    print("[48v1] lib-runtime-lx jvmTarget 已存在，跳过")
+else:
+    kb = [
+        "",
+        "kotlin {",
+        "    compilerOptions {",
+        "        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)",
+        "    }",
+        "}",
+    ]
+    lines.extend(kb)
+    s = "\n".join(lines)
+    print("[48v1] lib-runtime-lx kotlin jvmTarget 已加：JVM_21")
+open(path, "w", encoding="utf-8").write(s)
+PYEOF
+# 9.2 settings.gradle.kts 加两行 include（追加到文件末尾；已存在则跳过）
+SETTINGS="settings.gradle.kts"
+[ -f "${SETTINGS}" ] || die "settings.gradle.kts 不在 ${SETTINGS}"
+append_if_absent "${SETTINGS}" 'include(":lib-decoder-flac")' 'include(":lib-decoder-flac") // [48v1] myMusic 植入：FLAC 扩展解码' "settings include lib-decoder-flac"
+append_if_absent "${SETTINGS}" 'include(":lib-runtime-lx")' 'include(":lib-runtime-lx") // [48v1] myMusic 植入：洛雪 JS 沙箱原生运行时' "settings include lib-runtime-lx"
+# 9.3 NDK / CMake / buildTools 键显式检查
+# buildTools 键：第 7 节已补（若 AVBox catalog 原无）；此处复核（模块 build.gradle.kts 用
+# libs.versions.buildTools.get()，缺键即构建失败）。
+assert_count "${CATALOG}" 'buildTools = ' 1 "catalog buildTools 版本键"
+# 模块必需的 catalog 别名复核（第 7 节已加/验证；缺失即 exit 1）
+for alias in androidx-media3-exoplayer androidx-media3-decoder androidx-annotation checker-qual; do
+  assert_count "${CATALOG}" "${alias} = " 1 "catalog ${alias} 别名（模块必需）"
+done
+assert_at_least "${CATALOG}" 'compileSdk = ' 1 "catalog compileSdk（模块必需）"
+assert_at_least "${CATALOG}" 'minSdk = ' 1 "catalog minSdk（模块必需）"
+# NDK / CMake 版本对齐：两模块原声明 ndkVersion 27.0.12077973、cmake 3.22.1；CI 只装了
+# AVBox 的 NDK 27.2.12479018（27.0 未装，2026-11-27 第三轮 CI 红根因）。此处按 SDK 已装
+# 版本对齐两模块：优先 AVBox 的 27.2.12479018 / 原声明的 3.22.1，否则取已装最新版；
+# SDK 下一个都没装才 exit 1（须 build.yml 加 sdkmanager 装）。
+SDK_DIR=""
+for cand in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "$HOME/Android/Sdk" "/opt/android-sdk" "/usr/lib/android-sdk"; do
+  if [ -n "$cand" ] && [ -d "$cand" ]; then SDK_DIR="$cand"; break; fi
+done
+if [ -z "$SDK_DIR" ]; then
+  echo "[48] 提示：未找到 Android SDK 目录（ANDROID_HOME/ANDROID_SDK_ROOT 未设），NDK/CMake 版本无法核查，交由 Gradle 构建时报错定位" >&2
+else
+  info "Android SDK 目录：${SDK_DIR}"
+  NDK_VER=""
+  if [ -d "${SDK_DIR}/ndk/27.2.12479018" ]; then
+    NDK_VER="27.2.12479018"
+  else
+    NDK_VER="$(ls "${SDK_DIR}/ndk/" 2>/dev/null | sort -V | tail -n 1)"
+  fi
+  [ -n "$NDK_VER" ] || die "SDK 下未装任何 NDK（SDK：${SDK_DIR}）。修法：build.yml 加 sdkmanager 装 ndk;27.2.12479018"
+  CMAKE_VER=""
+  if [ -d "${SDK_DIR}/cmake/3.22.1" ]; then
+    CMAKE_VER="3.22.1"
+  else
+    CMAKE_VER="$(ls "${SDK_DIR}/cmake/" 2>/dev/null | sort -V | tail -n 1)"
+  fi
+  [ -n "$CMAKE_VER" ] || die "SDK 下未装任何 CMake（SDK：${SDK_DIR}）。修法：build.yml 加 sdkmanager 装 cmake;3.22.1"
+  info "NDK 对齐到 ${NDK_VER}，CMake 对齐到 ${CMAKE_VER}"
+  for mod in lib-runtime-lx lib-decoder-flac; do
+    f="${AVBOX_DIR}/${mod}/build.gradle.kts"
+    if grep -F -q 'ndkVersion = "27.0.12077973"' "$f"; then
+      assert_count "$f" 'ndkVersion = "27.0.12077973"' 1 "模块 ${mod} ndkVersion 原值"
+      sed -i "s/ndkVersion = \"27.0.12077973\"/ndkVersion = \"${NDK_VER}\"/" "$f"
+    fi
+    assert_count "$f" "ndkVersion = \"${NDK_VER}\"" 1 "模块 ${mod} ndkVersion"
+    if grep -F -q 'version = "3.22.1"' "$f"; then
+      assert_count "$f" 'version = "3.22.1"' 1 "模块 ${mod} cmake 原值"
+      sed -i "s/version = \"3.22.1\"/version = \"${CMAKE_VER}\"/" "$f"
+    fi
+    assert_count "$f" "version = \"${CMAKE_VER}\"" 1 "模块 ${mod} cmake"
+    info "模块 ${mod} 已对齐：ndkVersion=${NDK_VER}，cmake=${CMAKE_VER}"
+  done
+fi
+info "原生库合并完成"
+
+# ============ 10. 收尾断言与汇总 ============
+info "== 10. 收尾断言 =="
+# 源码与 Application
+[ -f "app/src/main/java/com/mytv/mymusic/MyMusicApp.kt" ] || die "收尾：MyMusicApp.kt 缺失"
+grep -F -q "open class MyMusicApp : Application()" "app/src/main/java/com/mytv/mymusic/MyMusicApp.kt" || die "收尾：MyMusicApp 未加 open"
+grep -F -q "class App : MyMusicApp()" "${APPKT}" || die "收尾：.base.App 未继承 MyMusicApp"
+# Tab
+grep -F -q 'MYMUSIC(R.string.tab_mymusic' "${MS}" || die "收尾：MainScreen.kt 无 MYMUSIC 枚举"
+grep -F -q 'AppTab.MYMUSIC ->' "${MS}" || die "收尾：MainScreen.kt 无 MYMUSIC 分支"
+# Manifest
+grep -F -q 'com.mytv.mymusic.MainActivity' "${MANIFEST}" || die "收尾：Manifest 无 myMusic MainActivity"
+grep -F -q 'com.mytv.mymusic.playback.PlaybackService' "${MANIFEST}" || die "收尾：Manifest 无 PlaybackService"
+# 依赖
+grep -F -q 'libs.androidx.room.legacy.compiler' "${APPBG}" || die "收尾：app 无 room legacy compiler"
+grep -F -q 'include(":lib-runtime-lx")' "${SETTINGS}" || die "收尾：settings 无 lib-runtime-lx"
+grep -F -q 'include(":lib-decoder-flac")' "${SETTINGS}" || die "收尾：settings 无 lib-decoder-flac"
+# 第五轮 CI 红修：R 别名 / material3 opt-in / lib-runtime-lx Kotlin 插件
+grep -F -q "import com.github.avbox.osc.R" "app/src/main/java/com/mytv/mymusic/ui/components/ProviderIcon.kt" || grep -F -q "import com.github.tvbox.osc.R" "app/src/main/java/com/mytv/mymusic/ui/components/ProviderIcon.kt" || die "收尾：ProviderIcon.kt 无 app R 直接导入"
+[ ! -f "app/src/main/java/com/mytv/mymusic/R.kt" ] || die "收尾：旧 R.kt typealias 文件仍在"
+grep -F -q "DefaultTogglePadding" "app/src/main/java/com/mytv/mymusic/ui/components/Buttons.kt" || die "收尾：Buttons.kt 无 DefaultTogglePadding"
+grep -F -q "import androidx.compose.material3.SplitButtonLayout" "app/src/main/java/com/mytv/mymusic/ui/library/LibraryScreen.kt" || die "收尾：LibraryScreen.kt 无 SplitButtonLayout 导入"
+if grep -q '^import androidx.compose.material3.SplitButton$' "app/src/main/java/com/mytv/mymusic/ui/library/LibraryScreen.kt"; then die "收尾：LibraryScreen.kt 仍有 SplitButton 导入"; fi
+grep -q '^materialKolor = "6.0.0"$' "gradle/libs.versions.toml" || die "收尾：catalog materialKolor 不是 6.0.0"
+if grep -q 'name = "material-kolor"' "gradle/libs.versions.toml"; then die "收尾：catalog 仍有旧 material-kolor 坐标"; fi
+grep -F -q "import com.materialkolor.material3.dynamicColorScheme" "app/src/main/java/com/github/avbox/osc/ui/theme/AppThemeState.kt" || die "收尾：AppThemeState.kt 未用 material3.dynamicColorScheme"
+if grep -F -q "PaletteStyle.valueOf(" "app/src/main/java/com/github/avbox/osc/ui/theme/AppThemeState.kt"; then die "收尾：AppThemeState.kt 仍有 PaletteStyle.valueOf"; fi
+grep -F -q 'ExperimentalMaterial3Api' "${APPBG}" || die "收尾：app 无 material3 opt-in"
+grep -F -q 'alias(libs.plugins.kotlin.android)' "${AVBOX_DIR}/lib-runtime-lx/build.gradle.kts" || die "收尾：lib-runtime-lx 无 kotlin.android 插件"
+grep -F -q 'jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)' "${AVBOX_DIR}/lib-runtime-lx/build.gradle.kts" || die "收尾：lib-runtime-lx 无 jvmTarget JVM_21"
+grep -F -q 'sourceCompatibility = JavaVersion.VERSION_21' "${AVBOX_DIR}/lib-runtime-lx/build.gradle.kts" || die "收尾：lib-runtime-lx 无 Java 21 compileOptions"
+# 资源
+[ -f "${AVRES}/values/mymusic_values.xml" ] || die "收尾：mymusic_values.xml 缺失"
+[ -f "${AVRES}/values-night/mymusic_values.xml" ] || die "收尾：values-night/mymusic_values.xml 缺失"
+[ -f "${AVRES}/drawable/mymusic_ic_launcher_foreground.xml" ] || die "收尾：mymusic_ic_launcher_foreground.xml 缺失"
+# file_paths 应为 9 条（AVBox 5 + myMusic 4；若 AVBox 原无 file_paths，则为 myMusic 的 4 条）
+fp_count="$(grep -c 'name="' "${AVRES}/xml/file_paths.xml")"
+if [ "$fp_count" != "9" ] && [ "$fp_count" != "4" ]; then
+  die "收尾：file_paths 条目数为 ${fp_count}，期望 9（AVBox 5 + myMusic 4）或 4（AVBox 原无 file_paths 时）"
+fi
+info "file_paths 条目数：${fp_count}"
+echo "=== [48v1] myMusic 植入脚本执行完成 ==="
+echo "[48] 注意：本脚本未做全链仿真（基线被拦），CI 变红时按 STAGE48_WRITE.md 定位修法。"
+echo "[48] 推后步骤：用户在网页端给 build.yml 加 48 调用行 → 手动触发 workflow_dispatch → 按验收清单装机验证。"
