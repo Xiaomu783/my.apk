@@ -2904,3 +2904,174 @@ PYEOF
 grep -q "57v7" avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt
 grep -q "jyw-9zy.pages.dev" avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt
 echo "[57v7] 完成"
+
+# === 57 v8 同步优先局域网直连、连不上自动回落中转（用户 2026-12-06 定）===
+# 发送时先短超时试局域网直连（连接 3s/读 8s）：拿到任何 HTTP 响应
+# （200 成功、403 令牌过期、其他状态码）都算直连可达、不回落；
+# 只有连不上（异常）才自动改走内置 Pages 中转（同一数据包加密上传，
+# 显示取件二维码），状态文案明示走了哪条。接收端不变，
+# 手动“经中转发送（异地）”入口保留。
+python3 - <<'PYEOF'
+import pathlib, sys
+root = pathlib.Path("avbox")
+def patch(rel, old, new, label):
+    path = root / rel
+    if not path.is_file():
+        print(f"[57v8] ERROR 缺文件 {rel}", file=sys.stderr); sys.exit(1)
+    text = path.read_text(encoding="utf-8")
+    if "[57v8]" in text and next((l.strip() for l in new.splitlines() if "[57v8]" in l), new.splitlines()[0].strip()) in text:
+        return
+    count = text.count(old)
+    if count != 1:
+        print(f"[57v8] ERROR {label} 锚点异常（期望 1，实际 {count}）", file=sys.stderr); sys.exit(1)
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+CS = "app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt"
+PG = "app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt"
+
+# 直连拆出可达性结果：reached=false 才是连不上、可回落中转
+patch(CS,
+"""    /** 发送端 POST 数据包到接收端。返回给用户看的结果文案。 */
+    fun sendPayload(host: String, port: Int, token: String, body: String): String {
+        var connection: HttpURLConnection? = null
+        return try {
+            val url = URL("http://$host:$port/config-sync?token=$token")
+            connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 10_000
+                readTimeout = 15_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            when (code) {
+                200 -> "已发送，等对方在接收页确认"
+                403 -> "发送失败：二维码已过期或已被使用，请让对方刷新二维码"
+                else -> "发送失败：对方返回 $code"
+            }
+        } catch (e: Throwable) {
+            AppLog.e("config-sync send failed: " + e.message)
+            "发送失败：连不上对方，确认两台设备在同一局域网"
+        } finally {
+            connection?.disconnect()
+        }
+    }
+""",
+"""    // [57v8] 局域网直连优先：短超时试直连，返回 (是否可达, 结果文案)。
+    // 拿到任何 HTTP 响应都算可达、不回落中转；只有连不上才回落。
+    fun sendPayloadDirect(
+        host: String, port: Int, token: String, body: String,
+    ): Pair<Boolean, String> =
+        sendPayloadInternal(host, port, token, body, 3_000, 8_000)
+
+    /** 发送端 POST 数据包到接收端。返回给用户看的结果文案。 */
+    fun sendPayload(host: String, port: Int, token: String, body: String): String =
+        sendPayloadInternal(host, port, token, body, 10_000, 15_000).second
+
+    private fun sendPayloadInternal(
+        host: String,
+        port: Int,
+        token: String,
+        body: String,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+    ): Pair<Boolean, String> {
+        var connection: HttpURLConnection? = null
+        return try {
+            val url = URL("http://$host:$port/config-sync?token=$token")
+            connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            when (code) {
+                200 -> true to "已通过局域网直连发送，等对方在接收页确认"
+                403 -> true to "发送失败：二维码已过期或已被使用，请让对方刷新二维码"
+                else -> true to "发送失败：对方返回 $code"
+            }
+        } catch (e: Throwable) {
+            AppLog.e("config-sync send failed: " + e.message)
+            false to "发送失败：连不上对方，确认两台设备在同一局域网"
+        } finally {
+            connection?.disconnect()
+        }
+    }
+""",
+"ConfigSync 直连可达性")
+
+# 发送流程：先直连，连不上自动改走中转并显示取件二维码
+patch(PG,
+"""        sending = true
+        status = "正在发送…"
+        scope.launch {
+            val message = withContext(Dispatchers.IO) {
+                try {
+                    val body = buildBody() // [57v5] 与中转共用打包
+                    ConfigSync.sendPayload(parsed.first, parsed.second, parsed.third, body)
+                } catch (e: Throwable) {
+                    "发送失败：" + (e.message ?: "打包出错")
+                }
+            }
+            status = message
+            sending = false
+        }
+""",
+"""        sending = true
+        relayTicket = null
+        relayCode = ""
+        status = "正在发送（优先局域网直连）…" // [57v8]
+        scope.launch {
+            val result: Pair<ConfigSync.RelayPush?, String> =
+                withContext(Dispatchers.IO) {
+                    try {
+                        val body = buildBody() // [57v5] 与中转共用打包
+                        val direct = ConfigSync.sendPayloadDirect(
+                            parsed.first, parsed.second, parsed.third, body,
+                        )
+                        if (direct.first) {
+                            null to direct.second
+                        } else {
+                            // [57v8] 局域网连不上，自动改走内置中转
+                            val relay = ConfigSync.relayPush(body)
+                            if (relay.first != null) {
+                                relay.first to
+                                    "局域网连不上，已自动改走中转：" +
+                                    "让对方在接收页点经中转接收，扫下面二维码取件"
+                            } else {
+                                null to ("局域网连不上，自动改走中转也失败：" +
+                                    relay.second)
+                            }
+                        }
+                    } catch (e: Throwable) {
+                        null to ("发送失败：" + (e.message ?: "打包出错"))
+                    }
+                }
+            val push = result.first
+            if (push != null) {
+                relayTicket = push.ticket
+                relayCode = push.code
+            }
+            status = result.second
+            sending = false
+        }
+""",
+"ConfigSyncPage 直连优先回落中转")
+
+# 发送页说明文案与新流程对齐
+patch(PG,
+"""                text = "只同步使用中的订阅和 myMusic 自定义源，未使用列表、历史、收藏不同步。两台设备需要连在同一个局域网。",
+""",
+"""                text = "只同步使用中的订阅和 myMusic 自定义源，未使用列表、历史、收藏不同步。同一局域网优先直连，连不上自动改走内置中转。", // [57v8]
+""",
+"ConfigSyncPage 直连优先文案")
+
+print("[57v8] 补丁完成")
+PYEOF
+grep -q "57v8" avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt
+grep -q "57v8" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+echo "[57v8] 完成"
