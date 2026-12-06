@@ -53,3 +53,23 @@ else:
     print("[00v3] chaquo 备用仓库已写入")
 assert "chaquo.com/maven" in p.read_text(encoding="utf-8"), "[00v3] 写入后校验失败"
 PYEOF
+
+# === 00 v4: Chaquopy 降版 17.2.0 -> 17.0.0 [00v4] ===
+# 加了 chaquo.com/maven 备用源仍找不到 17.2.0（官方源只到 12.0.0，新版只在 Maven Central，CI 解析不到）；
+# 17.0.0 有实证可从 mavenCentral 解析，降版绕开
+python3 << 'PYEOF'
+import pathlib, sys
+p = pathlib.Path("gradle/libs.versions.toml")
+s = p.read_text(encoding="utf-8")
+if "[00v4]" in s:
+    print("[00v4] 已应用，跳过")
+else:
+    anchor = 'chaquopy = "17.2.0"'
+    n = s.count(anchor)
+    if n != 1:
+        print(f"[00v4] chaquopy 版本锚点异常（期望 1，实际 {n}）", file=sys.stderr); sys.exit(1)
+    s = s.replace(anchor, 'chaquopy = "17.0.0" # [00v4] 17.2.0 CI 解析不到，降版', 1)
+    p.write_text(s, encoding="utf-8")
+    print("[00v4] chaquopy 已降为 17.0.0")
+assert 'chaquopy = "17.0.0"' in p.read_text(encoding="utf-8"), "[00v4] 写入后校验失败"
+PYEOF
