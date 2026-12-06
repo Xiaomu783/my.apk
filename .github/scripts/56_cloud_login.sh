@@ -27,6 +27,11 @@
 # 形状均无公开证据，不猜写/不猜注入；状态行加真实诊断（已登记 loader 数、
 # merge 类数、玩偶类有无、server 实际端口、文件通道各自结果），并修
 # JarLoader.clear 后注入器仍计数旧 loader、getSpider 缓存路径漏登记两缺陷。
+# [56v5] 共享文件结构诊断（只读结构，绝不显示/记录 cookie 值）：
+# 宿主拦截不了 jar 自己的登录弹窗；先摸清配置中心扫码后写下的共享
+# 文件结构（候选位置存在/大小/修改时间/JSON 顶层键名与值长度/纯文本
+# 长度与关键词有无），之后宿主扫码才能写同一位置。页面提示用户先在
+# 源里扫码一次再回来截图诊断段。
 # 调研依据：cloud_login_research/REPORT.md。
 #
 # 用法：build.yml 在 54 步之后、“设置 JDK”之前加：
@@ -2751,3 +2756,184 @@ PYEOF
 grep -q "syncSubtitleFull" "${PKG}/ui/page/CloudAccountPage.kt" || die "[56v4] CloudAccountPage 诊断行缺失"
 
 info "[56v4] 诊断版完成"
+# --- [56v5] 共享文件结构诊断（只读结构，绝不显示/记录 cookie 值） ---
+# 候选位置：外部存储 TVBox/Cloud-drive.txt、tvfan/Cloud-drive.txt、
+# TVBox/quark.txt、TVBox/uc.txt，及 files/Pizazz、files/lzxw 相关文件。
+# 每文件只报存在/大小/修改时间/类型；JSON 只列顶层键名与各值长度；
+# 纯文本只报总长度与 __pus/__puus/BDUSS 有无。日志同样只记结构。
+
+# [56v5] CloudAccountStore：sharedFileDiag 结构诊断（不读出任何值片段）。
+python3 - "${PKG}/util/CloudAccountStore.kt" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[56v5]' in s:
+    print('[56v5] CloudAccountStore 已应用，跳过')
+    sys.exit(0)
+
+def rep(old, new, label):
+    global s
+    assert s.count(old) == 1, '[56v5] %s 锚点异常（期望 1，实际 %d）' % (label, s.count(old))
+    s = s.replace(old, new)
+
+rep(
+    "    private fun hasCookieValue(cookie: String, name: String): Boolean {\n",
+    """    // [56v5] 共享文件结构诊断：只报存在/大小/时间/类型/键名/长度，
+    // 绝不返回或记录任何 cookie 值片段。须在 IO 线程调用。
+    fun sharedFileDiag(): String {
+        val root = FileUtils.rootPath()
+        val context = AppContextHolder.context()
+        val candidates = mutableListOf<Pair<String, File>>()
+        candidates += "TVBox/Cloud-drive.txt" to File(root, "TVBox/Cloud-drive.txt")
+        candidates += "tvfan/Cloud-drive.txt" to File(root, "tvfan/Cloud-drive.txt")
+        candidates += "TVBox/quark.txt" to File(root, "TVBox/quark.txt")
+        candidates += "TVBox/uc.txt" to File(root, "TVBox/uc.txt")
+        if (context != null) {
+            val names = listOf(
+                "config.json", "quark_cookie.txt", "quark_cookie",
+                "uc_cookie.txt", "uc_cookie",
+                "baidu_cookie.txt", "baidu_cookie", "baidu.txt",
+            )
+            for (dirName in listOf("Pizazz", "lzxw")) {
+                for (name in names) {
+                    candidates += ("files/" + dirName + "/" + name) to
+                        File(context.filesDir, "files/" + dirName + "/" + name)
+                }
+            }
+        }
+        val lines = mutableListOf<String>()
+        val existing = mutableListOf<Pair<String, File>>()
+        for ((label, file) in candidates) {
+            lines += diagOneFile(label, file)
+            if (file.isFile) existing += label to file
+        }
+        val recent = existing.sortedByDescending { it.second.lastModified() }.take(3)
+        if (recent.isNotEmpty()) {
+            lines += "最近修改：" + recent.joinToString("、") {
+                it.first + " " + diagTime(it.second.lastModified())
+            }
+        }
+        val text = lines.joinToString("\\n")
+        AppLog.i("echo-cloud shared diag\\n" + text)
+        return text
+    }
+
+    private fun diagTime(ms: Long): String =
+        SimpleDateFormat("MM-dd HH:mm", Locale.US).format(Date(ms))
+
+    private fun diagValueLen(value: Any?): Int = when (value) {
+        null -> 0
+        is String -> value.length
+        else -> value.toString().length
+    }
+
+    private fun diagOneFile(label: String, file: File): String {
+        if (!file.isFile) return label + "：不存在"
+        val size = file.length()
+        val head = label + "：" + size + "B · " + diagTime(file.lastModified())
+        if (size == 0L) return head + " · 空"
+        if (size > 1048576L) return head + " · 过大不读"
+        val text = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+            ?: return head + " · 读取失败"
+        val trimmed = text.trim()
+        if (trimmed.startsWith("{")) {
+            val obj = runCatching { JSONObject(trimmed) }.getOrNull()
+            if (obj != null) {
+                val keys = mutableListOf<String>()
+                val iter = obj.keys()
+                while (iter.hasNext()) {
+                    val k = iter.next()
+                    keys += k + "(" + diagValueLen(obj.opt(k)) + ")"
+                }
+                return head + " · JSON 键 " + keys.joinToString(",")
+            }
+        }
+        if (trimmed.startsWith("[")) {
+            return head + " · JSON数组 长" + trimmed.length
+        }
+        val flags = listOf("__pus", "__puus", "BDUSS").joinToString(" ") { kw ->
+            kw + if (text.contains(kw)) "有" else "无"
+        }
+        return head + " · 纯文本长" + text.length + " · " + flags
+    }
+
+    private fun hasCookieValue(cookie: String, name: String): Boolean {
+""",
+    'store sharedFileDiag',
+)
+open(path, 'w', encoding='utf-8').write(s)
+print('[56v5] CloudAccountStore 已写入')
+PYEOF
+grep -q "fun sharedFileDiag" "${PKG}/util/CloudAccountStore.kt" || die "[56v5] CloudAccountStore 结构诊断缺失"
+
+# [56v5] CloudAccountPage：状态区下加共享文件诊断段（颜色走 colorScheme）。
+python3 - "${PKG}/ui/page/CloudAccountPage.kt" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[56v5]' in s:
+    print('[56v5] CloudAccountPage 已应用，跳过')
+    sys.exit(0)
+
+def rep(old, new, label):
+    global s
+    assert s.count(old) == 1, '[56v5] %s 锚点异常（期望 1，实际 %d）' % (label, s.count(old))
+    s = s.replace(old, new)
+
+rep(
+    "    var syncSummary by remember { // [56v3]\n"
+    "        mutableStateOf(CloudAccountStore.syncSummary(drive))\n"
+    "    }\n",
+    "    var syncSummary by remember { // [56v3]\n"
+    "        mutableStateOf(CloudAccountStore.syncSummary(drive))\n"
+    "    }\n"
+    "    var sharedDiag by remember { mutableStateOf(\"\") } // [56v5]\n",
+    'page sharedDiag 状态',
+)
+
+rep(
+    "        syncSummary = CloudAccountStore.syncSummary(drive) // [56v3]\n",
+    "        syncSummary = CloudAccountStore.syncSummary(drive) // [56v3]\n"
+    "        scope.launch { // [56v5] 共享文件结构诊断（只读结构）\n"
+    "            sharedDiag = withContext(Dispatchers.IO) {\n"
+    "                CloudAccountStore.sharedFileDiag()\n"
+    "            }\n"
+    "        }\n",
+    'page refreshState 诊断',
+)
+
+rep(
+    "            // 手动 Cookie + 退出登录（参照截图底部组）\n",
+    """            // [56v5] 共享文件诊断：只显示结构，不显示 Cookie 内容
+            SettingsGroup(title = "共享文件诊断") {
+                SettingsCard(SettingsCardPosition.SINGLE) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    ) {
+                        Text(
+                            text = "先在源里扫码登录一次，再回来截图这一段。" +
+                                "只显示文件结构，不显示 Cookie 内容。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = sharedDiag.ifBlank { "读取中…" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+
+            // 手动 Cookie + 退出登录（参照截图底部组）
+""",
+    'page 诊断段',
+)
+open(path, 'w', encoding='utf-8').write(s)
+print('[56v5] CloudAccountPage 已写入')
+PYEOF
+grep -q "共享文件诊断" "${PKG}/ui/page/CloudAccountPage.kt" || die "[56v5] CloudAccountPage 诊断段缺失"
+grep -q "sharedFileDiag" "${PKG}/ui/page/CloudAccountPage.kt" || die "[56v5] CloudAccountPage 诊断调用缺失"
+
+info "[56v5] 共享文件结构诊断完成"
