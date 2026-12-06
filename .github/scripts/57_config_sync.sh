@@ -3170,3 +3170,297 @@ grep -q "57v9" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsPage
 ! grep -q 'text = "中转服务器"' avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsPage.kt
 grep -q "jyw-9zy.pages.dev" avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt
 echo "[57v9] 完成"
+
+# === 57 v10 统一扫码（用户 2026-12-06 定）===
+# 去掉接收页“经中转接收”卡片与发送页“经中转发送（异地）”按钮；
+# 共用一套二维码/扫码：接收页只留一个局域网二维码，发送页扫它
+# 直连优先、连不上自动中转出取件二维码（57v8 已有）；接收页在
+# 接收卡内加“扫码取件”小入口，与发送页共用 QrScanView 组件，
+# 按内容自动识别取件信息走中转拉取；粘贴入口并入发送页现有
+# 粘贴框，粘贴/扫到取件信息同样自动识别拉取（确认弹窗在接收页）。
+# 旧 [57v5] 标记行保留，整脚本重跑时旧块守卫不失效。
+python3 - <<'PYEOF'
+import pathlib, sys
+root = pathlib.Path("avbox")
+def patch(rel, old, new, label):
+    path = root / rel
+    if not path.is_file():
+        print(f"[57v10] ERROR 缺文件 {rel}", file=sys.stderr); sys.exit(1)
+    text = path.read_text(encoding="utf-8")
+    if "[57v10]" in text and next((l.strip() for l in new.splitlines() if "[57v10]" in l), new.splitlines()[0].strip()) in text:
+        return
+    count = text.count(old)
+    if count != 1:
+        print(f"[57v10] ERROR {label} 锚点异常（期望 1，实际 {count}）", file=sys.stderr); sys.exit(1)
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+PG = "app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt"
+
+# 接收页状态：去掉粘贴取件框的状态，只留扫码取件
+patch(PG,
+"""    // [57v5] 经中转接收：扫码或粘贴取件信息
+    val scope = rememberCoroutineScope()
+    var relayManual by remember { mutableStateOf("") }
+    var showRelayScan by remember { mutableStateOf(false) }
+""",
+"""    // [57v5] 经中转接收：扫码或粘贴取件信息
+    // [57v10] 统一扫码：接收页只留扫码取件小入口，无中转卡片/粘贴框
+    val scope = rememberCoroutineScope()
+    var showRelayScan by remember { mutableStateOf(false) }
+""",
+"ConfigSyncPage 接收统一扫码状态")
+
+patch(PG,
+"""            status = "没给相机权限，可以粘贴取件信息接收"
+""",
+"""            status = "没给相机权限，无法扫码取件" // [57v10] 无粘贴取件框
+""",
+"ConfigSyncPage 接收相机权限文案")
+
+# 接收页取件：按内容自动识别，不是取件二维码不拉取
+patch(PG,
+"""    fun pullRelay(content: String) {
+        if (relayPulling) return
+        relayPulling = true
+""",
+"""    fun pullRelay(content: String) {
+        if (relayPulling) return
+        if (!isRelayTicket(content)) { // [57v10] 按内容自动识别取件信息
+            status = "这不是取件二维码，请扫对方发送页的取件二维码"
+            return
+        }
+        relayPulling = true
+""",
+"ConfigSyncPage 接收取件自动识别")
+
+# 接收页说明：一个二维码，同网直连、连不上自动中转
+patch(PG,
+"""                    text = "在另一台设备上打开本应用，进入 设置 > 多设备 > 发送到其他设备，扫这个二维码。两台设备需要连在同一个局域网。只同步使用中的订阅和 myMusic 自定义源，未使用列表、历史、收藏不同步。",
+""",
+"""                    text = "在另一台设备上打开本应用，进入 设置 > 多设备 > 发送到其他设备，扫这个二维码。同网直连优先，连不上自动改走内置中转。只同步使用中的订阅和 myMusic 自定义源，未使用列表、历史、收藏不同步。", // [57v10] 接收页统一二维码说明
+""",
+"ConfigSyncPage 接收统一二维码说明")
+
+# 接收卡内加扫码取件小入口，删整张经中转接收卡片
+patch(PG,
+"""            Button(onClick = {
+                ConfigSync.discardPending()
+                status = "等待连接…"
+                round++
+            }) {
+                Text("刷新二维码")
+            }
+        }
+    }
+
+    // [57v5] 经中转接收卡片
+    SettingsCard(SettingsCardPosition.SINGLE) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 24.dp, horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(
+                text = "经中转接收",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = "不在同一局域网时，扫对方中转发送的二维码，或粘贴取件信息。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            if (showRelayScan && hasCameraPermission) {
+                QrScanView(
+                    onResult = {
+                        showRelayScan = false
+                        pullRelay(it)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(320.dp),
+                )
+            }
+            Button(
+                onClick = {
+                    if (hasCameraPermission) {
+                        showRelayScan = !showRelayScan
+                    } else {
+                        cameraLauncher.launch(Manifest.permission.CAMERA)
+                    }
+                },
+                enabled = !relayPulling,
+            ) {
+                Text(if (showRelayScan) "收起扫码" else "扫码取件")
+            }
+            OutlinedTextField(
+                value = relayManual,
+                onValueChange = { relayManual = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("或粘贴取件信息") },
+                singleLine = false,
+            )
+            Button(
+                onClick = { pullRelay(relayManual.trim()) },
+                enabled = !relayPulling && relayManual.isNotBlank(),
+            ) {
+                Text("粘贴取件")
+            }
+        }
+    }
+
+    val current = pending
+""",
+"""            Button(onClick = {
+                ConfigSync.discardPending()
+                status = "等待连接…"
+                round++
+            }) {
+                Text("刷新二维码")
+            }
+            // [57v10] 扫码取件小入口，与发送页共用 QrScanView 扫码组件
+            if (showRelayScan && hasCameraPermission) {
+                QrScanView(
+                    onResult = {
+                        showRelayScan = false
+                        pullRelay(it)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(320.dp),
+                )
+            }
+            TextButton(
+                onClick = {
+                    if (hasCameraPermission) {
+                        showRelayScan = !showRelayScan
+                    } else {
+                        cameraLauncher.launch(Manifest.permission.CAMERA)
+                    }
+                },
+                enabled = !relayPulling,
+            ) {
+                Text(if (showRelayScan) "收起扫码" else "扫码取件")
+            }
+            if (qr == null && status != "等待连接…") {
+                Text(
+                    text = status,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
+
+    // [57v5] 经中转接收卡片
+    // [57v10] 经中转接收卡片已去掉，取件入口并入上方接收卡
+
+    val current = pending
+""",
+"ConfigSyncPage 接收删中转卡留小入口")
+
+# 发送页：扫码/粘贴自动识别取件信息，走中转拉取
+patch(PG,
+"""    // [57v4] 扫码成功或粘贴确认后先登记，弹窗选完内容再发送
+    fun onScanned(content: String) {
+        if (sending || scanned != null) return
+        if (parseQrContent(content) == null) {
+""",
+"""    // [57v10] 发送页扫码/粘贴自动识别取件信息，走中转拉取
+    fun pullRelay(content: String) {
+        if (sending) return
+        sending = true
+        status = "正在从中转取件…"
+        scope.launch {
+            val message = withContext(Dispatchers.IO) {
+                ConfigSync.relayPull(content)
+            }
+            status = if (message.startsWith("已从中转取到配置")) {
+                message + "，到接收页确认覆盖"
+            } else {
+                message
+            }
+            sending = false
+        }
+    }
+
+    // [57v4] 扫码成功或粘贴确认后先登记，弹窗选完内容再发送
+    fun onScanned(content: String) {
+        if (sending || scanned != null) return
+        if (isRelayTicket(content)) {
+            pullRelay(content)
+            return
+        }
+        if (parseQrContent(content) == null) {
+""",
+"ConfigSyncPage 发送自动识别取件")
+
+# 自动中转状态文案：对方在接收页点扫码取件
+patch(PG,
+"""                                    "让对方在接收页点经中转接收，扫下面二维码取件"
+""",
+"""                                    "让对方在接收页点扫码取件，扫下面二维码" // [57v10] 统一扫码取件文案
+""",
+"ConfigSyncPage 自动中转文案")
+
+# 粘贴框标签：二维码与取件信息共用
+patch(PG,
+"""                label = { Text("或粘贴二维码内容") },
+""",
+"""                label = { Text("或粘贴二维码/取件信息") }, // [57v10] 粘贴入口共用自动识别
+""",
+"ConfigSyncPage 粘贴框共用标签")
+
+# 删经中转发送按钮，取件二维码展示保留（自动回落时显示）
+patch(PG,
+"""            // [57v5] 经中转发送入口（异地，不需同一局域网）
+            Button(
+                onClick = { relayMode = true },
+                enabled = !sending,
+            ) {
+                Text("经中转发送（异地）")
+            }
+            val ticket = relayTicket
+""",
+"""            // [57v5] 经中转发送入口（异地，不需同一局域网）
+            // [57v10] 经中转发送按钮已去掉，连不上自动中转出取件二维码
+            val ticket = relayTicket
+""",
+"ConfigSyncPage 删经中转发送按钮")
+
+patch(PG,
+"""                        "，10 分钟内有效、只能取一次。让对方在接收页点经中转接收，扫这个二维码。",
+""",
+"""                        "，10 分钟内有效、只能取一次。让对方在接收页点扫码取件，扫这个二维码。", // [57v10] 取件二维码文案
+""",
+"ConfigSyncPage 取件二维码文案")
+
+# 取件信息识别 helper，与局域网二维码共用入口
+patch(PG,
+"""private fun parseQrContent(content: String): Triple<String, Int, String>? {
+""",
+"""// [57v10] 取件信息识别：与局域网二维码共用扫码/粘贴入口
+private fun isRelayTicket(content: String): Boolean {
+    return try {
+        JSONObject(content.trim()).optString("type") == "harbox-config-sync-relay"
+    } catch (e: Throwable) {
+        false
+    }
+}
+
+private fun parseQrContent(content: String): Triple<String, Int, String>? {
+""",
+"ConfigSyncPage 取件信息识别")
+
+print("[57v10] 补丁完成")
+PYEOF
+grep -q "57v10" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+! grep -q 'text = "经中转接收"' avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+! grep -q 'Text("经中转发送（异地）")' avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+! grep -q 'label = { Text("或粘贴取件信息") }' avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+grep -q 'Text(if (showRelayScan) "收起扫码" else "扫码取件")' avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+echo "[57v10] 完成"
