@@ -1083,7 +1083,7 @@ def patch(rel, old, new, label):
     if not path.is_file():
         print(f"[57v2] ERROR 缺文件 {rel}", file=sys.stderr); sys.exit(1)
     text = path.read_text(encoding="utf-8")
-    if "[57v2]" in text and new.splitlines()[0].strip() in text:
+    if "[57v2]" in text and next((l.strip() for l in new.splitlines() if "[57v2]" in l), new.splitlines()[0].strip()) in text:
         return
     count = text.count(old)
     if count != 1:
@@ -1579,3 +1579,429 @@ PYEOF
 grep -q "57v2" avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt
 grep -q "57v2" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
 echo "[57v2] 完成"
+
+# === 57 v3 发送页自定义输入链接/脚本（用户 2026-12-06 定）===
+python3 - <<'PYEOF'
+import pathlib, sys
+root = pathlib.Path("avbox")
+def patch(rel, old, new, label):
+    path = root / rel
+    if not path.is_file():
+        print(f"[57v3] ERROR 缺文件 {rel}", file=sys.stderr); sys.exit(1)
+    text = path.read_text(encoding="utf-8")
+    if "[57v3]" in text and next((l.strip() for l in new.splitlines() if "[57v3]" in l), new.splitlines()[0].strip()) in text:
+        return
+    count = text.count(old)
+    if count != 1:
+        print(f"[57v3] ERROR {label} 锚点异常（期望 1，实际 {count}）", file=sys.stderr); sys.exit(1)
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+CS = "app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt"
+PG = "app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt"
+AC = "app/src/main/java/com/github/avbox/osc/ui/ConfigSyncActivity.kt"
+
+patch(CS,
+"import java.security.SecureRandom\n",
+"import java.security.MessageDigest // [57v3]\n"
+"import java.security.SecureRandom\n"
+"import java.util.UUID // [57v3]\n",
+"ConfigSync import")
+
+patch(CS,
+"    class Applied(val apiUrl: String?, val liveApiUrl: String?)\n",
+"    class Applied(val apiUrl: String?, val liveApiUrl: String?, val lxUrl: String?) // [57v3]\n",
+"ConfigSync Applied")
+
+# summaryOf 加自定义项
+patch(CS,
+"""        return parts.joinToString(" · ")
+""",
+"""        // [57v3] 自定义输入项在弹窗里列明
+        if (payload.has("customApiUrl")) parts.add("自定义点播链接")
+        if (payload.has("customLiveApiUrl")) parts.add("自定义直播链接")
+        if (payload.has("customLxUrl")) parts.add("myMusic 源链接（确认后下载导入）")
+        if (payload.has("customLxScript")) {
+            parts.add("myMusic 脚本：" + payload.optString("customLxScriptName", "未命名"))
+        }
+        return parts.joinToString(" · ")
+""",
+"ConfigSync summaryOf 自定义")
+
+# validate 加自定义校验
+patch(CS,
+"""        if (!payload.has("apiUrl") && !payload.has("liveApiUrl") &&
+            !payload.has("lxSources")
+        ) return false
+""",
+"""        if (!payload.has("apiUrl") && !payload.has("liveApiUrl") &&
+            !payload.has("lxSources") && !payload.has("customApiUrl") &&
+            !payload.has("customLiveApiUrl") && !payload.has("customLxUrl") &&
+            !payload.has("customLxScript")
+        ) return false
+        // [57v3] 自定义链接须 http/https，脚本不超 2MB
+        for (key in listOf("customApiUrl", "customLiveApiUrl", "customLxUrl")) {
+            val value = payload.optString(key, "")
+            if (payload.has(key) && !isHttpUrl(value)) return false
+        }
+        if (payload.has("customLxScript")) {
+            val script = payload.optString("customLxScript", "")
+            if (script.isBlank() || script.length > MAX_SCRIPT_CHARS) return false
+            if (payload.optString("customLxScriptName", "").length > 100) return false
+        }
+""",
+"ConfigSync validate 自定义")
+
+# buildPayload 加自定义参数
+patch(CS,
+"""    fun buildPayload(
+        context: Context,
+        includeVod: Boolean,
+        includeLive: Boolean,
+        lxIds: Set<String>?,
+    ): String {
+""",
+"""    fun buildPayload(
+        context: Context,
+        includeVod: Boolean,
+        includeLive: Boolean,
+        lxIds: Set<String>?,
+        // [57v3] 自定义输入，空字符串不带
+        customApiUrl: String = "",
+        customLiveApiUrl: String = "",
+        customLxUrl: String = "",
+        customLxScriptName: String = "",
+        customLxScript: String = "",
+    ): String {
+""",
+"ConfigSync buildPayload 签名")
+patch(CS,
+"""            payload.put("lxSources", lx)
+        }
+        return payload.toString()
+""",
+"""            payload.put("lxSources", lx)
+        }
+        // [57v3] 自定义输入填了才带
+        if (customApiUrl.isNotBlank()) payload.put("customApiUrl", customApiUrl.trim())
+        if (customLiveApiUrl.isNotBlank()) {
+            payload.put("customLiveApiUrl", customLiveApiUrl.trim())
+        }
+        if (customLxUrl.isNotBlank()) payload.put("customLxUrl", customLxUrl.trim())
+        if (customLxScript.isNotBlank()) {
+            payload.put("customLxScriptName", customLxScriptName.trim().ifEmpty { "自定义脚本" })
+            payload.put("customLxScript", customLxScript)
+        }
+        return payload.toString()
+""",
+"ConfigSync buildPayload 自定义")
+
+# applyPending：自定义链接覆盖订阅、脚本落盘、lxUrl 交调用方导入
+patch(CS,
+"""        if (payload.has("lxSources")) {
+            applyLxSources(context, payload.optJSONObject("lxSources"))
+        }
+        _pending.value = null
+        return Applied(apiUrl, liveApiUrl)
+""",
+"""        if (payload.has("lxSources")) {
+            applyLxSources(context, payload.optJSONObject("lxSources"))
+        }
+        // [57v3] 自定义链接确认后切换为该订阅（优先于勾选的当前订阅）
+        if (payload.has("customApiUrl")) {
+            apiUrl = payload.optString("customApiUrl", "")
+            ensureInSubscribeList(KVKeys.SUBSCRIBE_LIST, apiUrl)
+            KV.put(KVKeys.API_URL, apiUrl)
+        }
+        if (payload.has("customLiveApiUrl")) {
+            liveApiUrl = payload.optString("customLiveApiUrl", "")
+            ensureInSubscribeList(KVKeys.LIVE_SUBSCRIBE_LIST, liveApiUrl)
+            KV.put(KVKeys.LIVE_API_URL, liveApiUrl)
+        }
+        if (payload.has("customLxScript")) {
+            applyCustomLxScript(
+                context,
+                payload.optString("customLxScriptName", "").ifEmpty { "自定义脚本" },
+                payload.optString("customLxScript", ""),
+            )
+        }
+        val lxUrl = payload.optString("customLxUrl", "").ifEmpty { null }
+        _pending.value = null
+        return Applied(apiUrl, liveApiUrl, lxUrl)
+""",
+"ConfigSync applyPending 自定义")
+
+# 辅助函数：链接校验 + 脚本落盘（id/hash 照 LxSourceStore 规则）
+patch(CS,
+"""    /** 当前订阅不在接收端列表里时补一条（接收端未使用列表原样保留，不被覆盖）。 */
+""",
+"""    // [57v3] 自定义链接校验（发送页与接收端共用）
+    fun isHttpUrl(value: String): Boolean {
+        val url = value.trim()
+        return (url.startsWith("http://") || url.startsWith("https://")) &&
+            url.length in 8..MAX_ENTRY_CHARS && !url.contains(' ') &&
+            !url.contains('\\n')
+    }
+
+    /**
+     * [57v3] 粘贴脚本按 lx-sources 格式落盘：id = lx_ + UUID 去横线，
+     * 脚本文件 <id>-<sha256>.js，元数据并入 sources.json（同 hash 更新名称，
+     * 上限 12 个，满了且是新脚本则跳过）。
+     */
+    private fun applyCustomLxScript(context: Context, name: String, script: String) {
+        if (script.isBlank() || script.length > MAX_SCRIPT_CHARS) return
+        val dir = File(context.filesDir, "lx-sources")
+        dir.mkdirs()
+        val hash = MessageDigest.getInstance("SHA-256")
+            .digest(script.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        val metadataFile = File(dir, "sources.json")
+        val existing = try {
+            if (metadataFile.isFile) JSONArray(metadataFile.readText(Charsets.UTF_8))
+            else JSONArray()
+        } catch (e: Throwable) {
+            JSONArray()
+        }
+        val now = System.currentTimeMillis()
+        var found = false
+        val merged = JSONArray()
+        for (i in 0 until existing.length()) {
+            val item = existing.optJSONObject(i) ?: continue
+            if (item.optString("scriptHash", "") == hash) {
+                found = true
+                item.put("name", name)
+                item.put("updatedAt", now)
+            }
+            merged.put(item)
+        }
+        if (!found) {
+            if (merged.length() >= MAX_LX_SCRIPTS) {
+                AppLog.e("config-sync custom lx script skipped: full")
+                return
+            }
+            val id = "lx_" + UUID.randomUUID().toString().replace("-", "")
+            writeFileAtomic(File(dir, "$id-$hash.js"), script)
+            merged.put(
+                JSONObject()
+                    .put("id", id)
+                    .put("name", name)
+                    .put("description", "")
+                    .put("version", "")
+                    .put("author", "")
+                    .put("homepage", "")
+                    .put("sourceUrl", "")
+                    .put("scriptHash", hash)
+                    .put("enabled", true)
+                    .put("importedAt", now)
+                    .put("updatedAt", now)
+                    .put("capabilities", JSONObject())
+                    .put("desktop", false),
+            )
+        } else {
+            val id = (0 until merged.length()).firstNotNullOfOrNull {
+                merged.optJSONObject(it)
+                    ?.takeIf { item -> item.optString("scriptHash", "") == hash }
+                    ?.optString("id", "")
+            } ?: return
+            writeFileAtomic(File(dir, "$id-$hash.js"), script)
+        }
+        writeFileAtomic(metadataFile, merged.toString())
+    }
+
+    /** 当前订阅不在接收端列表里时补一条（接收端未使用列表原样保留，不被覆盖）。 */
+""",
+"ConfigSync 自定义辅助")
+
+# 页面回调加 lxUrl
+patch(PG,
+"    onApplied: (apiUrl: String?, liveApiUrl: String?) -> Unit, // [57v2]\n",
+"    onApplied: (apiUrl: String?, liveApiUrl: String?, lxUrl: String?) -> Unit, // [57v3]\n",
+"ConfigSyncPage onApplied 类型 v3")
+patch(PG,
+"private fun ReceiveContent(onApplied: (String?, String?) -> Unit) { // [57v2]\n",
+"private fun ReceiveContent(onApplied: (String?, String?, String?) -> Unit) { // [57v3]\n",
+"ConfigSyncPage ReceiveContent 类型 v3")
+patch(PG,
+"                        onApplied(applied.apiUrl, applied.liveApiUrl) // [57v2]\n",
+"                        onApplied(applied.apiUrl, applied.liveApiUrl, applied.lxUrl) // [57v3]\n",
+"ConfigSyncPage onApplied 调用 v3")
+
+# 发送页自定义输入状态与校验
+patch(PG,
+"""    val canSend = includeVod || includeLive || selectedLx.isNotEmpty()
+""",
+"""    // [57v3] 自定义输入：填了才带，可与勾选叠加
+    var customApiUrl by remember { mutableStateOf("") }
+    var customLiveApiUrl by remember { mutableStateOf("") }
+    var customLxUrl by remember { mutableStateOf("") }
+    var customLxScriptName by remember { mutableStateOf("") }
+    var customLxScript by remember { mutableStateOf("") }
+    val hasCustom = customApiUrl.isNotBlank() || customLiveApiUrl.isNotBlank() ||
+        customLxUrl.isNotBlank() || customLxScript.isNotBlank()
+    val canSend = includeVod || includeLive || selectedLx.isNotEmpty() || hasCustom
+    fun customError(): String? {
+        if (customApiUrl.isNotBlank() && !ConfigSync.isHttpUrl(customApiUrl)) {
+            return "自定义点播链接须以 http:// 或 https:// 开头"
+        }
+        if (customLiveApiUrl.isNotBlank() && !ConfigSync.isHttpUrl(customLiveApiUrl)) {
+            return "自定义直播链接须以 http:// 或 https:// 开头"
+        }
+        if (customLxUrl.isNotBlank() && !ConfigSync.isHttpUrl(customLxUrl)) {
+            return "myMusic 源链接须以 http:// 或 https:// 开头"
+        }
+        if (customLxScript.length > 2 * 1024 * 1024) return "脚本超过 2MB，不能发送"
+        return null
+    }
+""",
+"ConfigSyncPage 自定义状态")
+patch(PG,
+"""        if (!canSend) { // [57v2]
+            status = "至少勾选一项再发送"
+            return
+        }
+""",
+"""        if (!canSend) { // [57v3]
+            status = "至少勾选一项或填一项自定义再发送"
+            return
+        }
+        val error = customError()
+        if (error != null) {
+            status = error
+            return
+        }
+""",
+"ConfigSyncPage send 校验 v3")
+patch(PG,
+"""                    val body = ConfigSync.buildPayload( // [57v2]
+                        context,
+                        includeVod,
+                        includeLive,
+                        if (selectedLx.isEmpty()) null else selectedLx,
+                    )
+""",
+"""                    val body = ConfigSync.buildPayload( // [57v3]
+                        context,
+                        includeVod,
+                        includeLive,
+                        if (selectedLx.isEmpty()) null else selectedLx,
+                        customApiUrl,
+                        customLiveApiUrl,
+                        customLxUrl,
+                        customLxScriptName,
+                        customLxScript,
+                    )
+""",
+"ConfigSyncPage buildPayload 调用 v3")
+patch(PG,
+"""                if (!canSend) {
+                    Text(
+                        text = "至少勾选一项才能发送",
+""",
+"""                if (!canSend) {
+                    Text(
+                        text = "至少勾选一项或填一项自定义才能发送", // [57v3]
+""",
+"ConfigSyncPage 至少一项文案 v3")
+
+# 自定义输入 UI（勾选区下、扫码区上）
+patch(PG,
+"""            if (hasPermission) {
+                QrScanView(
+""",
+"""            // [57v3] 自定义输入链接/脚本，填了才带
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "自定义输入（填了才带，可与勾选叠加）",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                OutlinedTextField(
+                    value = customApiUrl,
+                    onValueChange = { customApiUrl = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("自定义点播订阅链接") },
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = customLiveApiUrl,
+                    onValueChange = { customLiveApiUrl = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("自定义直播订阅链接") },
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = customLxUrl,
+                    onValueChange = { customLxUrl = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("myMusic 源链接") },
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = customLxScriptName,
+                    onValueChange = { customLxScriptName = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("myMusic 脚本名称") },
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = customLxScript,
+                    onValueChange = { customLxScript = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(160.dp),
+                    label = { Text("myMusic 脚本（粘贴）") },
+                    singleLine = false,
+                )
+            }
+            if (hasPermission) {
+                QrScanView(
+""",
+"ConfigSyncPage 自定义输入 UI")
+
+# Activity：lxUrl 走 myMusic 现成 importOnline 导入
+patch(AC,
+"import com.github.avbox.osc.ui.theme.enableTransparentEdgeToEdge\n",
+"import com.github.avbox.osc.ui.theme.enableTransparentEdgeToEdge\n"
+"import com.mytv.mymusic.data.lx.LxSources // [57v3]\n"
+"import kotlinx.coroutines.CoroutineScope // [57v3]\n"
+"import kotlinx.coroutines.Dispatchers // [57v3]\n"
+"import kotlinx.coroutines.launch // [57v3]\n",
+"ConfigSyncActivity import v3")
+patch(AC,
+"""                        onApplied = { apiUrl, liveApiUrl -> // [57v2] 未勾选不切换
+                            if (!apiUrl.isNullOrEmpty()) {
+                                AppBootstrap.switchVodSubscription(apiUrl)
+                            }
+                            if (liveApiUrl != null) {
+                                ConfigRepository.switchLiveSource(liveApiUrl)
+                            }
+                        },
+""",
+"""                        onApplied = { apiUrl, liveApiUrl, lxUrl -> // [57v3]
+                            if (!apiUrl.isNullOrEmpty()) {
+                                AppBootstrap.switchVodSubscription(apiUrl)
+                            }
+                            if (liveApiUrl != null) {
+                                ConfigRepository.switchLiveSource(liveApiUrl)
+                            }
+                            if (!lxUrl.isNullOrEmpty()) {
+                                // myMusic 现成 URL 导入入口
+                                CoroutineScope(Dispatchers.IO).launch {
+                                    runCatching {
+                                        LxSources.attach(applicationContext)
+                                        LxSources.importOnline(lxUrl)
+                                    }
+                                }
+                            }
+                        },
+""",
+"ConfigSyncActivity onApplied v3")
+
+print("[57v3] 补丁完成")
+PYEOF
+grep -q "57v3" avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt
+grep -q "57v3" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+grep -q "57v3" avbox/app/src/main/java/com/github/avbox/osc/ui/ConfigSyncActivity.kt
+echo "[57v3] 完成"
