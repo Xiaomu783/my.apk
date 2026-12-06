@@ -2005,3 +2005,248 @@ grep -q "57v3" avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt
 grep -q "57v3" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
 grep -q "57v3" avbox/app/src/main/java/com/github/avbox/osc/ui/ConfigSyncActivity.kt
 echo "[57v3] 完成"
+
+# === 57 v4 发送流程改序 + 接收页地址兜底（用户 2026-12-06 定）===
+# 发送：首屏只留扫码区 + 粘贴二维码内容兜底；扫码成功或粘贴确认后
+# 弹出同步内容选择（勾选 + 自定义输入），点“发送”才发，取消回扫码。
+# 接收：ControlManager 拿不到地址时枚举 NetworkInterface 兜底
+# （wlan/ap/热点接口的 IPv4 私有地址），纯移动数据无局域网时提示
+# 连同一 Wi-Fi 或开热点让对方连。
+python3 - <<'PYEOF'
+import pathlib, sys
+root = pathlib.Path("avbox")
+def patch(rel, old, new, label):
+    path = root / rel
+    if not path.is_file():
+        print(f"[57v4] ERROR 缺文件 {rel}", file=sys.stderr); sys.exit(1)
+    text = path.read_text(encoding="utf-8")
+    if "[57v4]" in text and next((l.strip() for l in new.splitlines() if "[57v4]" in l), new.splitlines()[0].strip()) in text:
+        return
+    count = text.count(old)
+    if count != 1:
+        print(f"[57v4] ERROR {label} 锚点异常（期望 1，实际 {count}）", file=sys.stderr); sys.exit(1)
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+PG = "app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt"
+
+# import：key（扫码器重挂）+ 网络接口枚举
+patch(PG,
+"import androidx.compose.runtime.getValue\n",
+"import androidx.compose.runtime.getValue\n"
+"import androidx.compose.runtime.key // [57v4]\n",
+"ConfigSyncPage key import")
+patch(PG,
+"import kotlinx.coroutines.Dispatchers\n",
+"import java.net.Inet4Address // [57v4]\n"
+"import java.net.NetworkInterface // [57v4]\n"
+"import kotlinx.coroutines.Dispatchers\n",
+"ConfigSyncPage 网络 import")
+
+# 接收页地址兜底
+patch(PG,
+"""        val address = ControlManager.get().getAddress(false)
+        val host = address.removePrefix("http://").substringBefore(":").trimEnd('/')
+""",
+"""        val address = ControlManager.get().getAddress(false)
+        val hostFromServer = address.removePrefix("http://").substringBefore(":").trimEnd('/')
+        // [57v4] 服务器地址拿不到时枚举网络接口兜底（Wi-Fi/热点）
+        val host = if (hostFromServer.isNotEmpty() && hostFromServer != "0.0.0.0") {
+            hostFromServer
+        } else {
+            localLanHost() ?: ""
+        }
+""",
+"ConfigSyncPage 接收地址兜底")
+patch(PG,
+"""                    text = "没拿到本机局域网地址，确认已连 Wi-Fi 后重试",
+""",
+"""                    text = "没拿到本机局域网地址。两台设备需连同一 Wi-Fi，或在本机开热点让对方连上后重试", // [57v4]
+""",
+"ConfigSyncPage 无地址文案")
+
+# 地址枚举辅助（wlan/ap/热点优先，IPv4 私有地址）
+patch(PG,
+"""private fun parseQrContent(content: String): Triple<String, Int, String>? {
+""",
+"""// [57v4] 枚举本机局域网 IPv4：wlan/ap/热点接口优先，只认私有地址。
+private fun localLanHost(): String? {
+    return try {
+        val candidates = mutableListOf<Pair<Int, String>>()
+        val interfaces = NetworkInterface.getNetworkInterfaces() ?: return null
+        for (networkInterface in interfaces) {
+            if (!networkInterface.isUp || networkInterface.isLoopback) continue
+            val name = networkInterface.name.lowercase()
+            val priority = when {
+                name.startsWith("wlan") -> 0
+                name.startsWith("ap") || name.contains("softap") ||
+                    name.contains("hotspot") -> 1
+                name.startsWith("eth") -> 2
+                else -> 3
+            }
+            for (address in networkInterface.inetAddresses) {
+                if (address !is Inet4Address || address.isLoopbackAddress) continue
+                val host = address.hostAddress ?: continue
+                if (!isPrivateIpv4(host)) continue
+                candidates.add(priority to host)
+            }
+        }
+        candidates.minByOrNull { it.first }?.second
+    } catch (e: Throwable) {
+        null
+    }
+}
+
+private fun isPrivateIpv4(host: String): Boolean {
+    val parts = host.split(".").mapNotNull { it.toIntOrNull() }
+    if (parts.size != 4) return false
+    return parts[0] == 10 ||
+        (parts[0] == 172 && parts[1] in 16..31) ||
+        (parts[0] == 192 && parts[1] == 168)
+}
+
+private fun parseQrContent(content: String): Triple<String, Int, String>? {
+""",
+"ConfigSyncPage 地址枚举辅助")
+
+# 发送页状态：已扫内容 + 扫码轮次（取消/发送后重挂扫码器）
+patch(PG,
+"""    var manual by remember { mutableStateOf("") }
+""",
+"""    var manual by remember { mutableStateOf("") }
+    // [57v4] 先扫码，扫完再弹出同步内容选择
+    var scanned by remember { mutableStateOf<String?>(null) }
+    var scanRound by remember { mutableIntStateOf(0) }
+""",
+"ConfigSyncPage 扫码状态")
+
+# 扫码/粘贴只登记不直发
+patch(PG,
+"""    fun send(content: String) {
+""",
+"""    // [57v4] 扫码成功或粘贴确认后先登记，弹窗选完内容再发送
+    fun onScanned(content: String) {
+        if (sending || scanned != null) return
+        if (parseQrContent(content) == null) {
+            status = "二维码不对，请扫对方接收页的二维码"
+            return
+        }
+        scanned = content
+        status = "已扫到对方设备，选择要同步的内容"
+    }
+
+    fun send(content: String) {
+""",
+"ConfigSyncPage onScanned")
+patch(PG,
+"                    onResult = { send(it) },\n",
+"                    onResult = { onScanned(it) }, // [57v4]\n",
+"ConfigSyncPage 扫码回调")
+patch(PG,
+"""            Button(
+                onClick = { send(manual.trim()) },
+                enabled = !sending && manual.isNotBlank() && canSend, // [57v2]
+            ) {
+                Text("发送")
+            }
+""",
+"""            Button(
+                onClick = { onScanned(manual.trim()) }, // [57v4] 粘贴确认后同样先选内容
+                enabled = !sending && manual.isNotBlank(),
+            ) {
+                Text("下一步")
+            }
+""",
+"ConfigSyncPage 粘贴按钮")
+
+# 扫码器按轮次重挂（取消回扫码能再扫）
+patch(PG,
+"""            if (hasPermission) {
+                QrScanView(
+""",
+"""            if (hasPermission) {
+                key(scanRound) { // [57v4] 取消/发送后重挂扫码器
+                QrScanView(
+""",
+"ConfigSyncPage 扫码器重挂开")
+patch(PG,
+"""                        .height(320.dp),
+                )
+            } else {
+""",
+"""                        .height(320.dp),
+                )
+                } // [57v4] 扫码器重挂闭合
+            } else {
+""",
+"ConfigSyncPage 扫码器重挂闭")
+
+# 勾选 + 自定义输入整段搬进弹窗（扫码后才出现）
+path = root / PG
+text = path.read_text(encoding="utf-8")
+if "[57v4] 扫码后弹出同步内容选择" not in text:
+    start_marker = "            // [57v2] 自定义勾选同步内容\n"
+    end_marker = "            if (hasPermission) {\n"
+    if text.count(start_marker) != 1 or text.count(end_marker) != 1:
+        print("[57v4] ERROR 同步内容段锚点异常", file=sys.stderr); sys.exit(1)
+    start = text.index(start_marker)
+    end = text.index(end_marker)
+    if end <= start:
+        print("[57v4] ERROR 同步内容段顺序异常", file=sys.stderr); sys.exit(1)
+    segment = text[start:end]
+    if "[57v3] 自定义输入链接/脚本" not in segment:
+        print("[57v4] ERROR 同步内容段缺自定义输入", file=sys.stderr); sys.exit(1)
+    dialog = (
+        "            // [57v4] 扫码后弹出同步内容选择，确认才发送\n"
+        "            if (scanned != null) {\n"
+        "                AVBoxAlertDialog(\n"
+        "                    onDismissRequest = {\n"
+        "                        scanned = null\n"
+        "                        scanRound++\n"
+        "                        status = \"扫对方接收页的二维码\"\n"
+        "                    },\n"
+        "                    title = { Text(\"选择同步内容\") },\n"
+        "                    text = {\n"
+        "                        Column(\n"
+        "                            verticalArrangement = Arrangement.spacedBy(16.dp),\n"
+        "                        ) {\n"
+        + segment +
+        "                        }\n"
+        "                    },\n"
+        "                    dismissButton = {\n"
+        "                        TextButton(onClick = {\n"
+        "                            scanned = null\n"
+        "                            scanRound++\n"
+        "                            status = \"扫对方接收页的二维码\"\n"
+        "                        }) {\n"
+        "                            Text(\"取消\")\n"
+        "                        }\n"
+        "                    },\n"
+        "                    confirmButton = {\n"
+        "                        Button(\n"
+        "                            onClick = {\n"
+        "                                val error = customError()\n"
+        "                                if (!canSend) {\n"
+        "                                    status = \"至少勾选一项或填一项自定义再发送\"\n"
+        "                                } else if (error != null) {\n"
+        "                                    status = error\n"
+        "                                } else {\n"
+        "                                    val content = scanned\n"
+        "                                    scanned = null\n"
+        "                                    scanRound++\n"
+        "                                    if (content != null) send(content)\n"
+        "                                }\n"
+        "                            },\n"
+        "                            enabled = !sending && canSend,\n"
+        "                        ) {\n"
+        "                            Text(\"发送\")\n"
+        "                        }\n"
+        "                    },\n"
+        "                )\n"
+        "            }\n"
+    )
+    path.write_text(text[:start] + dialog + text[end:], encoding="utf-8")
+
+print("[57v4] 补丁完成")
+PYEOF
+grep -q "57v4" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+echo "[57v4] 完成"
