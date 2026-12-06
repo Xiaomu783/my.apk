@@ -3524,3 +3524,73 @@ grep -q "57v11" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncP
 ! grep -q 'Text(if (showRelayScan) "收起扫码" else "扫码取件")' avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
 grep -q 'Text("刷新二维码")' avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
 echo "[57v11] 完成"
+
+# === 57 v12 发送页删粘贴框与下一步按钮（用户 2026-12-06 定）===
+# 发送页只留扫码：删“或粘贴二维码/取件信息”输入框和“下一步”
+# 按钮及粘贴状态；扫码回调 onScanned 与 isRelayTicket 自动识别
+# 取件信息逻辑保留，无相机权限文案同步去掉粘贴兜底说法。
+python3 - <<'PYEOF'
+import pathlib, sys
+root = pathlib.Path("avbox")
+def patch(rel, old, new, label):
+    path = root / rel
+    if not path.is_file():
+        print(f"[57v12] ERROR 缺文件 {rel}", file=sys.stderr); sys.exit(1)
+    text = path.read_text(encoding="utf-8")
+    if "[57v12]" in text and next((l.strip() for l in new.splitlines() if "[57v12]" in l), new.splitlines()[0].strip()) in text:
+        return
+    count = text.count(old)
+    if count != 1:
+        print(f"[57v12] ERROR {label} 锚点异常（期望 1，实际 {count}）", file=sys.stderr); sys.exit(1)
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+PG = "app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt"
+
+# 删粘贴状态，发送页只留扫码
+patch(PG,
+"""    var sending by remember { mutableStateOf(false) }
+    var manual by remember { mutableStateOf("") }
+    // [57v4] 先扫码，扫完再弹出同步内容选择
+""",
+"""    var sending by remember { mutableStateOf(false) }
+    // [57v12] 发送页只留扫码，无粘贴框状态
+    // [57v4] 先扫码，扫完再弹出同步内容选择
+""",
+"ConfigSyncPage 发送删粘贴状态")
+
+patch(PG,
+"""        if (!granted) status = "没给相机权限，可以在下面粘贴二维码内容发送"
+""",
+"""        if (!granted) status = "没给相机权限，无法扫码" // [57v12] 无粘贴兜底
+""",
+"ConfigSyncPage 发送相机权限文案")
+
+# 删粘贴框与下一步按钮，扫码自动识别保留
+patch(PG,
+"""            OutlinedTextField(
+                value = manual,
+                onValueChange = { manual = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("或粘贴二维码/取件信息") }, // [57v10] 粘贴入口共用自动识别
+                singleLine = false,
+            )
+            Button(
+                onClick = { onScanned(manual.trim()) }, // [57v4] 粘贴确认后同样先选内容
+                enabled = !sending && manual.isNotBlank(),
+            ) {
+                Text("下一步")
+            }
+""",
+"""            // [57v12] 发送页删粘贴框与下一步按钮，只留扫码自动识别
+""",
+"ConfigSyncPage 发送删粘贴框与下一步")
+
+print("[57v12] 补丁完成")
+PYEOF
+grep -q "57v12" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+! grep -q 'label = { Text("或粘贴二维码/取件信息") }' avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+! grep -q 'Text("下一步")' avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+! grep -q 'value = manual' avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+grep -q 'onResult = { onScanned(it) }' avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+grep -q 'if (isRelayTicket(content))' avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+echo "[57v12] 完成"
