@@ -116,6 +116,8 @@ jobs:
         run: bash .github/scripts/54_gesture_tap_fix.sh
       - name: 56_cloud_login
         run: bash .github/scripts/56_cloud_login.sh
+      - name: 57 多设备配置同步
+        run: bash .github/scripts/57_config_sync.sh
       - name: 设置 JDK
         uses: actions/setup-java@v4
         with:
