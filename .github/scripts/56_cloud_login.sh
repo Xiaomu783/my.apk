@@ -37,6 +37,13 @@
 # 别处。诊断段追加 files/cache 递归最近修改（非我方优先、我方标注）、
 # shared_prefs 清单与键名（不报值）、外部 TVBox/tvfan 目录清单、
 # 疑似文件结构报告；只报文件名/大小/时间/结构，绝不显示 cookie 值。
+# [56v7] 摸鱼共享文件实测写入：源内扫码成功 13:04 后
+# filesDir/moyu/quark（976B）同刻修改、纯文本无 cookie 关键词
+# （疑似编码/加密），外部 Cloud-drive.txt 不存在。distribute 夸克
+# 通道新增写 filesDir/moyu/quark 纯文本 cookie，写前备份原文件到
+# App 私有目录，退出/手动按钮可还原；诊断段加 moyu 目录清单与
+# moyu/quark 字符集结构。文案分级：注入成功才称已同步，共享文件
+# 写入成功只称已写入、播放验证为准，不做假。
 # 调研依据：cloud_login_research/REPORT.md。
 #
 # 用法：build.yml 在 54 步之后、“设置 JDK”之前加：
@@ -3170,3 +3177,397 @@ PYEOF
 grep -q "源里登录后回来截图这一段" "${PKG}/ui/page/CloudAccountPage.kt" || die "[56v6] CloudAccountPage 诊断提示缺失"
 
 info "[56v6] 广域扫描诊断完成"
+
+# --- [56v7] 摸鱼共享文件 filesDir/moyu/quark 写入（备份/还原）+ 诊断 ---
+# 实测：源内扫码成功后 moyu/quark 同刻修改，首要嫌疑共享文件。
+# 写前备份原文件（仅 App 私有目录，日志只记长度），退出登录还原，
+# 页面按钮可手动还原。文案分级不做假：注入成功才称已同步；
+# moyu/quark 写入成功只称已写入源共享文件、播放验证为准。
+
+# [56v7] CloudAccountStore：moyuShared 通道 + 状态记录 + moyu 诊断。
+python3 - "${PKG}/util/CloudAccountStore.kt" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[56v7]' in s:
+    print('[56v7] CloudAccountStore 已应用，跳过')
+    sys.exit(0)
+
+def rep(old, new, label):
+    global s
+    assert s.count(old) == 1, '[56v7] %s 锚点异常（期望 1，实际 %d）' % (label, s.count(old))
+    s = s.replace(old, new)
+
+rep(
+    "        val diag: String = \"\", // [56v4] loader/merge类/玩偶类/端口诊断\n    )\n",
+    "        val diag: String = \"\", // [56v4] loader/merge类/玩偶类/端口诊断\n"
+    "        val moyuShared: String = \"\", // [56v7] moyu/quark 写入 ok/fail/na\n    )\n",
+    'SyncSummary moyuShared 字段',
+)
+rep(
+    '                diag = o.optString("diag", ""), // [56v4]\n',
+    '                diag = o.optString("diag", ""), // [56v4]\n'
+    '                moyuShared = o.optString("moyuShared", ""), // [56v7]\n',
+    'syncSummary 解析 moyuShared',
+)
+rep(
+    '        o.put("diag", summary.diag) // [56v4]\n',
+    '        o.put("diag", summary.diag) // [56v4]\n'
+    '        o.put("moyuShared", summary.moyuShared) // [56v7]\n',
+    'writeSyncStatus moyuShared',
+)
+rep(
+    """    internal fun recordFileSync(drive: String, moyu: String, pizazz: String, wex: String) {
+        val old = syncSummary(drive)
+        writeSyncStatus(
+            drive,
+            SyncSummary(
+                at = System.currentTimeMillis(),
+                moyu = moyu,
+                pizazz = pizazz,
+                wex = wex,
+                inject = old?.inject ?: "",
+                injectOk = old?.injectOk ?: 0,
+                injectTotal = old?.injectTotal ?: 0,
+                diag = old?.diag ?: "", // [56v4]
+            ),
+        )
+    }
+""",
+    """    internal fun recordFileSync(
+        drive: String,
+        moyu: String,
+        pizazz: String,
+        wex: String,
+        moyuShared: String, // [56v7]
+    ) {
+        val old = syncSummary(drive)
+        writeSyncStatus(
+            drive,
+            SyncSummary(
+                at = System.currentTimeMillis(),
+                moyu = moyu,
+                pizazz = pizazz,
+                wex = wex,
+                inject = old?.inject ?: "",
+                injectOk = old?.injectOk ?: 0,
+                injectTotal = old?.injectTotal ?: 0,
+                diag = old?.diag ?: "", // [56v4]
+                moyuShared = moyuShared,
+            ),
+        )
+    }
+""",
+    'recordFileSync moyuShared',
+)
+rep(
+    """                inject = inject,
+                injectOk = injectOk,
+                injectTotal = injectTotal,
+                diag = diag, // [56v4]
+            ),
+""",
+    """                inject = inject,
+                injectOk = injectOk,
+                injectTotal = injectTotal,
+                diag = diag, // [56v4]
+                moyuShared = old?.moyuShared ?: "", // [56v7]
+            ),
+""",
+    'recordInjectSync 保留 moyuShared',
+)
+rep(
+    """            DRIVE_QUARK -> summary.inject == "ok" && summary.injectOk > 0
+            DRIVE_UC -> summary.moyu == "ok" && summary.pizazz == "ok"
+            else -> summary.pizazz == "ok" && summary.wex == "ok"
+        }
+    }
+""",
+    """            DRIVE_QUARK -> summary.inject == "ok" && summary.injectOk > 0
+            DRIVE_UC -> summary.moyu == "ok" && summary.pizazz == "ok"
+            else -> summary.pizazz == "ok" && summary.wex == "ok"
+        }
+    }
+
+    // [56v7] moyu/quark 已写入（不等于源认，页面文案须如实分级）：
+    // 夸克同步达标 = 注入成功（isSynced）或共享文件写入成功（本函数）。
+    fun moyuSharedWritten(drive: String, summary: SyncSummary?): Boolean {
+        if (drive != DRIVE_QUARK || !isLoggedIn(drive) || summary == null) return false
+        val updatedAt = KV.get(updatedKey(drive), 0L)
+        if (updatedAt > 0L && summary.at < updatedAt) return false
+        return summary.moyuShared == "ok"
+    }
+""",
+    'moyuSharedWritten 判定',
+)
+rep(
+    """            recordFileSync(drive, moyu, pizazz, wex) // [56v3]
+""",
+    """            // [56v7] 摸鱼共享文件 filesDir/moyu/quark（仅夸克、仅已登录）
+            val moyuShared = if (drive == DRIVE_QUARK) {
+                runCatching { writeMoyuShared(c) }
+                    .onFailure {
+                        AppLog.e("echo-cloud moyuShared failed " + it.message)
+                    }
+                    .getOrDefault("fail")
+            } else {
+                "na"
+            }
+            recordFileSync(drive, moyu, pizazz, wex, moyuShared) // [56v3][56v7]
+""",
+    'distribute moyuShared',
+)
+rep(
+    '        AppLog.i("echo-cloud logout drive=" + drive)\n',
+    """        // [56v7] 退出夸克还原源内登录文件（有备份还原、无备份删我方写入）
+        if (drive == DRIVE_QUARK) {
+            runCatching { restoreMoyuShared() }
+                .onFailure { AppLog.e("echo-cloud moyuShared restore failed " + it.message) }
+        }
+        AppLog.i("echo-cloud logout drive=" + drive)
+""",
+    'logout 还原 moyuShared',
+)
+rep(
+    "    private fun hasCookieValue(cookie: String, name: String): Boolean {\n",
+    """    // [56v7] 摸鱼共享文件：filesDir/moyu/quark。实测源内扫码成功后
+    // 该文件同刻修改（976B 纯文本、无 cookie 关键词，疑似编码/加密），
+    // 为首要嫌疑共享文件。写前备份原文件到 App 私有 cloud_backup/
+    // （仅本地，日志只记长度）；只备份第一次，防我方写入覆盖备份。
+    private fun moyuSharedFile(context: Context): File =
+        File(File(context.filesDir, "moyu"), "quark")
+
+    private fun moyuBackupDir(context: Context): File =
+        File(context.filesDir, "cloud_backup")
+
+    private fun writeMoyuShared(cookie: String): String {
+        val context = AppContextHolder.context() ?: return "fail"
+        val target = moyuSharedFile(context)
+        val backupDir = moyuBackupDir(context)
+        val stateFile = File(backupDir, "moyu_quark.state")
+        if (!stateFile.isFile) {
+            if (!backupDir.exists()) backupDir.mkdirs()
+            if (target.isFile) {
+                val bytes = target.readBytes()
+                File(backupDir, "moyu_quark.bak").writeBytes(bytes)
+                stateFile.writeText("existed", Charsets.UTF_8)
+                AppLog.i("echo-cloud moyuShared backup len=" + bytes.size)
+            } else {
+                stateFile.writeText("absent", Charsets.UTF_8)
+                AppLog.i("echo-cloud moyuShared backup absent")
+            }
+        }
+        target.parentFile?.mkdirs()
+        target.writeText(cookie, Charsets.UTF_8)
+        AppLog.i("echo-cloud moyuShared written len=" + cookie.length)
+        return "ok"
+    }
+
+    /** 还原源内登录文件：有备份写回原文件，无备份删我方写入文件。 */
+    fun restoreMoyuShared(): Boolean {
+        val context = AppContextHolder.context() ?: return false
+        val target = moyuSharedFile(context)
+        val backupDir = moyuBackupDir(context)
+        val stateFile = File(backupDir, "moyu_quark.state")
+        val bakFile = File(backupDir, "moyu_quark.bak")
+        if (!stateFile.isFile) {
+            AppLog.i("echo-cloud moyuShared restore skipped no-backup")
+            return false
+        }
+        val state = runCatching { stateFile.readText(Charsets.UTF_8).trim() }
+            .getOrDefault("")
+        if (state == "existed" && bakFile.isFile) {
+            val bytes = bakFile.readBytes()
+            target.parentFile?.mkdirs()
+            target.writeBytes(bytes)
+            AppLog.i("echo-cloud moyuShared restored len=" + bytes.size)
+        } else {
+            target.delete()
+            AppLog.i("echo-cloud moyuShared restored absent")
+        }
+        bakFile.delete()
+        stateFile.delete()
+        return true
+    }
+
+    // [56v7] moyu 目录全清单 + moyu/quark 字符集结构（绝不显示内容）。
+    private fun moyuDiag(): String {
+        val context = AppContextHolder.context() ?: return "[moyu/] 无 context"
+        val lines = mutableListOf<String>()
+        lines += "[moyu/]"
+        val dir = File(context.filesDir, "moyu")
+        if (!dir.isDirectory) {
+            lines += "不存在"
+            return lines.joinToString("\\n")
+        }
+        val children = (runCatching { dir.listFiles() }.getOrNull() ?: emptyArray())
+            .sortedByDescending { it.lastModified() }
+        if (children.isEmpty()) lines += "空"
+        for (child in children.take(60)) {
+            if (child.isDirectory) {
+                lines += "moyu/" + child.name + "/ 目录 · " +
+                    diagTime(child.lastModified())
+            } else if (child.isFile) {
+                lines += "moyu/" + child.name + "：" + child.length() + "B · " +
+                    diagTime(child.lastModified())
+            }
+        }
+        if (children.size > 60) lines += "…共" + children.size + "项，仅列最近60项"
+        lines += moyuQuarkCharsetDiag(File(dir, "quark"))
+        return lines.joinToString("\\n")
+    }
+
+    private fun moyuQuarkCharsetDiag(file: File): String {
+        val label = "moyu/quark 字符集"
+        if (!file.isFile) return label + "：不存在"
+        val size = file.length()
+        if (size == 0L) return label + "：空"
+        if (size > 1048576L) return label + "：过大不读 " + size + "B"
+        val text = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+            ?: return label + "：读取失败"
+        val trimmed = text.trim()
+        val base64Chars = trimmed.all {
+            it.isLetterOrDigit() || it == '+' || it == '/' || it == '=' ||
+                it == '-' || it == '_'
+        }
+        val hexChars = trimmed.isNotEmpty() && trimmed.all {
+            it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F'
+        }
+        fun countOf(ch: Char): Int = text.count { it == ch }
+        return label + "：长" + text.length +
+            " 行" + text.count { it == '\\n' }.plus(1) +
+            " base64形" + if (base64Chars) "是" else "否" +
+            " hex形" + if (hexChars) "是" else "否" +
+            " =号" + countOf('=') +
+            " ;号" + countOf(';') +
+            " {号" + countOf('{') +
+            " }号" + countOf('}') +
+            " 空格" + countOf(' ')
+    }
+
+    private fun hasCookieValue(cookie: String, name: String): Boolean {
+""",
+    'store moyuShared 与 moyuDiag',
+)
+rep(
+    '        lines += wideSharedDiag() // [56v6] 广域扫描\n',
+    '        lines += wideSharedDiag() // [56v6] 广域扫描\n'
+    '        lines += moyuDiag() // [56v7] moyu 目录清单与字符集结构\n',
+    'sharedFileDiag 接 moyuDiag',
+)
+# 我方文件标注：moyu/quark 与备份文件标 [我方]，防广域扫描误认源文件
+rep(
+    '            add(File(context.filesDir, "files/Pizazz/config.json"))\n',
+    '            add(File(context.filesDir, "files/Pizazz/config.json"))\n'
+    '            add(File(context.filesDir, "moyu/quark")) // [56v7]\n'
+    '            add(File(context.filesDir, "cloud_backup/moyu_quark.bak")) // [56v7]\n'
+    '            add(File(context.filesDir, "cloud_backup/moyu_quark.state")) // [56v7]\n',
+    'diagOwnPaths moyu',
+)
+open(path, 'w', encoding='utf-8').write(s)
+print('[56v7] CloudAccountStore 已写入')
+PYEOF
+grep -q "fun restoreMoyuShared" "${PKG}/util/CloudAccountStore.kt" || die "[56v7] CloudAccountStore 还原缺失"
+grep -q "moyuDiag" "${PKG}/util/CloudAccountStore.kt" || die "[56v7] CloudAccountStore moyu 诊断缺失"
+
+# [56v7] CloudAccountPage：文案分级 + 还原源内登录文件按钮。
+python3 - "${PKG}/ui/page/CloudAccountPage.kt" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[56v7]' in s:
+    print('[56v7] CloudAccountPage 已应用，跳过')
+    sys.exit(0)
+
+def rep(old, new, label):
+    global s
+    assert s.count(old) == 1, '[56v7] %s 锚点异常（期望 1，实际 %d）' % (label, s.count(old))
+    s = s.replace(old, new)
+
+rep(
+    """            val syncTitle = when {
+                !loggedIn -> "未登录"
+                synced -> "已同步给订阅源"
+                else -> "已登录，尚未同步到源里"
+            }
+""",
+    """            // [56v7] 文案分级：注入成功才称已同步；共享文件写入成功
+            // 只称已写入，源认不认以播放验证为准，不做假。
+            val sharedWritten = CloudAccountStore.moyuSharedWritten(drive, summary)
+            val syncTitle = when {
+                !loggedIn -> "未登录"
+                synced -> "已同步给订阅源"
+                sharedWritten -> "已写入源共享文件"
+                else -> "已登录，尚未同步到源里"
+            }
+""",
+    'page syncTitle 分级',
+)
+rep(
+    """                synced -> "文件通道已写入 · " + syncTime
+""",
+    """                synced -> "文件通道已写入 · " + syncTime
+                sharedWritten ->
+                    "moyu/quark 已写入 · " + syncTime + "，播放验证为准" // [56v7]
+""",
+    'page syncSubtitle 分级',
+)
+rep(
+    """            val syncValue = when {
+                !loggedIn -> "未登录"
+                synced -> "已同步"
+                else -> "未同步"
+            }
+""",
+    """            val syncValue = when {
+                !loggedIn -> "未登录"
+                synced -> "已同步"
+                sharedWritten -> "已写入" // [56v7]
+                else -> "未同步"
+            }
+""",
+    'page syncValue 分级',
+)
+rep(
+    """                if (loggedIn) {
+                    SettingsCard(SettingsCardPosition.LAST) {
+                        SettingsRow(
+                            title = "退出登录",
+""",
+    """                if (loggedIn && drive == CloudAccountStore.DRIVE_QUARK) {
+                    // [56v7] 手动还原源内登录文件（备份在 App 私有目录）
+                    SettingsCard(SettingsCardPosition.MIDDLE) {
+                        SettingsRow(
+                            title = "还原源内登录文件",
+                            subtitle = "把 moyu/quark 还原成写入前的源内文件",
+                            onClick = {
+                                scope.launch {
+                                    val done = withContext(Dispatchers.IO) {
+                                        CloudAccountStore.restoreMoyuShared()
+                                    }
+                                    runCatching { ApiConfig.get().clearSpiderCache() }
+                                    refreshState()
+                                    Toast.makeText(
+                                        context,
+                                        if (done) "已还原" else "没有可还原的备份",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            },
+                        )
+                    }
+                }
+                if (loggedIn) {
+                    SettingsCard(SettingsCardPosition.LAST) {
+                        SettingsRow(
+                            title = "退出登录",
+""",
+    'page 还原按钮',
+)
+open(path, 'w', encoding='utf-8').write(s)
+print('[56v7] CloudAccountPage 已写入')
+PYEOF
+grep -q "还原源内登录文件" "${PKG}/ui/page/CloudAccountPage.kt" || die "[56v7] CloudAccountPage 还原按钮缺失"
+grep -q "播放验证为准" "${PKG}/ui/page/CloudAccountPage.kt" || die "[56v7] CloudAccountPage 分级文案缺失"
+
+info "[56v7] 摸鱼共享文件写入完成"
