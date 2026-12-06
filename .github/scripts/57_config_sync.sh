@@ -2878,3 +2878,29 @@ PYEOF
 grep -q "57v6" avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt
 grep -q "57v6" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsPage.kt
 echo "[57v6] 完成"
+
+# === 57 v7 内置默认中转改 Pages（用户 2026-12-06 定）===
+# workers.dev 中转正式地址 1101 不通，改走 Pages 中转
+# https://jyw-9zy.pages.dev（已实测 ok）。只换 DEFAULT_RELAY_URL 的值，
+# [57v6] 标记行原样保留（v6 守卫靠它判重入）；KV 改填/清空回落逻辑不动。
+python3 - <<'PYEOF'
+import pathlib, sys
+path = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt")
+if not path.is_file():
+    print("[57v7] ERROR 缺文件 ConfigSync.kt", file=sys.stderr); sys.exit(1)
+text = path.read_text(encoding="utf-8")
+old = '        "https://small-flower-82ab.1486877898.workers.dev"\n'
+new = '        "https://jyw-9zy.pages.dev" // [57v7] Pages 中转（已实测 ok）\n'
+if "[57v7]" in text and new.strip() in text:
+    print("[57v7] 已应用，跳过")
+else:
+    count = text.count(old)
+    if count != 1:
+        print(f"[57v7] ERROR 默认中转地址锚点异常（期望 1，实际 {count}）", file=sys.stderr)
+        sys.exit(1)
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+    print("[57v7] 补丁完成")
+PYEOF
+grep -q "57v7" avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt
+grep -q "jyw-9zy.pages.dev" avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt
+echo "[57v7] 完成"
