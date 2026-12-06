@@ -20,6 +20,8 @@
 # 静态 a(w, String cookie)，形状据 FlyTV Host.injectPanToken 公开实现。
 # jar load 后注入一次，登录/刷新/退出后对全部已加载 loader 再注入；
 # 只做夸克，UC/百度 merge 通道无公开证据不猜类名。v1 三条文件通道保留。
+# [56v3] 同步状态诚实显示（用户明令“不要做假”）：记录文件通道与反射
+# 注入的真实结果存 KV，页面三态按真实结果显示，未真同步不显示已同步。
 # 调研依据：cloud_login_research/REPORT.md。
 #
 # 用法：build.yml 在 54 步之后、“设置 JDK”之前加：
@@ -1747,3 +1749,608 @@ PYEOF
 grep -q "CloudPanInjector.reinjectAll()" "${PKG}/util/CloudAccountStore.kt" || die "[56v2] CloudAccountStore 重注入调用缺失"
 
 info "[56v2] merge 反射注入通道完成"
+
+# --- [56v3] 同步状态诚实显示：真实结果存 KV，页面按结果三态显示 ---
+# KVKeys/KVKeySpec：同步状态键（JSON：时间+各通道结果，避 cache_ 前缀）
+python3 - "$KVKEYS" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[56v3]' in s:
+    print('[56v3] KVKeys 已应用，跳过')
+    sys.exit(0)
+anchor = '    const val CLOUD_PUUS_CHECKED_AT = "cloud_puus_checked_at"\n'
+assert s.count(anchor) == 1, '[56v3] KVKeys 锚点异常（期望 1，实际 %d）' % s.count(anchor)
+s = s.replace(anchor, anchor + """    // [56v3] 同步真实结果（JSON，含时间与各通道状态）
+    const val CLOUD_SYNC_STATUS_QUARK = "cloud_sync_status_quark"
+    const val CLOUD_SYNC_STATUS_UC = "cloud_sync_status_uc"
+    const val CLOUD_SYNC_STATUS_BAIDU = "cloud_sync_status_baidu"
+""")
+open(path, 'w', encoding='utf-8').write(s)
+print('[56v3] KVKeys 已写入')
+PYEOF
+python3 - "$KVKEYSPEC" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[56v3]' in s:
+    print('[56v3] KVKeySpec 已应用，跳过')
+    sys.exit(0)
+anchor = '            register(KVKeys.CLOUD_PUUS_CHECKED_AT, 0L)\n'
+assert s.count(anchor) == 1, '[56v3] KVKeySpec 锚点异常（期望 1，实际 %d）' % s.count(anchor)
+s = s.replace(anchor, anchor + """            // [56v3] 同步真实结果类型注册
+            register(KVKeys.CLOUD_SYNC_STATUS_QUARK, "")
+            register(KVKeys.CLOUD_SYNC_STATUS_UC, "")
+            register(KVKeys.CLOUD_SYNC_STATUS_BAIDU, "")
+""")
+open(path, 'w', encoding='utf-8').write(s)
+print('[56v3] KVKeySpec 已写入')
+PYEOF
+grep -q "CLOUD_SYNC_STATUS_QUARK" "$KVKEYS" || die "[56v3] KVKeys 同步状态键缺失"
+grep -q "CLOUD_SYNC_STATUS_QUARK" "$KVKEYSPEC" || die "[56v3] KVKeySpec 同步状态注册缺失"
+
+# [56v3] CloudAccountStore：通道返回真实结果 + 同步状态记录与判定。
+python3 - "${PKG}/util/CloudAccountStore.kt" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[56v3]' in s:
+    print('[56v3] CloudAccountStore 已应用，跳过')
+    sys.exit(0)
+
+def rep(old, new, label):
+    global s
+    assert s.count(old) == 1, '[56v3] %s 锚点异常（期望 1，实际 %d）' % (label, s.count(old))
+    s = s.replace(old, new)
+
+rep(
+    """    private fun updatedKey(drive: String): String = when (drive) {
+        DRIVE_QUARK -> KVKeys.CLOUD_QUARK_UPDATED_AT
+        DRIVE_UC -> KVKeys.CLOUD_UC_UPDATED_AT
+        else -> KVKeys.CLOUD_BAIDU_UPDATED_AT
+    }
+""",
+    """    private fun updatedKey(drive: String): String = when (drive) {
+        DRIVE_QUARK -> KVKeys.CLOUD_QUARK_UPDATED_AT
+        DRIVE_UC -> KVKeys.CLOUD_UC_UPDATED_AT
+        else -> KVKeys.CLOUD_BAIDU_UPDATED_AT
+    }
+
+    // [56v3] 同步真实结果：文件通道 ok/fail/na（na=该盘无此通道），
+    // 反射注入 ok/pending（尚无源加载）/noengine（无 merge 引擎）/
+    // unsupported（形状不符或单例为空）/fail。页面只认这里的结果。
+    data class SyncSummary(
+        val at: Long,
+        val moyu: String,
+        val pizazz: String,
+        val wex: String,
+        val inject: String,
+        val injectOk: Int,
+        val injectTotal: Int,
+    )
+
+    private fun syncStatusKey(drive: String): String = when (drive) {
+        DRIVE_QUARK -> KVKeys.CLOUD_SYNC_STATUS_QUARK
+        DRIVE_UC -> KVKeys.CLOUD_SYNC_STATUS_UC
+        else -> KVKeys.CLOUD_SYNC_STATUS_BAIDU
+    }
+
+    fun syncSummary(drive: String): SyncSummary? {
+        val raw = KV.get(syncStatusKey(drive), "").trim()
+        if (raw.isBlank()) return null
+        return runCatching {
+            val o = JSONObject(raw)
+            SyncSummary(
+                at = o.optLong("at", 0L),
+                moyu = o.optString("moyu", ""),
+                pizazz = o.optString("pizazz", ""),
+                wex = o.optString("wex", ""),
+                inject = o.optString("inject", ""),
+                injectOk = o.optInt("injectOk", 0),
+                injectTotal = o.optInt("injectTotal", 0),
+            )
+        }.getOrNull()
+    }
+
+    private fun writeSyncStatus(drive: String, summary: SyncSummary) {
+        val o = JSONObject()
+        o.put("at", summary.at)
+        o.put("moyu", summary.moyu)
+        o.put("pizazz", summary.pizazz)
+        o.put("wex", summary.wex)
+        o.put("inject", summary.inject)
+        o.put("injectOk", summary.injectOk)
+        o.put("injectTotal", summary.injectTotal)
+        KV.put(syncStatusKey(drive), o.toString())
+    }
+
+    /** distribute 后记录文件通道真实结果，保留已有注入结果待 reinject 覆盖。 */
+    internal fun recordFileSync(drive: String, moyu: String, pizazz: String, wex: String) {
+        val old = syncSummary(drive)
+        writeSyncStatus(
+            drive,
+            SyncSummary(
+                at = System.currentTimeMillis(),
+                moyu = moyu,
+                pizazz = pizazz,
+                wex = wex,
+                inject = old?.inject ?: "",
+                injectOk = old?.injectOk ?: 0,
+                injectTotal = old?.injectTotal ?: 0,
+            ),
+        )
+    }
+
+    /** 注入器记录夸克反射注入聚合结果，保留已有文件通道结果。 */
+    internal fun recordInjectSync(inject: String, injectOk: Int, injectTotal: Int) {
+        val old = syncSummary(DRIVE_QUARK)
+        writeSyncStatus(
+            DRIVE_QUARK,
+            SyncSummary(
+                at = System.currentTimeMillis(),
+                moyu = old?.moyu ?: "",
+                pizazz = old?.pizazz ?: "",
+                wex = old?.wex ?: "",
+                inject = inject,
+                injectOk = injectOk,
+                injectTotal = injectTotal,
+            ),
+        )
+    }
+
+    /**
+     * 是否真同步成功（页面显示“已同步”的唯一依据）：
+     * 状态须不早于当前凭证更新时间；夸克须反射注入成功至少一个引擎
+     * （文件写了引擎不读，装机实测不算同步）；UC 须摸鱼+Pizazz 文件
+     * 通道都写入成功；百度须 Pizazz+王二小通道都写入成功。
+     */
+    fun isSynced(drive: String, summary: SyncSummary?): Boolean {
+        if (!isLoggedIn(drive) || summary == null || summary.at <= 0L) return false
+        val updatedAt = KV.get(updatedKey(drive), 0L)
+        if (updatedAt > 0L && summary.at < updatedAt) return false
+        return when (drive) {
+            DRIVE_QUARK -> summary.inject == "ok" && summary.injectOk > 0
+            DRIVE_UC -> summary.moyu == "ok" && summary.pizazz == "ok"
+            else -> summary.pizazz == "ok" && summary.wex == "ok"
+        }
+    }
+""",
+    'updatedKey',
+)
+
+rep(
+    "        KV.delete(updatedKey(drive))\n",
+    "        KV.delete(updatedKey(drive))\n        KV.delete(syncStatusKey(drive)) // [56v3]\n",
+    'logout 清同步状态',
+)
+
+rep(
+    """    /** 把三家现有凭证全打一遍三条通道；单通道失败只记日志不抛。 */
+    fun distribute() {
+        for (drive in DRIVES) {
+            val c = cookie(drive)
+            if (c.isBlank()) continue
+            runCatching { writeMoyu(drive, c) }
+                .onFailure { AppLog.e("echo-cloud moyu failed drive=" + drive + " " + it.message) }
+            runCatching { writePizazz(drive, c) }
+                .onFailure { AppLog.e("echo-cloud pizazz failed drive=" + drive + " " + it.message) }
+            runCatching { writeWex(drive, c) }
+                .onFailure { AppLog.e("echo-cloud wex failed drive=" + drive + " " + it.message) }
+        }
+        CloudPanInjector.reinjectAll() // [56v2]
+    }
+""",
+    """    /** 把三家现有凭证全打一遍三条通道；记录各通道真实结果，不抛。 */
+    fun distribute() {
+        for (drive in DRIVES) {
+            val c = cookie(drive)
+            if (c.isBlank()) {
+                KV.delete(syncStatusKey(drive)) // [56v3]
+                continue
+            }
+            val moyu = runCatching { writeMoyu(drive, c) }
+                .onFailure { AppLog.e("echo-cloud moyu failed drive=" + drive + " " + it.message) }
+                .getOrDefault("fail")
+            val pizazz = runCatching { writePizazz(drive, c) }
+                .onFailure { AppLog.e("echo-cloud pizazz failed drive=" + drive + " " + it.message) }
+                .getOrDefault("fail")
+            val wex = runCatching { writeWex(drive, c) }
+                .onFailure { AppLog.e("echo-cloud wex failed drive=" + drive + " " + it.message) }
+                .getOrDefault("fail")
+            recordFileSync(drive, moyu, pizazz, wex) // [56v3]
+        }
+        CloudPanInjector.reinjectAll() // [56v2]
+    }
+""",
+    'distribute',
+)
+
+rep(
+    """    private fun writeMoyu(drive: String, cookie: String) {
+        val name = when (drive) {
+            DRIVE_QUARK -> "quark.txt"
+            DRIVE_UC -> "uc.txt"
+            else -> return
+        }
+        val dir = File(FileUtils.rootPath(), "TVBox")
+        if (!dir.exists()) dir.mkdirs()
+        File(dir, name).writeText(cookie, Charsets.UTF_8)
+    }
+""",
+    """    private fun writeMoyu(drive: String, cookie: String): String {
+        val name = when (drive) {
+            DRIVE_QUARK -> "quark.txt"
+            DRIVE_UC -> "uc.txt"
+            else -> return "na"
+        }
+        val dir = File(FileUtils.rootPath(), "TVBox")
+        if (!dir.exists()) dir.mkdirs()
+        File(dir, name).writeText(cookie, Charsets.UTF_8)
+        return "ok"
+    }
+""",
+    'writeMoyu',
+)
+
+rep(
+    """    private fun writePizazz(drive: String, cookie: String) {
+        val context = AppContextHolder.context() ?: return
+""",
+    """    private fun writePizazz(drive: String, cookie: String): String {
+        val context = AppContextHolder.context() ?: return "fail"
+""",
+    'writePizazz 签名',
+)
+
+rep(
+    """        val text = single.toString()
+        for (dir in pizazzDirs(context)) {
+            runCatching {
+                if (!dir.exists()) dir.mkdirs()
+                for (name in singleFileNames(drive)) {
+                    File(dir, name).writeText(text, Charsets.UTF_8)
+                }
+            }.onFailure {
+                AppLog.e("echo-cloud pizazz mirror failed drive=" + drive + " " + it.message)
+            }
+        }
+""",
+    """        val text = single.toString()
+        var mirrorOk = 0
+        for (dir in pizazzDirs(context)) {
+            runCatching {
+                if (!dir.exists()) dir.mkdirs()
+                for (name in singleFileNames(drive)) {
+                    File(dir, name).writeText(text, Charsets.UTF_8)
+                }
+                mirrorOk++
+            }.onFailure {
+                AppLog.e("echo-cloud pizazz mirror failed drive=" + drive + " " + it.message)
+            }
+        }
+""",
+    'writePizazz 镜像计数',
+)
+
+rep(
+    """        ensurePizazzDefaults(cfg)
+        cfg.put(configField(drive), cookie)
+        cfgFile.parentFile?.mkdirs()
+        cfgFile.writeText(cfg.toString(), Charsets.UTF_8)
+    }
+""",
+    """        ensurePizazzDefaults(cfg)
+        cfg.put(configField(drive), cookie)
+        cfgFile.parentFile?.mkdirs()
+        cfgFile.writeText(cfg.toString(), Charsets.UTF_8)
+        // [56v3] config 写入且至少一处镜像成功才算 ok
+        return if (mirrorOk > 0) "ok" else "fail"
+    }
+""",
+    'writePizazz 返回',
+)
+
+rep(
+    """    private fun writeWex(drive: String, cookie: String) {
+        if (drive == DRIVE_UC) return
+        val context = AppContextHolder.context() ?: return
+""",
+    """    private fun writeWex(drive: String, cookie: String): String {
+        if (drive == DRIVE_UC) return "na"
+        val context = AppContextHolder.context() ?: return "fail"
+""",
+    'writeWex 签名',
+)
+
+rep(
+    """            else -> return
+        }
+        editor.commit()
+        mirrorWebView(drive, cookie)
+    }
+""",
+    """            else -> return "na"
+        }
+        val committed = editor.commit()
+        mirrorWebView(drive, cookie)
+        return if (committed) "ok" else "fail"
+    }
+""",
+    'writeWex 返回',
+)
+
+open(path, 'w', encoding='utf-8').write(s)
+print('[56v3] CloudAccountStore 已写入')
+PYEOF
+grep -q "recordFileSync" "${PKG}/util/CloudAccountStore.kt" || die "[56v3] CloudAccountStore 同步记录缺失"
+grep -q "fun isSynced" "${PKG}/util/CloudAccountStore.kt" || die "[56v3] CloudAccountStore 同步判定缺失"
+
+# [56v3] CloudPanInjector 全量重写：注入返回真实结果并聚合记录。
+# 保留 [56v2] 标记使 v2 守卫在重跑时跳过，[56v3] 守卫防重复重写。
+if [ -f "${PKG}/util/CloudPanInjector.kt" ] && grep -q "\[56v3\]" "${PKG}/util/CloudPanInjector.kt"; then
+  info "[56v3] CloudPanInjector.kt 已应用，跳过"
+else
+  mkdir -p "$(dirname "${PKG}/util/CloudPanInjector.kt")"
+  cat > "${PKG}/util/CloudPanInjector.kt" <<'EOF56V3'
+// [56v2] merge 框架网盘引擎反射注入（只做夸克）。
+// [56v3] 注入返回真实结果（ok/pending/noengine/unsupported/fail），
+// 聚合全部已加载 loader 后记录到 KV，页面按真实结果显示，不做假。
+// 依据 FlyTV Host.injectPanToken 公开实现：引擎类
+// com.github.catvod.spider.merge.b.w，单例在内部类 w$a 的静态字段
+// （类型为 w 本身），注入方法为静态 a(w, String cookie)。
+// 类不存在/形状不符/单例为空一律跳过打日志，绝不崩；日志只记长度。
+// UC/百度 merge 通道无公开证据，不猜类名。
+package com.github.avbox.osc.util
+
+import dalvik.system.DexClassLoader
+import java.lang.ref.WeakReference
+import java.lang.reflect.Modifier
+import java.util.WeakHashMap
+
+object CloudPanInjector {
+
+    private val loaders = mutableListOf<WeakReference<DexClassLoader>>()
+    private val results = WeakHashMap<DexClassLoader, String>()
+
+    /** jar load 后调用：登记 loader、注入并记录聚合结果。 */
+    fun onJarLoaded(loader: DexClassLoader) {
+        synchronized(loaders) {
+            loaders.removeAll { it.get() == null }
+            if (loaders.none { it.get() === loader }) {
+                loaders.add(WeakReference(loader))
+            }
+        }
+        val result = injectOne(loader)
+        synchronized(loaders) { results[loader] = result }
+        recordAggregate()
+    }
+
+    /** 登录/刷新/退出后调用：对全部已加载 loader 再注入并记录。 */
+    fun reinjectAll() {
+        val snapshot: List<DexClassLoader>
+        synchronized(loaders) {
+            loaders.removeAll { it.get() == null }
+            snapshot = loaders.mapNotNull { it.get() }
+        }
+        for (loader in snapshot) {
+            val result = injectOne(loader)
+            synchronized(loaders) { results[loader] = result }
+        }
+        recordAggregate()
+    }
+
+    /** 聚合全部已加载 loader 的注入结果存 KV；未登录不记录。 */
+    private fun recordAggregate() {
+        if (CloudAccountStore.cookie(CloudAccountStore.DRIVE_QUARK).isBlank()) return
+        val alive: List<String>
+        synchronized(loaders) {
+            loaders.removeAll { it.get() == null }
+            alive = loaders.mapNotNull { ref ->
+                val loader = ref.get() ?: return@mapNotNull null
+                results[loader]
+            }
+        }
+        val ok = alive.count { it == "ok" }
+        val inject = when {
+            alive.isEmpty() -> "pending"
+            ok > 0 -> "ok"
+            alive.any { it == "unsupported" } -> "unsupported"
+            alive.any { it == "fail" } -> "fail"
+            else -> "noengine"
+        }
+        CloudAccountStore.recordInjectSync(inject, ok, alive.size)
+        AppLog.i(
+            "echo-cloud pan inject aggregate state=" + inject +
+                " ok=" + ok + " total=" + alive.size,
+        )
+    }
+
+    private fun injectOne(loader: DexClassLoader): String {
+        try {
+            val cookie = CloudAccountStore.cookie(CloudAccountStore.DRIVE_QUARK)
+            if (cookie.isBlank()) {
+                // 退出后 cookie 已空：无证据空串能清引擎登录态，不猜传；
+                // 页面退出后清 spider 缓存会丢弃旧 loader，新 loader 不再注入。
+                AppLog.i("echo-cloud pan inject skipped len=0")
+                return "nologin"
+            }
+            val wc = loader.loadClass("com.github.catvod.spider.merge.b.w")
+            val inner = loader.loadClass("com.github.catvod.spider.merge.b.w\$a")
+            val fields = inner.declaredFields.filter {
+                it.type == wc && Modifier.isStatic(it.modifiers)
+            }
+            if (fields.size != 1) {
+                AppLog.e("echo-cloud pan inject unsupported singletonFields=" + fields.size)
+                return "unsupported"
+            }
+            val field = fields[0]
+            field.isAccessible = true
+            val inst = field.get(null)
+            if (inst == null) {
+                AppLog.e("echo-cloud pan inject unsupported singleton=null")
+                return "unsupported"
+            }
+            val methods = wc.declaredMethods.filter {
+                it.name == "a" &&
+                    Modifier.isStatic(it.modifiers) &&
+                    it.parameterCount == 2 &&
+                    it.parameterTypes[0] == wc &&
+                    it.parameterTypes[1] == String::class.java
+            }
+            if (methods.size != 1) {
+                AppLog.e("echo-cloud pan inject unsupported methods=" + methods.size)
+                return "unsupported"
+            }
+            val method = methods[0]
+            method.isAccessible = true
+            method.invoke(null, inst, cookie)
+            AppLog.i("echo-cloud pan token injected len=" + cookie.length)
+            return "ok"
+        } catch (e: ClassNotFoundException) {
+            AppLog.i("echo-cloud pan inject skipped no merge engine")
+            return "noengine"
+        } catch (e: Throwable) {
+            AppLog.e(
+                "echo-cloud pan inject failed " + e.javaClass.simpleName + ":" + e.message,
+            )
+            return "fail"
+        }
+    }
+}
+EOF56V3
+  grep -q "\[56v3\]" "${PKG}/util/CloudPanInjector.kt" || die "[56v3] CloudPanInjector.kt 写入后标记缺失"
+  grep -q "recordInjectSync" "${PKG}/util/CloudPanInjector.kt" || die "[56v3] CloudPanInjector 聚合记录缺失"
+  info "[56v3] CloudPanInjector.kt 已写入"
+fi
+
+# [56v3] CloudAccountPage：同步状态行按真实结果三态显示。
+python3 - "${PKG}/ui/page/CloudAccountPage.kt" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[56v3]' in s:
+    print('[56v3] CloudAccountPage 已应用，跳过')
+    sys.exit(0)
+
+def rep(old, new, label):
+    global s
+    assert s.count(old) == 1, '[56v3] %s 锚点异常（期望 1，实际 %d）' % (label, s.count(old))
+    s = s.replace(old, new)
+
+rep(
+    "import kotlinx.coroutines.withContext\n",
+    "import kotlinx.coroutines.withContext\n"
+    "import java.text.SimpleDateFormat // [56v3]\n"
+    "import java.util.Date // [56v3]\n"
+    "import java.util.Locale // [56v3]\n",
+    'page import',
+)
+
+rep(
+    "    var nickname by remember { mutableStateOf(CloudAccountStore.nickname(drive)) }\n",
+    "    var nickname by remember { mutableStateOf(CloudAccountStore.nickname(drive)) }\n"
+    "    var syncSummary by remember { // [56v3]\n"
+    "        mutableStateOf(CloudAccountStore.syncSummary(drive))\n"
+    "    }\n",
+    'page syncSummary 状态',
+)
+
+rep(
+    """    fun refreshState() {
+        loggedIn = CloudAccountStore.isLoggedIn(drive)
+        nickname = CloudAccountStore.nickname(drive)
+    }
+""",
+    """    fun refreshState() {
+        loggedIn = CloudAccountStore.isLoggedIn(drive)
+        nickname = CloudAccountStore.nickname(drive)
+        syncSummary = CloudAccountStore.syncSummary(drive) // [56v3]
+    }
+""",
+    'page refreshState',
+)
+
+rep(
+    """            PermissionHelper.requestStorage(activity) { _, _ ->
+                scope.launch(Dispatchers.IO) { CloudAccountStore.distribute() }
+            }
+""",
+    """            PermissionHelper.requestStorage(activity) { _, _ ->
+                scope.launch {
+                    withContext(Dispatchers.IO) { CloudAccountStore.distribute() }
+                    refreshState() // [56v3]
+                }
+            }
+""",
+    'page 权限后刷新',
+)
+
+rep(
+    """            // 同步说明（参照截图“影视源里的登录状态”分组 + 说明文字）
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingsGroup(title = "影视源里的登录状态") {
+                    SettingsCard(SettingsCardPosition.SINGLE) {
+                        SettingsRow(
+                            title = if (loggedIn) "已同步给订阅源" else "未登录",
+                            subtitle = "登录后自动同步，播放时源里不再弹扫码",
+                            valueText = if (loggedIn) "已登录" else "未登录",
+                        )
+                    }
+                }
+""",
+    """            // 同步说明（参照截图“影视源里的登录状态”分组 + 说明文字）
+            // [56v3] 按真实同步结果三态显示，未真同步绝不显示已同步
+            val summary = syncSummary
+            val synced = CloudAccountStore.isSynced(drive, summary)
+            val syncTime = if (summary != null && summary.at > 0L) {
+                SimpleDateFormat("HH:mm", Locale.US).format(Date(summary.at))
+            } else {
+                ""
+            }
+            val syncTitle = when {
+                !loggedIn -> "未登录"
+                synced -> "已同步给订阅源"
+                else -> "已登录，尚未同步到源里"
+            }
+            val syncSubtitle = when {
+                !loggedIn -> "登录后自动同步，播放时源里不再弹扫码"
+                synced && drive == CloudAccountStore.DRIVE_QUARK ->
+                    "已注入源引擎 " + (summary?.injectOk ?: 0) + "/" +
+                        (summary?.injectTotal ?: 0) + " · " + syncTime
+                synced -> "文件通道已写入 · " + syncTime
+                summary == null -> "尚未执行同步，播放时源里可能还要扫码"
+                summary.inject == "pending" -> "源尚未加载，播放时可能还要扫码"
+                summary.inject == "noengine" ->
+                    "当前源未识别到注入通道，播放时可能还要扫码"
+                summary.inject == "unsupported" || summary.inject == "fail" ->
+                    "注入未成功，播放时源里可能还要扫码"
+                else -> "同步写入未完成，播放时源里可能还要扫码"
+            }
+            val syncValue = when {
+                !loggedIn -> "未登录"
+                synced -> "已同步"
+                else -> "未同步"
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingsGroup(title = "影视源里的登录状态") {
+                    SettingsCard(SettingsCardPosition.SINGLE) {
+                        SettingsRow(
+                            title = syncTitle,
+                            subtitle = syncSubtitle,
+                            valueText = syncValue,
+                        )
+                    }
+                }
+""",
+    'page 同步状态行',
+)
+
+open(path, 'w', encoding='utf-8').write(s)
+print('[56v3] CloudAccountPage 已写入')
+PYEOF
+grep -q "尚未同步到源里" "${PKG}/ui/page/CloudAccountPage.kt" || die "[56v3] CloudAccountPage 诚实状态文案缺失"
+if grep -q 'title = if (loggedIn) "已同步给订阅源"' "${PKG}/ui/page/CloudAccountPage.kt"; then
+  die "[56v3] CloudAccountPage 仍有无条件已同步文案"
+fi
+
+info "[56v3] 同步状态诚实显示完成"
