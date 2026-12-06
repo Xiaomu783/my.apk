@@ -2084,5 +2084,30 @@ else:
 PYEOF2
 grep -F -q "takeWhile { c -> c.isDigit() }" "$UP" || die "7 收尾：normalizeVersion 未取前导数字"
 info "[50v7] normalizeVersion 完成"
+# ============ 8. [50v8] 停用开关配置加 Pages 镜像（国内免加速器，排最前） ============
+info "== 8. [50v8] Pages 镜像优先 =="
+[ -f "$GATE" ] || die "[50v8] 缺失前置文件: $GATE"
+python3 - "$GATE" <<'PYEOF3'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+pages_const = '    private const val PAGES_URL = "https://jyw-9zy.pages.dev/version.json" // [50v8] Pages 镜像，国内免加速器'
+if pages_const in s:
+    assert s.count(pages_const) == 1, "[50v8] PAGES_URL 锚点异常"
+    print("[50v8] Pages 镜像已存在，跳过")
+else:
+    anchor = '    private const val PRIMARY_URL = "https://raw.githubusercontent.com/Xiaomu783/my.apk/main/version.json"'
+    assert s.count(anchor) == 1, "[50v8] PRIMARY_URL 锚点异常（期望 1，实际 %d）" % s.count(anchor)
+    s = s.replace(anchor, pages_const + "\n" + anchor)
+    fetch_anchor = '        fetchFrom(PRIMARY_URL + "?t=" + System.currentTimeMillis())?.let { return it }'
+    assert s.count(fetch_anchor) == 1, "[50v8] fetchConfig 锚点异常（期望 1，实际 %d）" % s.count(fetch_anchor)
+    s = s.replace(fetch_anchor,
+        '        fetchFrom(PAGES_URL + "?t=" + System.currentTimeMillis())?.let { return it } // [50v8] Pages 优先\n' + fetch_anchor)
+    open(path, "w", encoding="utf-8").write(s)
+    print("[50v8] Pages 镜像已加到最前，原三级保留在后")
+PYEOF3
+grep -F -q "https://jyw-9zy.pages.dev/version.json" "$GATE" || die "8 收尾：缺 Pages 镜像地址"
+grep -F -q "raw.githubusercontent.com/Xiaomu783/my.apk/main/version.json" "$GATE" || die "8 收尾：原主镜像丢了"
+info "[50v8] Pages 镜像完成"
 echo "=== [50] 应用内检查更新脚本执行完成 ==="
 echo "[50] 推后步骤：用户在网页端给 build.yml 加 50 调用行（放 49 之后）→ 手动触发 workflow_dispatch → 按验收清单装机验证。"
