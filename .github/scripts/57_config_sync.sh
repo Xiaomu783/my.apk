@@ -1,0 +1,1581 @@
+#!/usr/bin/env bash
+# [57v1] 多设备接收/发送配置（用户 2026-12-06 定）。
+#
+# 只同步使用中的影视订阅（当前 api_url/live_api_url，未使用列表不带）
+# 与全部 myMusic 自定义源（filesDir/lx-sources：sources.json
+# 元数据 + <id>-<sha256>.js 脚本 + deleted.json 墓碑）。历史/收藏不同步，
+# 数据包不含网盘 cookie/账号凭证。
+#
+# 接收：设置页“多设备”节进接收页，一次性令牌（5 分钟、单次使用）+
+# 本机局域网地址生成二维码；RemoteServer 新增 POST /config-sync 端点
+# 校验令牌后暂存，接收页弹窗确认才覆盖，取消丢弃。
+# 发送：扫对方二维码（系统 Camera2 + zxing 解码，无 CameraX 新依赖），
+# 打包 POST 过去；也可粘贴二维码内容手动发送。
+# build.yml 调用行用户手动加（放在 48 之后即可，与 56 无依赖）。
+set -e
+cd "$(dirname "$0")/../.."
+
+python3 - <<'PYEOF'
+import pathlib, sys
+root = pathlib.Path("avbox")
+def patch(rel, old, new, label):
+    path = root / rel
+    if not path.is_file():
+        print(f"[57v1] ERROR 缺文件 {rel}", file=sys.stderr); sys.exit(1)
+    text = path.read_text(encoding="utf-8")
+    added = [l for l in new.splitlines() if l.strip() and l not in old.splitlines()]
+    if added and all(l in text for l in added):
+        return
+    count = text.count(old)
+    if count != 1:
+        print(f"[57v1] ERROR {label} 锚点异常（期望 1，实际 {count}）", file=sys.stderr); sys.exit(1)
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+# RemoteServer 注册接收端点
+patch(
+    "app/src/main/java/com/github/avbox/osc/server/RemoteServer.kt",
+    "        postRequestList.add(CacheRequestProcess())\n",
+    "        postRequestList.add(CacheRequestProcess())\n"
+    "        postRequestList.add(ConfigSyncRequestProcess()) // [57v1] 多设备配置同步接收端点\n",
+    "RemoteServer 端点注册",
+)
+
+# SettingsPage import + 多设备节
+patch(
+    "app/src/main/java/com/github/avbox/osc/ui/page/SettingsPage.kt",
+    "import com.github.avbox.osc.ui.ConfigManageActivity\n",
+    "import com.github.avbox.osc.ui.ConfigManageActivity\n"
+    "import com.github.avbox.osc.ui.ConfigSyncActivity // [57v1]\n",
+    "SettingsPage import",
+)
+group = '''            // [57v1] 多设备接收/发送配置
+            SettingsGroup(title = "多设备") {
+                SettingsCard(SettingsCardPosition.FIRST) {
+                    SettingsRow(
+                        title = "接收配置",
+                        subtitle = "显示二维码，等待其他设备发送",
+                        iconRes = R.drawable.ic_settings_receive,
+                        onClick = { ConfigSyncActivity.start(context, receive = true) },
+                    )
+                }
+                SettingsCard(SettingsCardPosition.LAST) {
+                    SettingsRow(
+                        title = "发送到其他设备",
+                        subtitle = "扫描对方的二维码，同步订阅和 myMusic 自定义源",
+                        iconRes = R.drawable.ic_settings_send,
+                        onClick = { ConfigSyncActivity.start(context, receive = false) },
+                    )
+                }
+            }
+
+'''
+patch(
+    "app/src/main/java/com/github/avbox/osc/ui/page/SettingsPage.kt",
+    "            SettingsGroup(title = null) {\n"
+    "                SettingsCard(SettingsCardPosition.FIRST) {\n"
+    "                    val uiConfig = UiSettingsState.config\n",
+    group
+    + "            SettingsGroup(title = null) {\n"
+    "                SettingsCard(SettingsCardPosition.FIRST) {\n"
+    "                    val uiConfig = UiSettingsState.config\n",
+    "SettingsPage 多设备节",
+)
+
+# Manifest：相机权限 + Activity
+patch(
+    "app/src/main/AndroidManifest.xml",
+    '    <uses-permission android:name="android.permission.INTERNET" />\n',
+    '    <uses-permission android:name="android.permission.INTERNET" />\n'
+    '    <uses-permission android:name="android.permission.CAMERA" /> <!-- [57v1] 扫码发送配置 -->\n'
+    '    <uses-feature android:name="android.hardware.camera" android:required="false" />\n',
+    "Manifest 相机权限",
+)
+patch(
+    "app/src/main/AndroidManifest.xml",
+    '            android:name=".ui.PreferenceSettingsActivity" />\n',
+    '            android:name=".ui.PreferenceSettingsActivity" />\n'
+    '        <activity android:name=".ui.ConfigSyncActivity" android:exported="false" /> <!-- [57v1] -->\n',
+    "Manifest Activity",
+)
+print("[57v1] 补丁完成")
+PYEOF
+
+mkdir -p "$(dirname avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt)"
+cat > avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt <<'EOF57'
+package com.github.avbox.osc.util
+
+import android.content.Context
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.SecureRandom
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+
+// [57v1] 多设备配置同步核心：只同步影视订阅 + myMusic 自定义源。
+// 数据包绝不含历史/收藏/网盘 cookie/账号凭证。
+object ConfigSync {
+
+    const val PAYLOAD_VERSION = 1
+    private const val TOKEN_TTL_MS = 5 * 60 * 1000L
+    private const val MAX_ENTRY_CHARS = 4096
+    private const val MAX_LX_SCRIPTS = 12
+    private const val MAX_SCRIPT_CHARS = 2 * 1024 * 1024
+    private val scriptNameRegex = Regex("^[A-Za-z0-9_-]+-[0-9a-f]{64}\\.js$")
+
+    class Pending(val payload: JSONObject, val summary: String)
+
+    private val _pending = MutableStateFlow<Pending?>(null)
+    val pending: StateFlow<Pending?> = _pending.asStateFlow()
+
+    @Volatile
+    private var tokenValue: String = ""
+
+    @Volatile
+    private var tokenExpiry: Long = 0L
+
+    @Synchronized
+    fun newToken(): String {
+        val bytes = ByteArray(16)
+        SecureRandom().nextBytes(bytes)
+        val token = bytes.joinToString("") { "%02x".format(it) }
+        tokenValue = token
+        tokenExpiry = System.currentTimeMillis() + TOKEN_TTL_MS
+        return token
+    }
+
+    /** 一次性令牌：校验通过即作废，过期/无令牌拒绝。 */
+    @Synchronized
+    fun consumeToken(token: String?): Boolean {
+        if (token.isNullOrEmpty() || tokenValue.isEmpty()) return false
+        if (System.currentTimeMillis() > tokenExpiry) {
+            tokenValue = ""
+            return false
+        }
+        if (token != tokenValue) return false
+        tokenValue = ""
+        tokenExpiry = 0L
+        return true
+    }
+
+    /** 接收端点收到数据后暂存，等用户在接收页确认。 */
+    fun offerPayload(body: String): Boolean {
+        val payload = try {
+            JSONObject(body)
+        } catch (e: Throwable) {
+            AppLog.e("config-sync parse failed: " + e.message)
+            return false
+        }
+        if (!validate(payload)) return false
+        _pending.value = Pending(payload, summaryOf(payload))
+        return true
+    }
+
+    fun discardPending() {
+        _pending.value = null
+    }
+
+    private fun summaryOf(payload: JSONObject): String {
+        val vod = if (payload.optString("apiUrl", "").isEmpty()) "无" else "有"
+        val liveUrl = payload.optString("liveApiUrl", "")
+        val live = if (liveUrl.isEmpty()) "跟随点播" else "独立"
+        val lx = try {
+            JSONArray(payload.optJSONObject("lxSources")?.optString("metadata", "[]") ?: "[]").length()
+        } catch (e: Throwable) {
+            0
+        }
+        return "当前点播订阅：$vod · 当前直播订阅：$live · myMusic 自定义源 $lx 个"
+    }
+
+    private fun validate(payload: JSONObject): Boolean {
+        if (payload.optInt("version", -1) != PAYLOAD_VERSION) return false
+        if (payload.optString("apiUrl", "").length > MAX_ENTRY_CHARS) return false
+        if (payload.optString("liveApiUrl", "").length > MAX_ENTRY_CHARS) return false
+        val lx = payload.optJSONObject("lxSources") ?: return false
+        val metadata = lx.optString("metadata", "")
+        try {
+            if (JSONArray(metadata).length() > MAX_LX_SCRIPTS) return false
+        } catch (e: Throwable) {
+            return false
+        }
+        val scripts = lx.optJSONObject("scripts") ?: return false
+        if (scripts.length() > MAX_LX_SCRIPTS) return false
+        val names = scripts.keys()
+        while (names.hasNext()) {
+            val name = names.next()
+            if (!scriptNameRegex.matches(name)) return false
+            if (scripts.optString(name, "").length > MAX_SCRIPT_CHARS) return false
+        }
+        return true
+    }
+
+    /** 发送端打包：只带使用中的点播/直播订阅地址 + lx-sources 目录（元数据/脚本/墓碑），未使用列表不带。 */
+    fun buildPayload(context: Context): String {
+        val lxDir = File(context.filesDir, "lx-sources")
+        val metadata = File(lxDir, "sources.json").takeIf { it.isFile }
+            ?.readText(Charsets.UTF_8) ?: "[]"
+        val deleted = File(lxDir, "deleted.json").takeIf { it.isFile }
+            ?.readText(Charsets.UTF_8) ?: ""
+        val scripts = JSONObject()
+        lxDir.listFiles()
+            ?.filter { it.isFile && scriptNameRegex.matches(it.name) }
+            ?.sortedBy { it.name }
+            ?.take(MAX_LX_SCRIPTS)
+            ?.forEach { scripts.put(it.name, it.readText(Charsets.UTF_8)) }
+        val lx = JSONObject()
+            .put("metadata", metadata)
+            .put("deleted", deleted)
+            .put("scripts", scripts)
+        return JSONObject()
+            .put("version", PAYLOAD_VERSION)
+            .put("apiUrl", KV.get(KVKeys.API_URL, ""))
+            .put("liveApiUrl", KV.get(KVKeys.LIVE_API_URL, ""))
+            .put("lxSources", lx)
+            .toString()
+    }
+
+    /**
+     * 确认后覆盖订阅与自定义源。返回 (apiUrl, liveApiUrl)，
+     * 由调用方走 AppBootstrap/ConfigRepository 切换生效。
+     */
+    fun applyPending(context: Context): Pair<String, String>? {
+        val pending = _pending.value ?: return null
+        val payload = pending.payload
+        if (!validate(payload)) {
+            _pending.value = null
+            return null
+        }
+        val apiUrl = payload.optString("apiUrl", "")
+        val liveApiUrl = payload.optString("liveApiUrl", "")
+        ensureInSubscribeList(KVKeys.SUBSCRIBE_LIST, apiUrl)
+        ensureInSubscribeList(KVKeys.LIVE_SUBSCRIBE_LIST, liveApiUrl)
+        KV.put(KVKeys.API_URL, apiUrl)
+        KV.put(KVKeys.LIVE_API_URL, liveApiUrl)
+        applyLxSources(context, payload.optJSONObject("lxSources"))
+        _pending.value = null
+        return apiUrl to liveApiUrl
+    }
+
+    /** 当前订阅不在接收端列表里时补一条（接收端未使用列表原样保留，不被覆盖）。 */
+    private fun ensureInSubscribeList(key: String, url: String) {
+        if (url.isEmpty()) return
+        val list: ArrayList<String> = KV.get(key, ArrayList<String>())
+        val exists = list.any { it.substringAfter('\t', it) == url }
+        if (!exists) {
+            list.add(0, url + "\t" + url)
+            KV.put(key, list)
+        }
+    }
+
+    private fun applyLxSources(context: Context, lx: JSONObject?) {
+        if (lx == null) return
+        val dir = File(context.filesDir, "lx-sources")
+        dir.mkdirs()
+        val scripts = lx.optJSONObject("scripts") ?: JSONObject()
+        val keep = HashSet<String>()
+        val names = scripts.keys()
+        while (names.hasNext()) {
+            val name = names.next()
+            if (!scriptNameRegex.matches(name)) continue
+            keep.add(name)
+            writeFileAtomic(File(dir, name), scripts.optString(name, ""))
+        }
+        dir.listFiles()
+            ?.filter { it.isFile && scriptNameRegex.matches(it.name) && it.name !in keep }
+            ?.forEach { it.delete() }
+        writeFileAtomic(File(dir, "sources.json"), lx.optString("metadata", "[]"))
+        val deleted = lx.optString("deleted", "")
+        val deletedFile = File(dir, "deleted.json")
+        if (deleted.isEmpty()) {
+            deletedFile.delete()
+        } else {
+            writeFileAtomic(deletedFile, deleted)
+        }
+    }
+
+    private fun writeFileAtomic(file: File, text: String) {
+        val tmp = File(file.parentFile, file.name + ".tmp57")
+        tmp.writeText(text, Charsets.UTF_8)
+        if (!tmp.renameTo(file)) {
+            file.writeText(text, Charsets.UTF_8)
+            tmp.delete()
+        }
+    }
+
+    /** 发送端 POST 数据包到接收端。返回给用户看的结果文案。 */
+    fun sendPayload(host: String, port: Int, token: String, body: String): String {
+        var connection: HttpURLConnection? = null
+        return try {
+            val url = URL("http://$host:$port/config-sync?token=$token")
+            connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 10_000
+                readTimeout = 15_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            when (code) {
+                200 -> "已发送，等对方在接收页确认"
+                403 -> "发送失败：二维码已过期或已被使用，请让对方刷新二维码"
+                else -> "发送失败：对方返回 $code"
+            }
+        } catch (e: Throwable) {
+            AppLog.e("config-sync send failed: " + e.message)
+            "发送失败：连不上对方，确认两台设备在同一局域网"
+        } finally {
+            connection?.disconnect()
+        }
+    }
+}
+EOF57
+
+mkdir -p "$(dirname avbox/app/src/main/java/com/github/avbox/osc/server/ConfigSyncRequestProcess.kt)"
+cat > avbox/app/src/main/java/com/github/avbox/osc/server/ConfigSyncRequestProcess.kt <<'EOF57'
+package com.github.avbox.osc.server
+
+import com.github.avbox.osc.util.ConfigSync
+import fi.iki.elonen.NanoHTTPD
+
+// [57v1] 多设备配置同步接收端点：POST /config-sync?token=一次性令牌
+class ConfigSyncRequestProcess : RequestProcess {
+
+    override fun isRequest(session: NanoHTTPD.IHTTPSession, fileName: String?): Boolean {
+        return fileName == "/config-sync"
+    }
+
+    override fun doResponse(
+        session: NanoHTTPD.IHTTPSession,
+        fileName: String?,
+        params: MutableMap<String, String>?,
+        files: MutableMap<String, String>?,
+    ): NanoHTTPD.Response {
+        val body = files?.get("postData") ?: params?.get("postData") ?: ""
+        if (body.isEmpty() || body.length > MAX_BODY_CHARS) {
+            return RemoteServer.createPlainTextResponse(
+                NanoHTTPD.Response.Status.BAD_REQUEST, "bad body",
+            )
+        }
+        if (!ConfigSync.consumeToken(params?.get("token"))) {
+            return RemoteServer.createPlainTextResponse(
+                NanoHTTPD.Response.Status.FORBIDDEN, "bad token",
+            )
+        }
+        if (!ConfigSync.offerPayload(body)) {
+            return RemoteServer.createPlainTextResponse(
+                NanoHTTPD.Response.Status.BAD_REQUEST, "bad payload",
+            )
+        }
+        return RemoteServer.createPlainTextResponse(NanoHTTPD.Response.Status.OK, "OK")
+    }
+
+    private companion object {
+        const val MAX_BODY_CHARS = 33_000_000
+    }
+}
+EOF57
+
+mkdir -p "$(dirname avbox/app/src/main/java/com/github/avbox/osc/ui/ConfigSyncActivity.kt)"
+cat > avbox/app/src/main/java/com/github/avbox/osc/ui/ConfigSyncActivity.kt <<'EOF57'
+package com.github.avbox.osc.ui
+
+import android.content.Context
+import android.content.Intent
+import androidx.compose.ui.platform.ComposeView
+import com.github.avbox.osc.R
+import com.github.avbox.osc.api.AppBootstrap
+import com.github.avbox.osc.api.ConfigRepository
+import com.github.avbox.osc.ui.base.BaseActivity
+import com.github.avbox.osc.ui.components.SheetHostScaffold
+import com.github.avbox.osc.ui.page.ConfigSyncScreen
+import com.github.avbox.osc.ui.theme.AVBoxTheme
+import com.github.avbox.osc.ui.theme.enableTransparentEdgeToEdge
+
+// [57v1] 多设备接收/发送配置
+class ConfigSyncActivity : BaseActivity() {
+
+    companion object {
+        private const val EXTRA_RECEIVE = "receive"
+
+        fun start(context: Context, receive: Boolean) {
+            context.startActivity(
+                Intent(context, ConfigSyncActivity::class.java)
+                    .putExtra(EXTRA_RECEIVE, receive),
+            )
+        }
+    }
+
+    override fun shouldRefreshAutoSize(): Boolean = true
+
+    override fun hideSysBar() {
+    }
+
+    override fun init() {
+        enableTransparentEdgeToEdge()
+        val receive = intent?.getBooleanExtra(EXTRA_RECEIVE, true) ?: true
+        findViewById<ComposeView>(R.id.compose_view).setContent {
+            AVBoxTheme {
+                SheetHostScaffold {
+                    ConfigSyncScreen(
+                        receive = receive,
+                        onNavigateBack = { finish() },
+                        onApplied = { apiUrl, liveApiUrl ->
+                            if (apiUrl.isNotEmpty()) {
+                                AppBootstrap.switchVodSubscription(apiUrl)
+                            }
+                            ConfigRepository.switchLiveSource(liveApiUrl)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+EOF57
+
+mkdir -p "$(dirname avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt)"
+cat > avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt <<'EOF57'
+package com.github.avbox.osc.ui.page
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.github.avbox.osc.R
+import com.github.avbox.osc.server.ControlManager
+import com.github.avbox.osc.server.RemoteServer
+import com.github.avbox.osc.ui.components.AVBoxAlertDialog
+import com.github.avbox.osc.ui.components.AppTopBarScaffold
+import com.github.avbox.osc.ui.components.SettingsCard
+import com.github.avbox.osc.ui.components.SettingsCardPosition
+import com.github.avbox.osc.ui.components.TopBarActionBox
+import com.github.avbox.osc.util.ConfigSync
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.MultiFormatWriter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+// [57v1] 多设备接收/发送配置页：只同步订阅 + myMusic 自定义源。
+@Composable
+fun ConfigSyncScreen(
+    receive: Boolean,
+    onNavigateBack: () -> Unit,
+    onApplied: (apiUrl: String, liveApiUrl: String) -> Unit,
+) {
+    AppTopBarScaffold(
+        titleContent = {
+            Text(
+                text = if (receive) "接收配置" else "发送到其他设备",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        },
+        navigationIcon = {
+            TopBarActionBox(R.drawable.ic_arrow_left, "返回", onClick = onNavigateBack)
+        },
+    ) { topPad, _ ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Spacer(Modifier.height(topPad - 20.dp))
+            if (receive) {
+                ReceiveContent(onApplied)
+            } else {
+                SendContent()
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReceiveContent(onApplied: (String, String) -> Unit) {
+    val context = LocalContext.current
+    var round by remember { mutableIntStateOf(0) }
+    var status by remember { mutableStateOf("等待连接…") }
+    val pending by ConfigSync.pending.collectAsState()
+
+    val qr = remember(round) {
+        val address = ControlManager.get().getAddress(false)
+        val host = address.removePrefix("http://").substringBefore(":").trimEnd('/')
+        val port = RemoteServer.serverPort
+        if (host.isEmpty() || host == "0.0.0.0") {
+            null
+        } else {
+            val token = ConfigSync.newToken()
+            val content = JSONObject()
+                .put("type", "harbox-config-sync")
+                .put("version", 1)
+                .put("host", host)
+                .put("port", port)
+                .put("token", token)
+                .toString()
+            Triple(host, port, makeQrBitmap(content))
+        }
+    }
+
+    SettingsCard(SettingsCardPosition.SINGLE) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 24.dp, horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            if (qr == null) {
+                Text(
+                    text = "没拿到本机局域网地址，确认已连 Wi-Fi 后重试",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .background(Color.White)
+                        .padding(12.dp),
+                ) {
+                    Image(
+                        bitmap = qr.third.asImageBitmap(),
+                        contentDescription = "接收配置二维码",
+                        modifier = Modifier.size(240.dp),
+                    )
+                }
+                Text(
+                    text = "用另一台设备扫码同步",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "在另一台设备上打开本应用，进入 设置 > 多设备 > 发送到其他设备，扫这个二维码。两台设备需要连在同一个局域网。只同步使用中的订阅和 myMusic 自定义源，未使用列表、历史、收藏不同步。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = "本机地址 ${qr.first}:${qr.second}，$status",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Button(onClick = {
+                ConfigSync.discardPending()
+                status = "等待连接…"
+                round++
+            }) {
+                Text("刷新二维码")
+            }
+        }
+    }
+
+    val current = pending
+    if (current != null) {
+        AVBoxAlertDialog(
+            onDismissRequest = {
+                ConfigSync.discardPending()
+                status = "已取消，等待连接…"
+                round++
+            },
+            title = { Text("收到配置") },
+            text = {
+                Text("对方发来：${current.summary}。确认后将覆盖本机当前使用的订阅和全部 myMusic 自定义源，未使用列表、历史、收藏不动。")
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    ConfigSync.discardPending()
+                    status = "已取消，等待连接…"
+                    round++
+                }) {
+                    Text("取消")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val applied = ConfigSync.applyPending(context)
+                    if (applied != null) {
+                        onApplied(applied.first, applied.second)
+                        status = "已同步完成"
+                        Toast.makeText(context, "配置已同步", Toast.LENGTH_LONG).show()
+                    } else {
+                        status = "同步失败，等待连接…"
+                    }
+                    round++
+                }) {
+                    Text("确认覆盖")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SendContent() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf("扫对方接收页的二维码") }
+    var sending by remember { mutableStateOf(false) }
+    var manual by remember { mutableStateOf("") }
+    var hasPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(
+                context, Manifest.permission.CAMERA,
+            ) == PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasPermission = granted
+        if (!granted) status = "没给相机权限，可以在下面粘贴二维码内容发送"
+    }
+    LaunchedEffect(Unit) {
+        if (!hasPermission) permissionLauncher.launch(Manifest.permission.CAMERA)
+    }
+
+    fun send(content: String) {
+        if (sending) return
+        val parsed = parseQrContent(content)
+        if (parsed == null) {
+            status = "二维码不对，请扫对方接收页的二维码"
+            return
+        }
+        sending = true
+        status = "正在发送…"
+        scope.launch {
+            val message = withContext(Dispatchers.IO) {
+                try {
+                    val body = ConfigSync.buildPayload(context)
+                    ConfigSync.sendPayload(parsed.first, parsed.second, parsed.third, body)
+                } catch (e: Throwable) {
+                    "发送失败：" + (e.message ?: "打包出错")
+                }
+            }
+            status = message
+            sending = false
+        }
+    }
+
+    SettingsCard(SettingsCardPosition.SINGLE) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 24.dp, horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            if (hasPermission) {
+                QrScanView(
+                    onResult = { send(it) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(320.dp),
+                )
+            } else {
+                Text(
+                    text = "需要相机权限扫码",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
+                    Text("给相机权限")
+                }
+            }
+            Text(
+                text = status,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = "只同步使用中的订阅和 myMusic 自定义源，未使用列表、历史、收藏不同步。两台设备需要连在同一个局域网。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            OutlinedTextField(
+                value = manual,
+                onValueChange = { manual = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("或粘贴二维码内容") },
+                singleLine = false,
+            )
+            Button(
+                onClick = { send(manual.trim()) },
+                enabled = !sending && manual.isNotBlank(),
+            ) {
+                Text("发送")
+            }
+        }
+    }
+}
+
+private fun parseQrContent(content: String): Triple<String, Int, String>? {
+    return try {
+        val json = JSONObject(content)
+        if (json.optString("type") != "harbox-config-sync") return null
+        val host = json.optString("host", "")
+        val port = json.optInt("port", 0)
+        val token = json.optString("token", "")
+        if (host.isEmpty() || port !in 1..65535 || token.isEmpty()) null
+        else Triple(host, port, token)
+    } catch (e: Throwable) {
+        null
+    }
+}
+
+private fun makeQrBitmap(content: String): Bitmap {
+    val size = 640
+    val matrix = MultiFormatWriter().encode(content, BarcodeFormat.QR_CODE, size, size)
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.RGB_565)
+    for (x in 0 until size) {
+        for (y in 0 until size) {
+            bitmap.setPixel(x, y, if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+        }
+    }
+    return bitmap
+}
+EOF57
+
+mkdir -p "$(dirname avbox/app/src/main/java/com/github/avbox/osc/ui/page/QrScanView.kt)"
+cat > avbox/app/src/main/java/com/github/avbox/osc/ui/page/QrScanView.kt <<'EOF57'
+package com.github.avbox.osc.ui.page
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.ImageFormat
+import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
+import android.media.ImageReader
+import android.os.Handler
+import android.os.HandlerThread
+import android.view.Surface
+import android.view.TextureView
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import com.github.avbox.osc.util.AppLog
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
+import com.google.zxing.MultiFormatReader
+import com.google.zxing.PlanarYUVLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import java.util.concurrent.atomic.AtomicBoolean
+
+// [57v1] 最小扫码：系统 Camera2 预览 + zxing 解码（无 CameraX 依赖）。
+@SuppressLint("MissingPermission")
+@Composable
+fun QrScanView(
+    onResult: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val scanner = remember { QrScanner(context, onResult) }
+    DisposableEffect(scanner) {
+        onDispose { scanner.release() }
+    }
+    AndroidView(
+        factory = { ctx ->
+            TextureView(ctx).apply {
+                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                    override fun onSurfaceTextureAvailable(
+                        surface: SurfaceTexture,
+                        width: Int,
+                        height: Int,
+                    ) {
+                        scanner.start(surface)
+                    }
+
+                    override fun onSurfaceTextureSizeChanged(
+                        surface: SurfaceTexture,
+                        width: Int,
+                        height: Int,
+                    ) {
+                    }
+
+                    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+                        scanner.release()
+                        return true
+                    }
+
+                    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+                    }
+                }
+            }
+        },
+        modifier = modifier,
+    )
+}
+
+private class QrScanner(
+    private val context: Context,
+    private val onResult: (String) -> Unit,
+) {
+    private var thread: HandlerThread? = null
+    private var handler: Handler? = null
+    private var camera: CameraDevice? = null
+    private var session: CameraCaptureSession? = null
+    private var reader: ImageReader? = null
+    private val done = AtomicBoolean(false)
+    private val released = AtomicBoolean(false)
+    @Volatile
+    private var lastDecodeAt = 0L
+
+    @SuppressLint("MissingPermission")
+    fun start(surfaceTexture: SurfaceTexture) {
+        if (released.get() || thread != null) return
+        val bgThread = HandlerThread("config-sync-scan").apply { start() }
+        thread = bgThread
+        val bgHandler = Handler(bgThread.looper)
+        handler = bgHandler
+        try {
+            val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val cameraId = manager.cameraIdList.firstOrNull { id ->
+                manager.getCameraCharacteristics(id)
+                    .get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+            } ?: manager.cameraIdList.firstOrNull() ?: return
+            surfaceTexture.setDefaultBufferSize(PREVIEW_WIDTH, PREVIEW_HEIGHT)
+            val previewSurface = Surface(surfaceTexture)
+            val imageReader = ImageReader.newInstance(
+                PREVIEW_WIDTH, PREVIEW_HEIGHT, ImageFormat.YUV_420_888, 2,
+            )
+            reader = imageReader
+            imageReader.setOnImageAvailableListener({ r -> decodeFrame(r) }, bgHandler)
+            manager.openCamera(cameraId, object : CameraDevice.StateCallback() {
+                override fun onOpened(device: CameraDevice) {
+                    camera = device
+                    createSession(device, previewSurface, imageReader.surface, bgHandler)
+                }
+
+                override fun onDisconnected(device: CameraDevice) {
+                    device.close()
+                }
+
+                override fun onError(device: CameraDevice, error: Int) {
+                    AppLog.e("config-sync camera error $error")
+                    device.close()
+                }
+            }, bgHandler)
+        } catch (e: Throwable) {
+            AppLog.e("config-sync camera start failed: " + e.message)
+        }
+    }
+
+    private fun createSession(
+        device: CameraDevice,
+        previewSurface: Surface,
+        readerSurface: Surface,
+        bgHandler: Handler,
+    ) {
+        try {
+            @Suppress("DEPRECATION")
+            device.createCaptureSession(
+                listOf(previewSurface, readerSurface),
+                object : CameraCaptureSession.StateCallback() {
+                    override fun onConfigured(captureSession: CameraCaptureSession) {
+                        session = captureSession
+                        try {
+                            val request = device.createCaptureRequest(
+                                CameraDevice.TEMPLATE_PREVIEW,
+                            ).apply {
+                                addTarget(previewSurface)
+                                addTarget(readerSurface)
+                                set(
+                                    CaptureRequest.CONTROL_AF_MODE,
+                                    CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE,
+                                )
+                            }.build()
+                            captureSession.setRepeatingRequest(request, null, bgHandler)
+                        } catch (e: Throwable) {
+                            AppLog.e("config-sync preview failed: " + e.message)
+                        }
+                    }
+
+                    override fun onConfigureFailed(captureSession: CameraCaptureSession) {
+                        AppLog.e("config-sync session configure failed")
+                    }
+                },
+                bgHandler,
+            )
+        } catch (e: Throwable) {
+            AppLog.e("config-sync session failed: " + e.message)
+        }
+    }
+
+    private fun decodeFrame(imageReader: ImageReader) {
+        val image = try {
+            imageReader.acquireLatestImage()
+        } catch (e: Throwable) {
+            null
+        } ?: return
+        try {
+            if (done.get()) return
+            val now = System.currentTimeMillis()
+            if (now - lastDecodeAt < 300) return
+            lastDecodeAt = now
+            val plane = image.planes.firstOrNull() ?: return
+            val width = image.width
+            val height = image.height
+            val rowStride = plane.rowStride
+            val buffer = plane.buffer
+            val data = ByteArray(width * height)
+            if (rowStride == width) {
+                buffer.get(data, 0, minOf(data.size, buffer.remaining()))
+            } else {
+                val row = ByteArray(rowStride)
+                for (y in 0 until height) {
+                    if (buffer.remaining() < rowStride) break
+                    buffer.get(row, 0, rowStride)
+                    System.arraycopy(row, 0, data, y * width, width)
+                }
+            }
+            val source = PlanarYUVLuminanceSource(
+                data, width, height, 0, 0, width, height, false,
+            )
+            val bitmap = BinaryBitmap(HybridBinarizer(source))
+            val hints = mapOf(
+                DecodeHintType.POSSIBLE_FORMATS to listOf(com.google.zxing.BarcodeFormat.QR_CODE),
+                DecodeHintType.TRY_HARDER to true,
+            )
+            val result = try {
+                MultiFormatReader().decode(bitmap, hints)
+            } catch (e: Throwable) {
+                null
+            } ?: return
+            val text = result.text ?: return
+            if (done.compareAndSet(false, true)) {
+                Handler(context.mainLooper).post { onResult(text) }
+            }
+        } finally {
+            image.close()
+        }
+    }
+
+    fun release() {
+        if (!released.compareAndSet(false, true)) return
+        try {
+            session?.close()
+        } catch (e: Throwable) {
+            AppLog.e("config-sync session close failed: " + e.message)
+        }
+        try {
+            camera?.close()
+        } catch (e: Throwable) {
+            AppLog.e("config-sync camera close failed: " + e.message)
+        }
+        try {
+            reader?.close()
+        } catch (e: Throwable) {
+            AppLog.e("config-sync reader close failed: " + e.message)
+        }
+        thread?.quitSafely()
+        session = null
+        camera = null
+        reader = null
+        thread = null
+        handler = null
+    }
+
+    private companion object {
+        const val PREVIEW_WIDTH = 1280
+        const val PREVIEW_HEIGHT = 720
+    }
+}
+EOF57
+
+mkdir -p "$(dirname avbox/app/src/main/res/drawable/ic_settings_receive.xml)"
+cat > avbox/app/src/main/res/drawable/ic_settings_receive.xml <<'EOF57'
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960">
+    <group android:translateY="960">
+        <path
+            android:fillColor="#FF1F1F1F"
+            android:pathData="M440,-840h80v360h-80zM480,-320L300,-500h360zM160,-200h640v-80H160z" />
+    </group>
+</vector>
+EOF57
+
+mkdir -p "$(dirname avbox/app/src/main/res/drawable/ic_settings_send.xml)"
+cat > avbox/app/src/main/res/drawable/ic_settings_send.xml <<'EOF57'
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960">
+    <group android:translateY="960">
+        <path
+            android:fillColor="#FF1F1F1F"
+            android:pathData="M440,-480h80v-360h-80zM480,-640L300,-460h360zM160,-200h640v-80H160z" />
+    </group>
+</vector>
+EOF57
+
+# 收尾断言：关键文件与标记在位
+grep -q "config-sync" avbox/app/src/main/java/com/github/avbox/osc/server/ConfigSyncRequestProcess.kt
+grep -q "多设备" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsPage.kt
+grep -q "ConfigSyncActivity" avbox/app/src/main/AndroidManifest.xml
+echo "[57v1] 完成"
+
+# === 57 v2 发送端自定义勾选同步内容（用户 2026-12-06 定）===
+python3 - <<'PYEOF'
+import pathlib, sys
+root = pathlib.Path("avbox")
+def patch(rel, old, new, label):
+    path = root / rel
+    if not path.is_file():
+        print(f"[57v2] ERROR 缺文件 {rel}", file=sys.stderr); sys.exit(1)
+    text = path.read_text(encoding="utf-8")
+    if "[57v2]" in text and new.splitlines()[0].strip() in text:
+        return
+    count = text.count(old)
+    if count != 1:
+        print(f"[57v2] ERROR {label} 锚点异常（期望 1，实际 {count}）", file=sys.stderr); sys.exit(1)
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+CS = "app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt"
+PG = "app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt"
+AC = "app/src/main/java/com/github/avbox/osc/ui/ConfigSyncActivity.kt"
+
+# Applied 结果类（未勾选的项为 null，接收端不动）
+patch(CS,
+"""    class Pending(val payload: JSONObject, val summary: String)
+""",
+"""    class Pending(val payload: JSONObject, val summary: String)
+
+    // [57v2] 未勾选的项为 null，接收端不覆盖
+    class Applied(val apiUrl: String?, val liveApiUrl: String?)
+
+    // [57v2] 发送页逐个勾选用的自定义源信息（读 sources.json 元数据）
+    class LxSourceInfo(val id: String, val name: String)
+
+    fun listLxSources(context: Context): List<LxSourceInfo> {
+        val file = File(context.filesDir, "lx-sources/sources.json")
+        if (!file.isFile) return emptyList()
+        return try {
+            val array = JSONArray(file.readText(Charsets.UTF_8))
+            (0 until array.length()).mapNotNull { i ->
+                val item = array.optJSONObject(i) ?: return@mapNotNull null
+                val id = item.optString("id", "")
+                if (id.isEmpty()) null
+                else LxSourceInfo(id, item.optString("name", "").ifEmpty { id })
+            }
+        } catch (e: Throwable) {
+            AppLog.e("config-sync list lx failed: " + e.message)
+            emptyList()
+        }
+    }
+""", "ConfigSync Applied/LxSourceInfo")
+
+# summaryOf：列明包里有哪些项
+patch(CS,
+"""    private fun summaryOf(payload: JSONObject): String {
+        val vod = if (payload.optString("apiUrl", "").isEmpty()) "无" else "有"
+        val liveUrl = payload.optString("liveApiUrl", "")
+        val live = if (liveUrl.isEmpty()) "跟随点播" else "独立"
+        val lx = try {
+            JSONArray(payload.optJSONObject("lxSources")?.optString("metadata", "[]") ?: "[]").length()
+        } catch (e: Throwable) {
+            0
+        }
+        return "当前点播订阅：$vod · 当前直播订阅：$live · myMusic 自定义源 $lx 个"
+    }
+""",
+"""    // [57v2] 只列包里实际带的项，接收弹窗照此确认
+    private fun summaryOf(payload: JSONObject): String {
+        val parts = ArrayList<String>()
+        if (payload.has("apiUrl")) parts.add("当前点播订阅")
+        if (payload.has("liveApiUrl")) parts.add("当前直播订阅")
+        val lx = payload.optJSONObject("lxSources")
+        if (lx != null) {
+            val names = try {
+                val array = JSONArray(lx.optString("metadata", "[]"))
+                (0 until array.length()).mapNotNull {
+                    array.optJSONObject(it)?.optString("name", "")?.ifEmpty { null }
+                }
+            } catch (e: Throwable) {
+                emptyList()
+            }
+            val mode = if (lx.optString("mode", "replace") == "merge") "合并" else "整组覆盖"
+            parts.add(
+                if (names.isEmpty()) "myMusic 自定义源（$mode）"
+                else "myMusic 自定义源（$mode）：" + names.joinToString("、"),
+            )
+        }
+        return parts.joinToString(" · ")
+    }
+""", "ConfigSync summaryOf")
+
+# validate：项可选，至少一项
+patch(CS,
+"""    private fun validate(payload: JSONObject): Boolean {
+        if (payload.optInt("version", -1) != PAYLOAD_VERSION) return false
+        if (payload.optString("apiUrl", "").length > MAX_ENTRY_CHARS) return false
+        if (payload.optString("liveApiUrl", "").length > MAX_ENTRY_CHARS) return false
+        val lx = payload.optJSONObject("lxSources") ?: return false
+""",
+"""    // [57v2] 勾选后项可选，至少带一项
+    private fun validate(payload: JSONObject): Boolean {
+        if (payload.optInt("version", -1) != PAYLOAD_VERSION) return false
+        if (!payload.has("apiUrl") && !payload.has("liveApiUrl") &&
+            !payload.has("lxSources")
+        ) return false
+        if (payload.optString("apiUrl", "").length > MAX_ENTRY_CHARS) return false
+        if (payload.optString("liveApiUrl", "").length > MAX_ENTRY_CHARS) return false
+        val lx = payload.optJSONObject("lxSources") ?: return true
+        val mode = lx.optString("mode", "replace")
+        if (mode != "replace" && mode != "merge") return false
+""", "ConfigSync validate")
+
+# buildPayload：按勾选组装
+patch(CS,
+"""    /** 发送端打包：只带使用中的点播/直播订阅地址 + lx-sources 目录（元数据/脚本/墓碑），未使用列表不带。 */
+    fun buildPayload(context: Context): String {
+        val lxDir = File(context.filesDir, "lx-sources")
+        val metadata = File(lxDir, "sources.json").takeIf { it.isFile }
+            ?.readText(Charsets.UTF_8) ?: "[]"
+        val deleted = File(lxDir, "deleted.json").takeIf { it.isFile }
+            ?.readText(Charsets.UTF_8) ?: ""
+        val scripts = JSONObject()
+        lxDir.listFiles()
+            ?.filter { it.isFile && scriptNameRegex.matches(it.name) }
+            ?.sortedBy { it.name }
+            ?.take(MAX_LX_SCRIPTS)
+            ?.forEach { scripts.put(it.name, it.readText(Charsets.UTF_8)) }
+        val lx = JSONObject()
+            .put("metadata", metadata)
+            .put("deleted", deleted)
+            .put("scripts", scripts)
+        return JSONObject()
+            .put("version", PAYLOAD_VERSION)
+            .put("apiUrl", KV.get(KVKeys.API_URL, ""))
+            .put("liveApiUrl", KV.get(KVKeys.LIVE_API_URL, ""))
+            .put("lxSources", lx)
+            .toString()
+    }
+""",
+"""    /**
+     * [57v2] 发送端按勾选打包：未勾选的项不带。
+     * lxIds 为 null 表示不带自定义源；全选时整组覆盖（带墓碑），
+     * 部分选时合并（只带选中源的元数据与脚本）。
+     */
+    fun buildPayload(
+        context: Context,
+        includeVod: Boolean,
+        includeLive: Boolean,
+        lxIds: Set<String>?,
+    ): String {
+        val payload = JSONObject().put("version", PAYLOAD_VERSION)
+        if (includeVod) payload.put("apiUrl", KV.get(KVKeys.API_URL, ""))
+        if (includeLive) payload.put("liveApiUrl", KV.get(KVKeys.LIVE_API_URL, ""))
+        if (lxIds != null) {
+            val lxDir = File(context.filesDir, "lx-sources")
+            val all = try {
+                JSONArray(
+                    File(lxDir, "sources.json").takeIf { it.isFile }
+                        ?.readText(Charsets.UTF_8) ?: "[]",
+                )
+            } catch (e: Throwable) {
+                JSONArray()
+            }
+            val allIds = (0 until all.length()).mapNotNull {
+                all.optJSONObject(it)?.optString("id", "")?.ifEmpty { null }
+            }.toSet()
+            val replace = lxIds.containsAll(allIds)
+            val metadata = JSONArray()
+            val scripts = JSONObject()
+            for (i in 0 until all.length()) {
+                val item = all.optJSONObject(i) ?: continue
+                val id = item.optString("id", "")
+                if (id.isEmpty() || id !in lxIds) continue
+                metadata.put(item)
+                val hash = item.optString("scriptHash", "")
+                val script = File(lxDir, "$id-$hash.js")
+                if (script.isFile && scriptNameRegex.matches(script.name)) {
+                    scripts.put(script.name, script.readText(Charsets.UTF_8))
+                }
+            }
+            val lx = JSONObject()
+                .put("mode", if (replace) "replace" else "merge")
+                .put("metadata", metadata.toString())
+                .put("scripts", scripts)
+            if (replace) {
+                lx.put(
+                    "deleted",
+                    File(lxDir, "deleted.json").takeIf { it.isFile }
+                        ?.readText(Charsets.UTF_8) ?: "",
+                )
+            }
+            payload.put("lxSources", lx)
+        }
+        return payload.toString()
+    }
+""", "ConfigSync buildPayload")
+
+# applyPending：只覆盖包里有的项
+patch(CS,
+"""    /**
+     * 确认后覆盖订阅与自定义源。返回 (apiUrl, liveApiUrl)，
+     * 由调用方走 AppBootstrap/ConfigRepository 切换生效。
+     */
+    fun applyPending(context: Context): Pair<String, String>? {
+        val pending = _pending.value ?: return null
+        val payload = pending.payload
+        if (!validate(payload)) {
+            _pending.value = null
+            return null
+        }
+        val apiUrl = payload.optString("apiUrl", "")
+        val liveApiUrl = payload.optString("liveApiUrl", "")
+        ensureInSubscribeList(KVKeys.SUBSCRIBE_LIST, apiUrl)
+        ensureInSubscribeList(KVKeys.LIVE_SUBSCRIBE_LIST, liveApiUrl)
+        KV.put(KVKeys.API_URL, apiUrl)
+        KV.put(KVKeys.LIVE_API_URL, liveApiUrl)
+        applyLxSources(context, payload.optJSONObject("lxSources"))
+        _pending.value = null
+        return apiUrl to liveApiUrl
+    }
+""",
+"""    /**
+     * [57v2] 确认后只覆盖包里有的项，未勾选的不动。
+     * 返回 Applied（未带的项为 null），由调用方切换生效。
+     */
+    fun applyPending(context: Context): Applied? {
+        val pending = _pending.value ?: return null
+        val payload = pending.payload
+        if (!validate(payload)) {
+            _pending.value = null
+            return null
+        }
+        var apiUrl: String? = null
+        var liveApiUrl: String? = null
+        if (payload.has("apiUrl")) {
+            apiUrl = payload.optString("apiUrl", "")
+            ensureInSubscribeList(KVKeys.SUBSCRIBE_LIST, apiUrl)
+            KV.put(KVKeys.API_URL, apiUrl)
+        }
+        if (payload.has("liveApiUrl")) {
+            liveApiUrl = payload.optString("liveApiUrl", "")
+            ensureInSubscribeList(KVKeys.LIVE_SUBSCRIBE_LIST, liveApiUrl)
+            KV.put(KVKeys.LIVE_API_URL, liveApiUrl)
+        }
+        if (payload.has("lxSources")) {
+            applyLxSources(context, payload.optJSONObject("lxSources"))
+        }
+        _pending.value = null
+        return Applied(apiUrl, liveApiUrl)
+    }
+""", "ConfigSync applyPending")
+
+# applyLxSources：merge 只合并选中源，replace 整组覆盖
+patch(CS,
+"""    private fun applyLxSources(context: Context, lx: JSONObject?) {
+        if (lx == null) return
+        val dir = File(context.filesDir, "lx-sources")
+        dir.mkdirs()
+        val scripts = lx.optJSONObject("scripts") ?: JSONObject()
+        val keep = HashSet<String>()
+        val names = scripts.keys()
+        while (names.hasNext()) {
+            val name = names.next()
+            if (!scriptNameRegex.matches(name)) continue
+            keep.add(name)
+            writeFileAtomic(File(dir, name), scripts.optString(name, ""))
+        }
+        dir.listFiles()
+            ?.filter { it.isFile && scriptNameRegex.matches(it.name) && it.name !in keep }
+            ?.forEach { it.delete() }
+        writeFileAtomic(File(dir, "sources.json"), lx.optString("metadata", "[]"))
+        val deleted = lx.optString("deleted", "")
+        val deletedFile = File(dir, "deleted.json")
+        if (deleted.isEmpty()) {
+            deletedFile.delete()
+        } else {
+            writeFileAtomic(deletedFile, deleted)
+        }
+    }
+""",
+"""    // [57v2] replace 整组覆盖；merge 只合并包里的源，接收端其他源保留
+    private fun applyLxSources(context: Context, lx: JSONObject?) {
+        if (lx == null) return
+        val dir = File(context.filesDir, "lx-sources")
+        dir.mkdirs()
+        val merge = lx.optString("mode", "replace") == "merge"
+        val scripts = lx.optJSONObject("scripts") ?: JSONObject()
+        val keep = HashSet<String>()
+        val names = scripts.keys()
+        while (names.hasNext()) {
+            val name = names.next()
+            if (!scriptNameRegex.matches(name)) continue
+            keep.add(name)
+            writeFileAtomic(File(dir, name), scripts.optString(name, ""))
+        }
+        if (!merge) {
+            dir.listFiles()
+                ?.filter { it.isFile && scriptNameRegex.matches(it.name) && it.name !in keep }
+                ?.forEach { it.delete() }
+            writeFileAtomic(File(dir, "sources.json"), lx.optString("metadata", "[]"))
+            val deleted = lx.optString("deleted", "")
+            val deletedFile = File(dir, "deleted.json")
+            if (deleted.isEmpty()) {
+                deletedFile.delete()
+            } else {
+                writeFileAtomic(deletedFile, deleted)
+            }
+            return
+        }
+        val incoming = try {
+            JSONArray(lx.optString("metadata", "[]"))
+        } catch (e: Throwable) {
+            JSONArray()
+        }
+        val incomingIds = (0 until incoming.length()).mapNotNull {
+            incoming.optJSONObject(it)?.optString("id", "")?.ifEmpty { null }
+        }.toSet()
+        val merged = JSONArray()
+        val existingFile = File(dir, "sources.json")
+        val existing = try {
+            if (existingFile.isFile) JSONArray(existingFile.readText(Charsets.UTF_8))
+            else JSONArray()
+        } catch (e: Throwable) {
+            JSONArray()
+        }
+        for (i in 0 until existing.length()) {
+            val item = existing.optJSONObject(i) ?: continue
+            if (item.optString("id", "") !in incomingIds) merged.put(item)
+        }
+        for (i in 0 until incoming.length()) {
+            incoming.optJSONObject(i)?.let { merged.put(it) }
+        }
+        writeFileAtomic(existingFile, merged.toString())
+    }
+""", "ConfigSync applyLxSources")
+
+# 页面 import：Row / Checkbox
+patch(PG,
+"import androidx.compose.foundation.layout.Column\n",
+"import androidx.compose.foundation.layout.Column\n"
+"import androidx.compose.foundation.layout.Row // [57v2]\n",
+"ConfigSyncPage Row import")
+patch(PG,
+"import androidx.compose.material3.Button\n",
+"import androidx.compose.material3.Button\n"
+"import androidx.compose.material3.Checkbox // [57v2]\n",
+"ConfigSyncPage Checkbox import")
+
+# 回调类型改可空
+patch(PG,
+"    onApplied: (apiUrl: String, liveApiUrl: String) -> Unit,\n",
+"    onApplied: (apiUrl: String?, liveApiUrl: String?) -> Unit, // [57v2]\n",
+"ConfigSyncPage onApplied 类型")
+patch(PG,
+"private fun ReceiveContent(onApplied: (String, String) -> Unit) {\n",
+"private fun ReceiveContent(onApplied: (String?, String?) -> Unit) { // [57v2]\n",
+"ConfigSyncPage ReceiveContent 类型")
+patch(PG,
+"                        onApplied(applied.first, applied.second)\n",
+"                        onApplied(applied.apiUrl, applied.liveApiUrl) // [57v2]\n",
+"ConfigSyncPage onApplied 调用")
+patch(PG,
+"""                Text("对方发来：${current.summary}。确认后将覆盖本机当前使用的订阅和全部 myMusic 自定义源，未使用列表、历史、收藏不动。")
+""",
+"""                Text("对方发来：${current.summary}。确认后只覆盖上面列出的项，未列出的、未使用列表、历史、收藏都不动。") // [57v2]
+""",
+"ConfigSyncPage 接收弹窗文案")
+
+# 发送页勾选状态
+patch(PG,
+"""    var manual by remember { mutableStateOf("") }
+""",
+"""    var manual by remember { mutableStateOf("") }
+    // [57v2] 自定义勾选：默认全选，至少选一项
+    var includeVod by remember { mutableStateOf(true) }
+    var includeLive by remember { mutableStateOf(true) }
+    val lxSources = remember { ConfigSync.listLxSources(context) }
+    var selectedLx by remember { mutableStateOf(lxSources.map { it.id }.toSet()) }
+    val canSend = includeVod || includeLive || selectedLx.isNotEmpty()
+""",
+"ConfigSyncPage 勾选状态")
+patch(PG,
+"""    fun send(content: String) {
+        if (sending) return
+""",
+"""    fun send(content: String) {
+        if (sending) return
+        if (!canSend) { // [57v2]
+            status = "至少勾选一项再发送"
+            return
+        }
+""",
+"ConfigSyncPage send 守卫")
+patch(PG,
+"                    val body = ConfigSync.buildPayload(context)\n",
+"""                    val body = ConfigSync.buildPayload( // [57v2]
+                        context,
+                        includeVod,
+                        includeLive,
+                        if (selectedLx.isEmpty()) null else selectedLx,
+                    )
+""",
+"ConfigSyncPage buildPayload 调用")
+
+# 勾选 UI（扫码区上方）
+patch(PG,
+"""            if (hasPermission) {
+                QrScanView(
+""",
+"""            // [57v2] 自定义勾选同步内容
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "同步内容（自定义勾选）",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = includeVod,
+                        onCheckedChange = { includeVod = it },
+                    )
+                    Text(
+                        text = "当前点播订阅",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = includeLive,
+                        onCheckedChange = { includeLive = it },
+                    )
+                    Text(
+                        text = "当前直播订阅",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                if (lxSources.isEmpty()) {
+                    Text(
+                        text = "myMusic 自定义源：无",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    lxSources.forEach { source ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = source.id in selectedLx,
+                                onCheckedChange = { checked ->
+                                    selectedLx = if (checked) {
+                                        selectedLx + source.id
+                                    } else {
+                                        selectedLx - source.id
+                                    }
+                                },
+                            )
+                            Text(
+                                text = "自定义源：" + source.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+                if (!canSend) {
+                    Text(
+                        text = "至少勾选一项才能发送",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+            if (hasPermission) {
+                QrScanView(
+""",
+"ConfigSyncPage 勾选 UI")
+patch(PG,
+"                enabled = !sending && manual.isNotBlank(),\n",
+"                enabled = !sending && manual.isNotBlank() && canSend, // [57v2]\n",
+"ConfigSyncPage 发送按钮")
+
+# Activity：未勾选不切换
+patch(AC,
+"""                        onApplied = { apiUrl, liveApiUrl ->
+                            if (apiUrl.isNotEmpty()) {
+                                AppBootstrap.switchVodSubscription(apiUrl)
+                            }
+                            ConfigRepository.switchLiveSource(liveApiUrl)
+                        },
+""",
+"""                        onApplied = { apiUrl, liveApiUrl -> // [57v2] 未勾选不切换
+                            if (!apiUrl.isNullOrEmpty()) {
+                                AppBootstrap.switchVodSubscription(apiUrl)
+                            }
+                            if (liveApiUrl != null) {
+                                ConfigRepository.switchLiveSource(liveApiUrl)
+                            }
+                        },
+""",
+"ConfigSyncActivity onApplied")
+
+print("[57v2] 补丁完成")
+PYEOF
+grep -q "57v2" avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt
+grep -q "57v2" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+echo "[57v2] 完成"
