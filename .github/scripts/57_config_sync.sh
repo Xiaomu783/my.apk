@@ -3075,3 +3075,98 @@ PYEOF
 grep -q "57v8" avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt
 grep -q "57v8" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
 echo "[57v8] 完成"
+
+# === 57 v9 设置页隐藏中转服务器卡片（用户 2026-12-06 定）===
+# 中转地址已内置默认开启，设置页不再显示中转服务器输入框/保存；
+# 后台 ConfigSync.relayUrl()/saveRelayUrl() 逻辑保留不动。
+# 发送行恢复 LAST 位置（原 v5 为给中转卡片让位改成 MIDDLE）。
+python3 - <<'PYEOF'
+import pathlib, sys
+root = pathlib.Path("avbox")
+def patch(rel, old, new, label):
+    path = root / rel
+    if not path.is_file():
+        print(f"[57v9] ERROR 缺文件 {rel}", file=sys.stderr); sys.exit(1)
+    text = path.read_text(encoding="utf-8")
+    if "[57v9]" in text and next((l.strip() for l in new.splitlines() if "[57v9]" in l), new.splitlines()[0].strip()) in text:
+        return
+    count = text.count(old)
+    if count != 1:
+        print(f"[57v9] ERROR {label} 锚点异常（期望 1，实际 {count}）", file=sys.stderr); sys.exit(1)
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+SP = "app/src/main/java/com/github/avbox/osc/ui/page/SettingsPage.kt"
+
+# 删中转卡片，发送行恢复 LAST；[57v9] 标记留发送卡行尾判重入
+patch(SP,
+"""                SettingsCard(SettingsCardPosition.MIDDLE) {
+                    SettingsRow(
+                        title = "发送到其他设备",
+                        subtitle = "扫描对方的二维码，同步订阅和 myMusic 自定义源",
+                        iconRes = R.drawable.ic_settings_send,
+                        onClick = { ConfigSyncActivity.start(context, receive = false) },
+                    )
+                }
+                SettingsCard(SettingsCardPosition.LAST) {
+                    // [57v5] 中转服务器地址（CF Worker），存 KV，https 校验
+                    var relayUrl by remember { mutableStateOf(ConfigSync.relayUrl()) }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "中转服务器",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        // [57v6] 输入框预填内置默认地址，清空保存恢复默认
+                        Text(
+                            text = "已内置默认中转地址，异地也能同步；改填自己的 Worker 以改填为准，清空保存恢复默认",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedTextField(
+                            value = relayUrl,
+                            onValueChange = { relayUrl = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("https://你的Worker地址") },
+                            singleLine = true,
+                        )
+                        TextButton(onClick = {
+                            val ok = ConfigSync.saveRelayUrl(relayUrl)
+                            Toast.makeText(
+                                context,
+                                if (ok) "中转服务器已保存"
+                                else "地址不对，须以 https:// 开头",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            if (ok) relayUrl = ConfigSync.relayUrl()
+                        }) {
+                            Text("保存")
+                        }
+                    }
+                }
+            }
+""",
+"""                // [57v5] 中转服务器地址（CF Worker），存 KV，https 校验
+                // [57v6] 输入框预填内置默认地址，清空保存恢复默认
+                SettingsCard(SettingsCardPosition.LAST) { // [57v9] 中转已内置默认开启，设置页不再显示中转卡片
+                    SettingsRow(
+                        title = "发送到其他设备",
+                        subtitle = "扫描对方的二维码，同步订阅和 myMusic 自定义源",
+                        iconRes = R.drawable.ic_settings_send,
+                        onClick = { ConfigSyncActivity.start(context, receive = false) },
+                    )
+                }
+            }
+""",
+"SettingsPage 隐藏中转卡片")
+
+print("[57v9] 补丁完成")
+PYEOF
+grep -q "57v9" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsPage.kt
+! grep -q 'text = "中转服务器"' avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsPage.kt
+grep -q "jyw-9zy.pages.dev" avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt
+echo "[57v9] 完成"
