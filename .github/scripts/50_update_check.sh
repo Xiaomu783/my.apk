@@ -29,6 +29,8 @@
 #      时 MainActivity 全屏停用墙（重试检查/退出，返回键吞掉）；上次有效配置存 KV 缓存，
 #      缓存停用断网继续拦、无缓存拉不到放行；启动/回前台查、前台 5 分钟轻查、墙上 30 秒重试。
 #      现有检查更新保持可选原样，不改强制。
+#   ⑧ [50v7]（2026-12-06 修 bug）：normalizeVersion 每段只取前导数字，tag 带上标加号
+#      （如 g1.0.1⁺）不再把末段解析成 0 误判已是最新；同版走 APK updated_at 逻辑。
 #   ④ Manifest 不用改：REQUEST_INSTALL_PACKAGES 与 FileProvider（cache-path）已在基线里。
 #
 # 约定：set -e；UTF-8/LF；幂等可重入（重跑只跳过已完成的步骤，不报错）；
@@ -2062,5 +2064,25 @@ grep -F -q "gateRefreshTick" "$MA" || die "6c 收尾：缺回前台检查"
 if grep -F -q '!!' "$MA"; then die "6c 收尾：MainActivity.kt 含裸 !!"; fi
 info "[50v6] MainActivity 完成"
 info "[50v6] 停用开关阀门完成"
+# ============ 7. [50v7] normalizeVersion 每段只取前导数字（修 tag 带上标加号误判） ============
+info "== 7. [50v7] normalizeVersion 前导数字 =="
+[ -f "$UP" ] || die "[50v7] 缺失前置文件: $UP"
+python3 - "$UP" <<'PYEOF2'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+old = "return core.split('.').map { it.toIntOrNull() ?: 0 }"
+new = "return core.split('.').map { it.takeWhile { c -> c.isDigit() }.toIntOrNull() ?: 0 } // [50v7]"
+if new in s:
+    assert s.count(new) == 1, "[50v7] normalizeVersion 新行锚点异常"
+    print("[50v7] normalizeVersion 已取前导数字，跳过")
+else:
+    assert s.count(old) == 1, "[50v7] normalizeVersion 旧行锚点异常（期望 1，实际 %d）" % s.count(old)
+    s = s.replace(old, new)
+    open(path, "w", encoding="utf-8").write(s)
+    print("[50v7] normalizeVersion 已改每段只取前导数字")
+PYEOF2
+grep -F -q "takeWhile { c -> c.isDigit() }" "$UP" || die "7 收尾：normalizeVersion 未取前导数字"
+info "[50v7] normalizeVersion 完成"
 echo "=== [50] 应用内检查更新脚本执行完成 ==="
 echo "[50] 推后步骤：用户在网页端给 build.yml 加 50 调用行（放 49 之后）→ 手动触发 workflow_dispatch → 按验收清单装机验证。"
