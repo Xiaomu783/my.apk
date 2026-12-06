@@ -3399,11 +3399,11 @@ patch(PG,
 """,
 "ConfigSyncPage 发送自动识别取件")
 
-# 自动中转状态文案：对方在接收页点扫码取件
+# 自动中转状态文案：对方在发送页扫码取件（57v11 起接收页无取件入口）
 patch(PG,
 """                                    "让对方在接收页点经中转接收，扫下面二维码取件"
 """,
-"""                                    "让对方在接收页点扫码取件，扫下面二维码" // [57v10] 统一扫码取件文案
+"""                                    "让对方在发送页扫码取件，扫下面二维码" // [57v10] 统一扫码取件文案
 """,
 "ConfigSyncPage 自动中转文案")
 
@@ -3435,7 +3435,7 @@ patch(PG,
 patch(PG,
 """                        "，10 分钟内有效、只能取一次。让对方在接收页点经中转接收，扫这个二维码。",
 """,
-"""                        "，10 分钟内有效、只能取一次。让对方在接收页点扫码取件，扫这个二维码。", // [57v10] 取件二维码文案
+"""                        "，10 分钟内有效、只能取一次。让对方在发送页扫码取件，扫这个二维码。", // [57v10] 取件二维码文案
 """,
 "ConfigSyncPage 取件二维码文案")
 
@@ -3462,5 +3462,65 @@ grep -q "57v10" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncP
 ! grep -q 'text = "经中转接收"' avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
 ! grep -q 'Text("经中转发送（异地）")' avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
 ! grep -q 'label = { Text("或粘贴取件信息") }' avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
-grep -q 'Text(if (showRelayScan) "收起扫码" else "扫码取件")' avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
 echo "[57v10] 完成"
+
+# === 57 v11 接收页删扫码取件入口（用户 2026-12-06 定）===
+# 接收页只留一个二维码+刷新按钮；取件走发送页统一扫码自动识别
+# （57v10 已有 isRelayTicket+pullRelay）。[57v10] 标记注释行保留，
+# 整脚本重跑时 v10 块守卫不失效；v10 尾部“扫码取件在位”断言
+# 已随本版删除，取件文案改“发送页扫码取件”。
+python3 - <<'PYEOF'
+import pathlib, sys
+root = pathlib.Path("avbox")
+def patch(rel, old, new, label):
+    path = root / rel
+    if not path.is_file():
+        print(f"[57v11] ERROR 缺文件 {rel}", file=sys.stderr); sys.exit(1)
+    text = path.read_text(encoding="utf-8")
+    if "[57v11]" in text and next((l.strip() for l in new.splitlines() if "[57v11]" in l), new.splitlines()[0].strip()) in text:
+        return
+    count = text.count(old)
+    if count != 1:
+        print(f"[57v11] ERROR {label} 锚点异常（期望 1，实际 {count}）", file=sys.stderr); sys.exit(1)
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+PG = "app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt"
+
+# 删接收卡内扫码取件小入口（扫码视图+按钮），只留二维码+刷新
+patch(PG,
+"""            // [57v10] 扫码取件小入口，与发送页共用 QrScanView 扫码组件
+            if (showRelayScan && hasCameraPermission) {
+                QrScanView(
+                    onResult = {
+                        showRelayScan = false
+                        pullRelay(it)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(320.dp),
+                )
+            }
+            TextButton(
+                onClick = {
+                    if (hasCameraPermission) {
+                        showRelayScan = !showRelayScan
+                    } else {
+                        cameraLauncher.launch(Manifest.permission.CAMERA)
+                    }
+                },
+                enabled = !relayPulling,
+            ) {
+                Text(if (showRelayScan) "收起扫码" else "扫码取件")
+            }
+""",
+"""            // [57v10] 扫码取件小入口，与发送页共用 QrScanView 扫码组件
+            // [57v11] 接收页删扫码取件入口，只留二维码+刷新，取件走发送页统一扫码
+""",
+"ConfigSyncPage 接收删扫码取件入口")
+
+print("[57v11] 补丁完成")
+PYEOF
+grep -q "57v11" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+! grep -q 'Text(if (showRelayScan) "收起扫码" else "扫码取件")' avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+grep -q 'Text("刷新二维码")' avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+echo "[57v11] 完成"
