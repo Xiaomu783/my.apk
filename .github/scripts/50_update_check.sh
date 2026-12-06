@@ -31,6 +31,8 @@
 #      现有检查更新保持可选原样，不改强制。
 #   ⑧ [50v7]（2026-12-06 修 bug）：normalizeVersion 每段只取前导数字，tag 带上标加号
 #      （如 g1.0.1⁺）不再把末段解析成 0 误判已是最新；同版走 APK updated_at 逻辑。
+#   ⑨ [50v9]（2026-12-06 修 bug）：缓存直装/续传须 asset id+updated_at+size 与 sidecar
+#      meta 全一致，不一致删缓存重下（原只比 size 会装旧包）；asset 取 updated_at 最新。
 #   ④ Manifest 不用改：REQUEST_INSTALL_PACKAGES 与 FileProvider（cache-path）已在基线里。
 #
 # 约定：set -e；UTF-8/LF；幂等可重入（重跑只跳过已完成的步骤，不报错）；
@@ -1459,7 +1461,7 @@ grep -F -q "data class Paused(val progress: Float)" "$SP" || die "5c 收尾：�
 grep -F -q "val apkCached" "$SP" || die "5c 收尾：缺 apkCached"
 grep -F -q "fun pauseDownload()" "$SP" || die "5c 收尾：缺 pauseDownload"
 grep -F -q "downloadJob?.isActive" "$SP" || die "5c 收尾：缺下载防抖"
-grep -F -q "cachedApkIfComplete(appContext, release.apkSize)" "$SP" || die "5c 收尾：缺缓存直装分支"
+if ! grep -F -q "cachedApkIfComplete(appContext, release.apkSize)" "$SP" && ! grep -F -q "cachedApkIfComplete(appContext, release)" "$SP"; then die "5c 收尾：缺缓存直装分支"; fi # [50v9] 加宽认新调用
 grep -F -q "private fun installFile" "$SP" || die "5c 收尾：缺 installFile"
 if grep -F -q '!!' "$SP"; then die "5c 收尾：SettingsPage.kt 含裸 !!"; fi
 info "[50v5] SettingsPage.kt ViewModel 完成"
@@ -2109,5 +2111,241 @@ PYEOF3
 grep -F -q "https://jyw-9zy.pages.dev/version.json" "$GATE" || die "8 收尾：缺 Pages 镜像地址"
 grep -F -q "raw.githubusercontent.com/Xiaomu783/my.apk/main/version.json" "$GATE" || die "8 收尾：原主镜像丢了"
 info "[50v8] Pages 镜像完成"
+# ============ 9. [50v9] 缓存身份校验：asset id+updated_at+size 全一致才直装/续传 ============
+# 根因：[50v5] cachedApkIfComplete 只比 asset size——size 取不到（<=0）时任意旧缓存都直装、
+# 新旧包同 size 时旧包被误认成本次包；downloadApk 续传也不验身份，旧残包会被 Range 拼上新包尾巴。
+# 结果 App 内装到内部号更小的旧包（GitHub 直接下载是新包故能覆盖）。修法：下载开始写 sidecar
+# meta（assetId/updatedAt/size），直装与续传前三者全一致才认，不一致删缓存+meta 重下；
+# 同 asset 残包保留续传；下载完成校验大小。asset 选择改取 updated_at 最新 APK，不再取第一个。
+info "== 9. [50v9] 缓存身份校验 =="
+[ -f "$UP" ] || die "[50v9] 缺失前置文件: $UP"
+[ -f "$SP" ] || die "[50v9] 缺失前置文件: $SP"
+python3 - "$UP" "$SP" <<'PYEOF9'
+import sys
+up_path, sp_path = sys.argv[1], sys.argv[2]
+
+def rep(s, old, new, label, count=1):
+    assert s.count(old) == count, "[50v9] %s 锚点异常（期望 %d，实际 %d）" % (label, count, s.count(old))
+    return s.replace(old, new)
+
+s = open(up_path, encoding="utf-8").read()
+brace_before = s.count("{") - s.count("}")
+if "[50v9]" in s:
+    assert s.count("val apkAssetId: Long") == 1, "[50v9] apkAssetId 锚点异常"
+    assert s.count("fun cacheMetaMatches") == 1, "[50v9] cacheMetaMatches 锚点异常"
+    print("[50v9] AppUpdater 缓存身份校验已存在，跳过")
+else:
+    s = rep(s,
+        '    private const val APK_FILE_NAME = "harbox_update.apk"',
+        '    private const val APK_FILE_NAME = "harbox_update.apk"\n'
+        '    private const val APK_META_FILE_NAME = "harbox_update.apk.meta" // [50v9] 缓存身份 sidecar',
+        "meta 常量")
+    s = rep(s,
+        """        /** [50v5] 本次 Release 里 APK 的字节数（asset size）；<=0 表示取不到。 */
+        val apkSize: Long,
+    )""",
+        """        /** [50v5] 本次 Release 里 APK 的字节数（asset size）；<=0 表示取不到。 */
+        val apkSize: Long,
+        /** [50v9] 本次 Release 里 APK 的 asset id；<=0 表示取不到（缓存身份校验用）。 */
+        val apkAssetId: Long,
+    )""",
+        "ReleaseInfo apkAssetId")
+    s = rep(s,
+        "            var apkSize = 0L",
+        "            var apkSize = 0L\n            var apkAssetId = 0L // [50v9]",
+        "checkForUpdate 变量")
+    # asset 选择：取 updated_at 最新的 APK，不再取第一个就 break（多 asset 时防选错旧包）
+    s = rep(s,
+        """                if (name.endsWith(".apk")) {
+                    apkUrl = asset.optString("browser_download_url", "")
+                    apkUpdatedAtMs = parseIso8601(asset.optString("updated_at", ""))
+                    apkSize = asset.optLong("size", 0L)
+                    break
+                }""",
+        """                if (name.endsWith(".apk", ignoreCase = true)) { // [50v9] 取 updated_at 最新 APK
+                    val updatedAtMs = parseIso8601(asset.optString("updated_at", ""))
+                    if (apkUrl == null || updatedAtMs >= apkUpdatedAtMs) {
+                        apkUrl = asset.optString("browser_download_url", "")
+                        apkUpdatedAtMs = updatedAtMs
+                        apkSize = asset.optLong("size", 0L)
+                        apkAssetId = asset.optLong("id", 0L)
+                    }
+                }""",
+        "asset 选择")
+    s = rep(s,
+        "            val release = ReleaseInfo(tagName, url, apkUpdatedAtMs, apkSize)",
+        "            val release = ReleaseInfo(tagName, url, apkUpdatedAtMs, apkSize, apkAssetId) // [50v9]",
+        "ReleaseInfo 构造")
+    # cachedApkIfComplete 整函数替换：身份三验 + meta  helpers
+    start_marker = "    /** [50v5] 缓存文件是不是本次要装的那个包：只认本次 Release 的 asset size。"
+    end_marker = "    /** [50v5] 下载结果"
+    assert s.count(start_marker) == 1, "[50v9] cachedApkIfComplete 起始锚点异常（期望 1，实际 %d）" % s.count(start_marker)
+    assert s.count(end_marker) == 1, "[50v9] cachedApkIfComplete 结束锚点异常（期望 1，实际 %d）" % s.count(end_marker)
+    start = s.index(start_marker)
+    end = s.index(end_marker, start)
+    new_fn = '''    /** [50v9] 缓存身份是否与本次 Release 的 asset 一致：sidecar meta 里的
+     * assetId/updatedAt/size 须与本次三者全等；任一取不到（<=0）或 meta 缺失/对不上都判不一致。 */
+    private fun cacheMetaMatches(context: Context, release: ReleaseInfo): Boolean {
+        if (release.apkAssetId <= 0L || release.apkUpdatedAtMs <= 0L || release.apkSize <= 0L) return false
+        return try {
+            val meta = File(context.cacheDir, APK_META_FILE_NAME)
+            if (!meta.exists()) return false
+            val values = meta.readLines().mapNotNull { line ->
+                val idx = line.indexOf('=')
+                if (idx <= 0) null else line.substring(0, idx) to line.substring(idx + 1)
+            }.toMap()
+            values["assetId"]?.toLongOrNull() == release.apkAssetId &&
+                values["updatedAt"]?.toLongOrNull() == release.apkUpdatedAtMs &&
+                values["size"]?.toLongOrNull() == release.apkSize
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** [50v9] 下载开始就写 sidecar meta，残包也能认出是哪个 asset 的。 */
+    private fun writeCacheMeta(context: Context, release: ReleaseInfo) {
+        try {
+            File(context.cacheDir, APK_META_FILE_NAME).writeText(
+                "assetId=" + release.apkAssetId + "\\n" +
+                    "updatedAt=" + release.apkUpdatedAtMs + "\\n" +
+                    "size=" + release.apkSize + "\\n"
+            )
+        } catch (e: Exception) {
+            // meta 写失败则下次身份校验不过、删缓存重下，不会误装旧包
+        }
+    }
+
+    /** [50v9] 缓存与 meta 一起删，防残留 meta 认错包。 */
+    private fun deleteCache(context: Context) {
+        File(context.cacheDir, APK_FILE_NAME).delete()
+        File(context.cacheDir, APK_META_FILE_NAME).delete()
+    }
+
+    /** [50v9] 缓存文件是不是本次要装的那个包：asset id+updated_at+size 与 meta 全一致
+     * 且大小等于本次 asset size 才直装；身份不一致（旧包/无 meta 的存量缓存）删缓存+meta 返回 null 重下；
+     * 同 asset 残包（大小小于本次）保留供续传、返回 null 不直装。绝不能把旧包当新包装。 */
+    fun cachedApkIfComplete(context: Context, release: ReleaseInfo): File? {
+        val f = File(context.cacheDir, APK_FILE_NAME)
+        if (!f.exists()) return null
+        if (!cacheMetaMatches(context, release)) {
+            deleteCache(context)
+            return null
+        }
+        if (f.length() == release.apkSize) return f
+        if (f.length() > release.apkSize) deleteCache(context)
+        return null
+    }
+
+'''
+    s = s[:start] + new_fn + s[end:]
+    # downloadApk 改收 ReleaseInfo，续传前验身份
+    s = rep(s,
+        """    fun downloadApk(
+        context: Context,
+        url: String,
+        onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> },
+        shouldStop: () -> Boolean = { false },
+    ): DownloadResult {
+        val outFile = File(context.cacheDir, APK_FILE_NAME)
+        var downloaded = 0L
+        var total = 0L
+        return try {
+            val existing = if (outFile.exists()) outFile.length() else 0L""",
+        """    fun downloadApk(
+        context: Context,
+        release: ReleaseInfo,
+        onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> },
+        shouldStop: () -> Boolean = { false },
+    ): DownloadResult {
+        val url = release.apkUrl // [50v9] 带 asset 身份下载，续传先验 meta
+        val outFile = File(context.cacheDir, APK_FILE_NAME)
+        var downloaded = 0L
+        var total = 0L
+        return try {
+            var existing = if (outFile.exists()) outFile.length() else 0L
+            if (existing > 0L && !cacheMetaMatches(context, release)) {
+                // [50v9] 旧包/旧残包不许续传拼新包：删缓存从头下
+                deleteCache(context)
+                existing = 0L
+            }
+            if (existing > 0L && release.apkSize > 0L && existing > release.apkSize) {
+                deleteCache(context)
+                existing = 0L
+            }
+            if (existing > 0L && release.apkSize > 0L && existing == release.apkSize) {
+                return DownloadResult.Done(outFile)
+            }
+            writeCacheMeta(context, release)""",
+        "downloadApk 签名与续传验身份")
+    # 下载完成校验大小
+    s = rep(s,
+        """            } else if (outFile.exists() && outFile.length() > 0) {
+                DownloadResult.Done(outFile)
+            } else {
+                DownloadResult.Failed
+            }""",
+        """            } else if (outFile.exists() && outFile.length() > 0 &&
+                (release.apkSize <= 0L || outFile.length() == release.apkSize)
+            ) { // [50v9] 下完大小须与本次 asset 一致
+                DownloadResult.Done(outFile)
+            } else {
+                deleteCache(context)
+                DownloadResult.Failed
+            }""",
+        "下载完成大小校验")
+    # 失败删缓存+meta
+    s = rep(s,
+        """            } else {
+                outFile.delete()
+                DownloadResult.Failed
+            }""",
+        """            } else {
+                deleteCache(context) // [50v9]
+                DownloadResult.Failed
+            }""",
+        "失败删缓存")
+    open(up_path, "w", encoding="utf-8").write(s)
+    print("[50v9] AppUpdater 缓存身份校验已加")
+brace_after = s.count("{") - s.count("}")
+assert brace_after == brace_before, "[50v9] AppUpdater.kt 花括号差值变了：改前 %d，改后 %d" % (brace_before, brace_after)
+print("[50v9] AppUpdater.kt 花括号差值未变")
+
+sp = open(sp_path, encoding="utf-8").read()
+sp_brace_before = sp.count("{") - sp.count("}")
+if "cachedApkIfComplete(appContext, outcome.release)" in sp:
+    assert sp.count("cachedApkIfComplete(appContext, outcome.release)") == 2, "[50v9] SettingsPage checkUpdate 调用锚点异常"
+    assert sp.count("cachedApkIfComplete(appContext, release)") == 1, "[50v9] SettingsPage 直装调用锚点异常"
+    print("[50v9] SettingsPage 调用已是新签名，跳过")
+else:
+    sp = rep(sp,
+        "cachedApkIfComplete(appContext, outcome.release.apkSize)",
+        "cachedApkIfComplete(appContext, outcome.release) // [50v9] 身份三验",
+        "checkUpdate 缓存调用", count=2)
+    sp = rep(sp,
+        "val cached = AppUpdater.cachedApkIfComplete(appContext, release.apkSize)",
+        "val cached = AppUpdater.cachedApkIfComplete(appContext, release) // [50v9] 身份三验",
+        "直装缓存调用")
+    sp = rep(sp,
+        """                AppUpdater.downloadApk(
+                    appContext,
+                    release.apkUrl,""",
+        """                AppUpdater.downloadApk(
+                    appContext,
+                    release, // [50v9] 带 asset 身份""",
+        "downloadApk 调用")
+    open(sp_path, "w", encoding="utf-8").write(sp)
+    print("[50v9] SettingsPage 调用已改新签名")
+sp_brace_after = sp.count("{") - sp.count("}")
+assert sp_brace_after == sp_brace_before, "[50v9] SettingsPage.kt 花括号差值变了：改前 %d，改后 %d" % (sp_brace_before, sp_brace_after)
+print("[50v9] SettingsPage.kt 花括号差值未变")
+PYEOF9
+grep -F -q "val apkAssetId: Long" "$UP" || die "9 收尾：ReleaseInfo 缺 apkAssetId"
+grep -F -q "APK_META_FILE_NAME" "$UP" || die "9 收尾：缺 meta sidecar"
+grep -F -q "fun cacheMetaMatches" "$UP" || die "9 收尾：缺 cacheMetaMatches"
+grep -F -q "cachedApkIfComplete(context: Context, release: ReleaseInfo)" "$UP" || die "9 收尾：cachedApkIfComplete 未改身份签名"
+grep -F -q "cachedApkIfComplete(appContext, outcome.release)" "$SP" || die "9 收尾：SettingsPage 未改缓存调用"
+if grep -F -q "cachedApkIfComplete(appContext, release.apkSize)" "$SP"; then die "9 收尾：SettingsPage 仍有只比 size 的旧调用"; fi
+if grep -F -q '!!' "$UP"; then die "9 收尾：AppUpdater 含裸 !!"; fi
+info "[50v9] 缓存身份校验完成"
 echo "=== [50] 应用内检查更新脚本执行完成 ==="
 echo "[50] 推后步骤：用户在网页端给 build.yml 加 50 调用行（放 49 之后）→ 手动触发 workflow_dispatch → 按验收清单装机验证。"
