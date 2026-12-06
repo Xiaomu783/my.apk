@@ -53,6 +53,12 @@
 # 同步文案回落未同步/源共享文件格式未破解，删“已写入”达标档。
 # 诊断段加 cloud_backup/moyu_quark.bak 备份文件结构（只报长度/行数/
 # 字符集分类，绝不显示内容片段），moyu 目录清单保留。
+# [56v10] moyu 编码试解诊断：实测 moyu/quark 长1072、1行、base64形
+# 否、hex形否、=号2、;号0、空格0，疑似 urlsafe base64 或分段编码。
+# 诊断段对 moyu/quark（及 moyu/uc、moyu/baidu 若存在）报字符类计数、
+# 首尾字符类别，并内存试解标准/urlsafe base64、hex、URL 解码，只报
+# 可打印占比/cookie 关键词有无/是否 JSON 及键名，绝不显示解码片段；
+# 不写任何 moyu 文件，文案不变。
 # 调研依据：cloud_login_research/REPORT.md。
 #
 # 用法：build.yml 在 54 步之后、“设置 JDK”之前加：
@@ -4040,3 +4046,171 @@ if grep -q "sharedWritten" "${PKG}/ui/page/CloudAccountPage.kt"; then
 fi
 
 info "[56v9] 停写 moyu 纯文本 + 备份文件结构诊断完成"
+
+# --- [56v10] moyu 编码试解诊断 ---
+# 实测 moyu/quark 长1072、1行、base64形否、hex形否、=号2、;号0、
+# 空格0，疑似 urlsafe base64 或分段编码。诊断段对 moyu/quark（及
+# moyu/uc、moyu/baidu 若存在）报字符类计数与首尾字符类别，内存试解
+# 标准/urlsafe base64、hex、URL 解码，只报可打印占比、cookie 关键词
+# 有无、是否 JSON 及键名；绝不显示/记录解码内容片段，不写 moyu 文件。
+
+# [56v10] CloudAccountStore：moyu 编码试解诊断（只报结构结论）。
+python3 - "${PKG}/util/CloudAccountStore.kt" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[56v10]' in s:
+    print('[56v10] CloudAccountStore 已应用，跳过')
+    sys.exit(0)
+
+def rep(old, new, label):
+    global s
+    assert s.count(old) == 1, '[56v10] %s 锚点异常（期望 1，实际 %d）' % (label, s.count(old))
+    s = s.replace(old, new)
+
+rep(
+    '        lines += moyuBackupDiag() // [56v9] 备份文件结构\n',
+    '        lines += moyuBackupDiag() // [56v9] 备份文件结构\n'
+    '        lines += moyuDecodeDiag() // [56v10] moyu 编码试解\n',
+    'sharedFileDiag 接 moyuDecodeDiag',
+)
+rep(
+    "    private fun hasCookieValue(cookie: String, name: String): Boolean {\n",
+    """    // [56v10] moyu 编码试解诊断：只报字符类计数、首尾类别与试解
+    // 结构结论（可打印占比/关键词有无/JSON 键名），绝不显示解码片段，
+    // 不写任何 moyu 文件。
+    private fun moyuDecodeDiag(): String {
+        val context = AppContextHolder.context() ?: return "[moyu 试解] 无 context"
+        val lines = mutableListOf<String>()
+        lines += "[moyu 试解]"
+        val dir = File(context.filesDir, "moyu")
+        for (name in listOf("quark", "uc", "baidu")) {
+            val file = File(dir, name)
+            if (file.isFile) lines += moyuDecodeOne(name, file)
+        }
+        if (lines.size == 1) lines += "moyu/quark、uc、baidu 均不存在"
+        return lines.joinToString("\\n")
+    }
+
+    private fun moyuCharClass(ch: Char): String = when {
+        ch in 'A'..'Z' -> "大写"
+        ch in 'a'..'z' -> "小写"
+        ch in '0'..'9' -> "数字"
+        ch == '{' || ch == '[' -> "结构符"
+        else -> "符号"
+    }
+
+    private fun moyuDecodeSummary(bytes: ByteArray?): String {
+        if (bytes == null) return "失败"
+        if (bytes.isEmpty()) return "空"
+        val printable = bytes.count {
+            val v = it.toInt() and 0xFF
+            v in 32..126 || v == 10 || v == 13 || v == 9
+        }
+        val pct = printable * 100 / bytes.size
+        val text = String(bytes, Charsets.UTF_8)
+        val kw = listOf("__pus", "__puus", "BDUSS").filter { text.contains(it) }
+        val trimmed = text.trim()
+        var json = "非JSON"
+        if (trimmed.startsWith("{")) {
+            val obj = runCatching { JSONObject(trimmed) }.getOrNull()
+            if (obj != null) {
+                val keys = mutableListOf<String>()
+                val iter = obj.keys()
+                while (iter.hasNext() && keys.size < 20) keys += iter.next()
+                json = "JSON键" + keys.joinToString(",")
+            }
+        }
+        return "长" + bytes.size + " 可打印" + pct + "% 关键词" +
+            (if (kw.isEmpty()) "无" else kw.joinToString(",")) + " " + json
+    }
+
+    private fun moyuTryBase64(text: String, urlSafe: Boolean): ByteArray? {
+        var t = text.filter { !it.isWhitespace() }
+        if (urlSafe) t = t.replace('-', '+').replace('_', '/')
+        val valid = t.isNotEmpty() && t.all {
+            it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' ||
+                it == '+' || it == '/' || it == '='
+        }
+        if (!valid) return null
+        val rem = t.length % 4
+        if (rem == 1) return null
+        if (rem > 0) t += "=".repeat(4 - rem)
+        return runCatching {
+            android.util.Base64.decode(t, android.util.Base64.DEFAULT)
+        }.getOrNull()
+    }
+
+    private fun moyuTryHex(text: String): ByteArray? {
+        val t = text.filter { !it.isWhitespace() }
+        if (t.isEmpty() || t.length % 2 != 0) return null
+        if (!t.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+            return null
+        }
+        return runCatching {
+            ByteArray(t.length / 2) { i ->
+                t.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+            }
+        }.getOrNull()
+    }
+
+    private fun moyuTryUrl(text: String): ByteArray? {
+        if (!text.contains('%')) return null
+        val decoded = runCatching {
+            java.net.URLDecoder.decode(text, "UTF-8")
+        }.getOrNull() ?: return null
+        if (decoded == text) return null
+        return decoded.toByteArray(Charsets.UTF_8)
+    }
+
+    private fun moyuDecodeOne(name: String, file: File): String {
+        val label = "moyu/" + name + " 试解"
+        val size = file.length()
+        if (size == 0L) return label + "：空"
+        if (size > 1048576L) return label + "：过大不读 " + size + "B"
+        val text = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+            ?: return label + "：读取失败"
+        val trimmed = text.trim()
+        fun countIf(pred: (Char) -> Boolean): Int = text.count(pred)
+        val counts = "大写" + countIf { it in 'A'..'Z' } +
+            " 小写" + countIf { it in 'a'..'z' } +
+            " 数字" + countIf { it in '0'..'9' } +
+            " +号" + countIf { it == '+' } +
+            " /号" + countIf { it == '/' } +
+            " -号" + countIf { it == '-' } +
+            " _号" + countIf { it == '_' } +
+            " .号" + countIf { it == '.' } +
+            " :号" + countIf { it == ':' } +
+            " |号" + countIf { it == '|' } +
+            " =号" + countIf { it == '=' } +
+            " %号" + countIf { it == '%' } +
+            " 其他符号" + countIf {
+                !it.isLetterOrDigit() && !it.isWhitespace() &&
+                    it !in "+/-_.:|=%;{}"
+            }
+        val headTail = if (trimmed.isEmpty()) {
+            "首尾无"
+        } else {
+            "首" + moyuCharClass(trimmed.first()) +
+                " 尾" + moyuCharClass(trimmed.last())
+        }
+        return label + "：长" + text.length + " " + counts + " " + headTail +
+            "\\n  标准base64 " + moyuDecodeSummary(moyuTryBase64(trimmed, false)) +
+            "\\n  urlsafe " + moyuDecodeSummary(moyuTryBase64(trimmed, true)) +
+            "\\n  hex " + moyuDecodeSummary(moyuTryHex(trimmed)) +
+            "\\n  URL解码 " + moyuDecodeSummary(moyuTryUrl(trimmed))
+    }
+
+    private fun hasCookieValue(cookie: String, name: String): Boolean {
+""",
+    'moyuDecodeDiag 试解诊断',
+)
+open(path, 'w', encoding='utf-8').write(s)
+print('[56v10] CloudAccountStore 已写入')
+PYEOF
+grep -q "moyuDecodeDiag" "${PKG}/util/CloudAccountStore.kt" || die "[56v10] CloudAccountStore 试解诊断缺失"
+if grep -q "fun writeMoyuShared" "${PKG}/util/CloudAccountStore.kt"; then
+  die "[56v10] CloudAccountStore 仍有 moyu 写入函数"
+fi
+
+info "[56v10] moyu 编码试解诊断完成"
