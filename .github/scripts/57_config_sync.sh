@@ -2250,3 +2250,552 @@ print("[57v4] 补丁完成")
 PYEOF
 grep -q "57v4" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
 echo "[57v4] 完成"
+
+# === 57 v5 CF Worker 中转同步（用户 2026-12-06 定）===
+# 异地同步：发送端 AES-GCM 加密数据包后 POST 到用户自己的 CF Worker
+# （harbox-relay-worker.js，KV 存密文、8 位取件码、10 分钟过期、一次性），
+# 密钥只进取件二维码/取件信息、不上传；接收端扫码或粘贴取件信息，
+# 拉密文解密后走现有确认弹窗。局域网直连保留不动。
+# 中转服务器地址在设置页多设备节填写，存 KV，https 校验。
+python3 - <<'PYEOF'
+import pathlib, sys
+root = pathlib.Path("avbox")
+def patch(rel, old, new, label):
+    path = root / rel
+    if not path.is_file():
+        print(f"[57v5] ERROR 缺文件 {rel}", file=sys.stderr); sys.exit(1)
+    text = path.read_text(encoding="utf-8")
+    if "[57v5]" in text and next((l.strip() for l in new.splitlines() if "[57v5]" in l), new.splitlines()[0].strip()) in text:
+        return
+    count = text.count(old)
+    if count != 1:
+        print(f"[57v5] ERROR {label} 锚点异常（期望 1，实际 {count}）", file=sys.stderr); sys.exit(1)
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+CS = "app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt"
+PG = "app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt"
+SP = "app/src/main/java/com/github/avbox/osc/ui/page/SettingsPage.kt"
+
+# ConfigSync import：Base64 + AES-GCM
+patch(CS,
+"import android.content.Context\n",
+"import android.content.Context\n"
+"import android.util.Base64 // [57v5]\n"
+"import javax.crypto.Cipher // [57v5]\n"
+"import javax.crypto.spec.GCMParameterSpec // [57v5]\n"
+"import javax.crypto.spec.SecretKeySpec // [57v5]\n",
+"ConfigSync 中转 import")
+
+# 中转核心：地址存取、加密上传、取件解密
+patch(CS,
+"""    /** 发送端 POST 数据包到接收端。返回给用户看的结果文案。 */
+""",
+"""    // [57v5] CF Worker 中转：端到端加密，服务器只存密文，密钥不上传
+    private const val RELAY_URL_KEY = "config_sync_relay_url"
+    private const val MAX_RELAY_BYTES = 5 * 1024 * 1024
+    private val relayCodeRegex = Regex("^[A-Z2-9]{8}$")
+
+    class RelayPush(val ticket: String, val code: String)
+
+    fun relayUrl(): String = KV.get(RELAY_URL_KEY, "")
+
+    fun saveRelayUrl(raw: String): Boolean {
+        val url = raw.trim().trimEnd('/')
+        if (!url.startsWith("https://") || url.length < 12 ||
+            url.contains(' ') || url.contains('\\n')
+        ) return false
+        KV.put(RELAY_URL_KEY, url)
+        return true
+    }
+
+    private fun b64(bytes: ByteArray): String =
+        Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP)
+
+    private fun unb64(text: String): ByteArray =
+        Base64.decode(text, Base64.URL_SAFE or Base64.NO_WRAP)
+
+    /** 加密数据包并上传中转。返回 (取件信息, 给用户看的结果文案)。 */
+    fun relayPush(body: String): Pair<RelayPush?, String> {
+        val relay = relayUrl()
+        if (relay.isEmpty()) {
+            return null to "还没填中转服务器，先到 设置 > 多设备 填 Worker 地址并保存"
+        }
+        var connection: HttpURLConnection? = null
+        return try {
+            val key = ByteArray(32).also { SecureRandom().nextBytes(it) }
+            val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(
+                Cipher.ENCRYPT_MODE,
+                SecretKeySpec(key, "AES"),
+                GCMParameterSpec(128, iv),
+            )
+            val encrypted = cipher.doFinal(body.toByteArray(Charsets.UTF_8))
+            val text = "v1." + b64(iv) + "." + b64(encrypted)
+            if (text.toByteArray(Charsets.UTF_8).size > MAX_RELAY_BYTES) {
+                return null to "数据太大，超过中转 5MB 上限，减少勾选的自定义源再试"
+            }
+            connection = (URL(relay + "/push").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 10_000
+                readTimeout = 30_000
+                doOutput = true
+                setRequestProperty("Content-Type", "text/plain; charset=utf-8")
+            }
+            connection.outputStream.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+            val responseCode = connection.responseCode
+            if (responseCode != 200) {
+                return null to "中转发送失败：服务器返回 " + responseCode
+            }
+            val responseText = connection.inputStream.bufferedReader().readText()
+            val code = JSONObject(responseText).optString("code", "")
+            if (!relayCodeRegex.matches(code)) {
+                return null to "中转发送失败：服务器没给取件码"
+            }
+            val ticket = JSONObject()
+                .put("type", "harbox-config-sync-relay")
+                .put("version", 1)
+                .put("relay", relay)
+                .put("code", code)
+                .put("key", b64(key))
+                .toString()
+            RelayPush(ticket, code) to "已上传中转，10 分钟内让对方扫码取件"
+        } catch (e: Throwable) {
+            AppLog.e("config-sync relay push failed: " + e.message)
+            null to "中转发送失败：连不上中转服务器，检查地址和网络"
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    /** 凭取件信息拉密文解密，成功后暂存等用户确认。返回给用户看的结果文案。 */
+    fun relayPull(ticketContent: String): String {
+        val ticket = try {
+            JSONObject(ticketContent.trim())
+        } catch (e: Throwable) {
+            return "取件信息不对，请扫对方中转发送的二维码"
+        }
+        if (ticket.optString("type") != "harbox-config-sync-relay") {
+            return "取件信息不对，请扫对方中转发送的二维码"
+        }
+        val relay = ticket.optString("relay", "").trimEnd('/')
+        val code = ticket.optString("code", "")
+        val key = try {
+            unb64(ticket.optString("key", ""))
+        } catch (e: Throwable) {
+            return "取件信息不对，密钥损坏"
+        }
+        if (!relay.startsWith("https://") || !relayCodeRegex.matches(code) ||
+            key.size != 32
+        ) {
+            return "取件信息不对，请扫对方中转发送的二维码"
+        }
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (URL(relay + "/pull?code=" + code)
+                .openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 30_000
+            }
+            when (val responseCode = connection.responseCode) {
+                200 -> Unit
+                404 -> return "取件失败：已过期或已被取走，让对方重新发送"
+                else -> return "取件失败：服务器返回 " + responseCode
+            }
+            val text = connection.inputStream.bufferedReader().readText()
+            val parts = text.trim().split(".")
+            if (parts.size != 3 || parts[0] != "v1") {
+                return "取到的内容不对，已丢弃"
+            }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(
+                Cipher.DECRYPT_MODE,
+                SecretKeySpec(key, "AES"),
+                GCMParameterSpec(128, unb64(parts[1])),
+            )
+            val plain = String(cipher.doFinal(unb64(parts[2])), Charsets.UTF_8)
+            if (offerPayload(plain)) {
+                "已从中转取到配置，确认后覆盖"
+            } else {
+                "取到的配置不对，已丢弃"
+            }
+        } catch (e: Throwable) {
+            AppLog.e("config-sync relay pull failed: " + e.message)
+            "取件失败：连不上中转服务器或解密失败"
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    /** 发送端 POST 数据包到接收端。返回给用户看的结果文案。 */
+""",
+"ConfigSync 中转核心")
+
+# 设置页 import + 多设备节加中转服务器输入
+patch(SP,
+"import com.github.avbox.osc.ui.ConfigSyncActivity // [57v1]\n",
+"import com.github.avbox.osc.ui.ConfigSyncActivity // [57v1]\n"
+"import com.github.avbox.osc.util.ConfigSync // [57v5]\n",
+"SettingsPage ConfigSync import")
+patch(SP,
+"""                SettingsCard(SettingsCardPosition.LAST) {
+                    SettingsRow(
+                        title = "发送到其他设备",
+                        subtitle = "扫描对方的二维码，同步订阅和 myMusic 自定义源",
+                        iconRes = R.drawable.ic_settings_send,
+                        onClick = { ConfigSyncActivity.start(context, receive = false) },
+                    )
+                }
+            }
+""",
+"""                SettingsCard(SettingsCardPosition.MIDDLE) {
+                    SettingsRow(
+                        title = "发送到其他设备",
+                        subtitle = "扫描对方的二维码，同步订阅和 myMusic 自定义源",
+                        iconRes = R.drawable.ic_settings_send,
+                        onClick = { ConfigSyncActivity.start(context, receive = false) },
+                    )
+                }
+                SettingsCard(SettingsCardPosition.LAST) {
+                    // [57v5] 中转服务器地址（CF Worker），存 KV，https 校验
+                    var relayUrl by remember { mutableStateOf(ConfigSync.relayUrl()) }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "中转服务器",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "填你的 CF Worker 地址，异地也能同步；不填只走局域网直连",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedTextField(
+                            value = relayUrl,
+                            onValueChange = { relayUrl = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("https://你的Worker地址") },
+                            singleLine = true,
+                        )
+                        TextButton(onClick = {
+                            val ok = ConfigSync.saveRelayUrl(relayUrl)
+                            Toast.makeText(
+                                context,
+                                if (ok) "中转服务器已保存"
+                                else "地址不对，须以 https:// 开头",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            if (ok) relayUrl = ConfigSync.relayUrl()
+                        }) {
+                            Text("保存")
+                        }
+                    }
+                }
+            }
+""",
+"SettingsPage 中转服务器输入")
+
+# 接收页：中转取件状态与扫码/粘贴
+patch(PG,
+"""    var status by remember { mutableStateOf("等待连接…") }
+""",
+"""    var status by remember { mutableStateOf("等待连接…") }
+    // [57v5] 经中转接收：扫码或粘贴取件信息
+    val scope = rememberCoroutineScope()
+    var relayManual by remember { mutableStateOf("") }
+    var showRelayScan by remember { mutableStateOf(false) }
+    var relayPulling by remember { mutableStateOf(false) }
+    var hasCameraPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(
+                context, Manifest.permission.CAMERA,
+            ) == PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    val cameraLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasCameraPermission = granted
+        if (granted) {
+            showRelayScan = true
+        } else {
+            status = "没给相机权限，可以粘贴取件信息接收"
+        }
+    }
+    fun pullRelay(content: String) {
+        if (relayPulling) return
+        relayPulling = true
+        status = "正在从中转取件…"
+        scope.launch {
+            val message = withContext(Dispatchers.IO) {
+                ConfigSync.relayPull(content)
+            }
+            status = message
+            relayPulling = false
+        }
+    }
+""",
+"ConfigSyncPage 接收中转状态")
+patch(PG,
+"""    val current = pending
+""",
+"""    // [57v5] 经中转接收卡片
+    SettingsCard(SettingsCardPosition.SINGLE) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 24.dp, horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(
+                text = "经中转接收",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = "不在同一局域网时，扫对方中转发送的二维码，或粘贴取件信息。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            if (showRelayScan && hasCameraPermission) {
+                QrScanView(
+                    onResult = {
+                        showRelayScan = false
+                        pullRelay(it)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(320.dp),
+                )
+            }
+            Button(
+                onClick = {
+                    if (hasCameraPermission) {
+                        showRelayScan = !showRelayScan
+                    } else {
+                        cameraLauncher.launch(Manifest.permission.CAMERA)
+                    }
+                },
+                enabled = !relayPulling,
+            ) {
+                Text(if (showRelayScan) "收起扫码" else "扫码取件")
+            }
+            OutlinedTextField(
+                value = relayManual,
+                onValueChange = { relayManual = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("或粘贴取件信息") },
+                singleLine = false,
+            )
+            Button(
+                onClick = { pullRelay(relayManual.trim()) },
+                enabled = !relayPulling && relayManual.isNotBlank(),
+            ) {
+                Text("粘贴取件")
+            }
+        }
+    }
+
+    val current = pending
+""",
+"ConfigSyncPage 接收中转卡片")
+
+# 发送页：中转状态
+patch(PG,
+"""    var scanned by remember { mutableStateOf<String?>(null) }
+    var scanRound by remember { mutableIntStateOf(0) }
+""",
+"""    var scanned by remember { mutableStateOf<String?>(null) }
+    var scanRound by remember { mutableIntStateOf(0) }
+    // [57v5] 经中转发送状态
+    var relayMode by remember { mutableStateOf(false) }
+    var relayTicket by remember { mutableStateOf<String?>(null) }
+    var relayCode by remember { mutableStateOf("") }
+""",
+"ConfigSyncPage 发送中转状态")
+
+# 共用打包 + 中转发送函数
+patch(PG,
+"""    fun send(content: String) {
+""",
+"""    // [57v5] 局域网与中转共用同一数据包（勾选 + 自定义输入）
+    fun buildBody(): String = ConfigSync.buildPayload(
+        context,
+        includeVod,
+        includeLive,
+        if (selectedLx.isEmpty()) null else selectedLx,
+        customApiUrl,
+        customLiveApiUrl,
+        customLxUrl,
+        customLxScriptName,
+        customLxScript,
+    )
+
+    fun relaySend() {
+        if (sending) return
+        sending = true
+        status = "正在加密上传中转…"
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    ConfigSync.relayPush(buildBody())
+                } catch (e: Throwable) {
+                    null to ("中转发送失败：" + (e.message ?: "打包出错"))
+                }
+            }
+            val push = result.first
+            if (push != null) {
+                relayTicket = push.ticket
+                relayCode = push.code
+            }
+            status = result.second
+            sending = false
+        }
+    }
+
+    fun send(content: String) {
+""",
+"ConfigSyncPage 共用打包与中转发送")
+patch(PG,
+"""                    val body = ConfigSync.buildPayload( // [57v3]
+                        context,
+                        includeVod,
+                        includeLive,
+                        if (selectedLx.isEmpty()) null else selectedLx,
+                        customApiUrl,
+                        customLiveApiUrl,
+                        customLxUrl,
+                        customLxScriptName,
+                        customLxScript,
+                    )
+""",
+"""                    val body = buildBody() // [57v5] 与中转共用打包
+""",
+"ConfigSyncPage 局域网打包改共用")
+
+# 选择弹窗：中转模式同样弹出，确认分流
+patch(PG,
+"""            if (scanned != null) {
+""",
+"""            if (scanned != null || relayMode) { // [57v5] 中转发送同样先选内容
+""",
+"ConfigSyncPage 弹窗条件中转")
+patch(PG,
+"""                    onDismissRequest = {
+                        scanned = null
+                        scanRound++
+                        status = "扫对方接收页的二维码"
+                    },
+""",
+"""                    onDismissRequest = {
+                        scanned = null
+                        relayMode = false // [57v5] 关闭弹窗退出中转选择
+                        scanRound++
+                        status = "扫对方接收页的二维码"
+                    },
+""",
+"ConfigSyncPage 弹窗关闭中转")
+patch(PG,
+"""                        TextButton(onClick = {
+                            scanned = null
+                            scanRound++
+                            status = "扫对方接收页的二维码"
+                        }) {
+""",
+"""                        TextButton(onClick = {
+                            scanned = null
+                            relayMode = false // [57v5] 取消退出中转选择
+                            scanRound++
+                            status = "扫对方接收页的二维码"
+                        }) {
+""",
+"ConfigSyncPage 弹窗取消中转")
+patch(PG,
+"""                                } else {
+                                    val content = scanned
+                                    scanned = null
+                                    scanRound++
+                                    if (content != null) send(content)
+                                }
+""",
+"""                                } else if (relayMode) { // [57v5] 经中转发送
+                                    relayMode = false
+                                    relaySend()
+                                } else {
+                                    val content = scanned
+                                    scanned = null
+                                    scanRound++
+                                    if (content != null) send(content)
+                                }
+""",
+"ConfigSyncPage 弹窗确认分流")
+
+# 发送页主卡：中转按钮 + 取件二维码
+patch(PG,
+"""            Button(
+                onClick = { onScanned(manual.trim()) }, // [57v4] 粘贴确认后同样先选内容
+                enabled = !sending && manual.isNotBlank(),
+            ) {
+                Text("下一步")
+            }
+""",
+"""            Button(
+                onClick = { onScanned(manual.trim()) }, // [57v4] 粘贴确认后同样先选内容
+                enabled = !sending && manual.isNotBlank(),
+            ) {
+                Text("下一步")
+            }
+            // [57v5] 经中转发送入口（异地，不需同一局域网）
+            Button(
+                onClick = { relayMode = true },
+                enabled = !sending,
+            ) {
+                Text("经中转发送（异地）")
+            }
+            val ticket = relayTicket
+            if (ticket != null) {
+                val ticketBitmap = remember(ticket) { makeQrBitmap(ticket) }
+                Box(
+                    modifier = Modifier
+                        .background(Color.White)
+                        .padding(12.dp),
+                ) {
+                    Image(
+                        bitmap = ticketBitmap.asImageBitmap(),
+                        contentDescription = "中转取件二维码",
+                        modifier = Modifier.size(240.dp),
+                    )
+                }
+                Text(
+                    text = "取件码 " + relayCode +
+                        "，10 分钟内有效、只能取一次。让对方在接收页点经中转接收，扫这个二维码。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                )
+                OutlinedTextField(
+                    value = ticket,
+                    onValueChange = {},
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("取件信息（可复制发给对方粘贴）") },
+                    singleLine = false,
+                    readOnly = true,
+                )
+            }
+""",
+"ConfigSyncPage 中转入口与取件码")
+
+print("[57v5] 补丁完成")
+PYEOF
+grep -q "57v5" avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt
+grep -q "57v5" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+grep -q "57v5" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsPage.kt
+echo "[57v5] 完成"
