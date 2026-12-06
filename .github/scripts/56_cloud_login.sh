@@ -22,6 +22,11 @@
 # 只做夸克，UC/百度 merge 通道无公开证据不猜类名。v1 三条文件通道保留。
 # [56v3] 同步状态诚实显示（用户明令“不要做假”）：记录文件通道与反射
 # 注入的真实结果存 KV，页面三态按真实结果显示，未真同步不显示已同步。
+# [56v4] 诊断版（装机实测第二轮：注入器全 loader 无 merge.b.w，
+# 状态显示未识别到注入通道）：Cloud-drive.txt 内部格式与摸鱼 jar 账号类
+# 形状均无公开证据，不猜写/不猜注入；状态行加真实诊断（已登记 loader 数、
+# merge 类数、玩偶类有无、server 实际端口、文件通道各自结果），并修
+# JarLoader.clear 后注入器仍计数旧 loader、getSpider 缓存路径漏登记两缺陷。
 # 调研依据：cloud_login_research/REPORT.md。
 #
 # 用法：build.yml 在 54 步之后、“设置 JDK”之前加：
@@ -1711,7 +1716,7 @@ else:
     open(path, "w", encoding="utf-8").write(s)
     print("[56v2] JarLoader 已写入")
 PYEOF
-grep -q "CloudPanInjector.onJarLoaded(loader)" "$JAR_LOADER" || die "[56v2] JarLoader 注入调用缺失"
+grep -q "CloudPanInjector.onJarLoaded(loader" "$JAR_LOADER" || die "[56v2] JarLoader 注入调用缺失" # [56v4] 签名加参，grep 放宽
 
 # [56v2] CloudAccountStore：distribute 末尾与 logout 后全量重注入。
 # save/手动粘贴经 distribute，__puus 刷新变化经 distribute，退出经 logout。
@@ -2354,3 +2359,395 @@ if grep -q 'title = if (loggedIn) "已同步给订阅源"' "${PKG}/ui/page/Cloud
 fi
 
 info "[56v3] 同步状态诚实显示完成"
+
+# --- [56v4] 诊断版：状态行加真实诊断 + 修 loader 登记两缺陷 ---
+# 依据（2026-12-06 装机实测第二轮 + 代码核查）：
+# 玩偶站 ext 只有 Cloud-drive=TVBox/Cloud-drive.txt 一个指针、无 cookie
+# 键，v1 写的 quark.txt 对玩偶站无关；Cloud-drive.txt 内部格式公开渠道
+# 无写入方证据（只有 ext 指针），不猜写。摸鱼 jar 全 loader 无
+# merge.b.w（noengine 实测），其账号类形状无公开证据，且 tvbox-silicon
+# 形状匹配须 cookie+ticket 双字段、我们登录层未保存 ticket，不猜注入。
+# 本版只加诊断：已登记 loader 数、merge 类数、玩偶类有无、server 实际
+# 端口、文件通道各自结果，下一张截图即可定位账号类所在 jar 与包名。
+# 顺带修：JarLoader.clear() 后注入器仍计数旧 loader；getSpider 缓存路径
+# 不经 load() 可能漏登记（ensureRegistered 兜底）。
+
+# [56v4] CloudPanInjector 全量重写：登记 key/jar 路径/端口 + DexFile 类名
+# 扫描诊断（只数类名不加载不调用）。保留 [56v2][56v3] 标记防旧守卫重跑。
+if [ -f "${PKG}/util/CloudPanInjector.kt" ] && grep -q "\[56v4\]" "${PKG}/util/CloudPanInjector.kt"; then
+  info "[56v4] CloudPanInjector.kt 已应用，跳过"
+else
+  mkdir -p "$(dirname "${PKG}/util/CloudPanInjector.kt")"
+  cat > "${PKG}/util/CloudPanInjector.kt" <<'EOF56V4'
+// [56v2] merge 框架网盘引擎反射注入（只做夸克）。
+// [56v3] 注入返回真实结果，聚合记录到 KV，页面按真实结果显示。
+// [56v4] 诊断：登记 jar key/路径/server 端口，DexFile 扫描类名计数
+// （merge 包类数、玩偶类有无），状态行如实展示；clear 后清登记，
+// getSpider 缓存路径 ensureRegistered 兜底。扫描只读类名不加载不调用。
+// UC/百度 merge 通道无公开证据，不猜类名。
+package com.github.avbox.osc.util
+
+import dalvik.system.DexClassLoader
+import dalvik.system.DexFile
+import java.io.File
+import java.lang.ref.WeakReference
+import java.lang.reflect.Modifier
+import java.util.WeakHashMap
+
+object CloudPanInjector {
+
+    private data class Diag(
+        val key: String,
+        val classCount: Int,
+        val mergeCount: Int,
+        val hasWogg: Boolean,
+    )
+
+    private val loaders = mutableListOf<WeakReference<DexClassLoader>>()
+    private val results = WeakHashMap<DexClassLoader, String>()
+    private val diags = WeakHashMap<DexClassLoader, Diag>()
+
+    @Volatile
+    private var serverPort: Int = 0
+
+    /** jar load 后调用：登记 loader 与诊断信息、注入并记录聚合结果。 */
+    fun onJarLoaded(loader: DexClassLoader, key: String, jarPath: String, port: Int) {
+        if (port > 0) serverPort = port
+        synchronized(loaders) {
+            loaders.removeAll { it.get() == null }
+            if (loaders.none { it.get() === loader }) {
+                loaders.add(WeakReference(loader))
+            }
+            diags[loader] = scanDiag(key, jarPath)
+        }
+        val result = injectOne(loader)
+        synchronized(loaders) { results[loader] = result }
+        recordAggregate()
+    }
+
+    /** getSpider 缓存路径兜底：未登记的 loader 补登记并注入。 */
+    fun ensureRegistered(loader: DexClassLoader?, port: Int) {
+        if (loader == null) return
+        if (port > 0) serverPort = port
+        val known = synchronized(loaders) {
+            loaders.removeAll { it.get() == null }
+            loaders.any { it.get() === loader }
+        }
+        if (known) return
+        synchronized(loaders) {
+            loaders.add(WeakReference(loader))
+            diags[loader] = Diag("?", -1, -1, false)
+        }
+        val result = injectOne(loader)
+        synchronized(loaders) { results[loader] = result }
+        recordAggregate()
+    }
+
+    /** JarLoader.clear() 后调用：旧 loader 全部失效，不再计数。 */
+    fun onLoadersCleared() {
+        synchronized(loaders) {
+            loaders.clear()
+            results.clear()
+            diags.clear()
+        }
+        recordAggregate()
+    }
+
+    /** 登录/刷新/退出后调用：对全部已加载 loader 再注入并记录。 */
+    fun reinjectAll() {
+        val snapshot: List<DexClassLoader>
+        synchronized(loaders) {
+            loaders.removeAll { it.get() == null }
+            snapshot = loaders.mapNotNull { it.get() }
+        }
+        for (loader in snapshot) {
+            val result = injectOne(loader)
+            synchronized(loaders) { results[loader] = result }
+        }
+        recordAggregate()
+    }
+
+    /** DexFile 只读扫描类名：总数、merge 包类数、玩偶类有无。失败记 -1。 */
+    private fun scanDiag(key: String, jarPath: String): Diag {
+        return try {
+            val dex = DexFile(File(jarPath))
+            var total = 0
+            var merge = 0
+            var wogg = false
+            val entries = dex.entries()
+            while (entries.hasMoreElements()) {
+                val name = entries.nextElement().replace('/', '.')
+                total++
+                if (name.startsWith("com.github.catvod.spider.merge.")) merge++
+                val simple = name.substringAfterLast('.')
+                if (simple.contains("wogg", ignoreCase = true)) wogg = true
+            }
+            dex.close()
+            Diag(key, total, merge, wogg)
+        } catch (e: Throwable) {
+            AppLog.e("echo-cloud diag scan failed key=" + key + " " + e.javaClass.simpleName)
+            Diag(key, -1, -1, false)
+        }
+    }
+
+    /** 聚合全部已加载 loader 的注入结果与诊断存 KV；未登录不记录。 */
+    private fun recordAggregate() {
+        if (CloudAccountStore.cookie(CloudAccountStore.DRIVE_QUARK).isBlank()) return
+        val aliveResults: List<String>
+        val aliveDiags: List<Diag>
+        synchronized(loaders) {
+            loaders.removeAll { it.get() == null }
+            val alive = loaders.mapNotNull { it.get() }
+            aliveResults = alive.mapNotNull { results[it] }
+            aliveDiags = alive.mapNotNull { diags[it] }
+        }
+        val ok = aliveResults.count { it == "ok" }
+        val inject = when {
+            aliveResults.isEmpty() -> "pending"
+            ok > 0 -> "ok"
+            aliveResults.any { it == "unsupported" } -> "unsupported"
+            aliveResults.any { it == "fail" } -> "fail"
+            else -> "noengine"
+        }
+        val mergeTotal = aliveDiags.sumOf { if (it.mergeCount > 0) it.mergeCount else 0 }
+        val diagText = "loader " + aliveResults.size + "个 · merge类 " + mergeTotal +
+            " · 玩偶类 " + (if (aliveDiags.any { it.hasWogg }) "有" else "无") +
+            " · 端口 " + serverPort
+        CloudAccountStore.recordInjectSync(inject, ok, aliveResults.size, diagText)
+        AppLog.i(
+            "echo-cloud pan inject aggregate state=" + inject +
+                " ok=" + ok + " total=" + aliveResults.size + " diag=" + diagText,
+        )
+    }
+
+    private fun injectOne(loader: DexClassLoader): String {
+        try {
+            val cookie = CloudAccountStore.cookie(CloudAccountStore.DRIVE_QUARK)
+            if (cookie.isBlank()) {
+                AppLog.i("echo-cloud pan inject skipped len=0")
+                return "nologin"
+            }
+            val wc = loader.loadClass("com.github.catvod.spider.merge.b.w")
+            val inner = loader.loadClass("com.github.catvod.spider.merge.b.w\$a")
+            val fields = inner.declaredFields.filter {
+                it.type == wc && Modifier.isStatic(it.modifiers)
+            }
+            if (fields.size != 1) {
+                AppLog.e("echo-cloud pan inject unsupported singletonFields=" + fields.size)
+                return "unsupported"
+            }
+            val field = fields[0]
+            field.isAccessible = true
+            val inst = field.get(null)
+            if (inst == null) {
+                AppLog.e("echo-cloud pan inject unsupported singleton=null")
+                return "unsupported"
+            }
+            val methods = wc.declaredMethods.filter {
+                it.name == "a" &&
+                    Modifier.isStatic(it.modifiers) &&
+                    it.parameterCount == 2 &&
+                    it.parameterTypes[0] == wc &&
+                    it.parameterTypes[1] == String::class.java
+            }
+            if (methods.size != 1) {
+                AppLog.e("echo-cloud pan inject unsupported methods=" + methods.size)
+                return "unsupported"
+            }
+            val method = methods[0]
+            method.isAccessible = true
+            method.invoke(null, inst, cookie)
+            AppLog.i("echo-cloud pan token injected len=" + cookie.length)
+            return "ok"
+        } catch (e: ClassNotFoundException) {
+            AppLog.i("echo-cloud pan inject skipped no merge engine")
+            return "noengine"
+        } catch (e: Throwable) {
+            AppLog.e(
+                "echo-cloud pan inject failed " + e.javaClass.simpleName + ":" + e.message,
+            )
+            return "fail"
+        }
+    }
+}
+EOF56V4
+  grep -q "\[56v4\]" "${PKG}/util/CloudPanInjector.kt" || die "[56v4] CloudPanInjector.kt 写入后标记缺失"
+  grep -q "ensureRegistered" "${PKG}/util/CloudPanInjector.kt" || die "[56v4] CloudPanInjector 兜底登记缺失"
+  info "[56v4] CloudPanInjector.kt 已写入"
+fi
+
+# [56v4] JarLoader：load 调用点传 key/路径/端口；clear 清登记；
+# getSpider 缓存路径 ensureRegistered 兜底。
+python3 - "$JAR_LOADER" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[56v4]' in s:
+    print('[56v4] JarLoader 已应用，跳过')
+    sys.exit(0)
+
+def rep(old, new, label):
+    global s
+    assert s.count(old) == 1, '[56v4] %s 锚点异常（期望 1，实际 %d）' % (label, s.count(old))
+    s = s.replace(old, new)
+
+rep(
+    "            CloudPanInjector.onJarLoaded(loader) // [56v2]\n",
+    "            CloudPanInjector.onJarLoaded(loader, key, file.absolutePath, getServerPort()) // [56v2][56v4]\n",
+    'load 调用点',
+)
+rep(
+    "        loaders.clear()\n",
+    "        loaders.clear()\n        CloudPanInjector.onLoadersCleared() // [56v4]\n",
+    'clear 清登记',
+)
+rep(
+    "        injectProxyPort(loaders[jaKey])\n",
+    "        injectProxyPort(loaders[jaKey])\n"
+    "        CloudPanInjector.ensureRegistered(loaders[jaKey], getServerPort()) // [56v4]\n",
+    'getSpider 兜底登记',
+)
+open(path, 'w', encoding='utf-8').write(s)
+print('[56v4] JarLoader 已写入')
+PYEOF
+grep -q "onLoadersCleared" "$JAR_LOADER" || die "[56v4] JarLoader clear 登记清理缺失"
+grep -q "ensureRegistered" "$JAR_LOADER" || die "[56v4] JarLoader 兜底登记缺失"
+
+# [56v4] CloudAccountStore：SyncSummary 加 diag 字段，记录/读取/保留。
+python3 - "${PKG}/util/CloudAccountStore.kt" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[56v4]' in s:
+    print('[56v4] CloudAccountStore 已应用，跳过')
+    sys.exit(0)
+
+def rep(old, new, label):
+    global s
+    assert s.count(old) == 1, '[56v4] %s 锚点异常（期望 1，实际 %d）' % (label, s.count(old))
+    s = s.replace(old, new)
+
+rep(
+    """        val injectOk: Int,
+        val injectTotal: Int,
+    )
+""",
+    """        val injectOk: Int,
+        val injectTotal: Int,
+        val diag: String = "", // [56v4] loader/merge类/玩偶类/端口诊断
+    )
+""",
+    'SyncSummary diag 字段',
+)
+rep(
+    """                injectOk = o.optInt("injectOk", 0),
+                injectTotal = o.optInt("injectTotal", 0),
+            )
+""",
+    """                injectOk = o.optInt("injectOk", 0),
+                injectTotal = o.optInt("injectTotal", 0),
+                diag = o.optString("diag", ""), // [56v4]
+            )
+""",
+    'syncSummary 读 diag',
+)
+rep(
+    """        o.put("injectOk", summary.injectOk)
+        o.put("injectTotal", summary.injectTotal)
+""",
+    """        o.put("injectOk", summary.injectOk)
+        o.put("injectTotal", summary.injectTotal)
+        o.put("diag", summary.diag) // [56v4]
+""",
+    'writeSyncStatus 写 diag',
+)
+rep(
+    """                inject = old?.inject ?: "",
+                injectOk = old?.injectOk ?: 0,
+                injectTotal = old?.injectTotal ?: 0,
+            ),
+""",
+    """                inject = old?.inject ?: "",
+                injectOk = old?.injectOk ?: 0,
+                injectTotal = old?.injectTotal ?: 0,
+                diag = old?.diag ?: "", // [56v4]
+            ),
+""",
+    'recordFileSync 保留 diag',
+)
+rep(
+    """    internal fun recordInjectSync(inject: String, injectOk: Int, injectTotal: Int) {
+""",
+    """    internal fun recordInjectSync(
+        inject: String,
+        injectOk: Int,
+        injectTotal: Int,
+        diag: String = "", // [56v4]
+    ) {
+""",
+    'recordInjectSync 签名',
+)
+rep(
+    """                inject = inject,
+                injectOk = injectOk,
+                injectTotal = injectTotal,
+            ),
+""",
+    """                inject = inject,
+                injectOk = injectOk,
+                injectTotal = injectTotal,
+                diag = diag, // [56v4]
+            ),
+""",
+    'recordInjectSync 写 diag',
+)
+open(path, 'w', encoding='utf-8').write(s)
+print('[56v4] CloudAccountStore 已写入')
+PYEOF
+grep -q "val diag" "${PKG}/util/CloudAccountStore.kt" || die "[56v4] CloudAccountStore diag 字段缺失"
+
+# [56v4] CloudAccountPage：未同步副标题追加诊断与文件通道真实结果。
+python3 - "${PKG}/ui/page/CloudAccountPage.kt" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[56v4]' in s:
+    print('[56v4] CloudAccountPage 已应用，跳过')
+    sys.exit(0)
+
+def rep(old, new, label):
+    global s
+    assert s.count(old) == 1, '[56v4] %s 锚点异常（期望 1，实际 %d）' % (label, s.count(old))
+    s = s.replace(old, new)
+
+rep(
+    """            val syncValue = when {
+""",
+    """            // [56v4] 诊断行：loader/merge类/玩偶类/端口 + 文件通道结果
+            val diagText = if (summary == null) {
+                ""
+            } else {
+                val fileText = "文件 摸鱼" + summary.moyu + "/潇洒" + summary.pizazz +
+                    "/王二小" + summary.wex
+                if (summary.diag.isBlank()) fileText else summary.diag + " · " + fileText
+            }
+            val syncSubtitleFull = if (!loggedIn || synced || diagText.isBlank()) {
+                syncSubtitle
+            } else {
+                syncSubtitle + "\\n" + diagText
+            }
+            val syncValue = when {
+""",
+    'page 诊断行',
+)
+rep(
+    "                            subtitle = syncSubtitle,\n",
+    "                            subtitle = syncSubtitleFull, // [56v4]\n",
+    'page 副标题接诊断',
+)
+open(path, 'w', encoding='utf-8').write(s)
+print('[56v4] CloudAccountPage 已写入')
+PYEOF
+grep -q "syncSubtitleFull" "${PKG}/ui/page/CloudAccountPage.kt" || die "[56v4] CloudAccountPage 诊断行缺失"
+
+info "[56v4] 诊断版完成"
