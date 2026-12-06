@@ -32,6 +32,11 @@
 # 文件结构（候选位置存在/大小/修改时间/JSON 顶层键名与值长度/纯文本
 # 长度与关键词有无），之后宿主扫码才能写同一位置。页面提示用户先在
 # 源里扫码一次再回来截图诊断段。
+# [56v6] 广域扫描诊断：实测源内扫码成功、玩偶夸克能播，但外部存储
+# TVBox/Cloud-drive.txt 与 tvfan/Cloud-drive.txt 都不存在，登录态存
+# 别处。诊断段追加 files/cache 递归最近修改（非我方优先、我方标注）、
+# shared_prefs 清单与键名（不报值）、外部 TVBox/tvfan 目录清单、
+# 疑似文件结构报告；只报文件名/大小/时间/结构，绝不显示 cookie 值。
 # 调研依据：cloud_login_research/REPORT.md。
 #
 # 用法：build.yml 在 54 步之后、“设置 JDK”之前加：
@@ -2937,3 +2942,231 @@ grep -q "共享文件诊断" "${PKG}/ui/page/CloudAccountPage.kt" || die "[56v5]
 grep -q "sharedFileDiag" "${PKG}/ui/page/CloudAccountPage.kt" || die "[56v5] CloudAccountPage 诊断调用缺失"
 
 info "[56v5] 共享文件结构诊断完成"
+# --- [56v6] 广域扫描诊断（只报文件名/大小/时间/结构，绝不报值） ---
+# 实测：源内扫码成功、玩偶夸克能播，但 TVBox/Cloud-drive.txt 与
+# tvfan/Cloud-drive.txt 都不存在，登录态存别处。诊断段追加：
+# files/cache 递归（限深 3、限 3000 条目）最近修改 15 个（非我方
+# 优先，我方 distribute 文件标注 [我方]）、shared_prefs 清单与键名
+# （只报键名不报值）、外部 TVBox/tvfan 目录清单、疑似文件结构报告。
+
+# [56v6] CloudAccountStore：wideSharedDiag 广域扫描并接进 sharedFileDiag。
+python3 - "${PKG}/util/CloudAccountStore.kt" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[56v6]' in s:
+    print('[56v6] CloudAccountStore 已应用，跳过')
+    sys.exit(0)
+
+def rep(old, new, label):
+    global s
+    assert s.count(old) == 1, '[56v6] %s 锚点异常（期望 1，实际 %d）' % (label, s.count(old))
+    s = s.replace(old, new)
+
+rep(
+    "        val text = lines.joinToString(\"\\n\")\n",
+    "        lines += wideSharedDiag() // [56v6] 广域扫描\n"
+    "        val text = lines.joinToString(\"\\n\")\n",
+    'store sharedFileDiag 接广域扫描',
+)
+
+rep(
+    "    private fun hasCookieValue(cookie: String, name: String): Boolean {\n",
+    """    // [56v6] 广域扫描：源内扫码成功但 Cloud-drive.txt 不存在，登录态
+    // 存别处。列 files/cache 最近修改、shared_prefs、外部 TVBox/tvfan
+    // 目录与疑似文件结构；只报文件名/大小/时间/键名/长度，绝不报值。
+    private fun diagOwnPaths(): Set<String> {
+        val paths = mutableSetOf<String>()
+        fun add(file: File) {
+            runCatching { paths += file.canonicalPath }
+        }
+        val root = FileUtils.rootPath()
+        val singleNames = listOf(
+            "quark.txt", "uc.txt",
+            "quark_cookie.txt", "quark_cookie",
+            "uc_cookie.txt", "uc_cookie",
+            "baidu_cookie.txt", "baidu_cookie", "baidu.txt", "baidu",
+        )
+        for (name in singleNames) add(File(root, "TVBox/" + name))
+        val context = AppContextHolder.context()
+        if (context != null) {
+            for (dirName in listOf("Pizazz", "lzxw")) {
+                for (name in singleNames) {
+                    add(File(context.filesDir, "files/" + dirName + "/" + name))
+                }
+            }
+            add(File(context.filesDir, "files/Pizazz/config.json"))
+            val prefsDir = context.filesDir.parentFile?.let { File(it, "shared_prefs") }
+            if (prefsDir != null) add(File(prefsDir, "NewWexFnw_preferences.xml"))
+        }
+        return paths
+    }
+
+    private fun diagIsOwn(file: File, own: Set<String>): Boolean =
+        runCatching { file.canonicalPath in own }.getOrDefault(false)
+
+    private fun diagEntry(label: String, file: File, own: Set<String>): String =
+        label + "：" + file.length() + "B · " + diagTime(file.lastModified()) +
+            if (diagIsOwn(file, own)) " · [我方]" else ""
+
+    private fun diagCollect(
+        dir: File,
+        labelPrefix: String,
+        maxDepth: Int,
+        out: MutableList<Pair<String, File>>,
+        counter: IntArray,
+    ) {
+        if (!dir.isDirectory) return
+        val children = runCatching { dir.listFiles() }.getOrNull() ?: return
+        for (child in children) {
+            if (counter[0] >= 3000) return
+            counter[0]++
+            val label = labelPrefix + "/" + child.name
+            if (child.isDirectory) {
+                if (maxDepth > 1) diagCollect(child, label, maxDepth - 1, out, counter)
+            } else if (child.isFile) {
+                out += label to child
+            }
+        }
+    }
+
+    private fun diagSuspect(name: String): Boolean {
+        val lower = name.lowercase(Locale.US)
+        return listOf(
+            "cloud", "drive", "quark", "uc", "baidu", "token", "cookie", "config",
+        ).any { lower.contains(it) }
+    }
+
+    private fun diagPrefsKeys(file: File): String {
+        val size = file.length()
+        if (size == 0L || size > 1048576L) return ""
+        val text = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return ""
+        val quote = '"'
+        val keys = mutableListOf<String>()
+        var idx = text.indexOf("name=")
+        while (idx >= 0 && keys.size < 40) {
+            val start = idx + 5
+            if (start < text.length && text[start] == quote) {
+                val end = text.indexOf(quote, start + 1)
+                if (end > start) {
+                    val key = text.substring(start + 1, end)
+                    if (key !in keys) keys += key
+                }
+            }
+            idx = text.indexOf("name=", idx + 5)
+        }
+        if (keys.isEmpty()) return ""
+        return " · 键 " + keys.joinToString(",")
+    }
+
+    private fun wideSharedDiag(): String {
+        val lines = mutableListOf<String>()
+        lines += "——广域扫描——"
+        val own = diagOwnPaths()
+        val context = AppContextHolder.context()
+        val scanned = mutableListOf<Pair<String, File>>()
+        val counter = intArrayOf(0)
+        if (context != null) {
+            diagCollect(context.filesDir, "filesDir", 3, scanned, counter)
+            diagCollect(context.cacheDir, "cacheDir", 3, scanned, counter)
+        }
+        val recent = scanned.sortedWith(
+            compareBy<Pair<String, File>> { if (diagIsOwn(it.second, own)) 1 else 0 }
+                .thenByDescending { it.second.lastModified() },
+        ).take(15)
+        var head = "[files/cache 最近修改·非我方优先] 扫描" + scanned.size + "个文件"
+        if (counter[0] >= 3000) head += "（条目过多已截断）"
+        lines += head
+        if (recent.isEmpty()) lines += "无"
+        for ((label, file) in recent) lines += diagEntry(label, file, own)
+
+        lines += "[shared_prefs]"
+        val prefsDir = context?.filesDir?.parentFile?.let { File(it, "shared_prefs") }
+        val prefsFiles = if (prefsDir != null && prefsDir.isDirectory) {
+            (runCatching { prefsDir.listFiles() }.getOrNull() ?: emptyArray())
+                .filter { it.isFile }
+                .sortedByDescending { it.lastModified() }
+        } else {
+            emptyList()
+        }
+        if (prefsFiles.isEmpty()) lines += "无"
+        for (file in prefsFiles.take(30)) {
+            lines += diagEntry("shared_prefs/" + file.name, file, own) + diagPrefsKeys(file)
+        }
+        if (prefsFiles.size > 30) lines += "…共" + prefsFiles.size + "个，仅列最近30个"
+
+        val root = FileUtils.rootPath()
+        val external = mutableListOf<Pair<String, File>>()
+        for (dirName in listOf("TVBox", "tvfan")) {
+            lines += "[外部 " + dirName + "/]"
+            val dir = File(root, dirName)
+            if (!dir.isDirectory) {
+                lines += "不存在"
+                continue
+            }
+            val children = (runCatching { dir.listFiles() }.getOrNull() ?: emptyArray())
+                .sortedByDescending { it.lastModified() }
+            if (children.isEmpty()) lines += "空"
+            for (child in children.take(60)) {
+                if (child.isDirectory) {
+                    lines += dirName + "/" + child.name + "/ 目录 · " +
+                        diagTime(child.lastModified())
+                } else if (child.isFile) {
+                    val label = dirName + "/" + child.name
+                    external += label to child
+                    lines += diagEntry(label, child, own)
+                }
+            }
+            if (children.size > 60) lines += "…共" + children.size + "项，仅列最近60项"
+        }
+
+        lines += "[疑似文件结构]"
+        val suspects = (scanned + external)
+            .filter { diagSuspect(it.second.name) && !diagIsOwn(it.second, own) }
+            .distinctBy {
+                runCatching { it.second.canonicalPath }.getOrDefault(it.first)
+            }
+            .sortedByDescending { it.second.lastModified() }
+            .take(15)
+        if (suspects.isEmpty()) lines += "无"
+        for ((label, file) in suspects) lines += diagOneFile(label, file)
+        return lines.joinToString("\\n")
+    }
+
+    private fun hasCookieValue(cookie: String, name: String): Boolean {
+""",
+    'store wideSharedDiag',
+)
+open(path, 'w', encoding='utf-8').write(s)
+print('[56v6] CloudAccountStore 已写入')
+PYEOF
+grep -q "fun wideSharedDiag" "${PKG}/util/CloudAccountStore.kt" || die "[56v6] CloudAccountStore 广域扫描缺失"
+grep -q "广域扫描" "${PKG}/util/CloudAccountStore.kt" || die "[56v6] CloudAccountStore 广域扫描标题缺失"
+
+# [56v6] CloudAccountPage：诊断段提示文案更新（源里已登录后截图）。
+python3 - "${PKG}/ui/page/CloudAccountPage.kt" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[56v6]' in s:
+    print('[56v6] CloudAccountPage 已应用，跳过')
+    sys.exit(0)
+
+def rep(old, new, label):
+    global s
+    assert s.count(old) == 1, '[56v6] %s 锚点异常（期望 1，实际 %d）' % (label, s.count(old))
+    s = s.replace(old, new)
+
+rep(
+    "                            text = \"先在源里扫码登录一次，再回来截图这一段。\" +\n"
+    "                                \"只显示文件结构，不显示 Cookie 内容。\",\n",
+    "                            text = \"源里登录后回来截图这一段。\" + // [56v6]\n"
+    "                                \"只显示文件名/大小/时间/结构，不显示 Cookie 内容。\",\n",
+    'page 诊断提示文案',
+)
+open(path, 'w', encoding='utf-8').write(s)
+print('[56v6] CloudAccountPage 已写入')
+PYEOF
+grep -q "源里登录后回来截图这一段" "${PKG}/ui/page/CloudAccountPage.kt" || die "[56v6] CloudAccountPage 诊断提示缺失"
+
+info "[56v6] 广域扫描诊断完成"
