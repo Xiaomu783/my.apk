@@ -3594,3 +3594,140 @@ grep -q "57v12" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncP
 grep -q 'onResult = { onScanned(it) }' avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
 grep -q 'if (isRelayTicket(content))' avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
 echo "[57v12] 完成"
+
+# === 57 v13 发送页加相册导入（用户 2026-12-06 定）===
+# 复用主体已有 zxing core（libs.zxing.core）解码图片二维码，
+# 选图走 ActivityResultContracts.OpenDocument（48 壁纸选图同款），
+# 不新引依赖；解出内容走现有 onScanned 自动识别（局域网/取件）。
+python3 - <<'PYEOF'
+import pathlib, sys
+root = pathlib.Path("avbox")
+def patch(rel, old, new, label):
+    path = root / rel
+    if not path.is_file():
+        print(f"[57v13] ERROR 缺文件 {rel}", file=sys.stderr); sys.exit(1)
+    text = path.read_text(encoding="utf-8")
+    if "[57v13]" in text and next((l.strip() for l in new.splitlines() if "[57v13]" in l), new.splitlines()[0].strip()) in text:
+        return
+    count = text.count(old)
+    if count != 1:
+        print(f"[57v13] ERROR {label} 锚点异常（期望 1，实际 {count}）", file=sys.stderr); sys.exit(1)
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+PG = "app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt"
+
+# 解码图片二维码所需 import（zxing core 主体已有）
+patch(PG,
+"""import android.graphics.Bitmap
+""",
+"""import android.graphics.Bitmap
+import android.graphics.BitmapFactory // [57v13] 相册导入解码
+import android.net.Uri // [57v13] 相册导入选图
+""",
+"ConfigSyncPage 相册导入 android import")
+
+patch(PG,
+"""import com.google.zxing.BarcodeFormat
+import com.google.zxing.MultiFormatWriter
+""",
+"""import com.google.zxing.BarcodeFormat
+import com.google.zxing.BinaryBitmap // [57v13] 相册导入解码
+import com.google.zxing.DecodeHintType // [57v13] 相册导入解码
+import com.google.zxing.MultiFormatReader // [57v13] 相册导入解码
+import com.google.zxing.MultiFormatWriter
+import com.google.zxing.RGBLuminanceSource // [57v13] 相册导入解码
+import com.google.zxing.common.HybridBinarizer // [57v13] 相册导入解码
+""",
+"ConfigSyncPage 相册导入 zxing import")
+
+# 选图启动器：解码在 IO 线程，成功走 onScanned 自动识别
+patch(PG,
+"""    // [57v5] 局域网与中转共用同一数据包（勾选 + 自定义输入）
+""",
+"""    // [57v13] 相册导入：选图片解码二维码，走 onScanned 自动识别
+    val pickImage = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            status = "正在识别图片里的二维码…"
+            scope.launch {
+                val content = withContext(Dispatchers.IO) {
+                    decodeQrFromImage(context, uri)
+                }
+                if (content != null) {
+                    onScanned(content)
+                } else {
+                    status = "图片里没识别到二维码"
+                }
+            }
+        }
+    }
+
+    // [57v5] 局域网与中转共用同一数据包（勾选 + 自定义输入）
+""",
+"ConfigSyncPage 相册导入选图启动器")
+
+# 相册导入按钮（保留 [57v12] 标记行，旧块守卫靠它判重入）
+patch(PG,
+"""            // [57v12] 发送页删粘贴框与下一步按钮，只留扫码自动识别
+""",
+"""            // [57v12] 发送页删粘贴框与下一步按钮，只留扫码自动识别
+            Button(
+                onClick = { pickImage.launch(arrayOf("image/*")) }, // [57v13] 相册导入
+                enabled = !sending,
+            ) {
+                Text("相册导入")
+            }
+""",
+"ConfigSyncPage 相册导入按钮")
+
+# 文件尾加图片二维码解码函数（zxing，含反色兜底）
+patch(PG,
+"""private fun isRelayTicket(content: String): Boolean {
+""",
+"""// [57v13] 相册导入：zxing 解码图片里的二维码，失败返回 null
+private fun decodeQrFromImage(context: android.content.Context, uri: Uri): String? {
+    return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, bounds)
+        }
+        var sample = 1
+        while (bounds.outWidth / sample > 2048 || bounds.outHeight / sample > 2048) {
+            sample *= 2
+        }
+        val bitmap = context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(
+                it, null, BitmapFactory.Options().apply { inSampleSize = sample },
+            )
+        } ?: return null
+        val pixels = IntArray(bitmap.width * bitmap.height)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        val source = RGBLuminanceSource(bitmap.width, bitmap.height, pixels)
+        val hints = mapOf(
+            DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
+            DecodeHintType.TRY_HARDER to true,
+        )
+        val reader = MultiFormatReader()
+        try {
+            reader.decode(BinaryBitmap(HybridBinarizer(source)), hints).text
+        } catch (e: Exception) {
+            reader.decode(BinaryBitmap(HybridBinarizer(source.invert())), hints).text
+        }
+    } catch (e: Exception) {
+        null
+    }
+}
+
+private fun isRelayTicket(content: String): Boolean {
+""",
+"ConfigSyncPage 相册导入解码函数")
+
+print("[57v13] 补丁完成")
+PYEOF
+grep -q "57v13" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+grep -q 'Text("相册导入")' avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+grep -q 'pickImage.launch(arrayOf("image/\*"))' avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+grep -q 'decodeQrFromImage(context, uri)' avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+grep -q 'onScanned(content)' avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+echo "[57v13] 完成"
