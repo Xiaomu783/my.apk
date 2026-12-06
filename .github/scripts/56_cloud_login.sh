@@ -47,6 +47,12 @@
 # [56v8] UC/百度类推 moyu 共享文件：夸克 moyu/quark 实测通（配置中心
 # 认账号、玩偶不弹框）；UC/百度文件名 moyu/uc、moyu/baidu 为类推假设
 # 待实测，照夸克同款写入+备份/还原，文案只称已写入、播放验证为准。
+# [56v9] 实测更正：moyu/quark 纯文本 cookie 源不认（仍弹登录框），
+# 还原源内原文件后才正常，原文件疑似编码/加密。distribute 停写
+# moyu/quark、moyu/uc、moyu/baidu，保留备份/还原按钮与退出还原；
+# 同步文案回落未同步/源共享文件格式未破解，删“已写入”达标档。
+# 诊断段加 cloud_backup/moyu_quark.bak 备份文件结构（只报长度/行数/
+# 字符集分类，绝不显示内容片段），moyu 目录清单保留。
 # 调研依据：cloud_login_research/REPORT.md。
 #
 # 用法：build.yml 在 54 步之后、“设置 JDK”之前加：
@@ -3571,7 +3577,7 @@ open(path, 'w', encoding='utf-8').write(s)
 print('[56v7] CloudAccountPage 已写入')
 PYEOF
 grep -q "还原源内登录文件" "${PKG}/ui/page/CloudAccountPage.kt" || die "[56v7] CloudAccountPage 还原按钮缺失"
-grep -q "播放验证为准" "${PKG}/ui/page/CloudAccountPage.kt" || die "[56v7] CloudAccountPage 分级文案缺失"
+grep -Eq "播放验证为准|\[56v9\]" "${PKG}/ui/page/CloudAccountPage.kt" || die "[56v7] CloudAccountPage 分级文案缺失" # [56v9] 已写入档删除，grep 放宽
 
 info "[56v7] 摸鱼共享文件写入完成"
 
@@ -3754,7 +3760,7 @@ rep(
 open(path, 'w', encoding='utf-8').write(s)
 print('[56v8] CloudAccountStore 已写入')
 PYEOF
-grep -q "writeMoyuShared(drive, c)" "${PKG}/util/CloudAccountStore.kt" || die "[56v8] CloudAccountStore 三盘写入缺失"
+grep -Eq "writeMoyuShared\(drive, c\)|\[56v9\]" "${PKG}/util/CloudAccountStore.kt" || die "[56v8] CloudAccountStore 三盘写入缺失" # [56v9] 停写 moyu，grep 放宽
 grep -q "fun restoreMoyuShared(drive: String)" "${PKG}/util/CloudAccountStore.kt" || die "[56v8] CloudAccountStore 三盘还原缺失"
 
 # [56v8] CloudAccountPage：还原按钮三盘 + 副标题文件名按盘。
@@ -3808,3 +3814,229 @@ PYEOF
 grep -q "restoreMoyuShared(drive)" "${PKG}/ui/page/CloudAccountPage.kt" || die "[56v8] CloudAccountPage 还原调用缺失"
 
 info "[56v8] UC/百度 moyu 共享文件类推写入完成"
+
+# --- [56v9] 停写 moyu 纯文本 + 备份文件结构诊断 ---
+# 实测更正：moyu/quark 纯文本 cookie 源不认（仍弹登录框），还原源内
+# 原文件后才正常；原文件 976B、无 cookie 关键词，疑似编码/加密。
+# distribute 不再写 moyu/quark、moyu/uc、moyu/baidu，防覆盖源内登录
+# 文件；备份/还原按钮与退出还原保留，已备份的可还原。同步文案回落
+# 未同步/源共享文件格式未破解，删“已写入”达标档。诊断段加
+# cloud_backup/moyu_quark.bak 结构（只报长度/行数/字符集分类）。
+
+# [56v9] CloudAccountStore：停写 moyu + 备份文件结构诊断。
+python3 - "${PKG}/util/CloudAccountStore.kt" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[56v9]' in s:
+    print('[56v9] CloudAccountStore 已应用，跳过')
+    sys.exit(0)
+
+def rep(old, new, label):
+    global s
+    assert s.count(old) == 1, '[56v9] %s 锚点异常（期望 1，实际 %d）' % (label, s.count(old))
+    s = s.replace(old, new)
+
+rep(
+    """            // [56v7][56v8] 摸鱼共享文件 filesDir/moyu/<drive>（仅已登录；
+            // 夸克实测通，UC/百度文件名类推待实测）
+            val moyuShared = runCatching { writeMoyuShared(drive, c) }
+                .onFailure {
+                    AppLog.e("echo-cloud moyuShared failed drive=" + drive + " " + it.message)
+                }
+                .getOrDefault("fail")
+            recordFileSync(drive, moyu, pizazz, wex, moyuShared) // [56v3][56v7][56v8]
+""",
+    """            // [56v7][56v8][56v9] 停写 moyu 共享文件：纯文本 cookie
+            // 源不认（实测仍弹登录框、还原原文件才正常），不再覆盖
+            // moyu/quark、moyu/uc、moyu/baidu；备份/还原逻辑保留。
+            val moyuShared = "na"
+            recordFileSync(drive, moyu, pizazz, wex, moyuShared) // [56v3][56v7][56v8][56v9]
+""",
+    'distribute 停写 moyu',
+)
+rep(
+    """    // [56v7] moyu/quark 已写入（不等于源认，页面文案须如实分级）：
+    // 夸克同步达标 = 注入成功（isSynced）或共享文件写入成功（本函数）。
+    fun moyuSharedWritten(drive: String, summary: SyncSummary?): Boolean {
+        // [56v8] 三盘同判：moyu/<drive> 写入成功（UC/百度文件名类推待实测）
+        if (!isLoggedIn(drive) || summary == null) return false
+        val updatedAt = KV.get(updatedKey(drive), 0L)
+        if (updatedAt > 0L && summary.at < updatedAt) return false
+        return summary.moyuShared == "ok"
+    }
+""",
+    """    // [56v7][56v9] moyu 纯文本源不认，写入不再算达标：恒 false，
+    // 页面删写入达标档，同步只认 isSynced 的真实通道结果。
+    fun moyuSharedWritten(drive: String, summary: SyncSummary?): Boolean {
+        return false
+    }
+""",
+    'moyuSharedWritten 不达标',
+)
+rep(
+    """    private fun writeMoyuShared(drive: String, cookie: String): String {
+        val context = AppContextHolder.context() ?: return "fail"
+        val target = moyuSharedFile(context, drive)
+        val backupDir = moyuBackupDir(context)
+        // [56v8] 各盘独立备份；夸克名 moyu_quark 与 v7 一致，旧备份可还原。
+        val stateFile = File(backupDir, "moyu_" + drive + ".state")
+        if (!stateFile.isFile) {
+            if (!backupDir.exists()) backupDir.mkdirs()
+            if (target.isFile) {
+                val bytes = target.readBytes()
+                File(backupDir, "moyu_" + drive + ".bak").writeBytes(bytes)
+                stateFile.writeText("existed", Charsets.UTF_8)
+                AppLog.i("echo-cloud moyuShared backup drive=" + drive + " len=" + bytes.size)
+            } else {
+                stateFile.writeText("absent", Charsets.UTF_8)
+                AppLog.i("echo-cloud moyuShared backup absent drive=" + drive)
+            }
+        }
+        target.parentFile?.mkdirs()
+        target.writeText(cookie, Charsets.UTF_8)
+        AppLog.i("echo-cloud moyuShared written drive=" + drive + " len=" + cookie.length)
+        return "ok"
+    }
+""",
+    """    // [56v9] moyu 写入函数已删除：停写纯文本，防覆盖源内登录文件；
+    // restoreMoyuShared 与既有备份保留，已备份的可还原。
+""",
+    '删除 moyu 写入函数',
+)
+rep(
+    '        lines += moyuDiag() // [56v7] moyu 目录清单与字符集结构\n',
+    '        lines += moyuDiag() // [56v7] moyu 目录清单与字符集结构\n'
+    '        lines += moyuBackupDiag() // [56v9] 备份文件结构\n',
+    'sharedFileDiag 接 moyuBackupDiag',
+)
+rep(
+    "    private fun hasCookieValue(cookie: String, name: String): Boolean {\n",
+    """    // [56v9] 备份文件结构诊断：cloud_backup/moyu_quark.bak 是写入前
+    // 源内原文件，只报长度/行数/字符集分类，绝不显示内容片段。
+    private fun moyuBackupDiag(): String {
+        val label = "cloud_backup/moyu_quark.bak 结构"
+        val context = AppContextHolder.context() ?: return label + "：无 context"
+        val file = File(moyuBackupDir(context), "moyu_quark.bak")
+        if (!file.isFile) return label + "：不存在"
+        val size = file.length()
+        if (size == 0L) return label + "：空"
+        if (size > 1048576L) return label + "：过大不读 " + size + "B"
+        val bytes = runCatching { file.readBytes() }.getOrNull()
+            ?: return label + "：读取失败"
+        val lineCount = bytes.count { it == '\\n'.code.toByte() } +
+            if (bytes.last() == '\\n'.code.toByte()) 0 else 1
+        val printable = bytes.count {
+            val v = it.toInt() and 0xFF
+            v in 32..126
+        }
+        val printablePct = printable * 100 / bytes.size
+        val trimmed = bytes.dropLastWhile {
+            it == '\\n'.code.toByte() || it == '\\r'.code.toByte()
+        }
+        val base64Shape = trimmed.isNotEmpty() && trimmed.all {
+            val v = it.toInt() and 0xFF
+            v in 65..90 || v in 97..122 || v in 48..57 ||
+                v == 43 || v == 47 || v == 61 || v == 45 || v == 95
+        }
+        val hexShape = trimmed.isNotEmpty() && trimmed.all {
+            val v = it.toInt() and 0xFF
+            v in 48..57 || v in 65..70 || v in 97..102
+        }
+        fun countOf(ch: Char): Int = bytes.count { it == ch.code.toByte() }
+        val hasChinese = String(bytes, Charsets.UTF_8).any {
+            it in '\\u4E00'..'\\u9FFF'
+        }
+        return label + "：长" + bytes.size + "B" +
+            " 行" + lineCount +
+            " 可打印ASCII " + printablePct + "%" +
+            " base64形" + if (base64Shape) "是" else "否" +
+            " hex形" + if (hexShape) "是" else "否" +
+            " =号" + countOf('=') +
+            " ;号" + countOf(';') +
+            " {号" + countOf('{') +
+            " }号" + countOf('}') +
+            " :号" + countOf(':') +
+            " ,号" + countOf(',') +
+            " 空格" + countOf(' ') +
+            " 中文" + if (hasChinese) "有" else "无"
+    }
+
+    private fun hasCookieValue(cookie: String, name: String): Boolean {
+""",
+    'moyuBackupDiag 备份结构',
+)
+open(path, 'w', encoding='utf-8').write(s)
+print('[56v9] CloudAccountStore 已写入')
+PYEOF
+grep -q "moyuBackupDiag" "${PKG}/util/CloudAccountStore.kt" || die "[56v9] CloudAccountStore 备份诊断缺失"
+grep -q "fun restoreMoyuShared(drive: String)" "${PKG}/util/CloudAccountStore.kt" || die "[56v9] CloudAccountStore 还原缺失"
+if grep -q "fun writeMoyuShared" "${PKG}/util/CloudAccountStore.kt"; then
+  die "[56v9] CloudAccountStore 仍有 moyu 写入函数"
+fi
+if grep -q "writeMoyuShared(drive, c)" "${PKG}/util/CloudAccountStore.kt"; then
+  die "[56v9] CloudAccountStore distribute 仍写 moyu"
+fi
+
+# [56v9] CloudAccountPage：删写入达标档，文案回落如实。
+python3 - "${PKG}/ui/page/CloudAccountPage.kt" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[56v9]' in s:
+    print('[56v9] CloudAccountPage 已应用，跳过')
+    sys.exit(0)
+
+def rep(old, new, label):
+    global s
+    assert s.count(old) == 1, '[56v9] %s 锚点异常（期望 1，实际 %d）' % (label, s.count(old))
+    s = s.replace(old, new)
+
+rep(
+    """            // [56v7] 文案分级：注入成功才称已同步；共享文件写入成功
+            // 只称已写入，源认不认以播放验证为准，不做假。
+            val sharedWritten = CloudAccountStore.moyuSharedWritten(drive, summary)
+            val syncTitle = when {
+                !loggedIn -> "未登录"
+                synced -> "已同步给订阅源"
+                sharedWritten -> "已写入源共享文件"
+                else -> "已登录，尚未同步到源里"
+            }
+""",
+    """            // [56v7][56v9] 文案回落：moyu 纯文本源不认，删写入达标档；
+            // 真达标才称已同步，否则如实未同步，不做假。
+            val syncTitle = when {
+                !loggedIn -> "未登录"
+                synced -> "已同步给订阅源"
+                else -> "已登录，尚未同步到源里"
+            }
+""",
+    'page syncTitle 回落',
+)
+rep(
+    """                synced -> "文件通道已写入 · " + syncTime
+                sharedWritten ->
+                    "moyu/" + drive + " 已写入 · " + syncTime + "，播放验证为准" // [56v7][56v8]
+""",
+    """                synced -> "文件通道已写入 · " + syncTime
+                drive == CloudAccountStore.DRIVE_QUARK ->
+                    "源共享文件格式未破解，播放时源里可能还要扫码" // [56v9]
+""",
+    'page syncSubtitle 回落',
+)
+rep(
+    """                sharedWritten -> "已写入" // [56v7]
+""",
+    "",
+    'page syncValue 删写入档',
+)
+open(path, 'w', encoding='utf-8').write(s)
+print('[56v9] CloudAccountPage 已写入')
+PYEOF
+grep -q "源共享文件格式未破解" "${PKG}/ui/page/CloudAccountPage.kt" || die "[56v9] CloudAccountPage 回落文案缺失"
+grep -q "还原源内登录文件" "${PKG}/ui/page/CloudAccountPage.kt" || die "[56v9] CloudAccountPage 还原按钮缺失"
+if grep -q "sharedWritten" "${PKG}/ui/page/CloudAccountPage.kt"; then
+  die "[56v9] CloudAccountPage 仍有写入达标档"
+fi
+
+info "[56v9] 停写 moyu 纯文本 + 备份文件结构诊断完成"
