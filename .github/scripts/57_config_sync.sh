@@ -2799,3 +2799,82 @@ grep -q "57v5" avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt
 grep -q "57v5" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
 grep -q "57v5" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsPage.kt
 echo "[57v5] 完成"
+
+# === 57 v6 中转地址内置默认值（用户 2026-12-06 定）===
+# 内置用户自己的 CF Worker 地址：KV 为空时 relayUrl() 回落默认，
+# 设置页输入框以 relayUrl() 预填即显示默认值；用户改填以改填为准，
+# 清空保存写空 KV、回落默认。手机上只扫码操作，不用再填地址。
+python3 - <<'PYEOF'
+import pathlib, sys
+root = pathlib.Path("avbox")
+def patch(rel, old, new, label):
+    path = root / rel
+    if not path.is_file():
+        print(f"[57v6] ERROR 缺文件 {rel}", file=sys.stderr); sys.exit(1)
+    text = path.read_text(encoding="utf-8")
+    if "[57v6]" in text and next((l.strip() for l in new.splitlines() if "[57v6]" in l), new.splitlines()[0].strip()) in text:
+        return
+    count = text.count(old)
+    if count != 1:
+        print(f"[57v6] ERROR {label} 锚点异常（期望 1，实际 {count}）", file=sys.stderr); sys.exit(1)
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+CS = "app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt"
+SP = "app/src/main/java/com/github/avbox/osc/ui/page/SettingsPage.kt"
+
+# 内置默认地址 + 读取回落
+patch(CS,
+"""    private const val RELAY_URL_KEY = "config_sync_relay_url"
+    private const val MAX_RELAY_BYTES = 5 * 1024 * 1024
+    private val relayCodeRegex = Regex("^[A-Z2-9]{8}$")
+
+    class RelayPush(val ticket: String, val code: String)
+
+    fun relayUrl(): String = KV.get(RELAY_URL_KEY, "")
+""",
+"""    private const val RELAY_URL_KEY = "config_sync_relay_url"
+    // [57v6] 内置默认中转地址（用户自己的 CF Worker），KV 为空时用它
+    private const val DEFAULT_RELAY_URL =
+        "https://small-flower-82ab.1486877898.workers.dev"
+    private const val MAX_RELAY_BYTES = 5 * 1024 * 1024
+    private val relayCodeRegex = Regex("^[A-Z2-9]{8}$")
+
+    class RelayPush(val ticket: String, val code: String)
+
+    fun relayUrl(): String =
+        KV.get(RELAY_URL_KEY, "").trim().trimEnd('/').ifEmpty { DEFAULT_RELAY_URL }
+""",
+"ConfigSync 中转默认地址")
+
+# 清空保存回落默认（改填以改填为准）
+patch(CS,
+"""    fun saveRelayUrl(raw: String): Boolean {
+        val url = raw.trim().trimEnd('/')
+        if (!url.startsWith("https://") || url.length < 12 ||
+""",
+"""    fun saveRelayUrl(raw: String): Boolean {
+        val url = raw.trim().trimEnd('/')
+        if (url.isEmpty()) { // [57v6] 清空回落内置默认
+            KV.put(RELAY_URL_KEY, "")
+            return true
+        }
+        if (!url.startsWith("https://") || url.length < 12 ||
+""",
+"ConfigSync 中转清空回落")
+
+# 设置页文案：输入框已由 relayUrl() 预填默认值，说明改填/清空规则
+patch(SP,
+"""                        Text(
+                            text = "填你的 CF Worker 地址，异地也能同步；不填只走局域网直连",
+""",
+"""                        // [57v6] 输入框预填内置默认地址，清空保存恢复默认
+                        Text(
+                            text = "已内置默认中转地址，异地也能同步；改填自己的 Worker 以改填为准，清空保存恢复默认",
+""",
+"SettingsPage 中转默认文案")
+
+print("[57v6] 补丁完成")
+PYEOF
+grep -q "57v6" avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt
+grep -q "57v6" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsPage.kt
+echo "[57v6] 完成"
