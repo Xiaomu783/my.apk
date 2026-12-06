@@ -34,3 +34,22 @@ grep -Fq "versionCode = $NEW_CODE" app/build.gradle.kts || { echo "versionCode �
 
 echo "versionName=$APP_VERSION, versionCode=$NEW_CODE"
 grep -n "versionName\|versionCode" app/build.gradle.kts | head -3
+
+# === 00 v3: Chaquopy 插件备用仓库 [00v3] ===
+# com.chaquo.python:gradle 连续两次在现有插件仓库解析不到，加官方仓库 https://chaquo.com/maven 作备用源
+python3 << 'PYEOF'
+import pathlib, sys
+p = pathlib.Path("settings.gradle.kts")
+s = p.read_text(encoding="utf-8")
+if "[00v3]" in s:
+    print("[00v3] 已应用，跳过")
+else:
+    anchor = "        google()\n        mavenCentral()\n        gradlePluginPortal()\n"
+    n = s.count(anchor)
+    if n != 1:
+        print(f"[00v3] pluginManagement 锚点异常（期望 1，实际 {n}）", file=sys.stderr); sys.exit(1)
+    s = s.replace(anchor, "        google()\n        mavenCentral()\n        maven(\"https://chaquo.com/maven\") // [00v3] Chaquopy 官方备用源\n        gradlePluginPortal()\n", 1)
+    p.write_text(s, encoding="utf-8")
+    print("[00v3] chaquo 备用仓库已写入")
+assert "chaquo.com/maven" in p.read_text(encoding="utf-8"), "[00v3] 写入后校验失败"
+PYEOF

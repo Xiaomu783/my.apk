@@ -29,7 +29,7 @@
 
 | # | 脚本 | 干嘛的 |
 |---|------|--------|
-| 00 | `00_version.sh` | 写入版本号：versionName 取触发时填的版本；versionCode 取 GitHub run 号（2026-12-01 改，每次构建递增、覆盖安装永不降级） |
+| 00 | `00_version.sh` | 写入版本号：versionName 取触发时填的版本；versionCode 取 GitHub run 号（2026-12-01 改，每次构建递增、覆盖安装永不降级）；v3 pluginManagement 加 Chaquopy 官方备用仓库 chaquo.com/maven（插件连续两次解析不到） |
 | 01 | `01_branding.sh` | 品牌信息：应用名 AVBox→HarBox、包名 com.qingfeng.tvbox→com.harbox.tvbox（2026-12-01 改名；新装第二个 App） |
 | 02 | `02_settings_appname.sh` | 设置页应用名：AudioVideoBox→HarBox |
 | 03 | `03_cat_avatar.sh` | 猫头头像资源 |
