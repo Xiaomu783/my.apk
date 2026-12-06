@@ -14,6 +14,12 @@
 # 分组标题+说明）+ ch4nhm/tvbox-tv 网盘中心（品牌行图标+名称+状态、
 # 扫码页标题+二维码+状态+刷新/取消）；只参照结构，代码自写，
 # 颜色走 MaterialTheme.colorScheme。
+# [56v2] 反射注入通道（装机实测：扫码成功但摸鱼玩偶夸克原画卡获取播放信息）：
+# merge 框架 jar 的网盘引擎不自己读 cookie 文件，宿主须反射注入
+# com.github.catvod.spider.merge.b.w 单例（内部类 w$a 静态字段）+
+# 静态 a(w, String cookie)，形状据 FlyTV Host.injectPanToken 公开实现。
+# jar load 后注入一次，登录/刷新/退出后对全部已加载 loader 再注入；
+# 只做夸克，UC/百度 merge 通道无公开证据不猜类名。v1 三条文件通道保留。
 # 调研依据：cloud_login_research/REPORT.md。
 #
 # 用法：build.yml 在 54 步之后、“设置 JDK”之前加：
@@ -1573,3 +1579,171 @@ EOF56
 fi
 
 info "[56v1] 网盘登录第一版完成"
+
+# --- [56v2] merge 框架反射注入夸克 cookie（只做夸克，UC/百度无公开证据不猜） ---
+JAR_LOADER="${AVBOX_DIR}/app/src/main/java/com/github/catvod/crawler/JarLoader.kt"
+[ -f "$JAR_LOADER" ] || die "[56v2] 缺文件：$JAR_LOADER"
+
+# [56v2] 新文件 util/CloudPanInjector.kt：注册已加载 loader + 反射注入。
+if [ -f "${PKG}/util/CloudPanInjector.kt" ] && grep -q "\[56v2\]" "${PKG}/util/CloudPanInjector.kt"; then
+  info "[56v2] CloudPanInjector.kt 已应用，跳过"
+else
+  mkdir -p "$(dirname "${PKG}/util/CloudPanInjector.kt")"
+  cat > "${PKG}/util/CloudPanInjector.kt" <<'EOF56V2'
+// [56v2] merge 框架网盘引擎反射注入（只做夸克）。
+// 依据 FlyTV Host.injectPanToken 公开实现：引擎类
+// com.github.catvod.spider.merge.b.w，单例在内部类 w$a 的静态字段
+// （类型为 w 本身），注入方法为静态 a(w, String cookie)。
+// 类不存在/形状不符/单例为空一律跳过打日志，绝不崩；日志只记长度。
+// UC/百度 merge 通道无公开证据，不猜类名。
+package com.github.avbox.osc.util
+
+import dalvik.system.DexClassLoader
+import java.lang.ref.WeakReference
+import java.lang.reflect.Modifier
+
+object CloudPanInjector {
+
+    private val loaders = mutableListOf<WeakReference<DexClassLoader>>()
+
+    /** jar load 后调用：登记 loader 并立即注入当前夸克 cookie。 */
+    fun onJarLoaded(loader: DexClassLoader) {
+        synchronized(loaders) {
+            loaders.removeAll { it.get() == null }
+            if (loaders.none { it.get() === loader }) {
+                loaders.add(WeakReference(loader))
+            }
+        }
+        inject(loader)
+    }
+
+    /** 登录/刷新/退出后调用：对全部已加载 loader 再注入。 */
+    fun reinjectAll() {
+        val snapshot: List<DexClassLoader>
+        synchronized(loaders) {
+            loaders.removeAll { it.get() == null }
+            snapshot = loaders.mapNotNull { it.get() }
+        }
+        for (loader in snapshot) {
+            inject(loader)
+        }
+    }
+
+    private fun inject(loader: DexClassLoader) {
+        try {
+            val cookie = CloudAccountStore.cookie(CloudAccountStore.DRIVE_QUARK)
+            if (cookie.isBlank()) {
+                // 退出后 cookie 已空：无证据空串能清引擎登录态，不猜传；
+                // 页面退出后清 spider 缓存会丢弃旧 loader，新 loader 不再注入。
+                AppLog.i("echo-cloud pan inject skipped len=0")
+                return
+            }
+            val wc = loader.loadClass("com.github.catvod.spider.merge.b.w")
+            val inner = loader.loadClass("com.github.catvod.spider.merge.b.w\$a")
+            val fields = inner.declaredFields.filter {
+                it.type == wc && Modifier.isStatic(it.modifiers)
+            }
+            if (fields.size != 1) {
+                AppLog.e("echo-cloud pan inject unsupported singletonFields=" + fields.size)
+                return
+            }
+            val field = fields[0]
+            field.isAccessible = true
+            val inst = field.get(null)
+            if (inst == null) {
+                AppLog.e("echo-cloud pan inject unsupported singleton=null")
+                return
+            }
+            val methods = wc.declaredMethods.filter {
+                it.name == "a" &&
+                    Modifier.isStatic(it.modifiers) &&
+                    it.parameterCount == 2 &&
+                    it.parameterTypes[0] == wc &&
+                    it.parameterTypes[1] == String::class.java
+            }
+            if (methods.size != 1) {
+                AppLog.e("echo-cloud pan inject unsupported methods=" + methods.size)
+                return
+            }
+            val method = methods[0]
+            method.isAccessible = true
+            method.invoke(null, inst, cookie)
+            AppLog.i("echo-cloud pan token injected len=" + cookie.length)
+        } catch (e: ClassNotFoundException) {
+            AppLog.i("echo-cloud pan inject skipped no merge engine")
+        } catch (e: Throwable) {
+            AppLog.e(
+                "echo-cloud pan inject failed " + e.javaClass.simpleName + ":" + e.message
+            )
+        }
+    }
+}
+EOF56V2
+  grep -q "\[56v2\]" "${PKG}/util/CloudPanInjector.kt" || die "[56v2] CloudPanInjector.kt 写入后标记缺失"
+  info "[56v2] CloudPanInjector.kt 已写入"
+fi
+
+# [56v2] JarLoader：import + load 后注入调用（锚 injectProxyPort 调用点，
+# 时机与 FlyTV 一致：jar 已加载、spider.init 之前）。
+python3 - "$JAR_LOADER" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+if "[56v2]" in s:
+    print("[56v2] JarLoader 已应用，跳过")
+else:
+    anchor = "import com.github.avbox.osc.util.AppLog\n"
+    assert s.count(anchor) == 1, "[56v2] JarLoader import 锚点异常（期望 1，实际 %d）" % s.count(anchor)
+    s = s.replace(
+        anchor,
+        anchor + "import com.github.avbox.osc.util.CloudPanInjector // [56v2]\n",
+    )
+    anchor = "            injectProxyPort(loader)\n            loaders[key] = loader\n"
+    assert s.count(anchor) == 1, "[56v2] JarLoader load 锚点异常（期望 1，实际 %d）" % s.count(anchor)
+    s = s.replace(
+        anchor,
+        "            injectProxyPort(loader)\n"
+        "            CloudPanInjector.onJarLoaded(loader) // [56v2]\n"
+        "            loaders[key] = loader\n",
+    )
+    open(path, "w", encoding="utf-8").write(s)
+    print("[56v2] JarLoader 已写入")
+PYEOF
+grep -q "CloudPanInjector.onJarLoaded(loader)" "$JAR_LOADER" || die "[56v2] JarLoader 注入调用缺失"
+
+# [56v2] CloudAccountStore：distribute 末尾与 logout 后全量重注入。
+# save/手动粘贴经 distribute，__puus 刷新变化经 distribute，退出经 logout。
+python3 - "${PKG}/util/CloudAccountStore.kt" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+if "[56v2]" in s:
+    print("[56v2] CloudAccountStore 已应用，跳过")
+else:
+    anchor = (
+        "            runCatching { writeWex(drive, c) }\n"
+        "                .onFailure { AppLog.e(\"echo-cloud wex failed drive=\" + drive + \" \" + it.message) }\n"
+        "        }\n"
+        "    }\n"
+    )
+    assert s.count(anchor) == 1, "[56v2] distribute 锚点异常（期望 1，实际 %d）" % s.count(anchor)
+    s = s.replace(
+        anchor,
+        "            runCatching { writeWex(drive, c) }\n"
+        "                .onFailure { AppLog.e(\"echo-cloud wex failed drive=\" + drive + \" \" + it.message) }\n"
+        "        }\n"
+        "        CloudPanInjector.reinjectAll() // [56v2]\n"
+        "    }\n",
+    )
+    anchor = "        AppLog.i(\"echo-cloud logout drive=\" + drive)\n"
+    assert s.count(anchor) == 1, "[56v2] logout 锚点异常（期望 1，实际 %d）" % s.count(anchor)
+    s = s.replace(
+        anchor,
+        "        CloudPanInjector.reinjectAll() // [56v2]\n" + anchor,
+    )
+    open(path, "w", encoding="utf-8").write(s)
+    print("[56v2] CloudAccountStore 已写入")
+PYEOF
+grep -q "CloudPanInjector.reinjectAll()" "${PKG}/util/CloudAccountStore.kt" || die "[56v2] CloudAccountStore 重注入调用缺失"
+
+info "[56v2] merge 反射注入通道完成"
