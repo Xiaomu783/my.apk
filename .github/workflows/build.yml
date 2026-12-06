@@ -114,6 +114,8 @@ jobs:
         run: bash .github/scripts/52_half_screen_player.sh
       - name: 54_gesture_tap_fix
         run: bash .github/scripts/54_gesture_tap_fix.sh
+      - name: 56_cloud_login
+        run: bash .github/scripts/56_cloud_login.sh
       - name: 设置 JDK
         uses: actions/setup-java@v4
         with:
