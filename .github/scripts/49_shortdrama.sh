@@ -12840,6 +12840,411 @@ PYEOF
   grep -q 'isAppearanceLightStatusBars = (selectedTab != DramaHomeTab.RECOMMEND) && !AppThemeState.isDark(systemDark)' "$HOME_ACTIVITY" || die "[49v29] DramaHomeActivity.kt 写入失败（v28 图标公式丢了）"
   info "[49v29] DramaHomeActivity.kt 已加 hideSysBar 空重写（v28 图标逻辑不动）"
 fi
+# === 49 v30 SubDramaBridge.kt＋DramaFeedViewModel.kt＋MainScreen.kt：推荐秒播＋打开 App 后台预热（用户 2026-12-06 23:34 定）===
+# 根因：v27 loadFeedDramas 逐源串行 home＋逐分类 category，一批 30 部等全部顺序跑完，慢源无超时拖死首屏；detail 失败等 15s。
+# 改：桥接每窗 4 源 async 并行、单源分类并行，home 4s/分类 3s/整窗 5s 超时短跳过；VM 首批 6 部先播、其余后台补，
+# detail 失败等待 6s、换页预取下一部；打开 App 后台预热首批＋首部 detail 缓存（5 分钟过期，失败静默），进页直接用。
+# 取量口径/UI 行为不变；其余文件一字不动；v1–v29 一字不动，只追加 [49v30] 一节。旧断言无退役。
+if grep -F -q "[49v30]" "$BRIDGE" 2>/dev/null; then
+  info "[49v30] SubDramaBridge.kt 已是 v30 态，跳过"
+else
+python3 - "$BRIDGE" <<'PYEOF'
+#!/usr/bin/env python3
+# [49v30] SubDramaBridge.kt：推荐秒播（用户 2026-12-06 23:34 定：推荐太慢）。
+# 根因：v27 loadFeedDramas 逐源串行 home＋逐分类 category，一批 30 部要等全部源/分类顺序跑完，慢源无超时拖死首屏。
+# 改：每窗 4 源 async 并行、单源内分类 async 并行，home 4s/分类 3s/整窗 5s 超时短跳过（超时源本批跳过、nextIndex 照常推进）；
+# 取量口径不变（首页 3＋每类 2＋每源上限 10＋整批打乱＋seen 去重）。
+import sys
+
+f = sys.argv[1]
+lines = open(f, encoding='utf-8').read().splitlines()
+
+if any('[49v30]' in ln for ln in lines):
+    print('apply_v30_bridge: 已是 v30 态，跳过')
+    sys.exit(0)
+
+
+def find_unique(ls, text, what):
+    idx = [i for i, ln in enumerate(ls) if ln == text]
+    assert len(idx) == 1, what + ' 不是唯一：' + str(len(idx)) + ' 行'
+    return idx[0]
+
+
+def fn_span(ls, sig):
+    depth = 0
+    started = False
+    for j in range(sig, len(ls)):
+        for ch in ls[j]:
+            if ch == '{':
+                depth += 1
+                started = True
+            elif ch == '}':
+                depth -= 1
+        if started and depth == 0:
+            return sig, j
+    raise AssertionError('函数花括号未闭合：签名行 ' + str(sig))
+
+
+def bracket_counts(ls):
+    from collections import Counter
+    c = Counter()
+    for ln in ls:
+        for ch in ln:
+            if ch in '(){}[]':
+                c[ch] += 1
+    return c
+
+
+# 1) imports：async/awaitAll/coroutineScope/withTimeoutOrNull（插在 Dispatchers 后、flow 前）。
+i = find_unique(lines, 'import kotlinx.coroutines.Dispatchers', '桥接 Dispatchers import 锚点')
+assert lines[i + 1] == 'import kotlinx.coroutines.flow.MutableStateFlow', 'Dispatchers import 后不是 flow import'
+lines[i:i] = [
+    'import com.github.avbox.osc.bean.AbsXml',
+    'import com.github.avbox.osc.sourcedata.SourceViewModel',
+]
+i = find_unique(lines, 'import kotlinx.coroutines.Dispatchers', '桥接 Dispatchers import 锚点')
+lines[i + 1:i + 1] = [
+    'import kotlinx.coroutines.CoroutineScope',
+    'import kotlinx.coroutines.Job',
+    'import kotlinx.coroutines.SupervisorJob',
+    'import kotlinx.coroutines.async',
+    'import kotlinx.coroutines.awaitAll',
+    'import kotlinx.coroutines.coroutineScope',
+    'import kotlinx.coroutines.delay',
+    'import kotlinx.coroutines.launch',
+    'import kotlinx.coroutines.withTimeoutOrNull',
+]
+
+# 2) 文件头 [49v27] 行后补 [49v30] 说明行。
+i = find_unique(lines, '// [49v27] 推荐拉取范围扩大到全部分类＋整池打乱（用户 2026-11-30 19:47 定：范围扩大到全部分类＋打乱，进页重排）：每源首页＋每个分类第 1 页，每源每批上限 10 部，返回前整批 out.shuffle()。', '桥接头 [49v27] 行锚点')
+lines[i + 1:i + 1] = [
+    '// [49v30] 推荐秒播（用户 2026-12-06 23:34 定：推荐太慢）：loadFeedDramas 改多源并行＋单源/分类短超时跳过，取量口径不变（首页 3＋每类 2＋每源上限 10＋整批打乱）。',
+]
+
+# 3) 替换 loadFeedDramas 函数体（签名行原样保留，v27 断言锚点行 category/shuffle/常量原样保留）。
+sig = find_unique(lines, '    suspend fun loadFeedDramas(startIndex: Int, limit: Int = 30): FeedDramas = withContext(Dispatchers.IO) {', '桥接 loadFeedDramas 签名锚点')
+s, e = fn_span(lines, sig)
+assert lines[e + 1] == '}', 'loadFeedDramas 后不是对象收尾 }'
+print('apply_v30_bridge: 替换前函数体行数', e - s + 1)
+new_fn = [
+    '    // [49v30] 单源取量：home 4s 超时、分类并行各 3s 超时，慢源短跳过不拖首屏；取量口径同 v27。',
+    '    private suspend fun fetchFeedSource(src: SubSource): List<DramaItem> = coroutineScope {',
+    '        val home = withTimeoutOrNull(4000L) {',
+    '            try {',
+    '                home(src.key)',
+    '            } catch (e: Exception) {',
+    '                DramaHome(emptyList(), emptyList())',
+    '            }',
+    '        } ?: DramaHome(emptyList(), emptyList())',
+    '        val out = mutableListOf<DramaItem>()',
+    '        val seen = HashSet<String>()',
+    '        var taken = 0',
+    '        for (item in home.items) {',
+    '            if (taken >= FEED_HOME_TAKE) break',
+    '            if (seen.add(item.sourceKey + "|" + item.id)) {',
+    '                out.add(item)',
+    '                taken++',
+    '            }',
+    '        }',
+    '        if (taken < FEED_PER_SOURCE_LIMIT && home.classes.isNotEmpty()) {',
+    '            val catDeferreds = mutableListOf<kotlinx.coroutines.Deferred<List<DramaItem>>>()',
+    '            for (cls in home.classes) {',
+    '                catDeferreds.add(async(Dispatchers.IO) {',
+    '                    withTimeoutOrNull(3000L) {',
+    '                        try {',
+    '                    category(src.key, cls.id, 1)',
+    '                        } catch (e: Exception) {',
+    '                            emptyList()',
+    '                        }',
+    '                    } ?: emptyList()',
+    '                })',
+    '            }',
+    '            val catLists = catDeferreds.awaitAll()',
+    '            for (catItems in catLists) {',
+    '                if (taken >= FEED_PER_SOURCE_LIMIT) break',
+    '                var catTaken = 0',
+    '                for (item in catItems) {',
+    '                    if (taken >= FEED_PER_SOURCE_LIMIT || catTaken >= FEED_CATEGORY_TAKE) break',
+    '                    if (seen.add(item.sourceKey + "|" + item.id)) {',
+    '                        out.add(item)',
+    '                        taken++',
+    '                        catTaken++',
+    '                    }',
+    '                }',
+    '            }',
+    '        }',
+    '        out',
+    '    }',
+    '',
+    '    // [49v30] 打开 App 后台预热：预拉首批 6 部＋首部 detail 缓存（5 分钟过期），进短剧页直接用；失败静默不影响启动。',
+    '    private val prewarmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)',
+    '    @Volatile private var cachedFeed: FeedDramas? = null',
+    '    @Volatile private var cachedFeedAtMs: Long = 0L',
+    '    @Volatile private var cachedDetail: AbsXml? = null',
+    '    @Volatile private var cachedDetailKey: String? = null',
+    '    @Volatile private var prewarmJob: Job? = null',
+    '',
+    '    fun prewarmFeed() {',
+    '        if (cachedFeedIfFresh() != null) return',
+    '        if (prewarmJob?.isActive == true) return',
+    '        prewarmJob = prewarmScope.launch {',
+    '            try {',
+    '                delay(3000L)',
+    '                val feed = loadFeedDramas(0, 6)',
+    '                if (feed.items.isNotEmpty()) {',
+    '                    cachedFeed = feed',
+    '                    cachedFeedAtMs = System.currentTimeMillis()',
+    '                    prewarmFirstDetail(feed.items.first())',
+    '                }',
+    '            } catch (e: Exception) {',
+    '                // 预热失败静默，进短剧页走正常加载',
+    '            }',
+    '        }',
+    '    }',
+    '',
+    '    private suspend fun prewarmFirstDetail(item: DramaItem) {',
+    '        try {',
+    '            val svm = SourceViewModel()',
+    '            val data = withTimeoutOrNull(8000L) {',
+    '                coroutineScope {',
+    '                    val deferred = async { svm.detailResult.flow.first { it != null } }',
+    '                    svm.getDetail(item.sourceKey, item.id, false, -1)',
+    '                    deferred.await()',
+    '                }',
+    '            }',
+    '            if (!data?.movie?.videoList.isNullOrEmpty()) {',
+    '                cachedDetail = data',
+    '                cachedDetailKey = item.sourceKey + "|" + item.id',
+    '            }',
+    '        } catch (e: Exception) {',
+    '            // 首部 detail 预热失败静默',
+    '        }',
+    '    }',
+    '',
+    '    fun cachedFeedIfFresh(): FeedDramas? {',
+    '        val feed = cachedFeed ?: return null',
+    '        return if (System.currentTimeMillis() - cachedFeedAtMs < 300000L) feed else null',
+    '    }',
+    '',
+    '    fun cachedDetailFor(key: String): AbsXml? =',
+    '        if (cachedDetailKey == key && cachedFeedIfFresh() != null) cachedDetail else null',
+    '',
+    '    // [49v30] 多源并行：每窗 4 源 async，整窗 5s 超时只收已完成的、慢源本批跳过（nextIndex 照常推进，不回头等）。',
+    '    suspend fun loadFeedDramas(startIndex: Int, limit: Int = 30): FeedDramas = withContext(Dispatchers.IO) {',
+    '        val sources = loadDramaSources()',
+    '        val out = mutableListOf<DramaItem>()',
+    '        val seen = HashSet<String>()',
+    '        var i = startIndex.coerceIn(0, sources.size)',
+    '        while (i < sources.size && out.size < limit) {',
+    '            val window = sources.subList(i, minOf(i + 4, sources.size))',
+    '            i += window.size',
+    '            val deferreds = window.map { src -> async(Dispatchers.IO) { fetchFeedSource(src) } }',
+    '            withTimeoutOrNull(5000L) { deferreds.awaitAll() }',
+    '            for (d in deferreds) {',
+    '                if (!d.isCompleted || d.isCancelled) {',
+    '                    d.cancel()',
+    '                    continue',
+    '                }',
+    '                val items = try {',
+    '                    d.await()',
+    '                } catch (e: Exception) {',
+    '                    emptyList()',
+    '                }',
+    '                for (item in items) {',
+    '                    if (seen.add(item.sourceKey + "|" + item.id)) out.add(item)',
+    '                }',
+    '            }',
+    '        }',
+    '        out.shuffle()',
+    '        FeedDramas(out, i, i < sources.size)',
+    '    }',
+]
+lines[s:e + 1] = new_fn
+print('apply_v30_bridge: 替换后函数体行数', len(new_fn))
+
+after = bracket_counts(lines)
+for o, c in [('(', ')'), ('{', '}'), ('[', ']')]:
+    assert after[o] == after[c], '括号不平衡：' + o + str(after[o]) + ' vs ' + c + str(after[c])
+
+open(f, 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
+print('apply_v30_bridge: 已改多源并行＋短超时跳过')
+PYEOF
+  grep -q 'fun prewarmFeed() {' "$BRIDGE" || die "[49v30] SubDramaBridge.kt 写入失败（无 prewarmFeed）"
+  grep -q 'fun cachedFeedIfFresh(): FeedDramas?' "$BRIDGE" || die "[49v30] SubDramaBridge.kt 写入失败（无缓存读取）"
+  grep -q 'withTimeoutOrNull(5000L)' "$BRIDGE" || die "[49v30] SubDramaBridge.kt 写入失败（无整窗超时）"
+  grep -q 'async(Dispatchers.IO) { fetchFeedSource(src) }' "$BRIDGE" || die "[49v30] SubDramaBridge.kt 写入失败（无多源并行）"
+  info "[49v30] SubDramaBridge.kt 已改多源并行＋短超时＋后台预热缓存"
+fi
+if grep -F -q "[49v30]" "$FEED_VM" 2>/dev/null; then
+  info "[49v30] DramaFeedViewModel.kt 已是 v30 态，跳过"
+else
+python3 - "$FEED_VM" <<'PYEOF'
+#!/usr/bin/env python3
+# [49v30] DramaFeedViewModel.kt：推荐秒播（用户 2026-12-06 23:34 定：推荐太慢；同日追加打开 App 后台预热）。
+# 改：首批只拉 6 部先渲染播放、其余后台 appendMore 补；预热缓存新鲜（5 分钟内）直接用首批＋首部 detail；
+# detail 失败等待 15s→6s；换页时触发下一部 detail 预取（resolveNext 链）；appendMore 加在途守卫防重复拉。
+import sys
+
+f = sys.argv[1]
+lines = open(f, encoding='utf-8').read().splitlines()
+
+if any('[49v30]' in ln for ln in lines):
+    print('apply_v30_vm: 已是 v30 态，跳过')
+    sys.exit(0)
+
+
+def find_unique(ls, text, what):
+    idx = [i for i, ln in enumerate(ls) if ln == text]
+    assert len(idx) == 1, what + ' 不是唯一：' + str(len(idx)) + ' 行'
+    return idx[0]
+
+
+def replace_unique(ls, old, new, what):
+    i = find_unique(ls, old, what)
+    ls[i] = new
+    return i
+
+
+def bracket_counts(ls):
+    from collections import Counter
+    c = Counter()
+    for ln in ls:
+        for ch in ln:
+            if ch in '(){}[]':
+                c[ch] += 1
+    return c
+
+
+# 1) 文件头 [49v27] 行后补 [49v30] 说明行。
+i = find_unique(lines, '// [49v27] 每次点推荐 tab 重排（用户 2026-11-30 19:47 定：全部随机＋每次点到推荐页刷新排列；重排不重拉）：新增 reshuffleQueue()，只打乱已加载 dramaQueue，页由 rebuildPages() 按新顺序从 resolved map 重建、索引复位 0、pager 滚 0；单剧模式不重排。', 'VM 头 [49v27] 行锚点')
+lines[i + 1:i + 1] = [
+    '// [49v30] 推荐秒播（用户 2026-12-06 23:34 定：推荐太慢；同日追加打开 App 后台预热）：首批 6 部先播、其余后台补，预热缓存新鲜直接用首批＋首部 detail，detail 失败等待 6s，换页预取下一部。',
+]
+
+# 2) append 在途守卫字段。
+i = find_unique(lines, '    private var noMoreSources = false', 'VM noMoreSources 锚点')
+lines[i + 1:i + 1] = [
+    '    private var appendInFlight = false // [49v30] 后台补批在途守卫，防重复拉同一批源',
+]
+
+# 3) 首批 6 部＋预热缓存优先。
+replace_unique(lines, '            SubDramaBridge.loadFeedDramas(0)',
+               '            SubDramaBridge.cachedFeedIfFresh() ?: SubDramaBridge.loadFeedDramas(0, 6) // [49v30] 预热缓存优先，首批 6 部先播',
+               'VM 首批拉取锚点')
+
+# 4) 队列建完：用预热首部 detail＋后台补批（插在 loadInitialQueue 的 resolveNext 前）。
+i = find_unique(lines, '        resolveNext()\n        maybeFinishLoading()'.split('\n')[0], 'VM resolveNext 锚点') if False else None
+# loadInitialQueue 内 resolveNext+maybeFinishLoading 相邻两行须唯一组合
+pairs = [j for j in range(len(lines) - 1) if lines[j] == '        resolveNext()' and lines[j + 1] == '        maybeFinishLoading()']
+assert len(pairs) == 2, 'VM resolveNext 收尾组合不是 2 处：' + str(len(pairs))
+j = pairs[0]  # 第一处是 loadInitialQueue，第二处是 appendMoreDramas
+lines[j:j] = [
+    '        // [49v30] 预热首部 detail 直接喂给现有解析链，首屏不等 detail 请求。',
+    '        val firstItem = dramaQueue.firstOrNull()',
+    '        if (start == null && firstItem != null) {',
+    '            val cached = SubDramaBridge.cachedDetailFor(dramaKey(firstItem))',
+    '            if (cached != null) {',
+    '                val token = ++detailRequestToken',
+    '                detailPending[token] = dramaKey(firstItem)',
+    '                cached.detailToken = token',
+    '                onDetailResult(cached)',
+    '            }',
+    '        }',
+]
+# maybeFinishLoading 后后台补批
+k = j + 13
+assert lines[k - 1] == '        maybeFinishLoading()', 'VM maybeFinishLoading 位置不对'
+lines[k:k] = [
+    '        if (!noMoreSources) viewModelScope.launch { appendMoreDramas() } // [49v30] 首批先播，其余后台补',
+]
+
+# 5) appendMore 在途守卫。
+i = find_unique(lines, '    private suspend fun appendMoreDramas() {', 'VM appendMoreDramas 锚点')
+assert lines[i + 1] == '        if (noMoreSources) return', 'appendMoreDramas 首行不是 noMoreSources 守卫'
+lines[i + 1] = '        if (noMoreSources || appendInFlight) return // [49v30] 在途守卫'
+lines[i + 2:i + 2] = ['        appendInFlight = true']
+# 函数尾：added/maybeFinish 两行后补 appendInFlight=false（组合唯一）
+pairs = [j for j in range(len(lines) - 1) if lines[j] == '        if (added) resolveNext()' and lines[j + 1] == '        maybeFinishLoading()']
+assert len(pairs) == 1, 'VM appendMore 收尾组合不是唯一：' + str(len(pairs))
+lines[pairs[0] + 2:pairs[0] + 2] = ['        appendInFlight = false']
+# 失败 return 路径也要清守卫：?: return 改为清后 return
+_idxs = [j for j, ln in enumerate(lines) if ln == '        } ?: return' and j > i]
+assert len(_idxs) == 2, 'VM 失败 return 不是 2 处：' + str(len(_idxs))  # 第一处 appendMore，第二处 resolveNext
+lines[_idxs[0]] = '        } ?: run { appendInFlight = false; return }'
+
+# 6) detail 失败等待 15s→6s。
+replace_unique(lines, '            delay(15000)',
+               '            delay(6000) // [49v30] detail 失败等待缩短，慢剧快跳过',
+               'VM detail 超时锚点')
+
+# 7) 换页预取下一部：onPageSelected 末尾 ensureNextResolved 后加 resolveNext（两处 ensureNextResolved(index) 中取函数尾一处）。
+idxs = [j for j, ln in enumerate(lines) if ln == '        ensureNextResolved(index)']
+assert len(idxs) == 1, 'VM ensureNextResolved(index) 8 空格行不是唯一：' + str(len(idxs))
+lines[idxs[0] + 1:idxs[0] + 1] = [
+    '        resolveNext() // [49v30] 下一部 detail 预取（链式提前解，不等滑到才解）',
+]
+
+after = bracket_counts(lines)
+for o, c in [('(', ')'), ('{', '}'), ('[', ']')]:
+    assert after[o] == after[c], '括号不平衡：' + o + str(after[o]) + ' vs ' + c + str(after[c])
+
+open(f, 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
+print('apply_v30_vm: 已改首批 6 部＋预热缓存＋后台补＋detail 预取')
+PYEOF
+  grep -q 'loadFeedDramas(0, 6)' "$FEED_VM" || die "[49v30] DramaFeedViewModel.kt 写入失败（首批不是 6 部）"
+  grep -q 'cachedFeedIfFresh()' "$FEED_VM" || die "[49v30] DramaFeedViewModel.kt 写入失败（未用预热缓存）"
+  grep -q 'delay(6000)' "$FEED_VM" || die "[49v30] DramaFeedViewModel.kt 写入失败（detail 超时未缩短）"
+  info "[49v30] DramaFeedViewModel.kt 已改首批 6 部＋预热缓存＋后台补"
+fi
+if grep -F -q "[49v30]" "$MS" 2>/dev/null; then
+  info "[49v30] MainScreen.kt 已是 v30 态，跳过"
+else
+python3 - "$MS" <<'PYEOF'
+#!/usr/bin/env python3
+# [49v30] MainScreen.kt：打开 App 后台预热短剧推荐（用户 2026-12-06 追加）。
+# 落点：MainScreen 启动 LaunchedEffect 里 AppBootstrap.start() 后调 SubDramaBridge.prewarmFeed()（自有 IO scope，失败静默、不阻塞主线程）。
+import sys
+
+f = sys.argv[1]
+lines = open(f, encoding='utf-8').read().splitlines()
+
+if any('[49v30]' in ln for ln in lines):
+    print('apply_v30_mainscreen: 已是 v30 态，跳过')
+    sys.exit(0)
+
+
+def find_unique(ls, text, what):
+    idx = [i for i, ln in enumerate(ls) if ln == text]
+    assert len(idx) == 1, what + ' 不是唯一：' + str(len(idx)) + ' 行'
+    return idx[0]
+
+
+def bracket_counts(ls):
+    from collections import Counter
+    c = Counter()
+    for ln in ls:
+        for ch in ln:
+            if ch in '(){}[]':
+                c[ch] += 1
+    return c
+
+
+i = find_unique(lines, 'import com.github.avbox.osc.ui.DramaHomeActivity', 'MainScreen DramaHomeActivity import 锚点')
+lines[i + 1:i + 1] = ['import com.github.avbox.osc.ui.SubDramaBridge // [49v30] 打开 App 后台预热短剧推荐']
+
+i = find_unique(lines, '    LaunchedEffect(Unit) { AppBootstrap.start() }', 'MainScreen 启动锚点')
+lines[i] = '    LaunchedEffect(Unit) { AppBootstrap.start(); SubDramaBridge.prewarmFeed() } // [49v30] 后台预热，失败静默'
+
+after = bracket_counts(lines)
+for o, c in [('(', ')'), ('{', '}'), ('[', ']')]:
+    assert after[o] == after[c], '括号不平衡：' + o + str(after[o]) + ' vs ' + c + str(after[c])
+
+open(f, 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
+print('apply_v30_mainscreen: 已挂后台预热')
+PYEOF
+  grep -q 'SubDramaBridge.prewarmFeed()' "$MS" || die "[49v30] MainScreen.kt 写入失败（未挂预热）"
+  info "[49v30] MainScreen.kt 已挂后台预热"
+fi
 # === 49 v9 收尾断言 ===
 grep -q '49v9' "$FEED_PAGE" || die "[49v9] 收尾：feed 页无 49v9 标记"
 grep -q '49v4' "$FEED_PAGE" || die "[49v9] 收尾：feed 页 49v4 标记丢了"
@@ -13297,6 +13702,25 @@ grep -q 'applyDanmakuStatusBarTopMargin(this, container)' "$HOME_ACTIVITY" || di
 grep -q 'feedVm.reshuffleQueue()' "$HOME_ACTIVITY" || die "[49v29] 收尾：点推荐 tab 重排丢了（v27）"
 grep -q 'fun onFeedJumpToPlayer' "$HOME_ACTIVITY" || die "[49v29] 收尾：详情跳页丢了（v20）"
 [ "$(grep -c -F -x '    override fun hideSysBar() {' "$FEED_ACTIVITY")" = "0" ] || die "[49v29] 收尾：跳页被加了 hideSysBar 重写"
+
+
+# === 49 v30 收尾断言 ===
+grep -q '49v30' "$BRIDGE" || die "[49v30] 收尾：桥接无 49v30 标记"
+grep -q 'fun prewarmFeed() {' "$BRIDGE" || die "[49v30] 收尾：桥接无 prewarmFeed"
+grep -q 'fun cachedFeedIfFresh(): FeedDramas?' "$BRIDGE" || die "[49v30] 收尾：桥接无缓存读取"
+grep -q 'fun cachedDetailFor(key: String): AbsXml?' "$BRIDGE" || die "[49v30] 收尾：桥接无首部 detail 缓存读取"
+grep -q 'withTimeoutOrNull(5000L)' "$BRIDGE" || die "[49v30] 收尾：桥接无整窗超时"
+grep -q 'withTimeoutOrNull(4000L)' "$BRIDGE" || die "[49v30] 收尾：桥接无 home 超时"
+grep -q 'withTimeoutOrNull(3000L)' "$BRIDGE" || die "[49v30] 收尾：桥接无分类超时"
+grep -q 'category(src.key, cls.id, 1)' "$BRIDGE" || die "[49v30] 收尾：桥接 category 调用丢了（v27）"
+grep -q 'out.shuffle()' "$BRIDGE" || die "[49v30] 收尾：桥接打乱丢了（v27）"
+grep -q '49v30' "$FEED_VM" || die "[49v30] 收尾：VM 无 49v30 标记"
+grep -q 'loadFeedDramas(0, 6)' "$FEED_VM" || die "[49v30] 收尾：VM 首批不是 6 部"
+grep -q 'cachedDetailFor(dramaKey(firstItem))' "$FEED_VM" || die "[49v30] 收尾：VM 未用预热 detail"
+grep -q 'delay(6000)' "$FEED_VM" || die "[49v30] 收尾：VM detail 超时未缩短"
+[ "$(grep -c 'delay(15000)' "$FEED_VM")" = "0" ] || die "[49v30] 收尾：VM 旧 15s 等待还在"
+grep -q 'SubDramaBridge.prewarmFeed()' "$MS" || die "[49v30] 收尾：MainScreen 未挂预热"
+grep -q 'fun reshuffleQueue() {' "$FEED_VM" || die "[49v30] 收尾：VM 重排丢了（v27）"
 
 info "[49v1] 短剧 tab（A 档）完成：枚举 $ENUM_N 项，分支 $BRANCH_N 项"
 
