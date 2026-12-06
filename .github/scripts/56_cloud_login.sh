@@ -1,0 +1,1575 @@
+#!/bin/bash
+# [56] 网盘登录第一版（用户 2026-12-06 定“开工”）
+#
+# 功能：设置页新增“网盘账号”一节（夸克/UC/百度），App 内扫码登录
+# （夸克/UC 走 CAS token→service_ticket→account/info，百度走 passport
+# 二维码链）+ 手动粘贴 Cookie，凭证存 KV，同步给订阅源三条通道：
+# 摸鱼写外部存储 TVBox/quark.txt、uc.txt；潇洒写 files/Pizazz/config.json
+# 字段（补默认键防 NPE）+ 单文件 JSON 三处镜像（Pizazz/lzxw/TVBox）；
+# 王二小写 SharedPreferences NewWexFnw_preferences 的 Wex_* 键 + 镜像
+# WebView cookie（UC 键名未查清不写，百度摸鱼文件格式未查清不写）。
+# 夸克/UC __puus 约一天轮换：进网盘页时节流轻量请求抓 Set-Cookie
+# 回写 KV 并重新分发。登录/退出/回写后清 spider 缓存让源重读。
+# 排版参照：用户截图（已登录大卡/重新扫码/手动 Cookie/退出登录/
+# 分组标题+说明）+ ch4nhm/tvbox-tv 网盘中心（品牌行图标+名称+状态、
+# 扫码页标题+二维码+状态+刷新/取消）；只参照结构，代码自写，
+# 颜色走 MaterialTheme.colorScheme。
+# 调研依据：cloud_login_research/REPORT.md。
+#
+# 用法：build.yml 在 54 步之后、“设置 JDK”之前加：
+#   - name: 56_cloud_login
+#     run: bash .github/scripts/56_cloud_login.sh
+# 约定：set -e；UTF-8/LF；幂等可重入；锚点未命中 exit 1 大声失败。
+set -e
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+AVBOX_DIR="${REPO_ROOT}/avbox"
+PKG="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc"
+SETTINGS_PAGE="${PKG}/ui/page/SettingsPage.kt"
+KVKEYS="${PKG}/util/KVKeys.kt"
+KVKEYSPEC="${PKG}/util/kv/KVKeySpec.kt"
+MANIFEST="${AVBOX_DIR}/app/src/main/AndroidManifest.xml"
+STRINGS="${AVBOX_DIR}/app/src/main/res/values/strings.xml"
+
+die() { echo "[56] ERROR: $*" >&2; exit 1; }
+info() { echo "[56] $*"; }
+
+for f in "$SETTINGS_PAGE" "$KVKEYS" "$KVKEYSPEC" "$MANIFEST" "$STRINGS"; do
+  [ -f "$f" ] || die "缺文件：$f"
+done
+
+# --- [56v1] KVKeys：网盘凭证键（避 cache_ 前缀） ---
+python3 - "$KVKEYS" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[56v1]' in s:
+    print('[56v1] KVKeys 已应用，跳过')
+    sys.exit(0)
+anchor = '    const val TMDB_IMAGE_BASE_DEFAULT = "https://images.tmdb.org/t/p"\n'
+assert s.count(anchor) == 1, 'KVKeys 锚点计数 != 1'
+insert = anchor + """    // [56v1] 网盘账号凭证（避 cache_ 前缀，防 /cache 端点读走）
+    const val CLOUD_QUARK_COOKIE = "cloud_quark_cookie"
+    const val CLOUD_UC_COOKIE = "cloud_uc_cookie"
+    const val CLOUD_BAIDU_COOKIE = "cloud_baidu_cookie"
+    const val CLOUD_QUARK_NAME = "cloud_quark_name"
+    const val CLOUD_UC_NAME = "cloud_uc_name"
+    const val CLOUD_BAIDU_NAME = "cloud_baidu_name"
+    const val CLOUD_QUARK_MEMBER = "cloud_quark_member"
+    const val CLOUD_UC_MEMBER = "cloud_uc_member"
+    const val CLOUD_BAIDU_MEMBER = "cloud_baidu_member"
+    const val CLOUD_QUARK_UPDATED_AT = "cloud_quark_updated_at"
+    const val CLOUD_UC_UPDATED_AT = "cloud_uc_updated_at"
+    const val CLOUD_BAIDU_UPDATED_AT = "cloud_baidu_updated_at"
+    const val CLOUD_PUUS_CHECKED_AT = "cloud_puus_checked_at"
+"""
+s = s.replace(anchor, insert)
+assert 'CLOUD_QUARK_COOKIE' in s
+open(path, 'w', encoding='utf-8').write(s)
+print('[56v1] KVKeys 已写入')
+PYEOF
+
+# --- [56v1] KVKeySpec：注册类型 ---
+python3 - "$KVKEYSPEC" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[56v1]' in s:
+    print('[56v1] KVKeySpec 已应用，跳过')
+    sys.exit(0)
+anchor = '            register(KVKeys.TMDB_IMAGE_BASE, "")\n'
+assert s.count(anchor) == 1, 'KVKeySpec 锚点计数 != 1'
+insert = anchor + """            // [56v1] 网盘账号凭证类型注册
+            register(KVKeys.CLOUD_QUARK_COOKIE, "")
+            register(KVKeys.CLOUD_UC_COOKIE, "")
+            register(KVKeys.CLOUD_BAIDU_COOKIE, "")
+            register(KVKeys.CLOUD_QUARK_NAME, "")
+            register(KVKeys.CLOUD_UC_NAME, "")
+            register(KVKeys.CLOUD_BAIDU_NAME, "")
+            register(KVKeys.CLOUD_QUARK_MEMBER, "")
+            register(KVKeys.CLOUD_UC_MEMBER, "")
+            register(KVKeys.CLOUD_BAIDU_MEMBER, "")
+            register(KVKeys.CLOUD_QUARK_UPDATED_AT, 0L)
+            register(KVKeys.CLOUD_UC_UPDATED_AT, 0L)
+            register(KVKeys.CLOUD_BAIDU_UPDATED_AT, 0L)
+            register(KVKeys.CLOUD_PUUS_CHECKED_AT, 0L)
+"""
+s = s.replace(anchor, insert)
+assert 'CLOUD_PUUS_CHECKED_AT' in s
+open(path, 'w', encoding='utf-8').write(s)
+print('[56v1] KVKeySpec 已写入')
+PYEOF
+
+# --- [56v1] SettingsPage：import + 状态字段 + 网盘账号一节 ---
+python3 - "$SETTINGS_PAGE" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[56v1]' in s:
+    print('[56v1] SettingsPage 已应用，跳过')
+    sys.exit(0)
+edits = [
+    (
+        'import com.github.avbox.osc.ui.ConfigManageActivity\n',
+        'import com.github.avbox.osc.ui.CloudAccountActivity // [56v1]\n'
+        'import com.github.avbox.osc.ui.ConfigManageActivity\n',
+        'CloudAccountActivity import',
+    ),
+    (
+        'import com.github.avbox.osc.util.DefaultConfig\n',
+        'import com.github.avbox.osc.util.CloudAccountStore // [56v1]\n'
+        'import com.github.avbox.osc.util.DefaultConfig\n',
+        'CloudAccountStore import',
+    ),
+    (
+        """data class SettingsState(
+    val cacheSizeText: String = "",
+)
+""",
+        """data class SettingsState(
+    val cacheSizeText: String = "",
+    // [56v1] 网盘登录状态（设置页网盘账号一节）
+    val cloudQuarkLoggedIn: Boolean = false,
+    val cloudUcLoggedIn: Boolean = false,
+    val cloudBaiduLoggedIn: Boolean = false,
+)
+""",
+        'SettingsState 网盘字段',
+    ),
+    (
+        """    private fun loadState(): SettingsState = SettingsState(
+        cacheSizeText = cacheSizeText,
+    )
+""",
+        """    private fun loadState(): SettingsState = SettingsState(
+        cacheSizeText = cacheSizeText,
+        // [56v1] 网盘登录状态随 ON_RESUME 刷新
+        cloudQuarkLoggedIn = CloudAccountStore.isLoggedIn(CloudAccountStore.DRIVE_QUARK),
+        cloudUcLoggedIn = CloudAccountStore.isLoggedIn(CloudAccountStore.DRIVE_UC),
+        cloudBaiduLoggedIn = CloudAccountStore.isLoggedIn(CloudAccountStore.DRIVE_BAIDU),
+    )
+""",
+        'loadState 网盘状态',
+    ),
+    (
+        """                SettingsCard(SettingsCardPosition.LAST) {
+                    SettingsRow(
+                        title = stringResource(R.string.settings_preference_title),
+                        subtitle = stringResource(R.string.settings_preference_subtitle),
+                        iconRes = R.drawable.ic_settings_preference,
+                        onClick = { PreferenceSettingsActivity.start(context) },
+                    )
+                }
+            }
+""",
+        """                SettingsCard(SettingsCardPosition.LAST) {
+                    SettingsRow(
+                        title = stringResource(R.string.settings_preference_title),
+                        subtitle = stringResource(R.string.settings_preference_subtitle),
+                        iconRes = R.drawable.ic_settings_preference,
+                        onClick = { PreferenceSettingsActivity.start(context) },
+                    )
+                }
+            }
+
+            // [56v1] 网盘账号一节（排版参照截图分组 + tvbox-tv 品牌行）
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingsGroup(title = stringResource(R.string.settings_cloud_title)) {
+                    SettingsCard(SettingsCardPosition.FIRST) {
+                        SettingsRow(
+                            title = stringResource(R.string.settings_cloud_quark),
+                            iconRes = R.drawable.ic_settings_cloud,
+                            valueText = stringResource(
+                                if (state.cloudQuarkLoggedIn) {
+                                    R.string.settings_cloud_logged_in
+                                } else {
+                                    R.string.settings_cloud_not_logged_in
+                                },
+                            ),
+                            onClick = {
+                                CloudAccountActivity.start(context, CloudAccountStore.DRIVE_QUARK)
+                            },
+                        )
+                    }
+                    SettingsCard(SettingsCardPosition.MIDDLE) {
+                        SettingsRow(
+                            title = stringResource(R.string.settings_cloud_uc),
+                            iconRes = R.drawable.ic_settings_cloud,
+                            valueText = stringResource(
+                                if (state.cloudUcLoggedIn) {
+                                    R.string.settings_cloud_logged_in
+                                } else {
+                                    R.string.settings_cloud_not_logged_in
+                                },
+                            ),
+                            onClick = {
+                                CloudAccountActivity.start(context, CloudAccountStore.DRIVE_UC)
+                            },
+                        )
+                    }
+                    SettingsCard(SettingsCardPosition.LAST) {
+                        SettingsRow(
+                            title = stringResource(R.string.settings_cloud_baidu),
+                            iconRes = R.drawable.ic_settings_cloud,
+                            valueText = stringResource(
+                                if (state.cloudBaiduLoggedIn) {
+                                    R.string.settings_cloud_logged_in
+                                } else {
+                                    R.string.settings_cloud_not_logged_in
+                                },
+                            ),
+                            onClick = {
+                                CloudAccountActivity.start(context, CloudAccountStore.DRIVE_BAIDU)
+                            },
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.settings_cloud_caption),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+""",
+        '网盘账号一节',
+    ),
+]
+for old, new, label in edits:
+    assert s.count(old) == 1, 'SettingsPage 锚点计数 != 1: ' + label
+    s = s.replace(old, new)
+assert 'settings_cloud_title' in s
+open(path, 'w', encoding='utf-8').write(s)
+print('[56v1] SettingsPage 已写入')
+PYEOF
+
+# --- [56v1] Manifest：登记 CloudAccountActivity ---
+python3 - "$MANIFEST" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[56v1]' in s:
+    print('[56v1] Manifest 已应用，跳过')
+    sys.exit(0)
+anchor = '        <activity\n            android:name=".ui.PreferenceSettingsActivity" />\n'
+assert s.count(anchor) == 1, 'Manifest 锚点计数 != 1'
+insert = anchor + """        <!-- [56v1] 网盘账号子页 -->
+        <activity
+            android:name=".ui.CloudAccountActivity" />
+"""
+s = s.replace(anchor, insert)
+assert 'CloudAccountActivity' in s
+open(path, 'w', encoding='utf-8').write(s)
+print('[56v1] Manifest 已写入')
+PYEOF
+
+# --- [56v1] strings：网盘账号文案 ---
+python3 - "$STRINGS" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[56v1]' in s:
+    print('[56v1] strings 已应用，跳过')
+    sys.exit(0)
+anchor = '</resources>'
+assert s.count(anchor) == 1, 'strings 锚点计数 != 1'
+insert = """    <!-- [56v1] 网盘账号 -->
+    <string name="settings_cloud_title">网盘账号</string>
+    <string name="settings_cloud_quark">夸克网盘</string>
+    <string name="settings_cloud_uc">UC 网盘</string>
+    <string name="settings_cloud_baidu">百度网盘</string>
+    <string name="settings_cloud_logged_in">已登录</string>
+    <string name="settings_cloud_not_logged_in">未登录</string>
+    <string name="settings_cloud_caption">部分 TVBox 站点的线路来自网盘分享，需要登录对应网盘后才能播放。登录凭据只保存在本机。</string>
+</resources>"""
+s = s.replace(anchor, insert)
+assert 'settings_cloud_title' in s
+open(path, 'w', encoding='utf-8').write(s)
+print('[56v1] strings 已写入')
+PYEOF
+
+# --- [56v1] 新文件写入 ---
+if [ -f "${PKG}/util/CloudAccountStore.kt" ] && grep -q "\[56v1\]" "${PKG}/util/CloudAccountStore.kt"; then
+  info "CloudAccountStore.kt 已应用，跳过"
+else
+  mkdir -p "$(dirname "${PKG}/util/CloudAccountStore.kt")"
+  cat > "${PKG}/util/CloudAccountStore.kt" <<'EOF56'
+// [56v1] 网盘账号凭证库与多通道分发（摸鱼 txt / 潇洒 Pizazz / 王二小 prefs）。
+// 凭证只存 KV 与各源约定位置，日志只记长度与状态，绝不打印凭证值。
+package com.github.avbox.osc.util
+
+import android.content.Context
+import android.webkit.CookieManager
+import com.github.avbox.osc.io.FileUtils
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+object CloudAccountStore {
+
+    const val DRIVE_QUARK = "quark"
+    const val DRIVE_UC = "uc"
+    const val DRIVE_BAIDU = "baidu"
+    val DRIVES = listOf(DRIVE_QUARK, DRIVE_UC, DRIVE_BAIDU)
+
+    private const val PUUS_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L
+    private const val UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+    fun titleOf(drive: String): String = when (drive) {
+        DRIVE_QUARK -> "夸克网盘"
+        DRIVE_UC -> "UC 网盘"
+        else -> "百度网盘"
+    }
+
+    private fun cookieKey(drive: String): String = when (drive) {
+        DRIVE_QUARK -> KVKeys.CLOUD_QUARK_COOKIE
+        DRIVE_UC -> KVKeys.CLOUD_UC_COOKIE
+        else -> KVKeys.CLOUD_BAIDU_COOKIE
+    }
+
+    private fun nameKey(drive: String): String = when (drive) {
+        DRIVE_QUARK -> KVKeys.CLOUD_QUARK_NAME
+        DRIVE_UC -> KVKeys.CLOUD_UC_NAME
+        else -> KVKeys.CLOUD_BAIDU_NAME
+    }
+
+    private fun memberKey(drive: String): String = when (drive) {
+        DRIVE_QUARK -> KVKeys.CLOUD_QUARK_MEMBER
+        DRIVE_UC -> KVKeys.CLOUD_UC_MEMBER
+        else -> KVKeys.CLOUD_BAIDU_MEMBER
+    }
+
+    private fun updatedKey(drive: String): String = when (drive) {
+        DRIVE_QUARK -> KVKeys.CLOUD_QUARK_UPDATED_AT
+        DRIVE_UC -> KVKeys.CLOUD_UC_UPDATED_AT
+        else -> KVKeys.CLOUD_BAIDU_UPDATED_AT
+    }
+
+    fun cookie(drive: String): String = KV.get(cookieKey(drive), "").trim()
+
+    fun nickname(drive: String): String = KV.get(nameKey(drive), "").trim()
+
+    fun memberType(drive: String): String = KV.get(memberKey(drive), "").trim()
+
+    fun isLoggedIn(drive: String): Boolean {
+        val c = cookie(drive)
+        if (c.isBlank()) return false
+        return when (drive) {
+            DRIVE_BAIDU -> hasCookieValue(c, "BDUSS")
+            else -> hasCookieValue(c, "__pus") || hasCookieValue(c, "__puus")
+        }
+    }
+
+    /** 登录成功后落 KV 并全通道分发。调用方负责清 spider 缓存。 */
+    fun save(drive: String, cookie: String, nickname: String, member: String) {
+        val c = cookie.trim()
+        require(c.isNotBlank()) { "cookie empty" }
+        KV.put(cookieKey(drive), c)
+        KV.put(nameKey(drive), nickname.trim())
+        KV.put(memberKey(drive), member.trim())
+        KV.put(updatedKey(drive), System.currentTimeMillis())
+        AppLog.i("echo-cloud saved drive=" + drive + " len=" + c.length)
+        distribute()
+    }
+
+    /** 退出登录：清 KV 与三条通道的落点。调用方负责清 spider 缓存。 */
+    fun logout(drive: String) {
+        KV.delete(cookieKey(drive))
+        KV.delete(nameKey(drive))
+        KV.delete(memberKey(drive))
+        KV.delete(updatedKey(drive))
+        runCatching { clearChannels(drive) }
+            .onFailure { AppLog.e("echo-cloud clear failed drive=" + drive + " " + it.message) }
+        AppLog.i("echo-cloud logout drive=" + drive)
+    }
+
+    /** 把三家现有凭证全打一遍三条通道；单通道失败只记日志不抛。 */
+    fun distribute() {
+        for (drive in DRIVES) {
+            val c = cookie(drive)
+            if (c.isBlank()) continue
+            runCatching { writeMoyu(drive, c) }
+                .onFailure { AppLog.e("echo-cloud moyu failed drive=" + drive + " " + it.message) }
+            runCatching { writePizazz(drive, c) }
+                .onFailure { AppLog.e("echo-cloud pizazz failed drive=" + drive + " " + it.message) }
+            runCatching { writeWex(drive, c) }
+                .onFailure { AppLog.e("echo-cloud wex failed drive=" + drive + " " + it.message) }
+        }
+    }
+
+    // ---- 通道一：摸鱼 ext 指本地文件（百度文件格式未查清，不写） ----
+
+    private fun writeMoyu(drive: String, cookie: String) {
+        val name = when (drive) {
+            DRIVE_QUARK -> "quark.txt"
+            DRIVE_UC -> "uc.txt"
+            else -> return
+        }
+        val dir = File(FileUtils.rootPath(), "TVBox")
+        if (!dir.exists()) dir.mkdirs()
+        File(dir, name).writeText(cookie, Charsets.UTF_8)
+    }
+
+    // ---- 通道二：潇洒 Pizazz（config.json 字段 + 单文件 JSON，三处镜像） ----
+
+    private fun pizazzDirs(context: Context): List<File> = listOf(
+        File(context.filesDir, "files/Pizazz"),
+        File(context.filesDir, "files/lzxw"),
+        File(FileUtils.rootPath(), "TVBox"),
+    )
+
+    private fun singleFileNames(drive: String): List<String> = when (drive) {
+        DRIVE_QUARK -> listOf("quark_cookie.txt", "quark_cookie")
+        DRIVE_UC -> listOf("uc_cookie.txt", "uc_cookie")
+        else -> listOf("baidu_cookie.txt", "baidu_cookie", "baidu.txt", "baidu")
+    }
+
+    private fun configField(drive: String): String = when (drive) {
+        DRIVE_QUARK -> "quark_cookie"
+        DRIVE_UC -> "uc_cookie"
+        else -> "baidu_cookie"
+    }
+
+    /** merge framework 读 config.json 缺键会 NPE，写入前补齐默认键（字段集参照 FlyTV）。 */
+    private fun ensurePizazzDefaults(cfg: JSONObject) {
+        val defaults = linkedMapOf(
+            "panBlock" to "",
+            "quarkQuality" to "",
+            "quarkThread" to "5",
+            "quarktip" to "",
+            "quark_cookie" to "",
+            "ucQuality" to "",
+            "ucThread" to "5",
+            "uctip" to "",
+            "uc_cookie" to "",
+            "aliQuality" to "",
+            "aliThread" to "5",
+            "alitip" to "",
+            "baiduQuality" to "",
+            "baiduThread" to "5",
+            "baidu_cookie" to "",
+            "123Quality" to "",
+            "123Thread" to "5",
+            "xunleiThread" to "5",
+            "guangyaThread" to "5",
+            "update" to "",
+        )
+        for ((k, v) in defaults) {
+            if (!cfg.has(k)) cfg.put(k, v)
+        }
+    }
+
+    private fun writePizazz(drive: String, cookie: String) {
+        val context = AppContextHolder.context() ?: return
+        val single = JSONObject()
+        single.put("cookie", cookie)
+        single.put("nickname", nickname(drive).ifBlank { "已登录" })
+        single.put(
+            "member_type",
+            memberType(drive).ifBlank { if (drive == DRIVE_QUARK) "SUPER_VIP" else "" },
+        )
+        single.put("time", System.currentTimeMillis())
+        val text = single.toString()
+        for (dir in pizazzDirs(context)) {
+            runCatching {
+                if (!dir.exists()) dir.mkdirs()
+                for (name in singleFileNames(drive)) {
+                    File(dir, name).writeText(text, Charsets.UTF_8)
+                }
+            }.onFailure {
+                AppLog.e("echo-cloud pizazz mirror failed drive=" + drive + " " + it.message)
+            }
+        }
+        val cfgFile = File(File(context.filesDir, "files/Pizazz"), "config.json")
+        val cfg = runCatching {
+            if (cfgFile.isFile) JSONObject(cfgFile.readText(Charsets.UTF_8)) else JSONObject()
+        }.getOrElse { JSONObject() }
+        ensurePizazzDefaults(cfg)
+        cfg.put(configField(drive), cookie)
+        cfgFile.parentFile?.mkdirs()
+        cfgFile.writeText(cfg.toString(), Charsets.UTF_8)
+    }
+
+    // ---- 通道三：王二小 SharedPreferences + WebView cookie（UC 键名未查清，不写） ----
+
+    private fun wexDomains(drive: String): List<String> = when (drive) {
+        DRIVE_QUARK -> listOf(
+            "https://pan.quark.cn/",
+            "https://drive.quark.cn/",
+            "https://drive-pc.quark.cn/",
+            "https://fast.quark.cn/",
+        )
+        DRIVE_BAIDU -> listOf(
+            "https://pan.baidu.com/",
+            "https://passport.baidu.com/",
+            "https://pcs.baidu.com/",
+            "https://d.pcs.baidu.com/",
+            "https://www.baidu.com/",
+        )
+        else -> emptyList()
+    }
+
+    private fun writeWex(drive: String, cookie: String) {
+        if (drive == DRIVE_UC) return
+        val context = AppContextHolder.context() ?: return
+        val prefs = context.getSharedPreferences("NewWexFnw_preferences", Context.MODE_PRIVATE)
+        val editor = prefs.edit()
+        when (drive) {
+            DRIVE_QUARK -> {
+                editor.putString("Wex_quark_cookie", cookie)
+                editor.putString("pan.credential.quark", "{\"b\":\"quark\"}")
+                editor.putString(
+                    "qktime",
+                    SimpleDateFormat("yyyyMMdd", Locale.US).format(Date()),
+                )
+            }
+            DRIVE_BAIDU -> {
+                editor.putString("Wex_baidu_cookie", cookie)
+                editor.putString("pan.credential.baidu", "{\"b\":\"baidu\"}")
+                editor.putString("pan.credential.baidu.savedAt", System.currentTimeMillis().toString())
+            }
+            else -> return
+        }
+        editor.commit()
+        mirrorWebView(drive, cookie)
+    }
+
+    private fun mirrorWebView(drive: String, cookie: String) {
+        if (cookie.isBlank()) return
+        runCatching {
+            val manager = CookieManager.getInstance()
+            for (url in wexDomains(drive)) {
+                for (part in cookie.split(";")) {
+                    val pair = part.trim()
+                    if (pair.contains("=")) manager.setCookie(url, pair)
+                }
+            }
+            manager.flush()
+        }.onFailure { AppLog.e("echo-cloud webview mirror failed drive=" + drive + " " + it.message) }
+    }
+
+    private fun clearChannels(drive: String) {
+        val context = AppContextHolder.context()
+        when (drive) {
+            DRIVE_QUARK -> File(FileUtils.rootPath(), "TVBox/quark.txt").delete()
+            DRIVE_UC -> File(FileUtils.rootPath(), "TVBox/uc.txt").delete()
+        }
+        if (context != null) {
+            for (dir in pizazzDirs(context)) {
+                for (name in singleFileNames(drive)) {
+                    runCatching { File(dir, name).delete() }
+                }
+            }
+            val cfgFile = File(File(context.filesDir, "files/Pizazz"), "config.json")
+            if (cfgFile.isFile) {
+                runCatching {
+                    val cfg = JSONObject(cfgFile.readText(Charsets.UTF_8))
+                    ensurePizazzDefaults(cfg)
+                    cfg.put(configField(drive), "")
+                    cfgFile.writeText(cfg.toString(), Charsets.UTF_8)
+                }
+            }
+            if (drive != DRIVE_UC) {
+                val prefs =
+                    context.getSharedPreferences("NewWexFnw_preferences", Context.MODE_PRIVATE)
+                val editor = prefs.edit()
+                when (drive) {
+                    DRIVE_QUARK -> {
+                        editor.remove("Wex_quark_cookie")
+                        editor.remove("pan.credential.quark")
+                        editor.remove("qktime")
+                    }
+                    DRIVE_BAIDU -> {
+                        editor.remove("Wex_baidu_cookie")
+                        editor.remove("pan.credential.baidu")
+                        editor.remove("pan.credential.baidu.savedAt")
+                    }
+                }
+                editor.commit()
+            }
+        }
+        runCatching {
+            val manager = CookieManager.getInstance()
+            for (url in wexDomains(drive)) {
+                val existing = manager.getCookie(url) ?: continue
+                for (part in existing.split(";")) {
+                    val name = part.substringBefore("=").trim()
+                    if (name.isNotEmpty()) {
+                        manager.setCookie(url, name + "=; Max-Age=0; Path=/")
+                    }
+                }
+            }
+            manager.flush()
+        }
+    }
+
+    // ---- __puus 轮换回写：轻量请求抓 Set-Cookie，变了就更新 KV 并重新分发 ----
+
+    /** 节流检查（6 小时一次）；有变化返回 true。须在 IO 线程调用。 */
+    fun maybeRefreshPuus(): Boolean {
+        val now = System.currentTimeMillis()
+        val last = KV.get(KVKeys.CLOUD_PUUS_CHECKED_AT, 0L)
+        if (now - last < PUUS_CHECK_INTERVAL_MS) return false
+        KV.put(KVKeys.CLOUD_PUUS_CHECKED_AT, now)
+        var changed = false
+        for (drive in listOf(DRIVE_QUARK, DRIVE_UC)) {
+            val c = cookie(drive)
+            if (c.isBlank()) continue
+            val fresh = runCatching { fetchPuus(drive, c) }
+                .onFailure { AppLog.e("echo-cloud puus fetch failed drive=" + drive + " " + it.message) }
+                .getOrNull()
+            if (!fresh.isNullOrBlank() && !c.contains("__puus=" + fresh)) {
+                KV.put(cookieKey(drive), replacePuus(c, fresh))
+                KV.put(updatedKey(drive), now)
+                changed = true
+                AppLog.i("echo-cloud puus rotated drive=" + drive + " len=" + fresh.length)
+            }
+        }
+        if (changed) distribute()
+        return changed
+    }
+
+    private fun fetchPuus(drive: String, cookie: String): String? {
+        var url = if (drive == DRIVE_QUARK) {
+            "https://drive-pc.quark.cn/1/clouddrive/config?pr=ucpro&fr=pc&uc_param_str="
+        } else {
+            "https://drive.uc.cn/1/clouddrive/config?pr=ucpro&fr=pc&uc_param_str="
+        }
+        var puus: String? = null
+        for (hop in 0..3) {
+            val conn = URL(url).openConnection() as HttpURLConnection
+            try {
+                conn.instanceFollowRedirects = false
+                conn.connectTimeout = 10000
+                conn.readTimeout = 10000
+                conn.setRequestProperty("User-Agent", UA)
+                conn.setRequestProperty("Cookie", cookie)
+                val code = conn.responseCode
+                for ((name, values) in conn.headerFields) {
+                    if (name == null || !name.equals("Set-Cookie", ignoreCase = true)) continue
+                    for (v in values) {
+                        val pair = v.substringBefore(";").trim()
+                        if (pair.startsWith("__puus=")) puus = pair.substringAfter("=")
+                    }
+                }
+                if (code in 300..399) {
+                    val loc = conn.getHeaderField("Location") ?: break
+                    url = URL(URL(url), loc).toString()
+                    continue
+                }
+                break
+            } finally {
+                conn.disconnect()
+            }
+        }
+        return puus
+    }
+
+    private fun replacePuus(cookie: String, puus: String): String {
+        val parts = cookie.split(";").map { it.trim() }.filter { it.isNotEmpty() }
+        val kept = parts.filter { !it.startsWith("__puus=") }
+        return (kept + ("__puus=" + puus)).joinToString("; ")
+    }
+
+    private fun hasCookieValue(cookie: String, name: String): Boolean {
+        for (part in cookie.split(";")) {
+            val pair = part.trim()
+            val eq = pair.indexOf('=')
+            if (eq <= 0) continue
+            if (pair.substring(0, eq).trim() == name) {
+                return pair.substring(eq + 1).trim().isNotEmpty()
+            }
+        }
+        return false
+    }
+}
+EOF56
+  grep -q "\[56v1\]" "${PKG}/util/CloudAccountStore.kt" || die "CloudAccountStore.kt 写入后标记缺失"
+  info "CloudAccountStore.kt 已写入"
+fi
+if [ -f "${PKG}/util/CloudQrLogin.kt" ] && grep -q "\[56v1\]" "${PKG}/util/CloudQrLogin.kt"; then
+  info "CloudQrLogin.kt 已应用，跳过"
+else
+  mkdir -p "$(dirname "${PKG}/util/CloudQrLogin.kt")"
+  cat > "${PKG}/util/CloudQrLogin.kt" <<'EOF56'
+// [56v1] 网盘扫码登录链：夸克/UC 走 CAS token→service_ticket→account/info 换 cookie，
+// 百度走 passport 二维码→unicast→qrbdusslogin。链路参照 FlyTV PanLogin 的公开协议步骤自写。
+// 全部为阻塞网络调用，须在 IO 线程执行；日志不打印凭证值。
+package com.github.avbox.osc.util
+
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.URL
+import java.net.URLEncoder
+import java.util.UUID
+
+object CloudQrLogin {
+
+    private const val UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+    class Session(
+        val drive: String,
+        val qrUrl: String,
+        internal val token: String,
+        internal val gid: String,
+        internal val jar: LinkedHashMap<String, String>,
+    )
+
+    class PollResult(
+        val status: String, // wait / ok / expired
+        val message: String,
+        val cookie: String = "",
+        val nickname: String = "",
+        val member: String = "",
+    )
+
+    fun start(drive: String): Session = when (drive) {
+        CloudAccountStore.DRIVE_UC -> startUc()
+        CloudAccountStore.DRIVE_BAIDU -> startBaidu()
+        else -> startQuark()
+    }
+
+    fun poll(session: Session): PollResult = when (session.drive) {
+        CloudAccountStore.DRIVE_UC -> pollUc(session)
+        CloudAccountStore.DRIVE_BAIDU -> pollBaidu(session)
+        else -> pollQuark(session)
+    }
+
+    // ---- 夸克 ----
+
+    private fun startQuark(): Session {
+        val jar = LinkedHashMap<String, String>()
+        val body = httpGet(
+            "https://uop.quark.cn/cas/ajax/getTokenForQrcodeLogin?client_id=532&v=1.2&request_id=" +
+                UUID.randomUUID(),
+            jar,
+        )
+        val token = JSONObject(body).optJSONObject("data")
+            ?.optJSONObject("members")?.optString("token").orEmpty()
+        require(token.isNotBlank()) { "获取二维码失败，稍后再试" }
+        val qrUrl = "https://su.quark.cn/4_eMHBJ?token=" + enc(token) +
+            "&client_id=532&ssb=weblogin&uc_param_str=&uc_biz_str=" +
+            enc("S:custom|OPT:SAREA@0|OPT:IMMERSIVE@1|OPT:BACK_BTN_STYLE@0")
+        return Session(CloudAccountStore.DRIVE_QUARK, qrUrl, token, "", jar)
+    }
+
+    private fun pollQuark(session: Session): PollResult {
+        val jar = LinkedHashMap<String, String>()
+        val body = httpGet(
+            "https://uop.quark.cn/cas/ajax/getServiceTicketByQrcodeToken?client_id=532&v=1.2&token=" +
+                enc(session.token) + "&request_id=" + UUID.randomUUID(),
+            jar,
+        )
+        val root = JSONObject(body)
+        val status = root.optInt("status", 0)
+        val ticket = root.optJSONObject("data")
+            ?.optJSONObject("members")?.optString("service_ticket").orEmpty()
+        if (status == 2000000 && ticket.isNotBlank()) {
+            val info = exchangeQuarkTicket(ticket)
+            if (info.cookie.isBlank()) {
+                return PollResult("expired", "登录成功但换取 Cookie 失败，请重试")
+            }
+            return PollResult("ok", "登录成功", info.cookie, info.nickname, info.member)
+        }
+        return casWaitOrExpired(status, root.optString("message"))
+    }
+
+    private class ExchangeInfo(val cookie: String, val nickname: String, val member: String)
+
+    private fun exchangeQuarkTicket(ticket: String): ExchangeInfo {
+        val jar = LinkedHashMap<String, String>()
+        var nickname = ""
+        var member = ""
+        runCatching {
+            val body = httpGet(
+                "https://pan.quark.cn/account/info?st=" + enc(ticket) + "&lw=scan",
+                jar,
+            )
+            val root = JSONObject(body)
+            nickname = root.optString("nickname")
+            if (nickname.isBlank()) {
+                nickname = root.optJSONObject("data")?.optString("nickname").orEmpty()
+            }
+        }
+        // drive config 才下发 __puus 会话 cookie，缺它拉流会 412
+        runCatching {
+            httpGet("https://drive-pc.quark.cn/1/clouddrive/config?pr=ucpro&fr=pc&uc_param_str=", jar)
+        }
+        runCatching { httpGet("https://pan.quark.cn/", jar) }
+        runCatching { httpGet("https://uop.quark.cn/", jar) }
+        runCatching {
+            val body = httpGet(
+                "https://drive-pc.quark.cn/1/clouddrive/member?pr=ucpro&fr=pc&uc_param_str=" +
+                    "&fetch_subscribe=true&_ch=home&fetch_identity=true",
+                jar,
+            )
+            val data = JSONObject(body).optJSONObject("data")
+            if (data != null) {
+                if (nickname.isBlank()) nickname = data.optString("nickname")
+                member = data.optString("member_type")
+            }
+        }
+        val cookie = joinCookies(jar)
+        AppLog.i(
+            "echo-cloud quark exchange len=" + cookie.length +
+                " fields=" + cookie.split(";").size +
+                " puus=" + cookie.contains("__puus"),
+        )
+        return ExchangeInfo(cookie, nickname, member)
+    }
+
+    // ---- UC（与夸克同源 CAS，client_id 不同） ----
+
+    private fun startUc(): Session {
+        val jar = LinkedHashMap<String, String>()
+        val body = httpPostForm(
+            "https://api.open.uc.cn/cas/ajax/getTokenForQrcodeLogin?__dt=" +
+                (1000 + (Math.random() * 99000).toInt()) + "&__t=" + System.currentTimeMillis(),
+            "client_id=381&v=1.2&request_id=" + enc(UUID.randomUUID().toString()),
+            jar,
+        )
+        val token = JSONObject(body).optJSONObject("data")
+            ?.optJSONObject("members")?.optString("token").orEmpty()
+        require(token.isNotBlank()) { "获取 UC 二维码失败，稍后再试" }
+        val qrUrl = "https://su.uc.cn/1_n0ZCv" +
+            "?uc_param_str=dsdnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmt&token=" + enc(token) +
+            "&client_id=381&uc_biz_str=" + enc("S:custom|C:titlebar_fix")
+        return Session(CloudAccountStore.DRIVE_UC, qrUrl, token, "", jar)
+    }
+
+    private fun pollUc(session: Session): PollResult {
+        val body = httpPostForm(
+            "https://api.open.uc.cn/cas/ajax/getServiceTicketByQrcodeToken?__dt=" +
+                (1000 + (Math.random() * 99000).toInt()) + "&__t=" + System.currentTimeMillis(),
+            "client_id=381&v=1.2&request_id=" + enc(UUID.randomUUID().toString()) +
+                "&token=" + enc(session.token),
+            session.jar,
+        )
+        val root = JSONObject(body)
+        val status = root.optInt("status", 0)
+        var ticket = ""
+        if (status == 2000000) {
+            ticket = root.optJSONObject("data")
+                ?.optJSONObject("members")?.optString("service_ticket").orEmpty()
+        }
+        if (ticket.isNotBlank()) {
+            runCatching { httpGet("https://drive.uc.cn/account/info?st=" + enc(ticket), session.jar) }
+            if (!joinCookies(session.jar).contains("__puus")) {
+                runCatching {
+                    httpGet("https://drive.uc.cn/1/clouddrive/config?pr=ucpro&fr=pc&uc_param_str=", session.jar)
+                }
+            }
+            val cookie = joinCookies(session.jar)
+            if (cookie.isBlank()) {
+                return PollResult("expired", "登录成功但换取 Cookie 失败，请重试")
+            }
+            AppLog.i("echo-cloud uc exchange len=" + cookie.length)
+            return PollResult("ok", "登录成功", cookie)
+        }
+        return casWaitOrExpired(status, root.optString("message"))
+    }
+
+    private fun casWaitOrExpired(status: Int, message: String): PollResult {
+        if (status == 50004002 || status == 50004003 || status == 50004004) {
+            val text = when (status) {
+                50004002 -> "二维码已过期，请刷新"
+                50004004 -> "已取消登录"
+                else -> "登录失败，请重试"
+            }
+            return PollResult("expired", text)
+        }
+        val generic = message.isBlank() ||
+            message.equals("ok", ignoreCase = true) ||
+            message.equals("Query result is empty", ignoreCase = true)
+        return PollResult("wait", if (generic) "等待扫码…" else message)
+    }
+
+    // ---- 百度 ----
+
+    private fun startBaidu(): Session {
+        val gid = UUID.randomUUID().toString().uppercase()
+        val jar = LinkedHashMap<String, String>()
+        val body = httpGet(
+            "https://passport.baidu.com/v2/api/getqrcode?lp=pc&qrloginfrom=pc&gid=" + enc(gid),
+            jar,
+        )
+        val root = JSONObject(body)
+        var sign = root.optString("sign")
+        val imgUrl = root.optString("imgurl")
+        if (sign.isBlank() && imgUrl.contains("sign=")) {
+            sign = imgUrl.substringAfter("sign=").substringBefore("&")
+        }
+        require(sign.isNotBlank()) { "获取百度二维码失败，稍后再试" }
+        val qrUrl = "https://passport.baidu.com/v2/api/qrcode?sign=" + enc(sign) + "&lp=pc"
+        return Session(CloudAccountStore.DRIVE_BAIDU, qrUrl, sign, gid, jar)
+    }
+
+    private fun pollBaidu(session: Session): PollResult {
+        val ts = System.currentTimeMillis()
+        val body = try {
+            httpGet(
+                "https://passport.baidu.com/channel/unicast?channel_id=" + enc(session.token) +
+                    "&tpl=netdisk&gid=" + enc(session.gid) + "&apiver=v3&tt=" + ts + "&_=" + ts,
+                session.jar,
+                readTimeoutMs = 4500,
+            )
+        } catch (e: SocketTimeoutException) {
+            return PollResult("wait", "等待扫码…")
+        } catch (e: Exception) {
+            return PollResult("wait", "网络波动，继续等待…")
+        }
+        val root = JSONObject(body)
+        val errno = root.optInt("errno", -1)
+        val channelV = root.optString("channel_v")
+        var status = 0
+        var value = ""
+        if (channelV.isNotBlank()) {
+            runCatching {
+                val inner = JSONObject(channelV)
+                status = inner.optInt("status", 0)
+                value = inner.optString("v")
+            }
+        }
+        if (status == 1 && value.isNotBlank()) {
+            runCatching {
+                httpGet(
+                    "https://passport.baidu.com/v3/login/main/qrbdusslogin?bduss=" + enc(value) +
+                        "&tpl=netdisk&apiver=v3&u=" + enc("https://pan.baidu.com/"),
+                    session.jar,
+                )
+            }
+            if (!session.jar.containsKey("BDUSS")) session.jar["BDUSS"] = value
+            val cookie = joinCookies(session.jar)
+            AppLog.i("echo-cloud baidu exchange len=" + cookie.length)
+            return PollResult("ok", "登录成功", cookie)
+        }
+        if (status == 2) return PollResult("wait", "已扫码，请在手机上确认登录")
+        if (errno != 0) return PollResult("expired", "二维码已失效，请刷新")
+        return PollResult("wait", "等待扫码…")
+    }
+
+    // ---- 极简 HTTP：手动跟随重定向 + 收集 Set-Cookie ----
+
+    private fun httpGet(
+        url: String,
+        jar: LinkedHashMap<String, String>,
+        readTimeoutMs: Int = 20000,
+    ): String {
+        var current = url
+        for (hop in 0..6) {
+            val conn = URL(current).openConnection() as HttpURLConnection
+            try {
+                conn.instanceFollowRedirects = false
+                conn.connectTimeout = 15000
+                conn.readTimeout = readTimeoutMs
+                conn.setRequestProperty("User-Agent", UA)
+                conn.setRequestProperty("Accept", "*/*")
+                if (jar.isNotEmpty()) conn.setRequestProperty("Cookie", joinCookies(jar))
+                val code = conn.responseCode
+                collectCookies(conn, jar)
+                if (code in 300..399) {
+                    val loc = conn.getHeaderField("Location") ?: return ""
+                    current = URL(URL(current), loc).toString()
+                    continue
+                }
+                val stream = if (code >= 400) conn.errorStream else conn.inputStream
+                return stream?.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(8192)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                    }
+                    out.toString(Charsets.UTF_8.name())
+                } ?: ""
+            } finally {
+                conn.disconnect()
+            }
+        }
+        return ""
+    }
+
+    private fun httpPostForm(
+        url: String,
+        formBody: String,
+        jar: LinkedHashMap<String, String>,
+    ): String {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        try {
+            conn.instanceFollowRedirects = true
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.connectTimeout = 15000
+            conn.readTimeout = 20000
+            conn.setRequestProperty("User-Agent", UA)
+            conn.setRequestProperty("Accept", "application/json, text/plain, */*")
+            conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            if (jar.isNotEmpty()) conn.setRequestProperty("Cookie", joinCookies(jar))
+            conn.outputStream.use { it.write(formBody.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            collectCookies(conn, jar)
+            val stream = if (code >= 400) conn.errorStream else conn.inputStream
+            return stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun collectCookies(conn: HttpURLConnection, jar: LinkedHashMap<String, String>) {
+        for ((name, values) in conn.headerFields) {
+            if (name == null || !name.equals("Set-Cookie", ignoreCase = true)) continue
+            for (v in values) {
+                val pair = v.substringBefore(";").trim()
+                val eq = pair.indexOf('=')
+                if (eq <= 0) continue
+                val key = pair.substring(0, eq).trim()
+                val value = pair.substring(eq + 1).trim()
+                if (key.isNotEmpty()) jar[key] = value
+            }
+        }
+    }
+
+    private fun joinCookies(jar: LinkedHashMap<String, String>): String =
+        jar.entries.joinToString("; ") { it.key + "=" + it.value }
+
+    private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
+}
+EOF56
+  grep -q "\[56v1\]" "${PKG}/util/CloudQrLogin.kt" || die "CloudQrLogin.kt 写入后标记缺失"
+  info "CloudQrLogin.kt 已写入"
+fi
+if [ -f "${PKG}/ui/CloudAccountActivity.kt" ] && grep -q "\[56v1\]" "${PKG}/ui/CloudAccountActivity.kt"; then
+  info "CloudAccountActivity.kt 已应用，跳过"
+else
+  mkdir -p "$(dirname "${PKG}/ui/CloudAccountActivity.kt")"
+  cat > "${PKG}/ui/CloudAccountActivity.kt" <<'EOF56'
+// [56v1] 网盘账号子页入口，照 PreferenceSettingsActivity 模式。
+package com.github.avbox.osc.ui
+
+import android.content.Context
+import android.content.Intent
+import androidx.compose.ui.platform.ComposeView
+import com.github.avbox.osc.R
+import com.github.avbox.osc.ui.base.BaseActivity
+import com.github.avbox.osc.ui.components.SheetHostScaffold
+import com.github.avbox.osc.ui.page.CloudAccountScreen
+import com.github.avbox.osc.ui.theme.AVBoxTheme
+import com.github.avbox.osc.ui.theme.enableTransparentEdgeToEdge
+import com.github.avbox.osc.util.CloudAccountStore
+
+class CloudAccountActivity : BaseActivity() {
+
+    companion object {
+        private const val EXTRA_DRIVE = "cloud_drive"
+
+        fun start(context: Context, drive: String) {
+            val intent = Intent(context, CloudAccountActivity::class.java)
+            intent.putExtra(EXTRA_DRIVE, drive)
+            context.startActivity(intent)
+        }
+    }
+
+    override fun shouldRefreshAutoSize(): Boolean = true
+
+    override fun hideSysBar() {
+    }
+
+    override fun init() {
+        enableTransparentEdgeToEdge()
+        val drive = intent.getStringExtra(EXTRA_DRIVE) ?: CloudAccountStore.DRIVE_QUARK
+        findViewById<ComposeView>(R.id.compose_view).setContent {
+            AVBoxTheme {
+                SheetHostScaffold {
+                    CloudAccountScreen(drive = drive, onNavigateBack = { finish() })
+                }
+            }
+        }
+    }
+}
+EOF56
+  grep -q "\[56v1\]" "${PKG}/ui/CloudAccountActivity.kt" || die "CloudAccountActivity.kt 写入后标记缺失"
+  info "CloudAccountActivity.kt 已写入"
+fi
+if [ -f "${PKG}/ui/page/CloudAccountPage.kt" ] && grep -q "\[56v1\]" "${PKG}/ui/page/CloudAccountPage.kt"; then
+  info "CloudAccountPage.kt 已应用，跳过"
+else
+  mkdir -p "$(dirname "${PKG}/ui/page/CloudAccountPage.kt")"
+  cat > "${PKG}/ui/page/CloudAccountPage.kt" <<'EOF56'
+// [56v1] 网盘账号页：排版参照用户截图（已登录大卡/重新扫码/手动 Cookie/退出登录/
+// 分组标题+说明）与 tvbox-tv 网盘中心扫码结构（标题+二维码+状态+刷新/取消）。
+// 颜色全部走 MaterialTheme.colorScheme，不硬编码。
+package com.github.avbox.osc.ui.page
+
+import android.app.Activity
+import android.graphics.Bitmap
+import android.widget.Toast
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.github.avbox.osc.R
+import com.github.avbox.osc.api.ApiConfig
+import com.github.avbox.osc.ui.components.AppTopBarScaffold
+import com.github.avbox.osc.ui.components.SettingsCard
+import com.github.avbox.osc.ui.components.SettingsCardPosition
+import com.github.avbox.osc.ui.components.SettingsGroup
+import com.github.avbox.osc.ui.components.SettingsRow
+import com.github.avbox.osc.ui.components.TopBarActionBox
+import com.github.avbox.osc.util.CloudAccountStore
+import com.github.avbox.osc.util.CloudQrLogin
+import com.github.avbox.osc.util.PermissionHelper
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.MultiFormatWriter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+fun CloudAccountScreen(drive: String, onNavigateBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var loggedIn by remember { mutableStateOf(CloudAccountStore.isLoggedIn(drive)) }
+    var nickname by remember { mutableStateOf(CloudAccountStore.nickname(drive)) }
+    var session by remember { mutableStateOf<CloudQrLogin.Session?>(null) }
+    var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var statusText by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var manualDialog by remember { mutableStateOf(false) }
+    var manualText by remember { mutableStateOf("") }
+
+    fun refreshState() {
+        loggedIn = CloudAccountStore.isLoggedIn(drive)
+        nickname = CloudAccountStore.nickname(drive)
+    }
+
+    fun startQr() {
+        if (busy) return
+        busy = true
+        statusText = "正在生成二维码…"
+        scope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) { CloudQrLogin.start(drive) }
+            }
+            busy = false
+            result.onSuccess { s ->
+                session = s
+                qrBitmap = makeQrBitmap(s.qrUrl)
+                statusText = "等待扫码…"
+            }.onFailure {
+                statusText = it.message ?: "获取二维码失败，稍后再试"
+                Toast.makeText(context, statusText, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    // 进页：申请外部存储权限（摸鱼通道写 TVBox 目录需要），并做 __puus 节流回写
+    LaunchedEffect(drive) {
+        val activity = context as? Activity
+        if (activity != null && !PermissionHelper.isStorageGranted(context)) {
+            PermissionHelper.requestStorage(activity) { _, _ ->
+                scope.launch(Dispatchers.IO) { CloudAccountStore.distribute() }
+            }
+        }
+        withContext(Dispatchers.IO) {
+            val changed = runCatching { CloudAccountStore.maybeRefreshPuus() }.getOrDefault(false)
+            CloudAccountStore.distribute()
+            if (changed) runCatching { ApiConfig.get().clearSpiderCache() }
+        }
+        refreshState()
+    }
+
+    // 扫码轮询
+    LaunchedEffect(session) {
+        val current = session ?: return@LaunchedEffect
+        var rounds = 0
+        while (rounds < 90) {
+            delay(2000)
+            if (session !== current) return@LaunchedEffect
+            val result = runCatching {
+                withContext(Dispatchers.IO) { CloudQrLogin.poll(current) }
+            }.getOrElse {
+                CloudQrLogin.PollResult("wait", "网络波动，继续等待…")
+            }
+            if (session !== current) return@LaunchedEffect
+            statusText = result.message
+            when (result.status) {
+                "ok" -> {
+                    withContext(Dispatchers.IO) {
+                        CloudAccountStore.save(drive, result.cookie, result.nickname, result.member)
+                        runCatching { ApiConfig.get().clearSpiderCache() }
+                    }
+                    session = null
+                    qrBitmap = null
+                    refreshState()
+                    Toast.makeText(context, "登录成功", Toast.LENGTH_SHORT).show()
+                    return@LaunchedEffect
+                }
+                "expired" -> {
+                    session = null
+                    qrBitmap = null
+                    return@LaunchedEffect
+                }
+            }
+            rounds++
+        }
+        if (session === current) {
+            session = null
+            qrBitmap = null
+            statusText = "等待登录结果超时，请刷新二维码重试"
+        }
+    }
+
+    AppTopBarScaffold(
+        titleContent = {
+            Text(
+                text = CloudAccountStore.titleOf(drive),
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        },
+        navigationIcon = {
+            TopBarActionBox(
+                R.drawable.ic_arrow_left,
+                stringResource(R.string.common_back),
+                onClick = onNavigateBack,
+            )
+        },
+    ) { topPad, _ ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(28.dp),
+        ) {
+            Spacer(Modifier.height(topPad + 8.dp))
+
+            // 已登录/未登录大卡（参照截图：对勾圆标 + 状态 + 说明 + 主按钮）
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(72.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (loggedIn) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = if (loggedIn) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(36.dp),
+                        )
+                    }
+                    Text(
+                        text = if (loggedIn) "已登录" else "未登录",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (loggedIn && nickname.isNotBlank()) {
+                        Text(
+                            text = nickname,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = "网盘线路播放时会使用这个账号。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Button(
+                        onClick = { startQr() },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (loggedIn) "重新扫码登录" else "扫码登录")
+                    }
+                }
+            }
+
+            // 扫码卡（参照 tvbox-tv：标题 + 二维码 + 状态 + 刷新/取消）
+            val bitmap = qrBitmap
+            if (bitmap != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            text = CloudAccountStore.titleOf(drive) + "扫码登录",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surface)
+                                .padding(12.dp),
+                        ) {
+                            Image(
+                                bitmap = bitmap.asImageBitmap(),
+                                contentDescription = "登录二维码",
+                                modifier = Modifier.size(220.dp),
+                            )
+                        }
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        OutlinedButton(
+                            onClick = { startQr() },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("刷新二维码")
+                        }
+                        TextButton(
+                            onClick = {
+                                session = null
+                                qrBitmap = null
+                                statusText = ""
+                            },
+                        ) {
+                            Text("取消")
+                        }
+                    }
+                }
+            } else if (statusText.isNotBlank()) {
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+
+            // 同步说明（参照截图“影视源里的登录状态”分组 + 说明文字）
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingsGroup(title = "影视源里的登录状态") {
+                    SettingsCard(SettingsCardPosition.SINGLE) {
+                        SettingsRow(
+                            title = if (loggedIn) "已同步给订阅源" else "未登录",
+                            subtitle = "登录后自动同步，播放时源里不再弹扫码",
+                            valueText = if (loggedIn) "已登录" else "未登录",
+                        )
+                    }
+                }
+                Text(
+                    text = "部分 TVBox 站点的线路来自网盘分享，需要登录对应网盘后才能播放。" +
+                        "登录凭据只保存在本机；同步给源时会在外部存储 TVBox 目录写一份，" +
+                        "有存储权限的应用能读到，介意的话不要登录。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+
+            // 手动 Cookie + 退出登录（参照截图底部组）
+            SettingsGroup(title = null) {
+                SettingsCard(
+                    if (loggedIn) SettingsCardPosition.FIRST else SettingsCardPosition.SINGLE,
+                ) {
+                    SettingsRow(
+                        title = "手动填写 Cookie",
+                        subtitle = "扫码不行时粘贴浏览器里的 Cookie",
+                        onClick = {
+                            manualText = ""
+                            manualDialog = true
+                        },
+                    )
+                }
+                if (loggedIn) {
+                    SettingsCard(SettingsCardPosition.LAST) {
+                        SettingsRow(
+                            title = "退出登录",
+                            onClick = {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        CloudAccountStore.logout(drive)
+                                        runCatching { ApiConfig.get().clearSpiderCache() }
+                                    }
+                                    session = null
+                                    qrBitmap = null
+                                    refreshState()
+                                    Toast.makeText(context, "已退出登录", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (manualDialog) {
+        AlertDialog(
+            onDismissRequest = { manualDialog = false },
+            title = { Text("手动填写 Cookie") },
+            text = {
+                OutlinedTextField(
+                    value = manualText,
+                    onValueChange = { manualText = it },
+                    placeholder = { Text("粘贴 Cookie 全串") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(140.dp),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val text = manualText.trim()
+                        manualDialog = false
+                        if (text.isBlank()) {
+                            Toast.makeText(context, "Cookie 不能为空", Toast.LENGTH_SHORT).show()
+                        } else {
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    CloudAccountStore.save(drive, text, "", "")
+                                    runCatching { ApiConfig.get().clearSpiderCache() }
+                                }
+                                refreshState()
+                                Toast.makeText(context, "已保存", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                ) {
+                    Text("保存")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { manualDialog = false }) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+}
+
+private fun makeQrBitmap(content: String): Bitmap? {
+    return runCatching {
+        val size = 640
+        val matrix = MultiFormatWriter().encode(content, BarcodeFormat.QR_CODE, size, size)
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.RGB_565)
+        for (x in 0 until size) {
+            for (y in 0 until size) {
+                bitmap.setPixel(
+                    x,
+                    y,
+                    if (matrix.get(x, y)) {
+                        android.graphics.Color.BLACK
+                    } else {
+                        android.graphics.Color.WHITE
+                    },
+                )
+            }
+        }
+        bitmap
+    }.getOrNull()
+}
+EOF56
+  grep -q "\[56v1\]" "${PKG}/ui/page/CloudAccountPage.kt" || die "CloudAccountPage.kt 写入后标记缺失"
+  info "CloudAccountPage.kt 已写入"
+fi
+if [ -f "${AVBOX_DIR}/app/src/main/res/drawable/ic_settings_cloud.xml" ] && grep -q "\[56v1\]" "${AVBOX_DIR}/app/src/main/res/drawable/ic_settings_cloud.xml"; then
+  info "ic_settings_cloud.xml 已应用，跳过"
+else
+  mkdir -p "$(dirname "${AVBOX_DIR}/app/src/main/res/drawable/ic_settings_cloud.xml")"
+  cat > "${AVBOX_DIR}/app/src/main/res/drawable/ic_settings_cloud.xml" <<'EOF56'
+<?xml version="1.0" encoding="utf-8"?>
+<!-- [56v1] 网盘账号行图标 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FF1F1F1F"
+        android:pathData="M19.35,10.04A7.49,7.49 0,0 0,12 4C9.11,4 6.6,5.64 5.35,8.04A5.99,5.99 0,0 0,0 14c0,3.31 2.69,6 6,6h13c2.76,0 5,-2.24 5,-5 0,-2.64 -2.05,-4.78 -4.65,-4.96z" />
+</vector>
+EOF56
+  grep -q "\[56v1\]" "${AVBOX_DIR}/app/src/main/res/drawable/ic_settings_cloud.xml" || die "ic_settings_cloud.xml 写入后标记缺失"
+  info "ic_settings_cloud.xml 已写入"
+fi
+
+info "[56v1] 网盘登录第一版完成"
