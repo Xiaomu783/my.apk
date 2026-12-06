@@ -3,6 +3,7 @@
 # [rename-harbox 2026-12-01] versionCode 改取 GitHub run 号，保证每次构建递增、覆盖安装永不降级
 # [00v2 2026-12-05] 新仓库 run 号从 1 起，小于主体基线 34：versionCode 取 run 号 + 1000（>757 旧包，可覆盖安装且单调递增）
 # [00v5 2026-12-06] 已装诊断包 versionCode 高于 run 号+1000，新包被判降级：偏移改 +100000，确保高于已装包且随 run 号单调递增
+# [00v6 2026-12-06] run 号不可靠（新构建仍被已装包判降级）：versionCode 取时间戳分钟数与 run 号+100000 的较大者
 set -e
 # 用法: bash 00_version.sh v1.2.3-alpha02 [run号]
 # 将 Release 版本号同步到 App 的 versionName；versionCode 取 run 号（CI 自动取 GITHUB_RUN_NUMBER，本地可传第 2 个参数）
@@ -27,7 +28,11 @@ case "$RUN_NO" in *[!0-9]*) echo "run 号不是数字：$RUN_NO"; exit 1;; esac
 CURRENT_CODE=$(grep -oP 'versionCode = \K\d+' app/build.gradle.kts | head -1)
 [ -n "$CURRENT_CODE" ] || { echo "读不到 versionCode"; exit 1; }
 [ "$(grep -Fc "versionCode = $CURRENT_CODE" app/build.gradle.kts)" = 1 ] || { echo "versionCode 锚点不唯一"; exit 1; }
-NEW_CODE=$((RUN_NO + 100000)) # [00v2][00v5] 偏移 100000，防已装高 versionCode 包判降级
+RUN_CODE=$((RUN_NO + 100000)) # [00v2][00v5] 偏移 100000，防已装高 versionCode 包判降级
+TIME_CODE=$(( $(date +%s) / 60 )) # [00v6] 时间戳分钟数，单调递增
+[ "$TIME_CODE" -gt 0 ] || { echo "[00v6] 时间戳分钟数异常：$TIME_CODE"; exit 1; }
+NEW_CODE=$RUN_CODE
+[ "$TIME_CODE" -gt "$NEW_CODE" ] && NEW_CODE=$TIME_CODE # [00v6] 取较大者
 [ "$NEW_CODE" -ge "$CURRENT_CODE" ] || { echo "run 号 $NEW_CODE 小于基线 $CURRENT_CODE，拒绝写入（防降级）"; exit 1; }
 sed -i "s/versionCode = $CURRENT_CODE/versionCode = $NEW_CODE/" app/build.gradle.kts
 grep -Fq "versionName = \"$APP_VERSION\"" app/build.gradle.kts || { echo "versionName 写入失败"; exit 1; }
