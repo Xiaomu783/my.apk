@@ -33,6 +33,9 @@
 #      （如 g1.0.1⁺）不再把末段解析成 0 误判已是最新；同版走 APK updated_at 逻辑。
 #   ⑨ [50v9]（2026-12-06 修 bug）：缓存直装/续传须 asset id+updated_at+size 与 sidecar
 #      meta 全一致，不一致删缓存重下（原只比 size 会装旧包）；asset 取 updated_at 最新。
+#   ⑩ [50v10]（2026-12-06 构建红修复）：v9 替换 checkUpdate 两处缓存调用时行尾注释
+#      吞掉了原行尾的 != null，File? 直接赋给 Boolean（CI SettingsPage.kt:187,194）；
+#      v10 把 != null 移回注释前。
 #   ④ Manifest 不用改：REQUEST_INSTALL_PACKAGES 与 FileProvider（cache-path）已在基线里。
 #
 # 约定：set -e；UTF-8/LF；幂等可重入（重跑只跳过已完成的步骤，不报错）；
@@ -2347,5 +2350,36 @@ grep -F -q "cachedApkIfComplete(appContext, outcome.release)" "$SP" || die "9 �
 if grep -F -q "cachedApkIfComplete(appContext, release.apkSize)" "$SP"; then die "9 收尾：SettingsPage 仍有只比 size 的旧调用"; fi
 if grep -F -q '!!' "$UP"; then die "9 收尾：AppUpdater 含裸 !!"; fi
 info "[50v9] 缓存身份校验完成"
+# ============ 10. [50v10] 修 v9 行尾注释吞 != null（构建红） ============
+# 根因：[50v5] 生成行是 _apkCached.value = cachedApkIfComplete(..., outcome.release.apkSize) != null，
+# [50v9] 只替换了 apkSize) 之前的子串并在替换文本末尾加了 // 注释，原行尾的 != null 落进注释，
+# 变成 File? 直接赋给 Boolean，CI 报 SettingsPage.kt:187,194 Assignment type mismatch。
+# 修法：把 != null 移到注释前，[50v9] 标记保留（v9 守卫靠 cachedApkIfComplete(appContext, outcome.release) 计数）。
+info "== 10. [50v10] 修 != null 被注释吞 =="
+[ -f "$SP" ] || die "[50v10] 缺失前置文件: $SP"
+python3 - "$SP" <<'PYEOF10'
+import sys
+path = sys.argv[1]
+s = open(path, encoding="utf-8").read()
+broken = "_apkCached.value = AppUpdater.cachedApkIfComplete(appContext, outcome.release) // [50v9] 身份三验 != null"
+fixed = "_apkCached.value = AppUpdater.cachedApkIfComplete(appContext, outcome.release) != null // [50v9][50v10] 身份三验"
+brace_before = s.count("{") - s.count("}")
+if fixed in s:
+    assert s.count(fixed) == 2, "[50v10] SettingsPage 修复行锚点异常（期望 2，实际 %d）" % s.count(fixed)
+    assert broken not in s, "[50v10] SettingsPage 仍有被注释吞 != null 的坏行"
+    print("[50v10] SettingsPage 两处赋值已修复，跳过")
+else:
+    assert s.count(broken) == 2, "[50v10] SettingsPage 坏行锚点异常（期望 2，实际 %d）" % s.count(broken)
+    s = s.replace(broken, fixed)
+    assert s.count(fixed) == 2, "[50v10] SettingsPage 修复后计数异常（期望 2，实际 %d）" % s.count(fixed)
+    open(path, "w", encoding="utf-8").write(s)
+    print("[50v10] SettingsPage 两处 != null 已移回注释前")
+brace_after = s.count("{") - s.count("}")
+assert brace_after == brace_before, "[50v10] SettingsPage.kt 花括号差值变了：改前 %d，改后 %d" % (brace_before, brace_after)
+print("[50v10] SettingsPage.kt 花括号差值未变")
+PYEOF10
+assert_count "$SP" "_apkCached.value = AppUpdater.cachedApkIfComplete(appContext, outcome.release) != null // [50v9][50v10]" 2 "10 收尾两处赋值"
+if grep -F -q "身份三验 != null" "$SP"; then die "10 收尾：SettingsPage 仍有 != null 被注释吞的坏行"; fi
+info "[50v10] != null 修复完成"
 echo "=== [50] 应用内检查更新脚本执行完成 ==="
 echo "[50] 推后步骤：用户在网页端给 build.yml 加 50 调用行（放 49 之后）→ 手动触发 workflow_dispatch → 按验收清单装机验证。"
