@@ -44,6 +44,9 @@
 # App 私有目录，退出/手动按钮可还原；诊断段加 moyu 目录清单与
 # moyu/quark 字符集结构。文案分级：注入成功才称已同步，共享文件
 # 写入成功只称已写入、播放验证为准，不做假。
+# [56v8] UC/百度类推 moyu 共享文件：夸克 moyu/quark 实测通（配置中心
+# 认账号、玩偶不弹框）；UC/百度文件名 moyu/uc、moyu/baidu 为类推假设
+# 待实测，照夸克同款写入+备份/还原，文案只称已写入、播放验证为准。
 # 调研依据：cloud_login_research/REPORT.md。
 #
 # 用法：build.yml 在 54 步之后、“设置 JDK”之前加：
@@ -3571,3 +3574,237 @@ grep -q "还原源内登录文件" "${PKG}/ui/page/CloudAccountPage.kt" || die "
 grep -q "播放验证为准" "${PKG}/ui/page/CloudAccountPage.kt" || die "[56v7] CloudAccountPage 分级文案缺失"
 
 info "[56v7] 摸鱼共享文件写入完成"
+
+# --- [56v8] UC/百度类推 moyu 共享文件 moyu/uc、moyu/baidu ---
+# 夸克 moyu/quark 纯文本 cookie 写入已实测通；UC/百度文件名类推待实测。
+# 三盘共用每盘独立 SyncSummary.moyuShared 字段（v7 已建，diag/moyuShared
+# 形状不动），文案分级同夸克：只称已写入、播放验证为准，不宣称已同步。
+
+# [56v8] CloudAccountStore：moyu 共享文件泛化到三盘。
+python3 - "${PKG}/util/CloudAccountStore.kt" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[56v8]' in s:
+    print('[56v8] CloudAccountStore 已应用，跳过')
+    sys.exit(0)
+
+def rep(old, new, label):
+    global s
+    assert s.count(old) == 1, '[56v8] %s 锚点异常（期望 1，实际 %d）' % (label, s.count(old))
+    s = s.replace(old, new)
+
+rep(
+    """    fun moyuSharedWritten(drive: String, summary: SyncSummary?): Boolean {
+        if (drive != DRIVE_QUARK || !isLoggedIn(drive) || summary == null) return false
+""",
+    """    fun moyuSharedWritten(drive: String, summary: SyncSummary?): Boolean {
+        // [56v8] 三盘同判：moyu/<drive> 写入成功（UC/百度文件名类推待实测）
+        if (!isLoggedIn(drive) || summary == null) return false
+""",
+    'moyuSharedWritten 三盘',
+)
+rep(
+    """            // [56v7] 摸鱼共享文件 filesDir/moyu/quark（仅夸克、仅已登录）
+            val moyuShared = if (drive == DRIVE_QUARK) {
+                runCatching { writeMoyuShared(c) }
+                    .onFailure {
+                        AppLog.e("echo-cloud moyuShared failed " + it.message)
+                    }
+                    .getOrDefault("fail")
+            } else {
+                "na"
+            }
+            recordFileSync(drive, moyu, pizazz, wex, moyuShared) // [56v3][56v7]
+""",
+    """            // [56v7][56v8] 摸鱼共享文件 filesDir/moyu/<drive>（仅已登录；
+            // 夸克实测通，UC/百度文件名类推待实测）
+            val moyuShared = runCatching { writeMoyuShared(drive, c) }
+                .onFailure {
+                    AppLog.e("echo-cloud moyuShared failed drive=" + drive + " " + it.message)
+                }
+                .getOrDefault("fail")
+            recordFileSync(drive, moyu, pizazz, wex, moyuShared) // [56v3][56v7][56v8]
+""",
+    'distribute moyuShared 三盘',
+)
+rep(
+    """        // [56v7] 退出夸克还原源内登录文件（有备份还原、无备份删我方写入）
+        if (drive == DRIVE_QUARK) {
+            runCatching { restoreMoyuShared() }
+                .onFailure { AppLog.e("echo-cloud moyuShared restore failed " + it.message) }
+        }
+""",
+    """        // [56v7][56v8] 退出还原源内登录文件（有备份还原、无备份删我方写入）
+        runCatching { restoreMoyuShared(drive) }
+            .onFailure {
+                AppLog.e("echo-cloud moyuShared restore failed drive=" + drive + " " + it.message)
+            }
+""",
+    'logout 还原三盘',
+)
+rep(
+    """    private fun moyuSharedFile(context: Context): File =
+        File(File(context.filesDir, "moyu"), "quark")
+""",
+    """    // [56v8] 文件名即 drive 值：quark 实测通，uc/baidu 类推待实测。
+    private fun moyuSharedFile(context: Context, drive: String): File =
+        File(File(context.filesDir, "moyu"), drive)
+""",
+    'moyuSharedFile 三盘',
+)
+rep(
+    """    private fun writeMoyuShared(cookie: String): String {
+        val context = AppContextHolder.context() ?: return "fail"
+        val target = moyuSharedFile(context)
+        val backupDir = moyuBackupDir(context)
+        val stateFile = File(backupDir, "moyu_quark.state")
+        if (!stateFile.isFile) {
+            if (!backupDir.exists()) backupDir.mkdirs()
+            if (target.isFile) {
+                val bytes = target.readBytes()
+                File(backupDir, "moyu_quark.bak").writeBytes(bytes)
+                stateFile.writeText("existed", Charsets.UTF_8)
+                AppLog.i("echo-cloud moyuShared backup len=" + bytes.size)
+            } else {
+                stateFile.writeText("absent", Charsets.UTF_8)
+                AppLog.i("echo-cloud moyuShared backup absent")
+            }
+        }
+        target.parentFile?.mkdirs()
+        target.writeText(cookie, Charsets.UTF_8)
+        AppLog.i("echo-cloud moyuShared written len=" + cookie.length)
+        return "ok"
+    }
+""",
+    """    private fun writeMoyuShared(drive: String, cookie: String): String {
+        val context = AppContextHolder.context() ?: return "fail"
+        val target = moyuSharedFile(context, drive)
+        val backupDir = moyuBackupDir(context)
+        // [56v8] 各盘独立备份；夸克名 moyu_quark 与 v7 一致，旧备份可还原。
+        val stateFile = File(backupDir, "moyu_" + drive + ".state")
+        if (!stateFile.isFile) {
+            if (!backupDir.exists()) backupDir.mkdirs()
+            if (target.isFile) {
+                val bytes = target.readBytes()
+                File(backupDir, "moyu_" + drive + ".bak").writeBytes(bytes)
+                stateFile.writeText("existed", Charsets.UTF_8)
+                AppLog.i("echo-cloud moyuShared backup drive=" + drive + " len=" + bytes.size)
+            } else {
+                stateFile.writeText("absent", Charsets.UTF_8)
+                AppLog.i("echo-cloud moyuShared backup absent drive=" + drive)
+            }
+        }
+        target.parentFile?.mkdirs()
+        target.writeText(cookie, Charsets.UTF_8)
+        AppLog.i("echo-cloud moyuShared written drive=" + drive + " len=" + cookie.length)
+        return "ok"
+    }
+""",
+    'writeMoyuShared 三盘',
+)
+rep(
+    """    fun restoreMoyuShared(): Boolean {
+        val context = AppContextHolder.context() ?: return false
+        val target = moyuSharedFile(context)
+        val backupDir = moyuBackupDir(context)
+        val stateFile = File(backupDir, "moyu_quark.state")
+        val bakFile = File(backupDir, "moyu_quark.bak")
+        if (!stateFile.isFile) {
+            AppLog.i("echo-cloud moyuShared restore skipped no-backup")
+            return false
+        }
+""",
+    """    fun restoreMoyuShared(drive: String): Boolean {
+        val context = AppContextHolder.context() ?: return false
+        val target = moyuSharedFile(context, drive)
+        val backupDir = moyuBackupDir(context)
+        val stateFile = File(backupDir, "moyu_" + drive + ".state")
+        val bakFile = File(backupDir, "moyu_" + drive + ".bak")
+        if (!stateFile.isFile) {
+            AppLog.i("echo-cloud moyuShared restore skipped no-backup drive=" + drive)
+            return false
+        }
+""",
+    'restoreMoyuShared 三盘',
+)
+rep(
+    '            AppLog.i("echo-cloud moyuShared restored len=" + bytes.size)\n',
+    '            AppLog.i("echo-cloud moyuShared restored drive=" + drive + " len=" + bytes.size)\n',
+    'restore 日志 drive',
+)
+rep(
+    '            AppLog.i("echo-cloud moyuShared restored absent")\n',
+    '            AppLog.i("echo-cloud moyuShared restored absent drive=" + drive)\n',
+    'restore absent 日志 drive',
+)
+rep(
+    """            add(File(context.filesDir, "cloud_backup/moyu_quark.state")) // [56v7]
+""",
+    """            add(File(context.filesDir, "cloud_backup/moyu_quark.state")) // [56v7]
+            add(File(context.filesDir, "moyu/uc")) // [56v8]
+            add(File(context.filesDir, "moyu/baidu")) // [56v8]
+            add(File(context.filesDir, "cloud_backup/moyu_uc.bak")) // [56v8]
+            add(File(context.filesDir, "cloud_backup/moyu_uc.state")) // [56v8]
+            add(File(context.filesDir, "cloud_backup/moyu_baidu.bak")) // [56v8]
+            add(File(context.filesDir, "cloud_backup/moyu_baidu.state")) // [56v8]
+""",
+    'diagOwnPaths uc/baidu',
+)
+open(path, 'w', encoding='utf-8').write(s)
+print('[56v8] CloudAccountStore 已写入')
+PYEOF
+grep -q "writeMoyuShared(drive, c)" "${PKG}/util/CloudAccountStore.kt" || die "[56v8] CloudAccountStore 三盘写入缺失"
+grep -q "fun restoreMoyuShared(drive: String)" "${PKG}/util/CloudAccountStore.kt" || die "[56v8] CloudAccountStore 三盘还原缺失"
+
+# [56v8] CloudAccountPage：还原按钮三盘 + 副标题文件名按盘。
+python3 - "${PKG}/ui/page/CloudAccountPage.kt" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[56v8]' in s:
+    print('[56v8] CloudAccountPage 已应用，跳过')
+    sys.exit(0)
+
+def rep(old, new, label):
+    global s
+    assert s.count(old) == 1, '[56v8] %s 锚点异常（期望 1，实际 %d）' % (label, s.count(old))
+    s = s.replace(old, new)
+
+rep(
+    """                sharedWritten ->
+                    "moyu/quark 已写入 · " + syncTime + "，播放验证为准" // [56v7]
+""",
+    """                sharedWritten ->
+                    "moyu/" + drive + " 已写入 · " + syncTime + "，播放验证为准" // [56v7][56v8]
+""",
+    'page 副标题按盘',
+)
+rep(
+    """                if (loggedIn && drive == CloudAccountStore.DRIVE_QUARK) {
+                    // [56v7] 手动还原源内登录文件（备份在 App 私有目录）
+                    SettingsCard(SettingsCardPosition.MIDDLE) {
+                        SettingsRow(
+                            title = "还原源内登录文件",
+                            subtitle = "把 moyu/quark 还原成写入前的源内文件",
+""",
+    """                if (loggedIn) {
+                    // [56v7][56v8] 手动还原源内登录文件（备份在 App 私有目录）
+                    SettingsCard(SettingsCardPosition.MIDDLE) {
+                        SettingsRow(
+                            title = "还原源内登录文件",
+                            subtitle = "把 moyu/" + drive + " 还原成写入前的源内文件",
+""",
+    'page 还原按钮三盘',
+)
+rep(
+    "                                        CloudAccountStore.restoreMoyuShared()\n",
+    "                                        CloudAccountStore.restoreMoyuShared(drive) // [56v8]\n",
+    'page 还原调用按盘',
+)
+open(path, 'w', encoding='utf-8').write(s)
+print('[56v8] CloudAccountPage 已写入')
+PYEOF
+grep -q "restoreMoyuShared(drive)" "${PKG}/ui/page/CloudAccountPage.kt" || die "[56v8] CloudAccountPage 还原调用缺失"
+
+info "[56v8] UC/百度 moyu 共享文件类推写入完成"
