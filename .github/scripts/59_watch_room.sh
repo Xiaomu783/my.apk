@@ -12,6 +12,7 @@
 # [59v11] 全屏聊天按参考图排版：大字气泡、胶囊输入框内真实表情/语音按钮。
 # [59v12] 聊天文字气泡与语音气泡一起调小，输入框保持大字。
 # [59v13] 右下头像右划收起后只留房主头像，点房主展开。
+# [59v14] 只有右上一起看随控制栏隐身，左右不变；点一起看关闭/展开左右。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -345,8 +346,8 @@ patch_file(
             "                    // [59v8] 横屏直播式：左下透明聊天，右下成员头像。\n"
             "                    WatchRoomOverlay(\n"
             "                        state = watchRoomState,\n"
+            "                        controlsVisible = container?.uiState()?.controlsVisible == true,\n"
             "                        modifier = Modifier.fillMaxSize(),\n"
-            "                        onClose = { roomPanelOpen = false },\n"
             "                    )\n"
             "                } else {\n"
             "                    Box(\n"
@@ -2451,6 +2452,7 @@ import kotlinx.coroutines.delay
 // [59v11] 全屏聊天按参考图排版：大字气泡、胶囊输入框内真实表情/语音按钮。
 // [59v12] 聊天文字气泡与语音气泡一起调小，输入框保持大字。
 // [59v13] 右下头像右划收起后只留房主头像，点房主展开。
+// [59v14] 只有右上一起看随控制栏隐身，左右不变；点一起看关闭/展开左右。
 // 颜色全部走 MaterialTheme.colorScheme，不写死颜色。
 
 class WatchRoomActivity : BaseActivity() {
@@ -3433,19 +3435,20 @@ private fun WatchAvatar(
 @Composable
 fun WatchRoomOverlay(
     state: WatchRoomState,
+    controlsVisible: Boolean,
     modifier: Modifier = Modifier,
-    onClose: () -> Unit,
 ) {
     var showMembers by rememberSaveable(state.roomCode) { mutableStateOf(false) }
     var membersCollapsed by rememberSaveable(state.roomCode) { mutableStateOf(false) }
     var chatCollapsed by rememberSaveable(state.roomCode) { mutableStateOf(false) }
-    DisposableEffect(state.roomCode, chatCollapsed) {
-        WatchRoomManager.setChatVisible(!chatCollapsed)
+    var sidesVisible by rememberSaveable(state.roomCode) { mutableStateOf(true) }
+    DisposableEffect(state.roomCode, sidesVisible, chatCollapsed) {
+        WatchRoomManager.setChatVisible(sidesVisible && !chatCollapsed)
         onDispose { WatchRoomManager.setChatVisible(false) }
     }
     BoxWithConstraints(modifier = modifier.imePadding()) {
         // [59v8] 参考腾讯一起看：左下透明聊天，右下成员，成员面板从右侧展开。
-        if (chatCollapsed) {
+        if (sidesVisible && chatCollapsed) {
             Surface(
                 color = Color.Black.copy(alpha = 0.48f),
                 contentColor = Color.White,
@@ -3482,7 +3485,7 @@ fun WatchRoomOverlay(
                     }
                 }
             }
-        } else {
+        } else if (sidesVisible) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -3508,26 +3511,28 @@ fun WatchRoomOverlay(
             }
         }
 
-        Surface(
-            color = Color.Black.copy(alpha = 0.42f),
-            contentColor = Color.White,
-            shape = MaterialTheme.shapes.large,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 54.dp, end = 14.dp)
-                .clickable(onClick = onClose),
-        ) {
-            Text(
-                text = "一起看 ${state.roomCode} · 关闭",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            )
+        if (controlsVisible) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.42f),
+                contentColor = Color.White,
+                shape = MaterialTheme.shapes.large,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 54.dp, end = 14.dp)
+                    .clickable { sidesVisible = !sidesVisible },
+            ) {
+                Text(
+                    text = "一起看 ${state.roomCode} · " + if (sidesVisible) "关闭" else "展开",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                )
+            }
         }
 
-        if (showMembers) {
+        if (sidesVisible && showMembers) {
             Card(
                 colors = CardDefaults.cardColors(
                     containerColor = Color.Black.copy(alpha = 0.88f),
@@ -3571,7 +3576,7 @@ fun WatchRoomOverlay(
                     )
                 }
             }
-        } else if (membersCollapsed) {
+        } else if (sidesVisible && membersCollapsed) {
             // [59v13] 收起后只留房主在外面，点房主头像重新展开全部成员。
             val host = state.members.firstOrNull { it.isOwner } ?: state.members.firstOrNull()
             if (host != null) {
@@ -3584,7 +3589,7 @@ fun WatchRoomOverlay(
                     WatchAvatar(member = host, size = 44.dp)
                 }
             }
-        } else {
+        } else if (sidesVisible) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
