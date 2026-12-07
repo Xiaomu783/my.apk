@@ -8,6 +8,8 @@
 # [55v3] 彩虹圆=复位（莫奈开+默认种子/风格/SPEC），刷新图标同复位，自定义只走 + 号；
 # 莫奈开时配色风格/色彩规范也能调：取系统动态种子色（system_accent1_500）按所选
 # PaletteStyle+specVersion 重新生成方案，切换立刻变色。
+# [55v4] 配色风格下拉弹窗太长（10 项撑满屏）：ThemeDropdownRow 的 DropdownMenu 限高
+# 280.dp（约 5 项）超出滚动，色彩规范下拉共用同一行组件、同规格；选中/点击逻辑不变。
 set -e
 cd avbox
 python3 - <<'PYEOF'
@@ -681,10 +683,42 @@ ats = rep(ats, """    fun resolveScheme(context: Context, config: ThemeConfig, d
 pathlib.Path(ATS).write_text(ats, encoding="utf-8")
 print("[55v3] 彩虹复位 + 莫奈风格/SPEC 已落盘")
 PYEOF
+python3 - <<'PYEOF'
+import pathlib, sys
+def die(m): print("[55v4] ERROR " + m); sys.exit(1)
+def read(p):
+    f = pathlib.Path(p)
+    if not f.exists(): die("缺失文件 " + p)
+    return f.read_text(encoding="utf-8")
+def rep(s, old, new, label):
+    n = s.count(old)
+    if n != 1: die("%s 锚点异常（期望 1，实际 %d）" % (label, n))
+    return s.replace(old, new, 1)
+
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt"
+page = read(PAGE)
+if "[55v4]" in page:
+    if "Modifier.heightIn(max = 280.dp)" not in page: die("已标记但缺下拉限高")
+    print("[55v4] 已应用，跳过"); sys.exit(0)
+
+# ---- 下拉弹窗限高：风格/规范共用 ThemeDropdownRow，一处同规格 ----
+s = rep(page,
+        "        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {",
+        """        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.heightIn(max = 280.dp), // [55v4] 限高约 5 项，超出滚动
+        ) {""",
+        "下拉弹窗限高")
+pathlib.Path(PAGE).write_text(s, encoding="utf-8")
+print("[55v4] 下拉弹窗限高已落盘")
+PYEOF
 grep -F -q "[55v1]" app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt || { echo "[55v1] 收尾缺标记"; exit 1; }
 grep -F -q "specVersion = spec" app/src/main/java/com/github/avbox/osc/ui/theme/AppThemeState.kt || { echo "[55v1] 收尾缺 specVersion"; exit 1; }
 grep -F -q "PaletteStyle.Cmf() to R.string.theme_style_cmf" app/src/main/java/com/github/avbox/osc/ui/theme/ThemeConfig.kt || { echo "[55v2] 收尾缺 Cmf 列表项"; exit 1; }
 grep -F -q "tertiarySeedColor" app/src/main/java/com/github/avbox/osc/ui/theme/AppThemeState.kt || { echo "[55v2] 收尾缺 tertiarySeedColor"; exit 1; }
 grep -F -q "[55v3]" app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt || { echo "[55v3] 收尾缺标记"; exit 1; }
 grep -F -q "system_accent1_500" app/src/main/java/com/github/avbox/osc/ui/theme/AppThemeState.kt || { echo "[55v3] 收尾缺莫奈种子色"; exit 1; }
-echo "[55v3] done"
+grep -F -q "[55v4]" app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt || { echo "[55v4] 收尾缺标记"; exit 1; }
+grep -F -q "Modifier.heightIn(max = 280.dp)" app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt || { echo "[55v4] 收尾缺下拉限高"; exit 1; }
+echo "[55v4] done"
