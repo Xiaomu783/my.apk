@@ -3,6 +3,7 @@
 # [59v2] 服务器地址内置固定，不在页面显示或编辑，避免误删。
 # [59v3] 取消二维码、扫码、复制邀请与刷新按钮，只显示 6 位纯数字房间码。
 # [59v4] 公开房间列表：默认公开可关；剧名默认不显示，房主可单独打开。
+# [59v5] 房间简介（创建可选、房主可改、公开卡片显示）与按住说话语音消息。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -11,8 +12,8 @@
 # 房主独占播放/暂停/拖动/倍速/切集/换线路/换剧；成员本地可调音量/亮度/
 # 弹幕/字幕/全屏，自动跳同一 sourceKey/vodId/lineFlag/episode，找不到明确
 # 失败停大厅可重试。半屏底部抽屉、全屏顶栏人数未读、横屏右侧面板、
-# 竖屏底部抽屉。容量 8 人，聊天 text/emoji/未读/系统消息。
-# 无语音、无屏幕共享。
+# 竖屏底部抽屉。容量 8 人，聊天 text/emoji/按住说话语音/未读/系统消息；
+# 语音最长 30 秒、点按播放、音频只实时广播不进历史。无实时语音/屏幕共享。
 #
 # 后端协议严格对齐 backend/README.md：POST /api/rooms 创建并返回
 # session/snapshot；WS /api/rooms/:code/ws 后发 room.join；客户端消息
@@ -1103,6 +1104,8 @@ data class WatchChat(
     val nickname: String,
     val content: String,
     val serverTimeMs: Long,
+    val durationMs: Long = 0L, // [59v5] 按住说话
+    val audioBase64: String = "", // [59v5] 只保留实时广播音频，不进历史快照
 )
 
 data class WatchPublicRoom(
@@ -1114,6 +1117,7 @@ data class WatchPublicRoom(
     val showTitle: Boolean,
     val title: String,
     val episodeName: String,
+    val description: String = "", // [59v5] 房间简介
 )
 
 data class WatchRoomState(
@@ -1125,6 +1129,7 @@ data class WatchRoomState(
     val isOwner: Boolean = false,
     val isPublic: Boolean = true,
     val showTitle: Boolean = false,
+    val description: String = "", // [59v5] 房间简介
     val connected: Boolean = false,
     val connecting: Boolean = false,
     val members: List<WatchMember> = emptyList(),
@@ -1232,6 +1237,7 @@ object WatchRoomManager {
         initialPlayback: WatchPlaybackInput?,
         isPublic: Boolean = true,
         showTitle: Boolean = false,
+        description: String = "",
     ) {
         ensureInit(context)
         val cleanNickname = nickname.trim().take(24)
@@ -1249,6 +1255,7 @@ object WatchRoomManager {
                         .put("nickname", cleanNickname)
                         .put("isPublic", isPublic)
                         .put("showTitle", showTitle)
+                        .put("description", description.trim().take(80)) // [59v5]
                     if (password.isNotEmpty()) body.put("password", password.take(64))
                     if (initialPlayback != null) body.put("playback", playbackInputJson(initialPlayback))
                     val request = Request.Builder()
@@ -1286,6 +1293,7 @@ object WatchRoomManager {
                         isOwner = true,
                         isPublic = json.optBoolean("isPublic", isPublic),
                         showTitle = json.optBoolean("showTitle", showTitle),
+                        description = json.optStringClean("description"),
                         connected = false,
                         connecting = true,
                         members = emptyList(),
@@ -1332,6 +1340,7 @@ object WatchRoomManager {
                 roomCode = code,
                 selfId = "",
                 isOwner = false,
+                description = "",
                 connected = false,
                 connecting = true,
                 members = emptyList(),
@@ -1381,6 +1390,7 @@ object WatchRoomManager {
                                         showTitle = room.optBoolean("showTitle", false),
                                         title = room.optStringClean("title"),
                                         episodeName = room.optStringClean("episodeName"),
+                                        description = room.optStringClean("description"),
                                     ),
                                 )
                             }
@@ -1393,7 +1403,7 @@ object WatchRoomManager {
         }
     }
 
-    fun setVisibility(context: Context, isPublic: Boolean? = null, showTitle: Boolean? = null) {
+    fun setVisibility(context: Context, isPublic: Boolean? = null, showTitle: Boolean? = null, description: String? = null) { // [59v5]
         ensureInit(context)
         val current = _state.value
         if (!current.isOwner || current.roomCode.isEmpty() || ownerToken.isEmpty()) return
@@ -1404,6 +1414,7 @@ object WatchRoomManager {
                     val body = JSONObject().put("ownerToken", ownerToken)
                     if (isPublic != null) body.put("isPublic", isPublic)
                     if (showTitle != null) body.put("showTitle", showTitle)
+                    if (description != null) body.put("description", description.trim().take(80))
                     val request = Request.Builder()
                         .url(server + "/api/rooms/" + current.roomCode + "/visibility")
                         .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -1423,6 +1434,7 @@ object WatchRoomManager {
                     it.copy(
                         isPublic = room?.optBoolean("isPublic", isPublic ?: it.isPublic) ?: (isPublic ?: it.isPublic),
                         showTitle = room?.optBoolean("showTitle", showTitle ?: it.showTitle) ?: (showTitle ?: it.showTitle),
+                        description = room?.optStringClean("description") ?: (description?.trim()?.take(80) ?: it.description),
                         error = null,
                     )
                 }
@@ -1464,6 +1476,21 @@ object WatchRoomManager {
                 .put("kind", safeKind)
                 .put("content", clean.take(if (safeKind == "emoji") 32 else 500)),
         )
+    }
+
+    fun sendVoice(durationMs: Long, audioBase64: String): Boolean { // [59v5] 按住说话
+        if (!_state.value.connected) return false
+        if (durationMs !in 500L..30_000L) return false
+        if (audioBase64.length !in 100..90_000) return false
+        send(
+            JSONObject()
+                .put("type", "chat.send")
+                .put("kind", "voice")
+                .put("durationMs", durationMs)
+                .put("audioFormat", "amr")
+                .put("audioBase64", audioBase64),
+        )
+        return true
     }
 
     fun requestSnapshot() {
@@ -1702,7 +1729,7 @@ object WatchRoomManager {
                         current
                     } else {
                         current.copy(
-                            chats = (current.chats + chat).takeLast(100),
+                            chats = trimVoiceAudio((current.chats + chat).takeLast(100)),
                             unread = if (!chatVisible && chat.memberId != current.selfId) {
                                 current.unread + 1
                             } else {
@@ -1794,7 +1821,16 @@ object WatchRoomManager {
         if (sessionResume.isNotEmpty()) resumeToken = sessionResume
         if (sessionOwner.isNotEmpty()) ownerToken = sessionOwner
         val members = parseMembers(json.optJSONArray("members"))
-        val chats = parseChats(json.optJSONArray("chats"))
+        val oldAudio = _state.value.chats
+            .filter { it.audioBase64.isNotEmpty() }
+            .associate { it.id to it.audioBase64 }
+        val chats = trimVoiceAudio(parseChats(json.optJSONArray("chats")).map { chat ->
+            if (chat.audioBase64.isEmpty() && oldAudio.containsKey(chat.id)) {
+                chat.copy(audioBase64 = oldAudio.getValue(chat.id))
+            } else {
+                chat
+            }
+        })
         val playback = parsePlayback(
             json.optJSONObject("playback"),
             json.optLong("serverTimeMs", 0L),
@@ -1810,6 +1846,7 @@ object WatchRoomManager {
                 isOwner = self?.optBoolean("isOwner", current.isOwner) ?: current.isOwner,
                 isPublic = room?.optBoolean("isPublic", current.isPublic) ?: current.isPublic,
                 showTitle = room?.optBoolean("showTitle", current.showTitle) ?: current.showTitle,
+                description = room?.optStringClean("description") ?: current.description,
                 connected = true,
                 connecting = false,
                 members = members,
@@ -1831,6 +1868,7 @@ object WatchRoomManager {
                 capacity = room?.optInt("capacity", current.capacity) ?: current.capacity,
                 isPublic = room?.optBoolean("isPublic", current.isPublic) ?: current.isPublic,
                 showTitle = room?.optBoolean("showTitle", current.showTitle) ?: current.showTitle,
+                description = room?.optStringClean("description") ?: current.description,
                 members = if (members.isEmpty()) current.members else members,
             )
         }
@@ -2088,6 +2126,7 @@ object WatchRoomManager {
                 roomCode = "",
                 selfId = "",
                 isOwner = false,
+                description = "",
                 connected = false,
                 connecting = false,
                 members = emptyList(),
@@ -2246,7 +2285,25 @@ object WatchRoomManager {
             nickname = json.optStringClean("nickname").ifEmpty { "系统" },
             content = json.optStringClean("content"),
             serverTimeMs = json.optLong("serverTimeMs", 0L),
+            durationMs = json.optLong("durationMs", 0L),
+            audioBase64 = json.optStringClean("audioBase64"),
         )
+    }
+
+    private fun trimVoiceAudio(chats: List<WatchChat>): List<WatchChat> {
+        // [59v5] 内存里最多留最近 10 条语音音频，旧的只留时长占位。
+        val keepIds = chats.asReversed()
+            .filter { it.kind == "voice" && it.audioBase64.isNotEmpty() }
+            .take(10)
+            .map { it.id }
+            .toSet()
+        return chats.map { chat ->
+            if (chat.kind == "voice" && chat.audioBase64.isNotEmpty() && chat.id !in keepIds) {
+                chat.copy(audioBase64 = "")
+            } else {
+                chat
+            }
+        }
     }
 
     private fun errorMessage(json: JSONObject, fallback: String): String {
@@ -2270,8 +2327,15 @@ EOF59
 cat > avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt <<'EOF59'
 package com.github.avbox.osc.ui
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -2287,6 +2351,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -2320,6 +2385,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.res.painterResource
@@ -2329,6 +2396,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.avbox.osc.R
+import com.github.avbox.osc.player.WatchChat
 import com.github.avbox.osc.player.WatchMember
 import com.github.avbox.osc.player.WatchPlaybackInput
 import com.github.avbox.osc.player.WatchPublicRoom
@@ -2338,9 +2406,11 @@ import com.github.avbox.osc.ui.base.BaseActivity
 import com.github.avbox.osc.ui.components.SheetHostScaffold
 import com.github.avbox.osc.ui.theme.AVBoxTheme
 import com.github.avbox.osc.ui.theme.enableTransparentEdgeToEdge
+import java.io.File
 import kotlinx.coroutines.delay
 
 // [59v1] 观影室页面：创建/加入、大厅、聊天/成员面板、浏览小房间条。
+// [59v5] 房间简介与按住说话：简介进公开卡片/大厅，语音点按播放。
 // 颜色全部走 MaterialTheme.colorScheme，不写死颜色。
 
 class WatchRoomActivity : BaseActivity() {
@@ -2467,6 +2537,7 @@ private fun WatchRoomEntry(
     var roomCode by rememberSaveable { mutableStateOf("") }
     var isPublic by rememberSaveable { mutableStateOf(true) }
     var showTitle by rememberSaveable { mutableStateOf(false) }
+    var description by rememberSaveable { mutableStateOf("") } // [59v5] 房间简介
     var publicRooms by remember { mutableStateOf<List<WatchPublicRoom>>(emptyList()) }
     var publicLoading by remember { mutableStateOf(false) }
     var publicError by remember { mutableStateOf<String?>(null) }
@@ -2578,7 +2649,18 @@ private fun WatchRoomEntry(
             )
         }
         if (mode == 0) {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = description,
+                onValueChange = { description = it.take(80) },
+                label = { Text("房间简介（可选）") },
+                placeholder = { Text("例如：周末一起看悬疑片") },
+                supportingText = { Text("${description.length}/80，公开房间卡片会显示") },
+                minLines = 1,
+                maxLines = 2,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(4.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2652,25 +2734,53 @@ private fun WatchRoomEntry(
                                 }
                             },
                     ) {
-                        Column(Modifier.padding(14.dp)) {
-                            Text(
-                                text = if (room.showTitle && room.title.isNotEmpty()) {
-                                    room.title + if (room.episodeName.isEmpty()) "" else " · " + room.episodeName
-                                } else {
-                                    "房主未公开剧名"
-                                },
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Spacer(Modifier.height(4.dp))
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = if (room.showTitle && room.title.isNotEmpty()) {
+                                        room.title + if (room.episodeName.isEmpty()) "" else " · " + room.episodeName
+                                    } else {
+                                        "房主未公开剧名"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (room.hasPassword) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        shape = CircleShape,
+                                    ) {
+                                        Text(
+                                            text = "有密码",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            if (room.description.isNotEmpty()) {
+                                Spacer(Modifier.height(5.dp))
+                                Text(
+                                    text = room.description,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(Modifier.height(7.dp))
                             Text(
                                 text = room.ownerNickname + " · " + room.onlineCount + "/" + room.capacity +
-                                    " 人 · 房间码 " + room.roomCode +
-                                    if (room.hasPassword) " · 有密码" else "",
+                                    " 人 · 房间码 " + room.roomCode,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -2698,6 +2808,7 @@ private fun WatchRoomEntry(
                                 initialPlayback,
                                 isPublic,
                                 showTitle,
+                                description,
                             )
                         } else {
                             WatchRoomManager.joinRoom(context, roomCode, nickname, password)
@@ -2734,6 +2845,10 @@ private fun WatchRoomLobby(
     }
     var confirmLeave by remember { mutableStateOf(false) }
     var confirmDissolve by remember { mutableStateOf(false) }
+    var editingDescription by rememberSaveable(state.roomCode) { mutableStateOf(false) }
+    var descriptionDraft by rememberSaveable(state.roomCode, state.description) {
+        mutableStateOf(state.description)
+    }
 
     Column(
         modifier = Modifier
@@ -2789,6 +2904,61 @@ private fun WatchRoomLobby(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
+                if (editingDescription && state.isOwner) {
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = descriptionDraft,
+                        onValueChange = { descriptionDraft = it.take(80) },
+                        label = { Text("房间简介") },
+                        placeholder = { Text("例如：周末一起看悬疑片") },
+                        supportingText = { Text("${descriptionDraft.length}/80") },
+                        minLines = 1,
+                        maxLines = 2,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextButton(
+                            onClick = {
+                                descriptionDraft = state.description
+                                editingDescription = false
+                            },
+                        ) { Text("取消") }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                WatchRoomManager.setVisibility(
+                                    context,
+                                    description = descriptionDraft,
+                                )
+                                editingDescription = false
+                            },
+                        ) { Text("保存简介") }
+                    }
+                } else {
+                    if (state.description.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = state.description,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (state.isOwner) {
+                        TextButton(
+                            onClick = {
+                                descriptionDraft = state.description
+                                editingDescription = true
+                            },
+                        ) {
+                            Text(if (state.description.isEmpty()) "添加简介" else "编辑简介")
+                        }
+                    }
+                }
                 if (state.isOwner) {
                     Spacer(Modifier.height(8.dp))
                     Row(
@@ -3146,7 +3316,53 @@ private fun memberStatusText(member: WatchMember): String {
 
 @Composable
 private fun WatchChatList(state: WatchRoomState, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
     val listState = rememberLazyListState()
+    var playingVoiceId by remember { mutableStateOf("") }
+    var voicePlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { voicePlayer?.release() }
+            voicePlayer = null
+        }
+    }
+    fun stopVoice() {
+        runCatching { voicePlayer?.stop() }
+        runCatching { voicePlayer?.release() }
+        voicePlayer = null
+        playingVoiceId = ""
+    }
+    fun toggleVoice(chat: WatchChat) {
+        if (chat.audioBase64.isEmpty()) return
+        if (playingVoiceId == chat.id) {
+            stopVoice()
+            return
+        }
+        stopVoice()
+        runCatching {
+            val file = File(context.cacheDir, "watch_voice_play.amr")
+            file.writeBytes(Base64.decode(chat.audioBase64, Base64.DEFAULT))
+            val player = MediaPlayer()
+            player.setDataSource(file.absolutePath)
+            player.setOnCompletionListener {
+                runCatching { it.release() }
+                if (voicePlayer === it) voicePlayer = null
+                if (playingVoiceId == chat.id) playingVoiceId = ""
+            }
+            player.setOnErrorListener { mp, _, _ ->
+                runCatching { mp.release() }
+                if (voicePlayer === mp) voicePlayer = null
+                if (playingVoiceId == chat.id) playingVoiceId = ""
+                true
+            }
+            player.prepare()
+            voicePlayer = player
+            playingVoiceId = chat.id
+            player.start()
+        }.onFailure {
+            stopVoice()
+        }
+    }
     LaunchedEffect(state.chats.size) {
         if (state.chats.isNotEmpty()) {
             listState.animateScrollToItem(state.chats.lastIndex)
@@ -3160,6 +3376,16 @@ private fun WatchChatList(state: WatchRoomState, modifier: Modifier = Modifier) 
     ) {
         items(state.chats, key = { it.id.ifEmpty { it.seq.toString() } }) { chat ->
             val mine = chat.memberId != null && chat.memberId == state.selfId
+            val bubbleColor = when {
+                chat.kind == "system" -> MaterialTheme.colorScheme.surfaceContainerHigh
+                mine -> MaterialTheme.colorScheme.primaryContainer
+                else -> MaterialTheme.colorScheme.surfaceContainerHigh
+            }
+            val bubbleContentColor = when {
+                chat.kind == "system" -> MaterialTheme.colorScheme.onSurfaceVariant
+                mine -> MaterialTheme.colorScheme.onPrimaryContainer
+                else -> MaterialTheme.colorScheme.onSurface
+            }
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = when {
@@ -3177,27 +3403,76 @@ private fun WatchChatList(state: WatchRoomState, modifier: Modifier = Modifier) 
                     Spacer(Modifier.height(2.dp))
                 }
                 Surface(
-                    color = when {
-                        chat.kind == "system" -> MaterialTheme.colorScheme.surfaceContainerHigh
-                        mine -> MaterialTheme.colorScheme.primaryContainer
-                        else -> MaterialTheme.colorScheme.surfaceContainerHigh
-                    },
-                    contentColor = when {
-                        chat.kind == "system" -> MaterialTheme.colorScheme.onSurfaceVariant
-                        mine -> MaterialTheme.colorScheme.onPrimaryContainer
-                        else -> MaterialTheme.colorScheme.onSurface
-                    },
+                    color = bubbleColor,
+                    contentColor = bubbleContentColor,
                     shape = MaterialTheme.shapes.medium,
+                    modifier = if (chat.kind == "voice" && chat.audioBase64.isNotEmpty()) {
+                        Modifier.clickable { toggleVoice(chat) }
+                    } else {
+                        Modifier
+                    },
                 ) {
-                    Text(
-                        text = chat.content,
-                        style = if (chat.kind == "emoji") {
-                            MaterialTheme.typography.headlineSmall
-                        } else {
-                            MaterialTheme.typography.bodyMedium
-                        },
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
+                    if (chat.kind == "voice") {
+                        val seconds = ((chat.durationMs + 999L) / 1000L).coerceAtLeast(1L)
+                        val playing = playingVoiceId == chat.id
+                        Column(
+                            modifier = Modifier
+                                .widthIn(min = 168.dp, max = 248.dp)
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = if (playing) "暂停" else "播放",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    repeat(12) { index ->
+                                        val seed = kotlin.math.abs(chat.id.hashCode() + index * 17)
+                                        Box(
+                                            modifier = Modifier
+                                                .width(3.dp)
+                                                .height((6 + seed % 13).dp)
+                                                .clip(CircleShape)
+                                                .background(bubbleContentColor),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = "${seconds}秒",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                text = if (chat.audioBase64.isEmpty()) {
+                                    "语音已过期"
+                                } else if (playing) {
+                                    "正在播放，点按暂停"
+                                } else {
+                                    "点按播放语音"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = chat.content,
+                            style = if (chat.kind == "emoji") {
+                                MaterialTheme.typography.headlineSmall
+                            } else {
+                                MaterialTheme.typography.bodyMedium
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
                 }
             }
         }
@@ -3215,7 +3490,96 @@ private fun WatchChatList(state: WatchRoomState, modifier: Modifier = Modifier) 
 
 @Composable
 private fun WatchChatInput() {
+    val context = LocalContext.current
     var text by rememberSaveable { mutableStateOf("") }
+    var recording by remember { mutableStateOf(false) }
+    var recordSeconds by remember { mutableStateOf(0) }
+    var voiceStatus by remember { mutableStateOf("") }
+    var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var voiceFile by remember { mutableStateOf<File?>(null) }
+    var recordStartedAt by remember { mutableStateOf(0L) }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        voiceStatus = if (granted) "麦克风已授权，再按住说话" else "没有麦克风权限，不能发语音"
+    }
+    fun releaseRecorder() {
+        runCatching { recorder?.release() }
+        recorder = null
+    }
+    fun stopRecording() {
+        if (!recording && recorder == null) return
+        val durationMs = (System.currentTimeMillis() - recordStartedAt).coerceAtLeast(0L)
+        val file = voiceFile
+        val currentRecorder = recorder
+        recording = false
+        recorder = null
+        val stopped = runCatching { currentRecorder?.stop() }.isSuccess
+        runCatching { currentRecorder?.release() }
+        if (!stopped || file == null || !file.exists() || durationMs < 700L) {
+            voiceStatus = "说话太短，没有发送"
+            runCatching { file?.delete() }
+            return
+        }
+        val sent = runCatching {
+            val bytes = file.readBytes()
+            val audioBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+            WatchRoomManager.sendVoice(durationMs.coerceAtMost(30_000L), audioBase64)
+        }.getOrDefault(false)
+        voiceStatus = if (sent) "" else "语音发送失败，请重试"
+        runCatching { file.delete() }
+    }
+    fun startRecording() {
+        if (recording) return
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            voiceStatus = "需要麦克风权限"
+            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        runCatching {
+            val file = File(context.cacheDir, "watch_voice_record.amr")
+            if (file.exists()) file.delete()
+            @Suppress("DEPRECATION")
+            val nextRecorder = MediaRecorder()
+            nextRecorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+            nextRecorder.setOutputFormat(MediaRecorder.OutputFormat.AMR_NB)
+            nextRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AMR_NB)
+            nextRecorder.setAudioSamplingRate(8_000)
+            nextRecorder.setAudioEncodingBitRate(12_200)
+            nextRecorder.setMaxDuration(30_000)
+            nextRecorder.setOutputFile(file.absolutePath)
+            nextRecorder.prepare()
+            nextRecorder.start()
+            voiceFile = file
+            recorder = nextRecorder
+            recordStartedAt = System.currentTimeMillis()
+            recordSeconds = 0
+            recording = true
+            voiceStatus = ""
+        }.onFailure {
+            releaseRecorder()
+            recording = false
+            voiceStatus = "录音启动失败，请检查麦克风"
+        }
+    }
+    LaunchedEffect(recording) {
+        while (recording) {
+            delay(200L)
+            recordSeconds = ((System.currentTimeMillis() - recordStartedAt) / 1000L)
+                .toInt()
+                .coerceIn(0, 30)
+            if (recordSeconds >= 30) stopRecording()
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { recorder?.stop() }
+            releaseRecorder()
+            runCatching { voiceFile?.delete() }
+        }
+    }
     Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf("😀", "😂", "👍", "❤️", "🍿").forEach { emoji ->
@@ -3240,6 +3604,62 @@ private fun WatchChatInput() {
                 },
                 enabled = text.isNotBlank(),
             ) { Text("发送") }
+        }
+        Spacer(Modifier.height(8.dp))
+        Surface(
+            color = if (recording) {
+                MaterialTheme.colorScheme.errorContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+            contentColor = if (recording) {
+                MaterialTheme.colorScheme.onErrorContainer
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            },
+            shape = MaterialTheme.shapes.large,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val down = awaitPointerEvent().changes
+                                .firstOrNull { it.changedToDown() } ?: continue
+                            down.consume()
+                            startRecording()
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes
+                                    .firstOrNull { it.id == down.id } ?: break
+                                change.consume()
+                                if (!change.pressed) break
+                            }
+                            stopRecording()
+                        }
+                    }
+                },
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = if (recording) {
+                        "松开发送 · ${recordSeconds}秒"
+                    } else {
+                        "按住说话"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+        if (voiceStatus.isNotEmpty()) {
+            Spacer(Modifier.height(5.dp))
+            Text(
+                text = voiceStatus,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }
