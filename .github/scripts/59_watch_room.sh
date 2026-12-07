@@ -2,6 +2,7 @@
 # [59v1] HarBox 观影室（一起看）App 端。
 # [59v2] 服务器地址内置固定，不在页面显示或编辑，避免误删。
 # [59v3] 取消二维码、扫码、复制邀请与刷新按钮，只显示 6 位纯数字房间码。
+# [59v4] 公开房间列表：默认公开可关；剧名默认不显示，房主可单独打开。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -11,7 +12,7 @@
 # 弹幕/字幕/全屏，自动跳同一 sourceKey/vodId/lineFlag/episode，找不到明确
 # 失败停大厅可重试。半屏底部抽屉、全屏顶栏人数未读、横屏右侧面板、
 # 竖屏底部抽屉。容量 8 人，聊天 text/emoji/未读/系统消息。
-# 无公开房间列表、无语音、无屏幕共享。
+# 无语音、无屏幕共享。
 #
 # 后端协议严格对齐 backend/README.md：POST /api/rooms 创建并返回
 # session/snapshot；WS /api/rooms/:code/ws 后发 room.join；客户端消息
@@ -1104,6 +1105,17 @@ data class WatchChat(
     val serverTimeMs: Long,
 )
 
+data class WatchPublicRoom(
+    val roomCode: String,
+    val ownerNickname: String,
+    val onlineCount: Int,
+    val capacity: Int,
+    val hasPassword: Boolean,
+    val showTitle: Boolean,
+    val title: String,
+    val episodeName: String,
+)
+
 data class WatchRoomState(
     val serverUrl: String = WatchRoomManager.DEFAULT_SERVER_URL,
     val nickname: String = "",
@@ -1111,6 +1123,8 @@ data class WatchRoomState(
     val capacity: Int = 8,
     val selfId: String = "",
     val isOwner: Boolean = false,
+    val isPublic: Boolean = true,
+    val showTitle: Boolean = false,
     val connected: Boolean = false,
     val connecting: Boolean = false,
     val members: List<WatchMember> = emptyList(),
@@ -1216,6 +1230,8 @@ object WatchRoomManager {
         nickname: String,
         password: String,
         initialPlayback: WatchPlaybackInput?,
+        isPublic: Boolean = true,
+        showTitle: Boolean = false,
     ) {
         ensureInit(context)
         val cleanNickname = nickname.trim().take(24)
@@ -1231,6 +1247,8 @@ object WatchRoomManager {
                 runCatching {
                     val body = JSONObject()
                         .put("nickname", cleanNickname)
+                        .put("isPublic", isPublic)
+                        .put("showTitle", showTitle)
                     if (password.isNotEmpty()) body.put("password", password.take(64))
                     if (initialPlayback != null) body.put("playback", playbackInputJson(initialPlayback))
                     val request = Request.Builder()
@@ -1266,6 +1284,8 @@ object WatchRoomManager {
                         roomCode = code,
                         selfId = memberId,
                         isOwner = true,
+                        isPublic = json.optBoolean("isPublic", isPublic),
+                        showTitle = json.optBoolean("showTitle", showTitle),
                         connected = false,
                         connecting = true,
                         members = emptyList(),
@@ -1328,6 +1348,88 @@ object WatchRoomManager {
             .put("requestId", nextRequestId("join"))
         if (password.isNotEmpty()) payload.put("password", password.take(64))
         connect(context, code, payload)
+    }
+
+    fun fetchPublicRooms(onResult: (List<WatchPublicRoom>, String?) -> Unit) {
+        val server = usableServer() ?: run {
+            onResult(emptyList(), _state.value.error)
+            return
+        }
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val request = Request.Builder().url(server + "/api/public-rooms").get().build()
+                    client.newCall(request).execute().use { response ->
+                        val text = response.body?.string().orEmpty()
+                        val json = if (text.isBlank()) JSONObject() else JSONObject(text)
+                        if (!response.isSuccessful) {
+                            throw IllegalStateException(errorMessage(json, "公开房间加载失败（HTTP ${response.code}）"))
+                        }
+                        val rooms = json.optJSONArray("rooms") ?: JSONArray()
+                        buildList {
+                            for (i in 0 until rooms.length()) {
+                                val room = rooms.optJSONObject(i) ?: continue
+                                val code = room.optStringClean("roomCode")
+                                if (code.isEmpty()) continue
+                                add(
+                                    WatchPublicRoom(
+                                        roomCode = code,
+                                        ownerNickname = room.optStringClean("ownerNickname").ifEmpty { "房主" },
+                                        onlineCount = room.optInt("onlineCount", 0),
+                                        capacity = room.optInt("capacity", 8),
+                                        hasPassword = room.optBoolean("hasPassword", false),
+                                        showTitle = room.optBoolean("showTitle", false),
+                                        title = room.optStringClean("title"),
+                                        episodeName = room.optStringClean("episodeName"),
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            result.onSuccess { onResult(it, null) }
+                .onFailure { onResult(emptyList(), it.message ?: "公开房间加载失败") }
+        }
+    }
+
+    fun setVisibility(context: Context, isPublic: Boolean? = null, showTitle: Boolean? = null) {
+        ensureInit(context)
+        val current = _state.value
+        if (!current.isOwner || current.roomCode.isEmpty() || ownerToken.isEmpty()) return
+        val server = usableServer() ?: return
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val body = JSONObject().put("ownerToken", ownerToken)
+                    if (isPublic != null) body.put("isPublic", isPublic)
+                    if (showTitle != null) body.put("showTitle", showTitle)
+                    val request = Request.Builder()
+                        .url(server + "/api/rooms/" + current.roomCode + "/visibility")
+                        .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                        .build()
+                    client.newCall(request).execute().use { response ->
+                        val text = response.body?.string().orEmpty()
+                        val json = if (text.isBlank()) JSONObject() else JSONObject(text)
+                        if (!response.isSuccessful) {
+                            throw IllegalStateException(errorMessage(json, "公开状态修改失败（HTTP ${response.code}）"))
+                        }
+                        json.optJSONObject("room")
+                    }
+                }
+            }
+            result.onSuccess { room ->
+                _state.update {
+                    it.copy(
+                        isPublic = room?.optBoolean("isPublic", isPublic ?: it.isPublic) ?: (isPublic ?: it.isPublic),
+                        showTitle = room?.optBoolean("showTitle", showTitle ?: it.showTitle) ?: (showTitle ?: it.showTitle),
+                        error = null,
+                    )
+                }
+            }.onFailure { error ->
+                _state.update { it.copy(error = error.message ?: "公开状态修改失败") }
+            }
+        }
     }
 
     fun leaveRoom() {
@@ -1558,6 +1660,7 @@ object WatchRoomManager {
                 applySnapshot(json)
                 saveSession(context)
             }
+            "room.updated",
             "room.member_joined", "room.member_reconnected",
             "room.member_disconnected", "room.member_left",
             "room.owner_disconnected", "room.owner_transferred" -> {
@@ -1705,6 +1808,8 @@ object WatchRoomManager {
                 selfId = self?.optStringClean("memberId")?.ifEmpty { current.selfId }
                     ?: current.selfId,
                 isOwner = self?.optBoolean("isOwner", current.isOwner) ?: current.isOwner,
+                isPublic = room?.optBoolean("isPublic", current.isPublic) ?: current.isPublic,
+                showTitle = room?.optBoolean("showTitle", current.showTitle) ?: current.showTitle,
                 connected = true,
                 connecting = false,
                 members = members,
@@ -1724,6 +1829,8 @@ object WatchRoomManager {
         _state.update { current ->
             current.copy(
                 capacity = room?.optInt("capacity", current.capacity) ?: current.capacity,
+                isPublic = room?.optBoolean("isPublic", current.isPublic) ?: current.isPublic,
+                showTitle = room?.optBoolean("showTitle", current.showTitle) ?: current.showTitle,
                 members = if (members.isEmpty()) current.members else members,
             )
         }
@@ -2198,6 +2305,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -2223,12 +2331,14 @@ import androidx.compose.ui.unit.dp
 import com.github.avbox.osc.R
 import com.github.avbox.osc.player.WatchMember
 import com.github.avbox.osc.player.WatchPlaybackInput
+import com.github.avbox.osc.player.WatchPublicRoom
 import com.github.avbox.osc.player.WatchRoomManager
 import com.github.avbox.osc.player.WatchRoomState
 import com.github.avbox.osc.ui.base.BaseActivity
 import com.github.avbox.osc.ui.components.SheetHostScaffold
 import com.github.avbox.osc.ui.theme.AVBoxTheme
 import com.github.avbox.osc.ui.theme.enableTransparentEdgeToEdge
+import kotlinx.coroutines.delay
 
 // [59v1] 观影室页面：创建/加入、大厅、聊天/成员面板、浏览小房间条。
 // 颜色全部走 MaterialTheme.colorScheme，不写死颜色。
@@ -2351,10 +2461,27 @@ private fun WatchRoomEntry(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
-    var createMode by rememberSaveable { mutableStateOf(true) }
+    var mode by rememberSaveable { mutableStateOf(0) } // 0 创建，1 加入，2 公开房间
     var nickname by rememberSaveable(state.nickname) { mutableStateOf(state.nickname) }
     var password by rememberSaveable { mutableStateOf("") }
     var roomCode by rememberSaveable { mutableStateOf("") }
+    var isPublic by rememberSaveable { mutableStateOf(true) }
+    var showTitle by rememberSaveable { mutableStateOf(false) }
+    var publicRooms by remember { mutableStateOf<List<WatchPublicRoom>>(emptyList()) }
+    var publicLoading by remember { mutableStateOf(false) }
+    var publicError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(mode) {
+        if (mode != 2) return@LaunchedEffect
+        while (true) {
+            publicLoading = publicRooms.isEmpty()
+            WatchRoomManager.fetchPublicRooms { rooms, error ->
+                publicRooms = rooms
+                publicError = error
+                publicLoading = false
+            }
+            delay(10_000L)
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -2405,20 +2532,16 @@ private fun WatchRoomEntry(
             }
         }
         Spacer(Modifier.height(20.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (createMode) {
-                Button(onClick = { createMode = true }, modifier = Modifier.weight(1f)) {
-                    Text("创建房间")
-                }
-                OutlinedButton(onClick = { createMode = false }, modifier = Modifier.weight(1f)) {
-                    Text("加入房间")
-                }
-            } else {
-                OutlinedButton(onClick = { createMode = true }, modifier = Modifier.weight(1f)) {
-                    Text("创建房间")
-                }
-                Button(onClick = { createMode = false }, modifier = Modifier.weight(1f)) {
-                    Text("加入房间")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("创建房间", "加入房间", "公开房间").forEachIndexed { index, label ->
+                if (mode == index) {
+                    Button(onClick = { mode = index }, modifier = Modifier.weight(1f)) {
+                        Text(label)
+                    }
+                } else {
+                    OutlinedButton(onClick = { mode = index }, modifier = Modifier.weight(1f)) {
+                        Text(label)
+                    }
                 }
             }
         }
@@ -2430,7 +2553,7 @@ private fun WatchRoomEntry(
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        if (!createMode) {
+        if (mode == 1) {
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(
                 value = roomCode,
@@ -2443,15 +2566,117 @@ private fun WatchRoomEntry(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
-            value = password,
-            onValueChange = { password = it.take(64) },
-            label = { Text(if (createMode) "房间密码（可选）" else "房间密码（无密码可空）") },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth(),
-        )
+        if (mode != 2) {
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it.take(64) },
+                label = { Text(if (mode == 0) "房间密码（可选）" else "房间密码（无密码可空）") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (mode == 0) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("公开房间", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "别人能在公开房间里看到并加入",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = isPublic, onCheckedChange = { isPublic = it })
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("显示剧名", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        if (showTitle) "公开列表会显示正在看的剧" else "公开列表不显示剧名",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = showTitle,
+                    onCheckedChange = { showTitle = it },
+                    enabled = isPublic,
+                )
+            }
+        }
+        if (mode == 2) {
+            Spacer(Modifier.height(16.dp))
+            when {
+                publicLoading -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text("正在加载公开房间…")
+                }
+                publicError != null -> Text(
+                    text = publicError.orEmpty(),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                publicRooms.isEmpty() -> Text(
+                    text = "现在没有公开房间",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                else -> publicRooms.forEach { room ->
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        ),
+                        shape = MaterialTheme.shapes.large,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp)
+                            .clickable {
+                                if (room.hasPassword) {
+                                    roomCode = room.roomCode
+                                    mode = 1
+                                } else if (WatchRoomManager.configureServer(
+                                        context,
+                                        WatchRoomManager.DEFAULT_SERVER_URL,
+                                    )
+                                ) {
+                                    WatchRoomManager.joinRoom(context, room.roomCode, nickname, "")
+                                }
+                            },
+                    ) {
+                        Column(Modifier.padding(14.dp)) {
+                            Text(
+                                text = if (room.showTitle && room.title.isNotEmpty()) {
+                                    room.title + if (room.episodeName.isEmpty()) "" else " · " + room.episodeName
+                                } else {
+                                    "房主未公开剧名"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = room.ownerNickname + " · " + room.onlineCount + "/" + room.capacity +
+                                    " 人 · 房间码 " + room.roomCode +
+                                    if (room.hasPassword) " · 有密码" else "",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
         state.error?.takeIf { it.isNotEmpty() }?.let { error ->
             Spacer(Modifier.height(12.dp))
             Text(
@@ -2460,39 +2685,53 @@ private fun WatchRoomEntry(
                 color = MaterialTheme.colorScheme.error,
             )
         }
-        Spacer(Modifier.height(20.dp))
-        Button(
-            onClick = {
-                if (WatchRoomManager.configureServer(context, WatchRoomManager.DEFAULT_SERVER_URL)) { // [59v2]
-                    if (createMode) {
-                        WatchRoomManager.createRoom(context, nickname, password, initialPlayback)
-                    } else {
-                        WatchRoomManager.joinRoom(context, roomCode, nickname, password)
+        if (mode != 2) {
+            Spacer(Modifier.height(20.dp))
+            Button(
+                onClick = {
+                    if (WatchRoomManager.configureServer(context, WatchRoomManager.DEFAULT_SERVER_URL)) {
+                        if (mode == 0) {
+                            WatchRoomManager.createRoom(
+                                context,
+                                nickname,
+                                password,
+                                initialPlayback,
+                                isPublic,
+                                showTitle,
+                            )
+                        } else {
+                            WatchRoomManager.joinRoom(context, roomCode, nickname, password)
+                        }
                     }
+                },
+                enabled = !state.connecting,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (state.connecting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(Modifier.width(8.dp))
                 }
-            },
-            enabled = !state.connecting,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            if (state.connecting) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    color = MaterialTheme.colorScheme.onPrimary,
-                    strokeWidth = 2.dp,
-                )
-                Spacer(Modifier.width(8.dp))
+                Text(if (mode == 0) "创建并进入大厅" else "加入房间")
             }
-            Text(if (createMode) "创建并进入大厅" else "加入房间")
         }
     }
 }
-
 @Composable
 private fun WatchRoomLobby(
     state: WatchRoomState,
     onBrowse: () -> Unit,
     onBack: () -> Unit,
 ) {
+    val context = LocalContext.current
+    LaunchedEffect(state.roomCode, state.isOwner) {
+        if (state.isOwner) {
+            WatchRoomManager.setVisibility(context, isPublic = state.isPublic)
+        }
+    }
     var confirmLeave by remember { mutableStateOf(false) }
     var confirmDissolve by remember { mutableStateOf(false) }
 
@@ -2550,6 +2789,41 @@ private fun WatchRoomLobby(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
+                if (state.isOwner) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("公开房间", modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = state.isPublic,
+                            onCheckedChange = {
+                                WatchRoomManager.setVisibility(context, isPublic = it)
+                            },
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("显示剧名", modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = state.showTitle,
+                            onCheckedChange = {
+                                WatchRoomManager.setVisibility(context, showTitle = it)
+                            },
+                            enabled = state.isPublic,
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = if (state.isPublic) "公开房间" else "私密房间",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
         Spacer(Modifier.height(16.dp))
