@@ -5,6 +5,7 @@
 # [59v4] 公开房间列表：默认公开可关；剧名默认不显示，房主可单独打开。
 # [59v5] 房间简介（创建可选、房主可改、公开卡片显示）与按住说话语音消息。
 # [59v6] 创建页顶部留白/页签不换行；横屏弹窗紧凑保聊天区；语音播放压低电影声。
+# [59v7] 按住说话录音时同样压低电影声，松开恢复。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -2423,6 +2424,7 @@ import kotlinx.coroutines.delay
 // [59v1] 观影室页面：创建/加入、大厅、聊天/成员面板、浏览小房间条。
 // [59v5] 房间简介与按住说话：简介进公开卡片/大厅，语音点按播放。
 // [59v6] 顶部留白、弹窗紧凑排版保聊天区、语音播放压低播放器声音。
+// [59v7] 按住说话录音时同样压低播放器声音，松开恢复。
 // 颜色全部走 MaterialTheme.colorScheme，不写死颜色。
 
 class WatchRoomActivity : BaseActivity() {
@@ -2503,6 +2505,52 @@ class WatchRoomActivity : BaseActivity() {
             episodeName = intent?.getStringExtra(EXTRA_EPISODE_NAME).orEmpty(),
             playing = false,
         )
+    }
+}
+
+private class WatchDuckFocus(context: Context) {
+    private val audioManager =
+        context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private val listener = AudioManager.OnAudioFocusChangeListener { }
+    private var focusRequest: AudioFocusRequest? = null
+
+    fun request() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val request = AudioFocusRequest.Builder(
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK,
+                )
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build(),
+                    )
+                    .setOnAudioFocusChangeListener(listener)
+                    .build()
+                focusRequest = request
+                audioManager?.requestAudioFocus(request)
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager?.requestAudioFocus(
+                    listener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK,
+                )
+            }
+        }
+    }
+
+    fun abandon() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                focusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager?.abandonAudioFocus(listener)
+            }
+        }
+        focusRequest = null
     }
 }
 
@@ -3379,50 +3427,9 @@ private fun WatchChatList(state: WatchRoomState, compact: Boolean = false, modif
     val listState = rememberLazyListState()
     var playingVoiceId by remember { mutableStateOf("") }
     var voicePlayer by remember { mutableStateOf<MediaPlayer?>(null) }
-    var duckFocusRequest by remember { mutableStateOf<AudioFocusRequest?>(null) }
-    val audioManager = remember(context) {
-        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    }
-    val duckListener = remember { AudioManager.OnAudioFocusChangeListener { } }
-    fun abandonDuck() {
-        // [59v6] 语音结束放弃焦点，播放器收到 GAIN 后恢复原音量。
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                duckFocusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }
-            } else {
-                @Suppress("DEPRECATION")
-                audioManager?.abandonAudioFocus(duckListener)
-            }
-        }
-        duckFocusRequest = null
-    }
-    fun requestDuck() {
-        // [59v6] MAY_DUCK 让本机播放器把电影声压到约 10%，语音听得清。
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val request = AudioFocusRequest.Builder(
-                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK,
-                )
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build(),
-                    )
-                    .setOnAudioFocusChangeListener(duckListener)
-                    .build()
-                duckFocusRequest = request
-                audioManager?.requestAudioFocus(request)
-            } else {
-                @Suppress("DEPRECATION")
-                audioManager?.requestAudioFocus(
-                    duckListener,
-                    AudioManager.STREAM_MUSIC,
-                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK,
-                )
-            }
-        }
-    }
+    val duckFocus = remember(context) { WatchDuckFocus(context) }
+    fun abandonDuck() = duckFocus.abandon()
+    fun requestDuck() = duckFocus.request()
     DisposableEffect(Unit) {
         onDispose {
             runCatching { voicePlayer?.release() }
@@ -3615,6 +3622,7 @@ private fun WatchChatInput(compact: Boolean = false) {
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var voiceFile by remember { mutableStateOf<File?>(null) }
     var recordStartedAt by remember { mutableStateOf(0L) }
+    val duckFocus = remember(context) { WatchDuckFocus(context) } // [59v7]
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -3631,6 +3639,7 @@ private fun WatchChatInput(compact: Boolean = false) {
         val currentRecorder = recorder
         recording = false
         recorder = null
+        duckFocus.abandon() // [59v7] 松开恢复电影声
         val stopped = runCatching { currentRecorder?.stop() }.isSuccess
         runCatching { currentRecorder?.release() }
         if (!stopped || file == null || !file.exists() || durationMs < 700L) {
@@ -3674,10 +3683,12 @@ private fun WatchChatInput(compact: Boolean = false) {
             recordStartedAt = System.currentTimeMillis()
             recordSeconds = 0
             recording = true
+            duckFocus.request() // [59v7] 说话时压低电影声
             voiceStatus = ""
         }.onFailure {
             releaseRecorder()
             recording = false
+            duckFocus.abandon()
             voiceStatus = "录音启动失败，请检查麦克风"
         }
     }
@@ -3694,6 +3705,7 @@ private fun WatchChatInput(compact: Boolean = false) {
         onDispose {
             runCatching { recorder?.stop() }
             releaseRecorder()
+            duckFocus.abandon()
             runCatching { voiceFile?.delete() }
         }
     }
