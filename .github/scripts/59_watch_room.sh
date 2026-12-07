@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # [59v1] HarBox 观影室（一起看）App 端。
+# [59v2] 服务器地址内置固定，不在页面显示或编辑，避免误删。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
-# 未进房：创建/加入切换（昵称、可选密码、6 位码、扫码加入、服务器地址可配置）。
+# 未进房：创建/加入切换（昵称、可选密码、6 位码、扫码加入）。
 # 已进房：大厅（房间码/二维码/复制邀请/成员状态/当前剧目/聊天/退出或解散），
 # 房主可离开大厅去选剧且房间不退出，浏览时有小房间条显示人数与未读。
 # 房主独占播放/暂停/拖动/倍速/切集/换线路/换剧；成员本地可调音量/亮度/
@@ -21,7 +22,7 @@
 # 同步与成员状态 2 秒一次，控制动作立即发；按服务端时间估算目标位置，
 # 小偏差平滑追赶、大偏差 seek，忽略旧 seq。
 #
-# 服务器默认连已部署的 Pages 入口且可在 App 内配置。
+# 服务器固定连已部署的 Pages 入口，页面不显示地址。
 # build.yml 调用行由用户后续在网页端添加（放 58 之后）。
 set -e
 cd "$(dirname "$0")/../.."
@@ -1180,8 +1181,7 @@ object WatchRoomManager {
             ownerToken = prefs.getString(KEY_OWNER, "").orEmpty()
             _state.update {
                 it.copy(
-                    serverUrl = prefs.getString(KEY_SERVER, DEFAULT_SERVER_URL).orEmpty()
-                        .ifEmpty { DEFAULT_SERVER_URL },
+                    serverUrl = DEFAULT_SERVER_URL, // [59v2] 内置固定，忽略旧保存值
                     nickname = prefs.getString(KEY_NICKNAME, "").orEmpty(),
                     roomCode = prefs.getString(KEY_ROOM, "").orEmpty(),
                     selfId = prefs.getString(KEY_MEMBER, "").orEmpty(),
@@ -1200,9 +1200,9 @@ object WatchRoomManager {
 
     fun configureServer(context: Context, rawUrl: String): Boolean {
         ensureInit(context)
-        val url = normalizeServerUrl(rawUrl)
-        if (url == null) {
-            setError("服务器地址不合法，请填写 https:// 开头的 Worker 地址")
+        val url = DEFAULT_SERVER_URL // [59v2] 不接受页面或二维码改写服务器
+        if (normalizeServerUrl(url) == null) {
+            setError("观影室服务器配置异常")
             return false
         }
         prefs(context).edit().putString(KEY_SERVER, url).apply()
@@ -2024,7 +2024,7 @@ object WatchRoomManager {
     private fun usableServer(): String? {
         val server = normalizeServerUrl(_state.value.serverUrl)
         if (server == null || server.contains(".example.") || server.contains("example.workers.dev")) {
-            setError("请先填写观影室服务器地址（部署 Worker 后得到的 https 地址）")
+            setError("观影室服务器配置异常")
             return null
         }
         return server
@@ -2378,7 +2378,6 @@ private fun WatchRoomEntry(
     var nickname by rememberSaveable(state.nickname) { mutableStateOf(state.nickname) }
     var password by rememberSaveable { mutableStateOf("") }
     var roomCode by rememberSaveable { mutableStateOf("") }
-    var serverUrl by rememberSaveable(state.serverUrl) { mutableStateOf(state.serverUrl) }
     var scanning by rememberSaveable { mutableStateOf(false) }
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -2493,18 +2492,6 @@ private fun WatchRoomEntry(
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth(),
         )
-        Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
-            value = serverUrl,
-            onValueChange = { serverUrl = it },
-            label = { Text("观影室服务器地址") },
-            supportingText = {
-                Text("部署 Worker 后填写 https 地址；占位地址不能建房")
-            },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            modifier = Modifier.fillMaxWidth(),
-        )
         state.error?.takeIf { it.isNotEmpty() }?.let { error ->
             Spacer(Modifier.height(12.dp))
             Text(
@@ -2516,7 +2503,7 @@ private fun WatchRoomEntry(
         Spacer(Modifier.height(20.dp))
         Button(
             onClick = {
-                if (WatchRoomManager.configureServer(context, serverUrl)) {
+                if (WatchRoomManager.configureServer(context, WatchRoomManager.DEFAULT_SERVER_URL)) { // [59v2]
                     if (createMode) {
                         WatchRoomManager.createRoom(context, nickname, password, initialPlayback)
                     } else {
@@ -2565,7 +2552,6 @@ private fun WatchRoomEntry(
                                     Toast.makeText(context, "不是观影室邀请二维码", Toast.LENGTH_SHORT).show()
                                 } else {
                                     roomCode = invite.second
-                                    if (invite.first.isNotEmpty()) serverUrl = invite.first
                                     Toast.makeText(context, "已识别房间码，填昵称后加入", Toast.LENGTH_SHORT).show()
                                 }
                             },
