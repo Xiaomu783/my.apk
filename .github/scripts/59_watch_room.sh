@@ -13,6 +13,7 @@
 # [59v12] 聊天文字气泡与语音气泡一起调小，输入框保持大字。
 # [59v13] 右下头像右划收起后只留房主头像，点房主展开。
 # [59v14] 只有右上一起看随控制栏隐身，左右不变；点一起看关闭/展开左右。
+# [59v15] 去掉顶栏正上方一起看，开关缩小移到正上方；进横屏全屏自动打开一起看。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -337,6 +338,15 @@ patch_file(
             "    }\n",
         ),
         (
+            "DetailScreen 横屏自动打开一起看",
+            "    val inTransition = enteringFullscreen || exitingFullscreen\n",
+            "    val inTransition = enteringFullscreen || exitingFullscreen\n"
+            "    // [59v15] 进房后进横屏全屏自动打开一起看，不再靠顶栏入口点开。\n"
+            "    LaunchedEffect(watchRoomState.inRoom, fullBox, isLandscapeNow) {\n"
+            "        if (watchRoomState.inRoom && fullBox && isLandscapeNow) roomPanelOpen = true\n"
+            "    }\n",
+        ),
+        (
             "DetailScreen 房间覆盖层",
             "            container?.uiState()?.let { PlayerCastOverlay(it) }\n",
             "            container?.uiState()?.let { PlayerCastOverlay(it) }\n"
@@ -622,78 +632,6 @@ patch_file(
             "                onClick = { WatchRoomActivity.start(context) },\n"
             "            )\n"
             "            SheetHost(sheetHost)\n",
-        ),
-    ],
-)
-
-# 全屏顶栏：房间人数 + 未读，点开右侧/底部面板
-patch_file(
-    "app/src/main/java/com/github/avbox/osc/ui/player/PlayerTopBar.kt",
-    ["WatchRoomManager.requestPanel", "watchRoomState.unread"],
-    [
-        (
-            "PlayerTopBar imports",
-            "import androidx.compose.foundation.background\n",
-            "import androidx.compose.foundation.background\n"
-            "import androidx.compose.foundation.clickable // [59v1]\n",
-        ),
-        (
-            "PlayerTopBar MaterialTheme import",
-            "import androidx.compose.material3.Text\n",
-            "import androidx.compose.material3.MaterialTheme // [59v1]\n"
-            "import androidx.compose.material3.Text\n",
-        ),
-        (
-            "PlayerTopBar collect import",
-            "import androidx.compose.runtime.Composable\n",
-            "import androidx.compose.runtime.Composable\n"
-            "import androidx.compose.runtime.collectAsState // [59v1]\n",
-        ),
-        (
-            "PlayerTopBar manager import",
-            "import com.github.avbox.osc.player.state.PlayerUiState\n",
-            "import com.github.avbox.osc.player.WatchRoomManager // [59v1]\n"
-            "import com.github.avbox.osc.player.state.PlayerUiState\n",
-        ),
-        (
-            "PlayerTopBar 房间状态",
-            "fun PlayerTopBar(state: PlayerUiState, actions: PlayerActions) {\n"
-            "    val configuration = LocalConfiguration.current\n",
-            "fun PlayerTopBar(state: PlayerUiState, actions: PlayerActions) {\n"
-            "    val watchRoomState by WatchRoomManager.state.collectAsState() // [59v1]\n"
-            "    val configuration = LocalConfiguration.current\n",
-        ),
-        (
-            "PlayerTopBar 房间入口",
-            "                if (rightVisible) {\n"
-            "                    Column(horizontalAlignment = Alignment.End) {\n",
-            "                if (watchRoomState.inRoom && !state.previewMode) { // [59v1]\n"
-            "                    Box(\n"
-            "                        modifier = Modifier\n"
-            "                            .padding(start = 8.dp, end = 8.dp)\n"
-            "                            .background(\n"
-            "                                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),\n"
-            "                                MaterialTheme.shapes.large,\n"
-            "                            )\n"
-            "                            .clickable { WatchRoomManager.requestPanel() }\n"
-            "                            .padding(horizontal = 12.dp, vertical = 7.dp),\n"
-            "                    ) {\n"
-            "                        Text(\n"
-            "                            text = \"一起看 \" + watchRoomState.onlineCount + \"/\" +\n"
-            "                                watchRoomState.capacity + \"人\" +\n"
-            "                                if (watchRoomState.unread > 0) {\n"
-            "                                    \" · \" + watchRoomState.unread + \"未读\"\n"
-            "                                } else {\n"
-            "                                    \"\"\n"
-            "                                },\n"
-            "                            color = MaterialTheme.colorScheme.onSurface,\n"
-            "                            style = MaterialTheme.typography.labelLarge,\n"
-            "                            maxLines = 1,\n"
-            "                        )\n"
-            "                    }\n"
-            "                }\n"
-            "                if (rightVisible) {\n"
-            "                    Column(horizontalAlignment = Alignment.End) {\n",
         ),
     ],
 )
@@ -2453,6 +2391,7 @@ import kotlinx.coroutines.delay
 // [59v12] 聊天文字气泡与语音气泡一起调小，输入框保持大字。
 // [59v13] 右下头像右划收起后只留房主头像，点房主展开。
 // [59v14] 只有右上一起看随控制栏隐身，左右不变；点一起看关闭/展开左右。
+// [59v15] 去掉顶栏正上方一起看，开关缩小移到正上方并沿用控制栏显隐。
 // 颜色全部走 MaterialTheme.colorScheme，不写死颜色。
 
 class WatchRoomActivity : BaseActivity() {
@@ -3513,21 +3452,21 @@ fun WatchRoomOverlay(
 
         if (controlsVisible) {
             Surface(
-                color = Color.Black.copy(alpha = 0.42f),
+                color = Color.Black.copy(alpha = 0.62f),
                 contentColor = Color.White,
                 shape = MaterialTheme.shapes.large,
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 54.dp, end = 14.dp)
+                    .align(Alignment.TopCenter)
+                    .padding(top = 12.dp)
                     .clickable { sidesVisible = !sidesVisible },
             ) {
                 Text(
                     text = "一起看 ${state.roomCode} · " + if (sidesVisible) "关闭" else "展开",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                 )
             }
         }
