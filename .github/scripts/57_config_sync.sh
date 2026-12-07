@@ -4673,3 +4673,879 @@ grep -q "57v16" avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt
 grep -q "57v16" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
 grep -q "LinearProgressIndicator" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
 echo "[57v16] 完成"
+
+# === 57 v17 接收页扫码识别状态（用户 2026-12-07 定）===
+# 没扫之前接收页只显示静态"等待扫码"，不转圈不显示百分比；
+# 发送端扫码解析后立即通知接收端：新版二维码（version>=3）先
+# 直连 ping（只验令牌不消费），连不上投中转 presence 标记
+# （由会话派生的独立信箱号，不占数据信箱、不用改中转协议）；
+# 接收端识别到才显示"等待接收"+转圈+进度条。旧版二维码不
+# 直连 ping（旧端点会消费令牌），只投 presence 标记无副作用；
+# 旧发送端无通知时数据到达同样点亮进度。
+python3 - <<'PYEOF'
+import pathlib, sys
+root = pathlib.Path("avbox")
+def patch(rel, old, new, label):
+    path = root / rel
+    if not path.is_file():
+        print(f"[57v17] ERROR 缺文件 {rel}", file=sys.stderr); sys.exit(1)
+    text = path.read_text(encoding="utf-8")
+    if "[57v17]" in text and new.splitlines() and next((l.strip() for l in new.splitlines() if "[57v17]" in l), new.splitlines()[0].strip()) in text:
+        return
+    count = text.count(old)
+    if count != 1:
+        print(f"[57v17] ERROR {label} 锚点异常（期望 1，实际 {count}）", file=sys.stderr); sys.exit(1)
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+CS = "app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt"
+PG = "app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt"
+RQ = "app/src/main/java/com/github/avbox/osc/server/ConfigSyncRequestProcess.kt"
+
+# 已扫码状态：识别到对方扫码才点亮转圈+进度
+patch(CS,
+"""    private val _receiveProgress =
+        MutableStateFlow(ReceiveProgress(0, "等待连接…", false, false))
+    val receiveProgress: StateFlow<ReceiveProgress> =
+        _receiveProgress.asStateFlow()
+
+    fun resetReceiveProgress() { // [57v16]
+        _receiveProgress.value = ReceiveProgress(0, "等待连接…", false, false)
+    }
+""",
+"""    private val _receiveProgress =
+        MutableStateFlow(ReceiveProgress(0, "等待扫码", false, false)) // [57v17]
+    val receiveProgress: StateFlow<ReceiveProgress> =
+        _receiveProgress.asStateFlow()
+
+    // [57v17] 对方已扫码：识别到才显示等待接收+转圈+进度
+    private val _peerScanned = MutableStateFlow(false)
+    val peerScanned: StateFlow<Boolean> = _peerScanned.asStateFlow()
+
+    fun markPeerScanned() { // [57v17]
+        if (_peerScanned.value) return
+        _peerScanned.value = true
+        reportReceiveProgress(0, "等待接收…")
+    }
+
+    fun resetReceiveProgress() { // [57v16]
+        _peerScanned.value = false // [57v17] 回到未扫码静态状态
+        _receiveProgress.value = ReceiveProgress(0, "等待扫码", false, false)
+    }
+""",
+"已扫码状态")
+
+# 直连 ping 只验令牌不消费（数据发送还要用同一令牌）
+patch(CS,
+"""        tokenValue = ""
+        tokenExpiry = 0L
+        return true
+    }
+""",
+"""        tokenValue = ""
+        tokenExpiry = 0L
+        return true
+    }
+
+    /** [57v17] 只验令牌不消费，供扫码 ping 用。 */
+    @Synchronized
+    fun peekToken(token: String?): Boolean {
+        if (token.isNullOrEmpty() || tokenValue.isEmpty()) return false
+        if (System.currentTimeMillis() > tokenExpiry) return false
+        return token == tokenValue
+    }
+""",
+"令牌只验不消费")
+
+# 数据到达即视为已扫码（旧发送端无通知时同样点亮进度）
+patch(CS,
+"""        // [57v16] 数据已整包到达（直连由 NanoHTTPD 先解析），进校验阶段
+        reportReceiveProgress(80, "正在校验配置…")
+""",
+"""        _peerScanned.value = true // [57v17] 数据到达即已扫码
+        // [57v16] 数据已整包到达（直连由 NanoHTTPD 先解析），进校验阶段
+        reportReceiveProgress(80, "正在校验配置…")
+""",
+"数据到达点亮")
+
+patch(CS,
+"""        reportReceiveProgress(0, "正在接收…")
+""",
+"""        _peerScanned.value = true // [57v17] 数据到达即已扫码
+        reportReceiveProgress(0, "正在接收…")
+""",
+"下载到达点亮")
+
+# 扫码通知：直连 ping 优先，失败投中转 presence 标记
+patch(CS,
+"""    /** 发送端把数据包加密投进接收端会话信箱。 */
+""",
+"""    // [57v17] presence 信箱号由会话派生，与数据信箱互不占用，
+    // 沿用现有 /push?box=、/pull?box= 协议，中转端不用改。
+    private fun presenceBox(session: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(("harbox-presence:" + session).toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }.substring(0, 32)
+    }
+
+    /** [57v17] 发送端扫码后立即通知接收端（失败静默，不挡发送）。
+     *  version>=3 才直连 ping，旧版端点会消费令牌、只投 presence。 */
+    fun notifyScanned(
+        host: String, port: Int, token: String,
+        relayRaw: String, session: String, version: Int,
+    ) {
+        if (version >= 3 && host.isNotEmpty() && port in 1..65535) {
+            var connection: HttpURLConnection? = null
+            try {
+                val url = "http://" + host + ":" + port +
+                    "/config-sync?token=" + token + "&ping=1"
+                connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 2_000
+                    readTimeout = 3_000
+                    doOutput = true
+                }
+                connection.outputStream.use {
+                    it.write("ping".toByteArray(Charsets.UTF_8))
+                }
+                if (connection.responseCode == 200) return
+            } catch (e: Throwable) {
+                AppLog.e("config-sync scan ping failed: " + e.message)
+            } finally {
+                connection?.disconnect()
+            }
+        }
+        val relay = relayRaw.trim().trimEnd('/')
+        if (!relay.startsWith("https://") || !relayBoxRegex.matches(session)) return
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (URL(relay + "/push?box=" + presenceBox(session))
+                .openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 5_000
+                readTimeout = 10_000
+                doOutput = true
+                setRequestProperty("Content-Type", "text/plain; charset=utf-8")
+            }
+            connection.outputStream.use {
+                it.write("presence".toByteArray(Charsets.UTF_8))
+            }
+            connection.responseCode // 200 已标记，409 已标记过，都算通知到
+        } catch (e: Throwable) {
+            AppLog.e("config-sync scan presence failed: " + e.message)
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    /** [57v17] 接收端查 presence 标记：取到即已扫码（取走即删）。 */
+    fun relayPullPresence(session: String): Boolean {
+        if (_peerScanned.value) return true
+        if (!relayBoxRegex.matches(session)) return false
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (URL(relayUrl() + "/pull?box=" + presenceBox(session))
+                .openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 5_000
+                readTimeout = 10_000
+            }
+            if (connection.responseCode == 200) {
+                markPeerScanned()
+                true
+            } else {
+                false
+            }
+        } catch (e: Throwable) {
+            false
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    /** 发送端把数据包加密投进接收端会话信箱。 */
+""",
+"扫码通知")
+
+# 接收端点 ping：验令牌不消费，点亮已扫码状态
+patch(RQ,
+"""        val body = files?.get("postData") ?: params?.get("postData") ?: ""
+""",
+"""        // [57v17] 扫码 ping：只验令牌不消费，接收页点亮等待接收
+        if (params?.get("ping") == "1") {
+            if (!ConfigSync.peekToken(params?.get("token"))) {
+                return RemoteServer.createPlainTextResponse(
+                    NanoHTTPD.Response.Status.FORBIDDEN, "bad token",
+                )
+            }
+            ConfigSync.markPeerScanned()
+            return RemoteServer.createPlainTextResponse(
+                NanoHTTPD.Response.Status.OK, "OK",
+            )
+        }
+        val body = files?.get("postData") ?: params?.get("postData") ?: ""
+""",
+"端点 ping")
+
+# 接收页收集已扫码状态
+patch(PG,
+"""    val receiveProgress by ConfigSync.receiveProgress.collectAsState() // [57v16]
+""",
+"""    val receiveProgress by ConfigSync.receiveProgress.collectAsState() // [57v16]
+    val peerScanned by ConfigSync.peerScanned.collectAsState() // [57v17]
+""",
+"已扫码收集")
+
+patch(PG,
+"""    var status by remember { mutableStateOf("等待连接…") }
+""",
+"""    var status by remember { mutableStateOf("等待扫码") } // [57v17]
+""",
+"接收页初始状态")
+
+# 二维码 version 3：发送端据此决定能否直连 ping
+patch(PG,
+"""            .put("version", 2)
+""",
+"""            .put("version", 3) // [57v17] 支持扫码 ping
+""",
+"二维码版本")
+
+# 轮询同时查 presence，识别更快（1.5 秒一轮，仍约 5 分钟）
+patch(PG,
+"""    LaunchedEffect(round) {
+        repeat(100) {
+            if (ConfigSync.pending.value != null) return@LaunchedEffect
+            val result = withContext(Dispatchers.IO) {
+                ConfigSync.relayPullBox(relaySession.first, relaySession.second)
+            }
+            when (result) {
+                1 -> {
+                    status = "已收到配置，待确认"
+                    return@LaunchedEffect
+                }
+                -2 -> {
+                    status = "收到但解不开，请刷新二维码让对方重发"
+                    return@LaunchedEffect
+                }
+                -1 -> status = "中转连接失败，正在重试…"
+                else -> if (status.startsWith("中转连接失败")) {
+                    status = "等待连接…"
+                }
+            }
+            delay(3_000)
+        }
+""",
+"""    LaunchedEffect(round) {
+        repeat(200) { // [57v17] 1.5 秒一轮，扫码识别更快
+            if (ConfigSync.pending.value != null) return@LaunchedEffect
+            val result = withContext(Dispatchers.IO) {
+                // [57v17] 先查扫码 presence，再拉数据信箱
+                if (!ConfigSync.peerScanned.value) {
+                    ConfigSync.relayPullPresence(relaySession.first)
+                }
+                ConfigSync.relayPullBox(relaySession.first, relaySession.second)
+            }
+            when (result) {
+                1 -> {
+                    status = "已收到配置，待确认"
+                    return@LaunchedEffect
+                }
+                -2 -> {
+                    status = "收到但解不开，请刷新二维码让对方重发"
+                    return@LaunchedEffect
+                }
+                -1 -> status = "中转连接失败，正在重试…"
+                else -> if (status.startsWith("中转连接失败")) {
+                    status = if (ConfigSync.peerScanned.value) {
+                        "等待接收…"
+                    } else {
+                        "等待扫码"
+                    }
+                }
+            }
+            delay(1_500)
+        }
+""",
+"轮询 presence")
+
+patch(PG,
+"""    LaunchedEffect(pending) {
+        if (pending != null) status = "已收到配置，待确认"
+    }
+""",
+"""    LaunchedEffect(pending) {
+        if (pending != null) status = "已收到配置，待确认"
+    }
+    // [57v17] 识别到扫码后状态行改等待接收
+    LaunchedEffect(peerScanned) {
+        if (peerScanned && pending == null) status = "等待接收…"
+    }
+""",
+"扫码状态行")
+
+# 未扫码只显示静态等待扫码，不转圈不显示百分比
+patch(PG,
+"""            // [57v16] 接收进度条+百分比，传完实时显示成功/失败
+            Column(
+""",
+"""            // [57v17] 未扫码只显示静态等待扫码，识别到才转圈+进度
+            if (!peerScanned && pending == null &&
+                !(receiveProgress.finished && receiveProgress.success)
+            ) {
+                Text(
+                    text = if (receiveProgress.finished) {
+                        receiveProgress.text
+                    } else {
+                        "等待扫码"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (receiveProgress.finished) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            } else Column(
+""",
+"未扫码静态状态")
+
+patch(PG,
+"""                status = "等待连接…"
+                round++
+""",
+"""                status = "等待扫码" // [57v17] 刷新回未扫码静态状态
+                round++
+""",
+"刷新状态")
+
+# 发送端解析带 version，扫码后立即通知
+patch(PG,
+"""private class QrTarget(
+    val host: String,
+    val port: Int,
+    val token: String,
+    val relay: String,
+    val session: String,
+    val key: String,
+)
+""",
+"""private class QrTarget(
+    val host: String,
+    val port: Int,
+    val token: String,
+    val relay: String,
+    val session: String,
+    val key: String,
+    val version: Int, // [57v17] 二维码版本，决定能否直连 ping
+)
+""",
+"目标带版本")
+
+patch(PG,
+"""        QrTarget(
+            host, port, token,
+            json.optString("relay", ""), session, json.optString("key", ""),
+        )
+""",
+"""        QrTarget(
+            host, port, token,
+            json.optString("relay", ""), session, json.optString("key", ""),
+            json.optInt("version", 1), // [57v17]
+        )
+""",
+"解析版本")
+
+patch(PG,
+"""        if (parseQrContent(content) == null) {
+            status = "二维码不对，请扫对方接收页的二维码"
+            return
+        }
+        scanned = content
+""",
+"""        val target = parseQrContent(content)
+        if (target == null) {
+            status = "二维码不对，请扫对方接收页的二维码"
+            return
+        }
+        // [57v17] 扫码解析后立即通知接收端点亮等待接收
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                ConfigSync.notifyScanned(
+                    target.host, target.port, target.token,
+                    target.relay, target.session, target.version,
+                )
+            }
+        }
+        scanned = content
+""",
+"扫码立即通知")
+
+print("[57v17] 补丁完成")
+PYEOF
+grep -q "57v17" avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt
+grep -q "57v17" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+grep -q "57v17" avbox/app/src/main/java/com/github/avbox/osc/server/ConfigSyncRequestProcess.kt
+grep -q "notifyScanned" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+grep -q "peerScanned" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+echo "[57v17] 完成"
+
+# === 57 v18 接收页三段状态（用户 2026-12-07 定）===
+# 未扫码静态等待扫码；扫到后等待接收+转圈，不显示百分比进度条；
+# 开始接收数据后文案变正在接收，才显示百分比进度条；完成成功/失败。
+python3 - <<'PYEOF'
+import pathlib, sys
+root = pathlib.Path("avbox")
+def patch(rel, old, new, label):
+    path = root / rel
+    if not path.is_file():
+        print(f"[57v18] ERROR 缺文件 {rel}", file=sys.stderr); sys.exit(1)
+    text = path.read_text(encoding="utf-8")
+    if "[57v18]" in text and new.splitlines() and next((l.strip() for l in new.splitlines() if "[57v18]" in l), new.splitlines()[0].strip()) in text:
+        return
+    count = text.count(old)
+    if count != 1:
+        print(f"[57v18] ERROR {label} 锚点异常（期望 1，实际 {count}）", file=sys.stderr); sys.exit(1)
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+PG = "app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt"
+
+# 等待接收只转圈；开始接收（正在接收/解密/校验/已收到/应用，
+# 或百分比已推进、待确认、成功）才显示进度条+百分比
+patch(PG,
+"""            } else Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                LinearProgressIndicator(
+""",
+"""            } else Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                // [57v18] 开始接收后才显示百分比进度条，等待接收只转圈
+                val receiving = pending != null ||
+                    receiveProgress.percent > 0 ||
+                    receiveProgress.text.startsWith("正在") ||
+                    receiveProgress.text.startsWith("已收到") ||
+                    (receiveProgress.finished && receiveProgress.success)
+                if (receiving) LinearProgressIndicator(
+""",
+"进度条显示时机")
+
+patch(PG,
+"""                        }) + " " + receiveProgress.percent + "%",
+""",
+"""                        }) + if (receiving) {
+                            " " + receiveProgress.percent + "%"
+                        } else {
+                            ""
+                        }, // [57v18] 等待接收不显示百分比
+""",
+"百分比显示时机")
+
+print("[57v18] 补丁完成")
+PYEOF
+grep -q "57v18" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+echo "[57v18] 完成"
+
+# === 57 v19 配置同步提速（用户 2026-12-07 实机慢）===
+# 直连短超时快速回落中转；扫码 ping/presence 超时收紧；
+# 接收轮询 0.7 秒一轮且数据信箱优先于 presence 查询。
+python3 - <<'PYEOF'
+import pathlib, sys
+root = pathlib.Path("avbox")
+def patch(rel, old, new, label):
+    path = root / rel
+    if not path.is_file():
+        print(f"[57v19] ERROR 缺文件 {rel}", file=sys.stderr); sys.exit(1)
+    text = path.read_text(encoding="utf-8")
+    if "[57v19]" in text and new.splitlines() and next((l.strip() for l in new.splitlines() if "[57v19]" in l), new.splitlines()[0].strip()) in text:
+        return
+    count = text.count(old)
+    if count != 1:
+        print(f"[57v19] ERROR {label} 锚点异常（期望 1，实际 {count}）", file=sys.stderr); sys.exit(1)
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+CS = "app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt"
+PG = "app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt"
+
+# 直连试探收紧：局域网内 1.2 秒连不上基本就是不在同一网，
+# 不再等满 3+8 秒才回落中转
+patch(CS,
+"""        sendPayloadInternal(host, port, token, body, 3_000, 8_000)
+""",
+"""        sendPayloadInternal(host, port, token, body, 1_200, 4_000) // [57v19] 直连短超时快速回落
+""",
+"直连超时")
+
+# 扫码 ping 收紧：ping 失败后还要投 presence 标记，
+# 原 2+3 秒串行等待拖慢接收页点亮
+patch(CS,
+"""                connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 2_000
+                    readTimeout = 3_000
+""",
+"""                connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 800 // [57v19] ping 短超时
+                    readTimeout = 1_200
+""",
+"ping 超时")
+
+# presence 投递/查询与信箱拉取超时收紧，轮询不被单次请求拖住
+patch(CS,
+"""            connection = (URL(relay + "/push?box=" + presenceBox(session))
+                .openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 5_000
+                readTimeout = 10_000
+""",
+"""            connection = (URL(relay + "/push?box=" + presenceBox(session))
+                .openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 3_000 // [57v19] presence 投递短超时
+                readTimeout = 5_000
+""",
+"presence 投递超时")
+
+patch(CS,
+"""            connection = (URL(relayUrl() + "/pull?box=" + presenceBox(session))
+                .openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 5_000
+                readTimeout = 10_000
+""",
+"""            connection = (URL(relayUrl() + "/pull?box=" + presenceBox(session))
+                .openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 3_000 // [57v19] presence 查询短超时
+                readTimeout = 5_000
+""",
+"presence 查询超时")
+
+patch(CS,
+"""            connection = (URL(relayUrl() + "/pull?box=" + session)
+                .openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 15_000
+""",
+"""            connection = (URL(relayUrl() + "/pull?box=" + session)
+                .openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 5_000 // [57v19] 信箱拉取短超时
+                readTimeout = 8_000
+""",
+"信箱拉取超时")
+
+# 接收轮询：数据信箱优先，presence 只在数据还没到时顺带查，
+# 不再每轮串行两次请求；间隔 1.5 秒改 0.7 秒（轮数补足约 5 分钟）
+patch(PG,
+"""        repeat(200) { // [57v17] 1.5 秒一轮，扫码识别更快
+            if (ConfigSync.pending.value != null) return@LaunchedEffect
+            val result = withContext(Dispatchers.IO) {
+                // [57v17] 先查扫码 presence，再拉数据信箱
+                if (!ConfigSync.peerScanned.value) {
+                    ConfigSync.relayPullPresence(relaySession.first)
+                }
+                ConfigSync.relayPullBox(relaySession.first, relaySession.second)
+            }
+""",
+"""        repeat(430) { // [57v19] 0.7 秒一轮，约 5 分钟
+            if (ConfigSync.pending.value != null) return@LaunchedEffect
+            val result = withContext(Dispatchers.IO) {
+                // [57v19] 数据信箱优先，presence 顺带查，不串行拖慢取件
+                val box = ConfigSync.relayPullBox(relaySession.first, relaySession.second)
+                if (box == 0 && !ConfigSync.peerScanned.value) {
+                    ConfigSync.relayPullPresence(relaySession.first)
+                }
+                box
+            }
+""",
+"轮询顺序")
+
+patch(PG,
+"""            delay(1_500)
+""",
+"""            delay(700) // [57v19] 轮询加密
+""",
+"轮询间隔")
+
+print("[57v19] 补丁完成")
+PYEOF
+grep -q "57v19" avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt
+grep -q "57v19" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+echo "[57v19] 完成"
+
+# === 57 v20 局域网/中转分类（用户 2026-12-07 提议先分类不用试）===
+# 发送端扫码后比对本机网段与二维码局域网地址：同网段直接直连、
+# 不同网段直接中转，不再串行试探；直连失败仍回落中转兜底。
+# 发送页/接收页显示走的通道（局域网/中转）。
+python3 - <<'PYEOF'
+import pathlib, sys
+root = pathlib.Path("avbox")
+def patch(rel, old, new, label):
+    path = root / rel
+    if not path.is_file():
+        print(f"[57v20] ERROR 缺文件 {rel}", file=sys.stderr); sys.exit(1)
+    text = path.read_text(encoding="utf-8")
+    if "[57v20]" in text and new.splitlines() and next((l.strip() for l in new.splitlines() if "[57v20]" in l), new.splitlines()[0].strip()) in text:
+        return
+    count = text.count(old)
+    if count != 1:
+        print(f"[57v20] ERROR {label} 锚点异常（期望 1，实际 {count}）", file=sys.stderr); sys.exit(1)
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+CS = "app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt"
+PG = "app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt"
+
+# 接收通道状态：局域网/中转，接收页显示
+patch(CS,
+"""    fun markPeerScanned() { // [57v17]
+        if (_peerScanned.value) return
+        _peerScanned.value = true
+        reportReceiveProgress(0, "等待接收…")
+    }
+""",
+"""    // [57v20] 本次接收走的通道（局域网/中转），未识别为 null
+    private val _receiveChannel = MutableStateFlow<String?>(null)
+    val receiveChannel: StateFlow<String?> = _receiveChannel.asStateFlow()
+
+    fun markPeerScanned(channel: String = "局域网") { // [57v17]
+        _receiveChannel.value = channel // [57v20]
+        if (_peerScanned.value) return
+        _peerScanned.value = true
+        reportReceiveProgress(0, "等待接收…")
+    }
+""",
+"接收通道状态")
+
+patch(CS,
+"""        _peerScanned.value = false // [57v17] 回到未扫码静态状态
+""",
+"""        _peerScanned.value = false // [57v17] 回到未扫码静态状态
+        _receiveChannel.value = null // [57v20]
+""",
+"重置通道")
+
+# 扫码通知带分类：中转分类不试直连 ping，只投 presence（带通道标记）
+patch(CS,
+"""    fun notifyScanned(
+        host: String, port: Int, token: String,
+        relayRaw: String, session: String, version: Int,
+    ) {
+        if (version >= 3 && host.isNotEmpty() && port in 1..65535) {
+""",
+"""    fun notifyScanned(
+        host: String, port: Int, token: String,
+        relayRaw: String, session: String, version: Int,
+        channel: String = "局域网", // [57v20] 网段分类结果
+    ) {
+        // [57v20] 分类为中转时不试直连 ping，直接投 presence
+        if (channel == "局域网" && version >= 3 &&
+            host.isNotEmpty() && port in 1..65535
+        ) {
+""",
+"通知分类")
+
+patch(CS,
+"""            connection.outputStream.use {
+                it.write("presence".toByteArray(Charsets.UTF_8))
+            }
+""",
+"""            connection.outputStream.use {
+                // [57v20] presence 带通道，接收页显示局域网/中转
+                val mark = if (channel == "中转") {
+                    "presence:relay"
+                } else {
+                    "presence:lan"
+                }
+                it.write(mark.toByteArray(Charsets.UTF_8))
+            }
+""",
+"presence 通道标记")
+
+patch(CS,
+"""            if (connection.responseCode == 200) {
+                markPeerScanned()
+                true
+""",
+"""            if (connection.responseCode == 200) {
+                // [57v20] 读 presence 通道标记（旧版无标记按局域网）
+                val mark = runCatching {
+                    connection.inputStream.bufferedReader().readText()
+                }.getOrDefault("")
+                markPeerScanned(if (mark.contains("relay")) "中转" else "局域网")
+                true
+""",
+"presence 读通道")
+
+# 数据从信箱到达即中转通道（直连失败回落时也更新显示）
+patch(CS,
+"""                200 -> taken = true // [57v15]
+""",
+"""                200 -> {
+                    taken = true // [57v15]
+                    _receiveChannel.value = "中转" // [57v20]
+                    _peerScanned.value = true // [57v20]
+                }
+""",
+"信箱通道")
+
+# 接收页显示通道
+patch(PG,
+"""    val peerScanned by ConfigSync.peerScanned.collectAsState() // [57v17]
+""",
+"""    val peerScanned by ConfigSync.peerScanned.collectAsState() // [57v17]
+    val receiveChannel by ConfigSync.receiveChannel.collectAsState() // [57v20]
+""",
+"接收页通道状态")
+
+patch(PG,
+"""                    Text(
+                        text = (when {
+""",
+"""                    Text(
+                        // [57v20] 状态前显示通道：局域网/中转
+                        text = (receiveChannel?.let { it + " · " } ?: "") + (when {
+""",
+"接收页通道显示")
+
+# 发送端扫码即分类，状态明示通道，通知按分类走
+patch(PG,
+"""        // [57v17] 扫码解析后立即通知接收端点亮等待接收
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                ConfigSync.notifyScanned(
+                    target.host, target.port, target.token,
+                    target.relay, target.session, target.version,
+                )
+            }
+        }
+        scanned = content
+        status = "已扫到对方设备，选择要同步的内容"
+""",
+"""        // [57v20] 先按网段分类：同网段局域网，不同网段中转，不试探
+        val channel = syncChannel(target.host)
+        // [57v17] 扫码解析后立即通知接收端点亮等待接收
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                ConfigSync.notifyScanned(
+                    target.host, target.port, target.token,
+                    target.relay, target.session, target.version,
+                    channel,
+                )
+            }
+        }
+        scanned = content
+        status = "已扫到对方设备（" + channel + "），选择要同步的内容" // [57v20]
+""",
+"扫码分类")
+
+# 发送按分类走：中转分类跳过直连试探；局域网直连失败仍回落中转
+patch(PG,
+"""        status = "正在发送（优先局域网直连）…" // [57v8]
+""",
+"""        val channel = syncChannel(parsed.host) // [57v20] 网段分类
+        status = if (channel == "局域网") {
+            "正在通过局域网发送…" // [57v20]
+        } else {
+            "正在通过中转发送…" // [57v20]
+        }
+""",
+"发送分类状态")
+
+patch(PG,
+"""                        val direct = if (parsed.host.isEmpty()) {
+                            false to "" // [57v14] 无局域网地址直接走信箱
+""",
+"""                        // [57v20] 分类为中转不试直连；局域网失败仍回落下方中转
+                        val direct = if (parsed.host.isEmpty() ||
+                            channel == "中转"
+                        ) {
+                            false to "" // [57v14] 无局域网地址直接走信箱
+""",
+"中转跳过直连")
+
+patch(PG,
+"""                            null to if (box.first) {
+                                "局域网连不上，已改走中转发送，等对方在接收页确认"
+                            } else {
+                                "局域网连不上，中转发送也失败：" + box.second
+                            }
+""",
+"""                            null to if (box.first) {
+                                // [57v20] 区分直接中转与直连失败回落
+                                if (channel == "中转") {
+                                    "已通过中转发送，等对方在接收页确认"
+                                } else {
+                                    "局域网连不上，已改走中转发送，等对方在接收页确认"
+                                }
+                            } else {
+                                "中转发送失败：" + box.second // [57v20]
+                            }
+""",
+"中转结果文案")
+
+# 网段分类实现：本机任一私有 IPv4 接口与目标同网段（按接口前缀长）判局域网
+patch(PG,
+"""private fun isPrivateIpv4(host: String): Boolean {
+""",
+"""// [57v20] 通道分类：目标地址与本机任一接口同网段走局域网，否则中转。
+// 同网段巧合（不同网络同为 192.168.1.x）直连失败仍回落中转兜底。
+private fun syncChannel(host: String): String {
+    if (host.isEmpty() || !isPrivateIpv4(host)) return "中转"
+    val target = ipv4ToLong(host) ?: return "中转"
+    return try {
+        val interfaces = NetworkInterface.getNetworkInterfaces()
+            ?: return "中转"
+        for (networkInterface in interfaces) {
+            if (!networkInterface.isUp || networkInterface.isLoopback) continue
+            val name = networkInterface.name.lowercase()
+            if (name.startsWith("tun") || name.startsWith("ppp")) continue
+            for (interfaceAddress in networkInterface.interfaceAddresses) {
+                val address = interfaceAddress.address
+                if (address !is Inet4Address || address.isLoopbackAddress) {
+                    continue
+                }
+                val localHost = address.hostAddress ?: continue
+                if (!isPrivateIpv4(localHost)) continue
+                val local = ipv4ToLong(localHost) ?: continue
+                val prefix = interfaceAddress.networkPrefixLength.toInt()
+                if (prefix !in 0..32) continue
+                val mask = if (prefix == 0) {
+                    0L
+                } else {
+                    (-1L shl (32 - prefix)) and 0xFFFFFFFFL
+                }
+                if ((local and mask) == (target and mask)) return "局域网"
+            }
+        }
+        "中转"
+    } catch (e: Throwable) {
+        "中转"
+    }
+}
+
+private fun ipv4ToLong(host: String): Long? { // [57v20]
+    val parts = host.split(".")
+    if (parts.size != 4) return null
+    var value = 0L
+    for (part in parts) {
+        val number = part.toIntOrNull() ?: return null
+        if (number !in 0..255) return null
+        value = (value shl 8) or number.toLong()
+    }
+    return value
+}
+
+private fun isPrivateIpv4(host: String): Boolean {
+""",
+"网段分类函数")
+
+print("[57v20] 补丁完成")
+PYEOF
+grep -q "57v20" avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt
+grep -q "57v20" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+echo "[57v20] 完成"
