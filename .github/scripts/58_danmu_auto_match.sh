@@ -1229,8 +1229,9 @@ def rep(s, old, new, label, n=1):
 P = "app/src/main/java/com/github/avbox/osc/api/DanmakuApi.kt"
 s = read(P)
 if "[58v7]" in s:
-    for k in ["withTimeoutOrNull", "30_000L"]:
+    for k in ["withTimeoutOrNull"]:
         if k not in s: die("已标记但缺 " + k)
+    if "30_000L" not in s and "45_000L" not in s: die("已标记但缺总时限")
     print("[58v7] 已应用，跳过"); sys.exit(0)
 if "[58v6]" not in s: die("缺 58v6，先跑 v1-v6")
 
@@ -1366,4 +1367,462 @@ for k in ["[58v8]", "var raced: String? = null", "break@raceLoop"]:
 if "return@coroutineScope" in s: die("仍有 return@coroutineScope")
 pathlib.Path(P).write_text(s, encoding="utf-8")
 print("[58v8] OK")
+PYEOF
+
+# [58v9] 十万狂花入梦来（臻彩）E01 自动不出、手动有优酷源。
+# 实测：search/episodes?anime=十万狂花入梦来&episode=1 回 2 部（youku/360）
+#   同一 vid 的两种 url 格式；by-url comment 拉取超时。清洗/E01 提取都对。
+# 根因：自动链 30s 总时限内 by-url 重试两次占满，v7 又不回落合成 id；
+#   两候选同 vid 错峰竞速重复打优酷分片。手动无总时限且回落 id 所以有。
+# 修复：by-url 单次限时 15s，失败回落 id；候选按 vid 去重只打一路。
+python3 - <<'PYEOF'
+import pathlib, sys
+def die(m):
+    print("[58v9] ERROR " + m); sys.exit(1)
+def read(p):
+    f = pathlib.Path(p)
+    if not f.exists(): die("缺失文件 " + p)
+    return f.read_text(encoding="utf-8")
+def rep(s, old, new, label, n=1):
+    c = s.count(old)
+    if c != n: die("%s 锚点异常（期望 %d，实际 %d）" % (label, n, c))
+    return s.replace(old, new)
+P = "app/src/main/java/com/github/avbox/osc/api/DanmakuApi.kt"
+s = read(P)
+if "[58v9]" in s:
+    for k in ["danmuVidKey"]:
+        if k not in s: die("已标记但缺 " + k)
+    if "15_000L" not in s and "[58v10]" not in s: die("已标记但缺 15_000L")
+    print("[58v9] 已应用，跳过"); sys.exit(0)
+if "[58v8]" not in s: die("缺 58v8，先跑 v1-v8")
+
+old_comment = """            // [58v7] 有 http 集地址只走 by-url 直取，不与合成 id 竞速（id 跨 isolate 不可靠）
+            if (episodeMatch.url.startsWith("http")) {
+                val byUrl = baseUrl + "/api/v2/comment?url=" + encode(episodeMatch.url) + "&format=json"
+                for (attempt in 0..1) {
+                    val xml = fetchCommentXml(byUrl, seq)
+                    if (!xml.isNullOrEmpty()) return xml
+                }
+                return null
+            }
+            if (TextUtils.isEmpty(episodeMatch.id)) return null
+            return fetchCommentXml(baseUrl + "/api/v2/comment/" + episodeMatch.id + "?format=json", seq)"""
+new_comment = """            // [58v9] by-url 单次限时 15s，失败回落合成 id（手动链同理，自动不再重试占满 30s）
+            if (episodeMatch.url.startsWith("http")) {
+                val byUrl = baseUrl + "/api/v2/comment?url=" + encode(episodeMatch.url) + "&format=json"
+                val xml = withTimeoutOrNull(15_000L) { fetchCommentXml(byUrl, seq) }
+                if (!xml.isNullOrEmpty()) return xml
+            }
+            if (TextUtils.isEmpty(episodeMatch.id)) return null
+            return fetchCommentXml(baseUrl + "/api/v2/comment/" + episodeMatch.id + "?format=json", seq)"""
+s = rep(s, old_comment, new_comment, "by-url 限时回落 id")
+
+s = rep(s,
+    '                .distinctBy { it.url + "|" + it.id }',
+    '                .distinctBy { if (it.url.startsWith("http")) danmuVidKey(it.url) else it.id } // [58v9] 同 vid 两种 url 只打一路',
+    "候选 vid 去重")
+
+anchor = "        // [58v6] 候选错峰竞速"
+helper = """        // [58v9] 集 url 的 vid 键：优酷 id_X.../vid=X... 归一，同集去重
+        private fun danmuVidKey(url: String): String {
+            Regex("id_([A-Za-z0-9+/=]+)").find(url)?.let { return it.groupValues[1] }
+            Regex("[?&]vid=([^&]+)").find(url)?.let { return it.groupValues[1] }
+            return url.substringBefore("?")
+        }
+
+"""
+s = rep(s, anchor, helper + anchor, "danmuVidKey helper")
+
+for k in ["[58v9]", "danmuVidKey", "15_000L"]:
+    if k not in s: die("写入后缺 " + k)
+pathlib.Path(P).write_text(s, encoding="utf-8")
+print("[58v9] OK")
+PYEOF
+
+# [58v10] 彻底解决自动弹幕慢/不出：分片并行优先 + 本地缓存 + 时限分配。
+# 根因复核：优酷 by-url 全量拉取在 CF 单请求内串行分批（约 40 片、并发 8），
+#   15s 截断会杀掉 16-25s 本可成功的请求，合成 id 跨 isolate 又 404/重拉；
+#   腾讯/爱奇艺服务端默认并发 100 还会撞 CF 子请求上限。
+# 修复：候选按 vid 去重后错峰 4s 竞速；单候选先走 segmentflag 分片列表，
+#   App 以并发 12 拉 segmentcomment 全部分片（失败重试一轮，成功率低于 70% 回落），
+#   再 by-url 全量 18s、合成 id 6s；自动总预算 45s，搜索 10s 不重试；
+#   成功 XML 按标题/集数与 vid 双键写内存+磁盘缓存 12h，手动点选同链。
+python3 - <<'PYEOF'
+import pathlib, sys
+def die(m):
+    print("[58v10] ERROR " + m); sys.exit(1)
+def read(p):
+    f = pathlib.Path(p)
+    if not f.exists(): die("缺失文件 " + p)
+    return f.read_text(encoding="utf-8")
+def rep(s, old, new, label, n=1):
+    c = s.count(old)
+    if c != n: die("%s 锚点异常（期望 %d，实际 %d）" % (label, n, c))
+    return s.replace(old, new)
+P = "app/src/main/java/com/github/avbox/osc/api/DanmakuApi.kt"
+s = read(P)
+if "[58v10]" in s:
+    for k in ["loadSegmentComments", "readDanmuCache", "45_000L", "segmentcomment"]:
+        if k not in s: die("已标记但缺 " + k)
+    print("[58v10] 已应用，跳过"); sys.exit(0)
+if "[58v9]" not in s: die("缺 58v9，先跑 v1-v9")
+
+s = rep(s,
+    "import java.io.IOException\nimport java.net.URLEncoder\n",
+    "import java.io.File // [58v10]\nimport java.io.IOException\nimport java.net.URLDecoder // [58v10]\nimport java.net.URLEncoder\nimport java.security.MessageDigest // [58v10]\n",
+    "java imports")
+s = rep(s,
+    "import okhttp3.Call\nimport okhttp3.Callback\nimport okhttp3.Response\n",
+    "import okhttp3.Call\nimport okhttp3.Callback\nimport okhttp3.MediaType.Companion.toMediaTypeOrNull // [58v10]\nimport okhttp3.RequestBody.Companion.toRequestBody // [58v10]\nimport okhttp3.Response\n",
+    "okhttp imports")
+s = rep(s,
+    "        private val BUILTIN_TIMEOUT = TimeUnit.SECONDS.toMillis(15) // [58v6][58v7] 搜索超时 15s，comment 长超时见下\n",
+    "        private val BUILTIN_TIMEOUT = TimeUnit.SECONDS.toMillis(10) // [58v6][58v7][58v10] 搜索超时 10s，comment 分片优先\n",
+    "搜索超时")
+s = rep(s,
+    "        private const val BUILTIN_MAX_RETRY = 1 // [58v6] 搜索只重试一次\n",
+    "        private const val BUILTIN_MAX_RETRY = 0 // [58v6][58v10] 搜索不重试，预算留给分片\n",
+    "搜索重试")
+s = rep(s,
+    "        private val searchSeq = AtomicInteger()\n",
+    "        private val searchSeq = AtomicInteger()\n        private val danmuXmlCache = LinkedHashMap<String, Pair<Long, String>>() // [58v10] 成功 XML 内存缓存\n        private const val DANMU_CACHE_TTL_MS = 12L * 60L * 60L * 1000L // [58v10] 缓存 12h\n",
+    "缓存字段")
+
+old_search = """                    if (!hasPlaceholder(apiUrl) && !isDanmakuSearchApi(apiUrl)) {
+                        withTimeoutOrNull(30_000L) { searchBuiltin(apiUrl, name, episode, seq) } // [58v7] 自动链总时限 30s
+                    } else {"""
+new_search = """                    if (!hasPlaceholder(apiUrl) && !isDanmakuSearchApi(apiUrl)) {
+                        val cacheKey = danmuTitleCacheKey(apiUrl, name, episode) // [58v10]
+                        val cached = readDanmuCache(cacheKey) // [58v10]
+                        if (!cached.isNullOrEmpty()) return@withContext cached // [58v10]
+                        val xml = withTimeoutOrNull(45_000L) { searchBuiltin(apiUrl, name, episode, seq) } // [58v7][58v10] 自动总预算 45s
+                        if (!xml.isNullOrEmpty()) writeDanmuCache(cacheKey, xml) // [58v10]
+                        xml
+                    } else {"""
+s = rep(s, old_search, new_search, "自动缓存与总预算")
+
+old_manual = """            return withContext(Dispatchers.IO) {
+                // [58v4] 集 url 无状态直取优先，失败重试一次，再回落合成 id
+                val urls = mutableListOf(result.url)"""
+new_manual = """            return withContext(Dispatchers.IO) {
+                // [58v10] 手动点选同走分片优先链，不再 by-url 重试两遍
+                val commentMark = "/api/v2/comment?url="
+                val markIndex = result.url.indexOf(commentMark)
+                if (markIndex >= 0) {
+                    val encodedEpUrl = result.url.substring(markIndex + commentMark.length).substringBefore("&")
+                    val epUrl = try { URLDecoder.decode(encodedEpUrl, "UTF-8") } catch (th: Throwable) { "" }
+                    if (epUrl.startsWith("http")) {
+                        val baseUrl = result.url.substring(0, markIndex)
+                        val fallbackId = result.fallbackUrl.substringAfterLast("/").substringBefore("?")
+                        val xml = loadBuiltinComment(baseUrl, "", "", EpisodeMatch(fallbackId, "", -1, epUrl), seq)
+                        if (!xml.isNullOrEmpty()) return@withContext xml
+                        throw DanmakuException(str(R.string.danmu_content_empty))
+                    }
+                }
+                // [58v4] 集 url 无状态直取优先，失败重试一次，再回落合成 id
+                val urls = mutableListOf(result.url)"""
+s = rep(s, old_manual, new_manual, "手动分片优先")
+
+old_comment = """            // [58v9] by-url 单次限时 15s，失败回落合成 id（手动链同理，自动不再重试占满 30s）
+            if (episodeMatch.url.startsWith("http")) {
+                val byUrl = baseUrl + "/api/v2/comment?url=" + encode(episodeMatch.url) + "&format=json"
+                val xml = withTimeoutOrNull(15_000L) { fetchCommentXml(byUrl, seq) }
+                if (!xml.isNullOrEmpty()) return xml
+            }
+            if (TextUtils.isEmpty(episodeMatch.id)) return null
+            return fetchCommentXml(baseUrl + "/api/v2/comment/" + episodeMatch.id + "?format=json", seq)"""
+new_comment = """            // [58v10] 缓存 -> 分片并行 -> by-url 全量 -> 合成 id，逐级限时
+            val cacheKey = baseUrl + "|" + if (episodeMatch.url.startsWith("http")) danmuVidKey(episodeMatch.url) else episodeMatch.id
+            val cached = readDanmuCache(cacheKey)
+            if (!cached.isNullOrEmpty()) return cached
+            if (episodeMatch.url.startsWith("http")) {
+                val segmentXml = withTimeoutOrNull(28_000L) { loadSegmentComments(baseUrl, episodeMatch, seq) }
+                if (!segmentXml.isNullOrEmpty()) {
+                    writeDanmuCache(cacheKey, segmentXml)
+                    return segmentXml
+                }
+                val byUrl = baseUrl + "/api/v2/comment?url=" + encode(episodeMatch.url) + "&format=json"
+                val xml = withTimeoutOrNull(18_000L) { fetchCommentXml(byUrl, seq) }
+                if (!xml.isNullOrEmpty()) {
+                    writeDanmuCache(cacheKey, xml)
+                    return xml
+                }
+            }
+            if (TextUtils.isEmpty(episodeMatch.id)) return null
+            val idXml = withTimeoutOrNull(6_000L) {
+                fetchCommentXml(baseUrl + "/api/v2/comment/" + episodeMatch.id + "?format=json", seq)
+            }
+            if (!idXml.isNullOrEmpty()) writeDanmuCache(cacheKey, idXml)
+            return idXml"""
+s = rep(s, old_comment, new_comment, "分片优先链")
+
+s = rep(s,
+    "                        if (index > 0) delay(index * 1200L)\n",
+    "                        if (index > 0) delay(index * 4000L) // [58v10] 候选错峰 4s，首候选先跑分片\n",
+    "候选错峰")
+
+anchor = "        // [58v9] 集 url 的 vid 键"
+helpers = """        // [58v10] 标题/集数缓存键：同剧同集直接命中，不再搜索
+        private fun danmuTitleCacheKey(apiUrl: String, name: String?, episode: String?): String {
+            val simpleName = cleanDanmuName(Trans.t2s(name ?: "") ?: "")
+            val number = extractNumber(episode)
+            val episodeKey = if (number > 0) number.toString() else (episode ?: "").trim()
+            return normalizeBaseUrl(apiUrl) + "|title|" + simpleName + "|" + episodeKey +
+                    "|" + extractDanmuYear(name, episode) + "|" + extractDanmuSeason(name, episode)
+        }
+
+        // [58v10] 读成功 XML 缓存：内存优先，磁盘兜底，12h 过期
+        private fun readDanmuCache(key: String): String? {
+            val now = System.currentTimeMillis()
+            synchronized(danmuXmlCache) {
+                val hit = danmuXmlCache[key]
+                if (hit != null && now - hit.first < DANMU_CACHE_TTL_MS) return hit.second
+                if (hit != null) danmuXmlCache.remove(key)
+            }
+            try {
+                val dir = danmuCacheDir() ?: return null
+                val file = File(dir, danmuCacheFileName(key))
+                if (file.isFile && now - file.lastModified() < DANMU_CACHE_TTL_MS) {
+                    val xml = file.readText(Charsets.UTF_8)
+                    if (xml.length > 200) {
+                        synchronized(danmuXmlCache) { danmuXmlCache[key] = Pair(now, xml) }
+                        return xml
+                    }
+                }
+            } catch (th: Throwable) {
+                AppLog.e("echo-danmaku cache read error: " + th.message)
+            }
+            return null
+        }
+
+        // [58v10] 写成功 XML 缓存：内存封顶 20 条，磁盘原子替换
+        private fun writeDanmuCache(key: String, xml: String) {
+            if (xml.length <= 200) return
+            val now = System.currentTimeMillis()
+            synchronized(danmuXmlCache) {
+                danmuXmlCache[key] = Pair(now, xml)
+                while (danmuXmlCache.size > 20) {
+                    val eldest = danmuXmlCache.keys.firstOrNull() ?: break
+                    danmuXmlCache.remove(eldest)
+                }
+            }
+            try {
+                val dir = danmuCacheDir() ?: return
+                val file = File(dir, danmuCacheFileName(key))
+                val tmp = File(dir, file.name + ".tmp")
+                tmp.writeText(xml, Charsets.UTF_8)
+                if (!tmp.renameTo(file)) {
+                    file.writeText(xml, Charsets.UTF_8)
+                    tmp.delete()
+                }
+            } catch (th: Throwable) {
+                AppLog.e("echo-danmaku cache write error: " + th.message)
+            }
+        }
+
+        private fun danmuCacheDir(): File? {
+            val app = App.getInstance() ?: return null
+            val dir = File(app.cacheDir, "danmu_cache")
+            if (!dir.exists()) dir.mkdirs()
+            return if (dir.isDirectory) dir else null
+        }
+
+        private fun danmuCacheFileName(key: String): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
+            return digest.joinToString("") { "%02x".format(it) } + ".xml"
+        }
+
+        // [58v10] 分片优先：先拿分片列表，再并发拉全部分片合并
+        private suspend fun loadSegmentComments(baseUrl: String, episodeMatch: EpisodeMatch, seq: Int): String? {
+            if (!episodeMatch.url.startsWith("http")) return null
+            val listUrl = baseUrl + "/api/v2/comment?url=" + encode(episodeMatch.url) +
+                    "&format=json&segmentflag=true"
+            val body = try {
+                requestText(OkHttp.newCall(OkHttp.client(8_000L), listUrl, TAG), seq)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (th: Throwable) {
+                return null
+            }
+            val obj = try { JSONObject(body) } catch (th: Throwable) { return null }
+            val commentsArray = obj.optJSONArray("comments")
+            if (commentsArray != null && commentsArray.length() > 0) {
+                return commentJsonToXml(body).ifEmpty { null }
+            }
+            val segmentList = obj.optJSONArray("segmentList")
+                ?: obj.optJSONObject("comments")?.optJSONArray("segmentList")
+                ?: return null
+            if (segmentList.length() <= 0 || segmentList.length() > 160) return null
+            val segments = mutableListOf<JSONObject>()
+            for (i in 0 until segmentList.length()) {
+                segmentList.optJSONObject(i)?.let { segments.add(it) }
+            }
+            if (segments.isEmpty()) return null
+            val collected = mutableListOf<JSONObject>()
+            var okSegments = 0
+            var pending = segments
+            for (pass in 0..1) {
+                if (pending.isEmpty()) break
+                val failed = mutableListOf<JSONObject>()
+                for (batch in pending.chunked(12)) {
+                    val jobs = coroutineScope {
+                        batch.map { segment -> async { fetchSegmentComments(baseUrl, segment, seq) } }
+                    }
+                    for ((index, job) in jobs.withIndex()) {
+                        val arr = try {
+                            job.await()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (th: Throwable) {
+                            null
+                        }
+                        if (arr != null) {
+                            okSegments += 1
+                            for (i in 0 until arr.length()) {
+                                arr.optJSONObject(i)?.let { collected.add(it) }
+                            }
+                        } else {
+                            failed.add(batch[index])
+                        }
+                    }
+                }
+                pending = failed
+                if (okSegments >= segments.size) break
+            }
+            if (collected.isEmpty() || okSegments * 10 < segments.size * 7) return null
+            collected.sortBy { it.optString("p", "").substringBefore(",").toFloatOrNull() ?: 0f }
+            val merged = JSONArray()
+            for (item in collected) merged.put(item)
+            return commentJsonToXml(JSONObject().put("comments", merged).toString()).ifEmpty { null }
+        }
+
+        // [58v10] 单分片拉取：POST segmentcomment，8s 限时
+        private suspend fun fetchSegmentComments(baseUrl: String, segment: JSONObject, seq: Int): JSONArray? {
+            val requestBody = segment.toString().toRequestBody("application/json".toMediaTypeOrNull())
+            val call = OkHttp.newCall(baseUrl + "/api/v2/segmentcomment?format=json", requestBody, TAG)
+            val text = try {
+                withTimeoutOrNull(8_000L) { requestText(call, seq) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (th: Throwable) {
+                return null
+            } ?: return null
+            val obj = try { JSONObject(text) } catch (th: Throwable) { return null }
+            return obj.optJSONArray("comments")
+        }
+
+"""
+s = rep(s, anchor, helpers + anchor, "v10 helpers")
+
+for k in ["[58v10]", "loadSegmentComments", "fetchSegmentComments", "readDanmuCache",
+          "writeDanmuCache", "45_000L", "segmentflag=true", "segmentcomment"]:
+    if k not in s: die("写入后缺 " + k)
+pathlib.Path(P).write_text(s, encoding="utf-8")
+print("[58v10] OK")
+PYEOF
+
+# [58v11] 接入 match 接口替换匹配段：拼剧名 S01E01/电影年份，保留 token，
+# 失败回落现有 search/episodes 链，拉取走 v10 分片+缓存。
+python3 - <<'PYEOF'
+import pathlib, sys
+def die(m): print("[58v11] ERROR " + m); sys.exit(1)
+def read(p):
+    f = pathlib.Path(p)
+    if not f.exists(): die("缺失文件 " + p)
+    return f.read_text(encoding="utf-8")
+def rep(s, old, new, label):
+    n = s.count(old)
+    if n != 1: die("%s 锚点异常（期望 1，实际 %d）" % (label, n))
+    return s.replace(old, new, 1)
+
+P = "app/src/main/java/com/github/avbox/osc/api/DanmakuApi.kt"
+s = read(P)
+if "[58v11]" in s:
+    for k in ["searchBuiltinMatch", "danmuMatchFileName", "danmuMatchBaseUrl", "parseDanmuMatch", "/api/v2/match"]:
+        if k not in s: die("已标记但缺 " + k)
+    print("[58v11] 已应用，跳过"); sys.exit(0)
+if "[58v10]" not in s: die("缺 58v10，先跑 v1-v10")
+
+old_entry = """        private suspend fun searchBuiltin(apiUrl: String, name: String?, episode: String?, seq: Int): String? {
+            return searchBuiltin(apiUrl, name, episode, seq, EPISODE_QUERY_NUMBER)
+        }
+"""
+new_entry = """        private suspend fun searchBuiltin(apiUrl: String, name: String?, episode: String?, seq: Int): String? { // [58v11]
+            // [58v11] match 接口先行替换匹配段，失败回落现有 search/episodes 链
+            val matched = searchBuiltinMatch(apiUrl, name, episode, seq)
+            if (!matched.isNullOrEmpty()) return matched
+            return searchBuiltin(apiUrl, name, episode, seq, EPISODE_QUERY_NUMBER)
+        }
+"""
+s = rep(s, old_entry, new_entry, "match 入口")
+
+anchor = "        // [58v10] 标题/集数缓存键"
+helpers = """        // [58v11] match 匹配段：拼 fileName 走服务端评分，拿到集 url/id 后走 v10 分片+缓存拉取
+        private suspend fun searchBuiltinMatch(apiUrl: String, name: String?, episode: String?, seq: Int): String? {
+            val simpleName = cleanDanmuName(Trans.t2s(name ?: "") ?: "")
+            if (simpleName.isEmpty()) return null
+            val simpleEpisode = Trans.t2s(episode ?: "") ?: ""
+            val fileName = danmuMatchFileName(simpleName, name, simpleEpisode)
+            val matchBase = danmuMatchBaseUrl(apiUrl)
+            val requestBody = JSONObject().put("fileName", fileName).toString()
+                .toRequestBody("application/json".toMediaTypeOrNull())
+            val call = OkHttp.newCall(matchBase + "/api/v2/match", requestBody, TAG)
+            val body = try {
+                withTimeoutOrNull(10_000L) { requestText(call, seq, true) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (th: Throwable) {
+                AppLog.e("echo-danmaku match error: " + th.message)
+                return null
+            } ?: return null
+            val match = parseDanmuMatch(body) ?: return null
+            AppLog.i("echo-danmaku match hit: " + safeLog(fileName) + ", episodeId: " + match.id)
+            return loadBuiltinComment(normalizeBaseUrl(apiUrl), simpleName, simpleEpisode, match, seq)
+        }
+
+        // [58v11] fileName 拼法：剧集 剧名 S01E01（季未知填 S01），电影 剧名 (年份)
+        private fun danmuMatchFileName(simpleName: String, rawName: String?, episode: String): String {
+            var number = extractNumber(episode)
+            if (number <= 0 && !rawName.isNullOrEmpty() &&
+                Regex("(?i)\\\\bS\\\\d{1,2}E\\\\d{1,3}\\\\b|\\\\bEP?\\\\d{1,3}\\\\b|第\\\\s*[0-9一二三四五六七八九十百]+\\\\s*[集话期回]").containsMatchIn(rawName)) {
+                number = extractNumber(rawName)
+            }
+            if (number > 0) {
+                val season = extractDanmuSeason(rawName, episode).takeIf { it > 0 } ?: 1
+                return simpleName + " S" + season.toString().padStart(2, '0') +
+                        "E" + number.toString().padStart(2, '0')
+            }
+            val year = extractDanmuYear(rawName, episode)
+            return if (year > 0) simpleName + " (" + year + ")" else simpleName
+        }
+
+        // [58v11] match 地址保留 token 段（normalizeBaseUrl 会剥默认 token，自定义 token 实例会失败）
+        private fun danmuMatchBaseUrl(apiUrl: String?): String {
+            var url = apiUrl?.trim { it <= ' ' } ?: ""
+            while (url.endsWith("/")) url = url.substring(0, url.length - 1)
+            return url
+        }
+
+        // [58v11] 解析 match 返回：isMatched + matches 首项的 episodeId/url
+        private fun parseDanmuMatch(body: String): EpisodeMatch? {
+            val obj = try { JSONObject(body) } catch (th: Throwable) { return null }
+            if (!obj.optBoolean("isMatched", false)) return null
+            val matches = obj.optJSONArray("matches") ?: return null
+            if (matches.length() <= 0) return null
+            val item = matches.optJSONObject(0) ?: return null
+            val id = firstString(item, "episodeId", "id")
+            val epUrl = firstString(item, "url", "episodeUrl", "link")
+            if (TextUtils.isEmpty(id) && !epUrl.startsWith("http")) return null
+            val title = firstString(item, "episodeTitle", "title", "name")
+            return EpisodeMatch(id, title, extractNumber(title), epUrl)
+        }
+
+"""
+s = rep(s, anchor, helpers + anchor, "v11 helpers")
+
+for k in ["[58v11]", "searchBuiltinMatch", "danmuMatchFileName", "danmuMatchBaseUrl",
+          "parseDanmuMatch", "/api/v2/match", "fileName"]:
+    if k not in s: die("写入后缺 " + k)
+pathlib.Path(P).write_text(s, encoding="utf-8")
+print("[58v11] OK")
 PYEOF
