@@ -42,6 +42,10 @@
 #      versionCode（getPackageArchiveInfo），低于已装删缓存不装、回 AlreadyNewer 显示
 #      已是最新，等于已装允许重装；checkUpdate 失败清 pendingRelease；asset 选择改
 #      文件名含 tag/版本号、harbox_ 前缀优先，再比 updated_at。
+#   ⑫ [50v12]（2026-12-07 修 bug）：已装与最新 Release 同一构建时包内 versionCode
+#      与已装相等，v11 等号放行后 OPPO 安装器拒装报已装更高；统一 archiveIsNewer
+#      严格大于才装，相等/低于/读不出删缓存不调安装器，installedVersionCode 异常
+#      回 Long.MAX_VALUE fail-closed。
 #   ④ Manifest 不用改：REQUEST_INSTALL_PACKAGES 与 FileProvider（cache-path）已在基线里。
 #
 # 约定：set -e；UTF-8/LF；幂等可重入（重跑只跳过已完成的步骤，不报错）；
@@ -2625,5 +2629,97 @@ grep -F -q "InstallOutcome.AlreadyNewer" "$SP" || die "11 收尾：SettingsPage 
 grep -F -q "DownloadResult.AlreadyNewer" "$SP" || die "11 收尾：SettingsPage 未接 DownloadResult.AlreadyNewer"
 if grep -F -q '!!' "$UP"; then die "11 收尾：AppUpdater 含裸 !!"; fi
 info "[50v11] 包内 versionCode 预检完成"
+
+# ============ 12. [50v12] 等号也拦：统一校验严格大于才装 ============
+# 实证：已装 g1.0.6（带 50v11）App 内更新仍调安装器报“已安装更高版本”。核远端现行
+# 脚本与仿真产物：v11 四处校验都在、唯一安装路径 installApk 也验，穿过点是等号——
+# 已装包与最新 Release 是同一构建，包内 versionCode 与已装相等，v11“等于允许重装”
+# 四处全放行，OPPO 安装器拒等号重装并报已装更高。另 installedVersionCode 异常回 0
+# 是 fail-open（读不到已装号时任何包都判可装）。
+# 修法：统一 helper archiveIsNewer，包内 versionCode 严格大于已装才可装；相等/低于/
+# 读不出（-1）一律删缓存+meta、不调安装器、回 AlreadyNewer 显示已是最新（读不出回
+# Failed 同样删缓存不调）；installedVersionCode 异常回 Long.MAX_VALUE fail-closed。
+info "== 12. [50v12] 等号也拦统一校验 =="
+[ -f "$UP" ] || die "[50v12] 缺失前置文件: $UP"
+python3 - "$UP" <<'PYEOF12'
+import sys
+up_path = sys.argv[1]
+
+def rep(s, old, new, label, count=1):
+    assert s.count(old) == count, "[50v12] %s 锚点异常（期望 %d，实际 %d）" % (label, count, s.count(old))
+    return s.replace(old, new)
+
+s = open(up_path, encoding="utf-8").read()
+brace_before = s.count("{") - s.count("}")
+if "[50v12]" in s:
+    assert s.count("fun archiveIsNewer") == 1, "[50v12] archiveIsNewer 锚点异常"
+    assert s.count("archiveCode <= installedVersionCode(context)") == 1, "[50v12] installApk 等号拦截锚点异常"
+    assert s.count("Long.MAX_VALUE") == 1, "[50v12] fail-closed 锚点异常"
+    print("[50v12] 统一校验已存在，跳过")
+else:
+    s = rep(s,
+        "if (archiveVersionCode(context, f) >= installedVersionCode(context)) return f",
+        "if (archiveIsNewer(context, f)) return f // [50v12] 等号不直装",
+        "缓存直装统一校验")
+    s = rep(s,
+        "if (archiveVersionCode(context, outFile) >= installedVersionCode(context)) { // [50v11] 直返前验包",
+        "if (archiveIsNewer(context, outFile)) { // [50v11][50v12] 直返前统一校验，等号不直返",
+        "existing 直返统一校验")
+    s = rep(s,
+        "if (archiveVersionCode(context, outFile) < installedVersionCode(context)) { // [50v11] 下完验包，旧包不装",
+        "if (!archiveIsNewer(context, outFile)) { // [50v11][50v12] 下完统一校验，等号/旧包/读不出不装",
+        "下载完成统一校验")
+    s = rep(s,
+        """            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                info.versionCode.toLong()
+            }
+        } catch (e: Exception) {
+            0L
+        }""",
+        """            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                info.versionCode.toLong()
+            }
+        } catch (e: Exception) {
+            Long.MAX_VALUE // [50v12] 读不到已装号 fail-closed，任何包都不判可装
+        }""",
+        "installedVersionCode fail-closed")
+    s = rep(s,
+        "    fun installApk(context: Context, apkFile: File): InstallOutcome {",
+        """    /** [50v12] 统一校验：包内 versionCode 严格大于已装才可装；相等/低于/读不出都不调安装器。 */
+    private fun archiveIsNewer(context: Context, apkFile: File): Boolean {
+        val archiveCode = archiveVersionCode(context, apkFile)
+        return archiveCode > 0L && archiveCode > installedVersionCode(context)
+    }
+
+    fun installApk(context: Context, apkFile: File): InstallOutcome {""",
+        "archiveIsNewer helper")
+    s = rep(s,
+        """            if (archiveCode < 0L) return InstallOutcome.Failed
+            if (archiveCode < installedVersionCode(context)) {""",
+        """            if (archiveCode < 0L) { // [50v12] 读不出包信息删缓存不调安装器
+                deleteCache(context)
+                apkFile.delete()
+                return InstallOutcome.Failed
+            }
+            if (archiveCode <= installedVersionCode(context)) { // [50v12] 等号也拦，防安装器报已装更高""",
+        "installApk 等号拦截")
+    open(up_path, "w", encoding="utf-8").write(s)
+    print("[50v12] 统一校验已加")
+brace_after = s.count("{") - s.count("}")
+assert brace_after == brace_before, "[50v12] AppUpdater.kt 花括号差值变了：改前 %d，改后 %d" % (brace_before, brace_after)
+print("[50v12] AppUpdater.kt 花括号差值未变")
+PYEOF12
+grep -F -q "fun archiveIsNewer" "$UP" || die "12 收尾：缺 archiveIsNewer"
+grep -F -q "archiveCode <= installedVersionCode(context)" "$UP" || die "12 收尾：缺等号拦截"
+grep -F -q "Long.MAX_VALUE" "$UP" || die "12 收尾：缺 fail-closed"
+if grep -F -q ">= installedVersionCode" "$UP"; then die "12 收尾：仍有等号放行"; fi
+if grep -F -q '!!' "$UP"; then die "12 收尾：AppUpdater 含裸 !!"; fi
+info "[50v12] 等号也拦统一校验完成"
 echo "=== [50] 应用内检查更新脚本执行完成 ==="
 echo "[50] 推后步骤：用户在网页端给 build.yml 加 50 调用行（放 49 之后）→ 手动触发 workflow_dispatch → 按验收清单装机验证。"
