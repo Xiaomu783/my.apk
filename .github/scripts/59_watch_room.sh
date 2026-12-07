@@ -7,6 +7,7 @@
 # [59v6] 创建页顶部留白/页签不换行；横屏弹窗紧凑保聊天区；语音播放压低电影声。
 # [59v7] 按住说话录音时同样压低电影声，松开恢复。
 # [59v8] 全屏横屏直播式布局：左下透明聊天，右下成员头像。
+# [59v9] 无真实头像时按成员生成彩色首字头像。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -2433,6 +2434,7 @@ import kotlinx.coroutines.delay
 // [59v6] 顶部留白、弹窗紧凑排版保聊天区、语音播放压低播放器声音。
 // [59v7] 按住说话录音时同样压低播放器声音，松开恢复。
 // [59v8] 全屏横屏直播式布局：左下透明聊天，右下成员头像。
+// [59v9] 无真实头像时按成员生成彩色首字头像。
 // 颜色全部走 MaterialTheme.colorScheme，不写死颜色。
 
 class WatchRoomActivity : BaseActivity() {
@@ -3352,6 +3354,67 @@ fun WatchRoomPanel(
 }
 
 @Composable
+private fun WatchAvatar(
+    member: WatchMember,
+    size: androidx.compose.ui.unit.Dp,
+    showHostLabel: Boolean = false,
+) {
+    val palette = listOf(
+        MaterialTheme.colorScheme.primary,
+        MaterialTheme.colorScheme.secondary,
+        MaterialTheme.colorScheme.tertiary,
+        MaterialTheme.colorScheme.error,
+        MaterialTheme.colorScheme.primaryContainer,
+        MaterialTheme.colorScheme.secondaryContainer,
+        MaterialTheme.colorScheme.tertiaryContainer,
+        MaterialTheme.colorScheme.errorContainer,
+    )
+    val seed = kotlin.math.abs((member.memberId + member.nickname).hashCode())
+    val background = if (member.isOwner) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        palette[seed % palette.size]
+    }.copy(alpha = if (member.online) 0.92f else 0.45f)
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(background)
+            .border(1.dp, Color.White.copy(alpha = 0.72f), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = member.nickname.trim().firstOrNull()?.toString() ?: "客",
+            color = Color.White,
+            style = if (size >= 40.dp) {
+                MaterialTheme.typography.titleMedium
+            } else {
+                MaterialTheme.typography.labelLarge
+            },
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+        if (showHostLabel && member.isOwner) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .clip(MaterialTheme.shapes.small)
+                    .background(Color.Black.copy(alpha = 0.66f))
+                    .padding(horizontal = 4.dp),
+            ) {
+                Text(
+                    text = "房主",
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun WatchRoomOverlay(
     state: WatchRoomState,
     modifier: Modifier = Modifier,
@@ -3578,47 +3641,7 @@ fun WatchRoomOverlay(
                                 modifier = Modifier.widthIn(max = 110.dp),
                             )
                             Spacer(Modifier.width(8.dp))
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (member.isOwner) {
-                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)
-                                        } else {
-                                            Color.Black.copy(
-                                                alpha = if (member.online) 0.52f else 0.3f,
-                                            )
-                                        },
-                                    )
-                                    .border(1.dp, Color.White.copy(alpha = 0.72f), CircleShape),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = member.nickname.trim().firstOrNull()?.toString() ?: "客",
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                )
-                                if (member.isOwner) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomCenter)
-                                            .clip(MaterialTheme.shapes.small)
-                                            .background(Color.Black.copy(alpha = 0.66f))
-                                            .padding(horizontal = 4.dp),
-                                    ) {
-                                        Text(
-                                            text = "房主",
-                                            color = Color.White,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                        )
-                                    }
-                                }
-                            }
+                            WatchAvatar(member = member, size = 44.dp, showHostLabel = true)
                         }
                     }
             }
@@ -3651,18 +3674,7 @@ private fun WatchMemberList(state: WatchRoomState, modifier: Modifier = Modifier
 @Composable
 private fun WatchMemberRow(state: WatchRoomState, member: WatchMember) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(10.dp)
-                .clip(CircleShape)
-                .background(
-                    if (member.online) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.outline
-                    },
-                ),
-        )
+        WatchAvatar(member = member, size = 38.dp)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
