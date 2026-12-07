@@ -3,6 +3,8 @@
 # 主题模式单选行、主题颜色色圆网格、配色风格下拉、色彩规范 SPEC_2026/SPEC_2021 下拉。
 # SPEC 真接 MaterialKolor 6.0.0 dynamicColorScheme(specVersion=...)，持久化 KV，切换立刻变色。
 # 纯黑/液态玻璃等其它设置保留在后面。首页海报底色调接近官方（饱和度提高、scrim 降低）。
+# [55v2] 配色风格下拉末尾加“质感”= PaletteStyle.Cmf（MaterialKolor 6.0.0，tertiarySeedColor
+# 可选第二种子色，由种子色色相旋转 60° 派生；Cmf 恒 SPEC_2026，specVersion 被引擎忽略）。
 set -e
 cd avbox
 python3 - <<'PYEOF'
@@ -467,6 +469,96 @@ if s.count("{") - s.count("}") != page.count("{") - page.count("}"):
 pathlib.Path(PAGE).write_text(s, encoding="utf-8")
 print("[55v1] 官方主题页 + SPEC 真接 + 首页底色已落盘")
 PYEOF
+python3 - <<'PYEOF'
+import pathlib, sys
+def die(m): print("[55v2] ERROR " + m); sys.exit(1)
+def read(p):
+    f = pathlib.Path(p)
+    if not f.exists(): die("缺失文件 " + p)
+    return f.read_text(encoding="utf-8")
+def rep(s, old, new, label):
+    n = s.count(old)
+    if n != 1: die("%s 锚点异常（期望 1，实际 %d）" % (label, n))
+    return s.replace(old, new, 1)
+
+TC = "app/src/main/java/com/github/avbox/osc/ui/theme/ThemeConfig.kt"
+ATS = "app/src/main/java/com/github/avbox/osc/ui/theme/AppThemeState.kt"
+STR = "app/src/main/res/values/strings.xml"
+tc = read(TC); ats = read(ATS); strings = read(STR)
+if "[55v2]" in tc:
+    for s, k, label in [
+        (tc, "PaletteStyle.Cmf() to R.string.theme_style_cmf", "ThemeConfig Cmf"),
+        (ats, "tertiarySeedColor", "AppThemeState Cmf 第二种子色"),
+        (ats, '"Cmf" -> PaletteStyle.Cmf()', "AppThemeState Cmf 持久化查表"),
+        (strings, 'name="theme_style_cmf"', "strings 质感"),
+    ]:
+        if k not in s: die("已标记但缺 " + label)
+    print("[55v2] 已应用，跳过"); sys.exit(0)
+
+# ---- ThemeConfig：风格列表末尾加质感 Cmf ----
+tc = rep(tc, "    PaletteStyle.FruitSalad to R.string.theme_style_fruit_salad,\n)",
+         "    PaletteStyle.FruitSalad to R.string.theme_style_fruit_salad,\n"
+         "    PaletteStyle.Cmf() to R.string.theme_style_cmf, // [55v2] 质感\n)", "ThemeConfig Cmf")
+pathlib.Path(TC).write_text(tc, encoding="utf-8")
+
+# ---- strings：质感 ----
+strings = rep(strings, '    <string name="theme_style_fruit_salad">水果沙拉</string>',
+              '    <string name="theme_style_fruit_salad">水果沙拉</string>\n'
+              '    <string name="theme_style_cmf">质感</string>', "strings 质感")
+pathlib.Path(STR).write_text(strings, encoding="utf-8")
+
+# ---- AppThemeState：持久化查表补 Cmf（48 的 when 表漏 Cmf/Neutral/Monochrome，一并补） ----
+if '"FruitSalad" -> PaletteStyle.FruitSalad' in ats:
+    add = ""
+    for name in ["Neutral", "Monochrome"]:
+        if '"%s" -> PaletteStyle.%s' % (name, name) not in ats:
+            add += '        "%s" -> PaletteStyle.%s\n' % (name, name)
+    add += '        "Cmf" -> PaletteStyle.Cmf() // [55v2] 质感持久化\n'
+    ats = rep(ats, '        "FruitSalad" -> PaletteStyle.FruitSalad\n',
+              '        "FruitSalad" -> PaletteStyle.FruitSalad\n' + add, "AppThemeState Cmf 查表")
+elif "PaletteStyle.valueOf(" in ats:
+    ats = rep(ats, '        style = runCatching { PaletteStyle.valueOf(KV.get(KVKeys.THEME_PALETTE_STYLE, "")) }\n            .getOrDefault(DefaultPaletteStyle),',
+              '        style = when (KV.get(KVKeys.THEME_PALETTE_STYLE, "")) { // [55v2] 6.0.0 无 valueOf，查表含质感\n'
+              '        "TonalSpot" -> PaletteStyle.TonalSpot\n'
+              '        "Vibrant" -> PaletteStyle.Vibrant\n'
+              '        "Expressive" -> PaletteStyle.Expressive\n'
+              '        "Neutral" -> PaletteStyle.Neutral\n'
+              '        "Monochrome" -> PaletteStyle.Monochrome\n'
+              '        "Fidelity" -> PaletteStyle.Fidelity\n'
+              '        "Content" -> PaletteStyle.Content\n'
+              '        "Rainbow" -> PaletteStyle.Rainbow\n'
+              '        "FruitSalad" -> PaletteStyle.FruitSalad\n'
+              '        "Cmf" -> PaletteStyle.Cmf()\n'
+              '        else -> DefaultPaletteStyle\n'
+              '    },', "AppThemeState Cmf 查表(valueOf)")
+else:
+    die("AppThemeState 风格持久化锚点异常（when 表与 valueOf 都没有）")
+
+# ---- AppThemeState：Cmf 第二种子色派生 + customScheme/previewScheme 真接 ----
+ats = rep(ats, "    private val schemeCache = ConcurrentHashMap<String, ColorScheme>() // [55v1] 缓存键含 spec",
+          "    // [55v2] 质感 Cmf 第二种子色：由种子色色相旋转 60° 派生（tertiarySeedColor 可选，不传则引擎降彩回落）\n"
+          "    private fun effectiveStyle(seedArgb: Int, style: PaletteStyle): PaletteStyle {\n"
+          "        if (style !is PaletteStyle.Cmf) return style\n"
+          "        val hsv = FloatArray(3)\n"
+          "        android.graphics.Color.colorToHSV(seedArgb, hsv)\n"
+          "        hsv[0] = (hsv[0] + 60f) % 360f\n"
+          "        return PaletteStyle.Cmf(\n"
+          "            tertiarySeedColor = Color(android.graphics.Color.HSVToColor(hsv)),\n"
+          "        )\n"
+          "    }\n\n"
+          "    private val schemeCache = ConcurrentHashMap<String, ColorScheme>() // [55v1] 缓存键含 spec",
+          "AppThemeState effectiveStyle")
+ats = rep(ats, "            dynamicColorScheme(seedColor = Color(seedArgb), isDark = isDark, style = style, specVersion = spec)",
+          "            dynamicColorScheme(seedColor = Color(seedArgb), isDark = isDark, style = effectiveStyle(seedArgb, style), specVersion = spec) // [55v2]",
+          "customScheme Cmf")
+ats = rep(ats, "                dynamicColorScheme(seedColor = Color(seedArgb), isDark = false, style = style, specVersion = spec)",
+          "                dynamicColorScheme(seedColor = Color(seedArgb), isDark = false, style = effectiveStyle(seedArgb, style), specVersion = spec) // [55v2]",
+          "previewScheme Cmf")
+pathlib.Path(ATS).write_text(ats, encoding="utf-8")
+print("[55v2] 质感 Cmf 已落盘")
+PYEOF
 grep -F -q "[55v1]" app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt || { echo "[55v1] 收尾缺标记"; exit 1; }
 grep -F -q "specVersion = spec" app/src/main/java/com/github/avbox/osc/ui/theme/AppThemeState.kt || { echo "[55v1] 收尾缺 specVersion"; exit 1; }
-echo "[55v1] done"
+grep -F -q "PaletteStyle.Cmf() to R.string.theme_style_cmf" app/src/main/java/com/github/avbox/osc/ui/theme/ThemeConfig.kt || { echo "[55v2] 收尾缺 Cmf 列表项"; exit 1; }
+grep -F -q "tertiarySeedColor" app/src/main/java/com/github/avbox/osc/ui/theme/AppThemeState.kt || { echo "[55v2] 收尾缺 tertiarySeedColor"; exit 1; }
+echo "[55v2] done"
