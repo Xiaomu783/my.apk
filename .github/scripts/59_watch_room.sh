@@ -15,6 +15,7 @@
 # [59v14] 只有右上一起看随控制栏隐身，左右不变；点一起看关闭/展开左右。
 # [59v15] 去掉顶栏正上方一起看，开关缩小移到正上方；进横屏全屏自动打开一起看。
 # [59v16] 左下输入框调矮调短，底色变淡。
+# [59v17] 右下成员区右划阈值降到 28dp 并消费拖动，贴边也能收起；左下输入框调矮调短底色变浅，右边收起圆钮不改。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -2296,6 +2297,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -2394,6 +2396,7 @@ import kotlinx.coroutines.delay
 // [59v14] 只有右上一起看随控制栏隐身，左右不变；点一起看关闭/展开左右。
 // [59v15] 去掉顶栏正上方一起看，开关缩小移到正上方并沿用控制栏显隐。
 // [59v16] 左下输入框调矮调短，底色变淡。
+// [59v17] 右下成员区右划阈值降到 28dp 并消费拖动，贴边也能收起；左下输入框调矮调短底色变浅，右边收起圆钮不改。
 // 颜色全部走 MaterialTheme.colorScheme，不写死颜色。
 
 class WatchRoomActivity : BaseActivity() {
@@ -3534,7 +3537,19 @@ fun WatchRoomOverlay(
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 14.dp, bottom = 48.dp),
+                    .padding(end = 14.dp, bottom = 48.dp)
+                    .pointerInput(Unit) {
+                        // [59v17] 整个成员区右划 28dp 就收起，避免贴右边缘划不出 56dp。
+                        var totalX = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { totalX = 0f },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                totalX += dragAmount
+                                if (totalX > 28.dp.toPx()) membersCollapsed = true
+                            },
+                        )
+                    },
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
@@ -3563,27 +3578,6 @@ fun WatchRoomOverlay(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
-                                .pointerInput(member.memberId) {
-                                    // [59v13] 按住成员头像右划收起，只留房主，点房主展开。
-                                    awaitPointerEventScope {
-                                        while (true) {
-                                            val down = awaitPointerEvent().changes
-                                                .firstOrNull { it.changedToDown() } ?: continue
-                                            val startX = down.position.x
-                                            while (true) {
-                                                val event = awaitPointerEvent()
-                                                val change = event.changes
-                                                    .firstOrNull { it.id == down.id } ?: break
-                                                if (!change.pressed) break
-                                                if (change.position.x - startX > 56.dp.toPx()) {
-                                                    change.consume()
-                                                    membersCollapsed = true
-                                                    break
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
                                 .clickable { showMembers = true },
                         ) {
                             Text(
@@ -4284,9 +4278,9 @@ private fun WatchChatInput(
                     Spacer(Modifier.width(8.dp))
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(52.dp)
                             .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.28f))
+                            .background(Color.Black.copy(alpha = 0.42f))
                             .clickable(onClick = onCollapse),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -4294,7 +4288,7 @@ private fun WatchChatInput(
                             painter = painterResource(R.drawable.ic_watch_collapse),
                             contentDescription = "收起聊天区域",
                             tint = Color.White,
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(28.dp),
                         )
                     }
                 }
