@@ -11,6 +11,7 @@
 # [59v10] 修 DetailScreen 覆盖层多余闭合括号导致的构建红。
 # [59v11] 全屏聊天按参考图排版：大字气泡、胶囊输入框内真实表情/语音按钮。
 # [59v12] 聊天文字气泡与语音气泡一起调小，输入框保持大字。
+# [59v13] 右下头像右划收起后只留房主头像，点房主展开。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -2449,6 +2450,7 @@ import kotlinx.coroutines.delay
 // [59v9] 无真实头像时按成员生成彩色首字头像。
 // [59v11] 全屏聊天按参考图排版：大字气泡、胶囊输入框内真实表情/语音按钮。
 // [59v12] 聊天文字气泡与语音气泡一起调小，输入框保持大字。
+// [59v13] 右下头像右划收起后只留房主头像，点房主展开。
 // 颜色全部走 MaterialTheme.colorScheme，不写死颜色。
 
 class WatchRoomActivity : BaseActivity() {
@@ -3570,23 +3572,17 @@ fun WatchRoomOverlay(
                 }
             }
         } else if (membersCollapsed) {
-            Surface(
-                color = Color.Black.copy(alpha = 0.48f),
-                contentColor = Color.White,
-                shape = MaterialTheme.shapes.large,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 14.dp, bottom = 48.dp)
-                    .clickable { membersCollapsed = false },
-            ) {
-                Text(
-                    text = "成员 ${state.onlineCount}",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                )
+            // [59v13] 收起后只留房主在外面，点房主头像重新展开全部成员。
+            val host = state.members.firstOrNull { it.isOwner } ?: state.members.firstOrNull()
+            if (host != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 14.dp, bottom = 48.dp)
+                        .clickable { membersCollapsed = false },
+                ) {
+                    WatchAvatar(member = host, size = 44.dp)
+                }
             }
         } else {
             Column(
@@ -3622,7 +3618,7 @@ fun WatchRoomOverlay(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .pointerInput(member.memberId) {
-                                    // [59v8] 按住成员头像右划隐藏，收起后点入口出现。
+                                    // [59v13] 按住成员头像右划收起，只留房主，点房主展开。
                                     awaitPointerEventScope {
                                         while (true) {
                                             val down = awaitPointerEvent().changes
