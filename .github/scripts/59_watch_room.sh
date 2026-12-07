@@ -9,6 +9,7 @@
 # [59v8] 全屏横屏直播式布局：左下透明聊天，右下成员头像。
 # [59v9] 无真实头像时按成员生成彩色首字头像。
 # [59v10] 修 DetailScreen 覆盖层多余闭合括号导致的构建红。
+# [59v11] 全屏聊天按参考图排版：大字气泡、胶囊输入框内真实表情/语音按钮。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -2375,6 +2376,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -2405,16 +2409,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.github.avbox.osc.R
 import com.github.avbox.osc.player.WatchChat
 import com.github.avbox.osc.player.WatchMember
@@ -2435,6 +2446,7 @@ import kotlinx.coroutines.delay
 // [59v7] 按住说话录音时同样压低播放器声音，松开恢复。
 // [59v8] 全屏横屏直播式布局：左下透明聊天，右下成员头像。
 // [59v9] 无真实头像时按成员生成彩色首字头像。
+// [59v11] 全屏聊天按参考图排版：大字气泡、胶囊输入框内真实表情/语音按钮。
 // 颜色全部走 MaterialTheme.colorScheme，不写死颜色。
 
 class WatchRoomActivity : BaseActivity() {
@@ -3470,10 +3482,10 @@ fun WatchRoomOverlay(
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(start = 14.dp, bottom = 48.dp)
-                    .fillMaxWidth(0.36f)
-                    .widthIn(max = 380.dp)
-                    .fillMaxHeight(0.54f),
+                    .padding(start = 14.dp, bottom = 42.dp)
+                    .fillMaxWidth(0.58f)
+                    .widthIn(max = 620.dp)
+                    .fillMaxHeight(0.60f),
             ) {
                 WatchChatList(
                     state = state,
@@ -3483,7 +3495,7 @@ fun WatchRoomOverlay(
                         .weight(1f)
                         .fillMaxWidth(),
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
                 WatchChatInput(
                     compact = true,
                     overlay = true,
@@ -3796,13 +3808,13 @@ private fun WatchChatList(
             horizontal = if (overlay) 0.dp else 14.dp,
             vertical = if (overlay) 4.dp else if (compact) 8.dp else 14.dp,
         ),
-        verticalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 10.dp),
+        verticalArrangement = Arrangement.spacedBy(if (overlay) 8.dp else if (compact) 7.dp else 10.dp),
     ) {
         items(state.chats, key = { it.id.ifEmpty { it.seq.toString() } }) { chat ->
             val mine = chat.memberId != null && chat.memberId == state.selfId
             val bubbleColor = when {
-                overlay && mine -> MaterialTheme.colorScheme.primary.copy(alpha = 0.58f)
-                overlay -> Color.Black.copy(alpha = 0.38f)
+                overlay && mine -> MaterialTheme.colorScheme.primary.copy(alpha = 0.52f)
+                overlay -> Color.Black.copy(alpha = 0.42f)
                 chat.kind == "system" -> MaterialTheme.colorScheme.surfaceContainerHigh
                 mine -> MaterialTheme.colorScheme.primaryContainer
                 else -> MaterialTheme.colorScheme.surfaceContainerHigh
@@ -3822,7 +3834,7 @@ private fun WatchChatList(
                     else -> Alignment.Start
                 },
             ) {
-                if (chat.kind != "system") {
+                if (!overlay && chat.kind != "system") {
                     Text(
                         text = chat.nickname,
                         style = MaterialTheme.typography.labelSmall,
@@ -3837,7 +3849,7 @@ private fun WatchChatList(
                 Surface(
                     color = bubbleColor,
                     contentColor = bubbleContentColor,
-                    shape = MaterialTheme.shapes.medium,
+                    shape = if (overlay) RoundedCornerShape(18.dp) else MaterialTheme.shapes.medium,
                     modifier = if (chat.kind == "voice" && chat.audioBase64.isNotEmpty()) {
                         Modifier.clickable { toggleVoice(chat) }
                     } else {
@@ -3849,13 +3861,23 @@ private fun WatchChatList(
                         val playing = playingVoiceId == chat.id
                         Column(
                             modifier = Modifier
-                                .widthIn(min = 168.dp, max = 248.dp)
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                .widthIn(
+                                    min = if (overlay) 220.dp else 168.dp,
+                                    max = if (overlay) 330.dp else 248.dp,
+                                )
+                                .padding(
+                                    horizontal = if (overlay) 14.dp else 12.dp,
+                                    vertical = if (overlay) 11.dp else 9.dp,
+                                ),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     text = if (playing) "暂停" else "播放",
-                                    style = MaterialTheme.typography.labelLarge,
+                                    style = if (overlay) {
+                                        TextStyle(fontSize = 16.sp, lineHeight = 22.sp)
+                                    } else {
+                                        MaterialTheme.typography.labelLarge
+                                    },
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Spacer(Modifier.width(10.dp))
@@ -3878,7 +3900,11 @@ private fun WatchChatList(
                                 Spacer(Modifier.width(10.dp))
                                 Text(
                                     text = "${seconds}秒",
-                                    style = MaterialTheme.typography.labelLarge,
+                                    style = if (overlay) {
+                                        TextStyle(fontSize = 16.sp, lineHeight = 22.sp)
+                                    } else {
+                                        MaterialTheme.typography.labelLarge
+                                    },
                                     fontWeight = FontWeight.SemiBold,
                                 )
                             }
@@ -3891,7 +3917,49 @@ private fun WatchChatList(
                                 } else {
                                     "点按播放语音"
                                 },
-                                style = MaterialTheme.typography.bodySmall,
+                                style = if (overlay) {
+                                    TextStyle(fontSize = 14.sp, lineHeight = 20.sp)
+                                } else {
+                                    MaterialTheme.typography.bodySmall
+                                },
+                            )
+                        }
+                    } else if (overlay) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            if (chat.kind == "system") {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_watch_speaker),
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier
+                                        .padding(top = 2.dp)
+                                        .size(20.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(
+                                text = buildAnnotatedString {
+                                    if (chat.kind != "system") {
+                                        withStyle(
+                                            SpanStyle(
+                                                color = Color.White.copy(alpha = 0.82f),
+                                                fontWeight = FontWeight.SemiBold,
+                                            ),
+                                        ) {
+                                            append(chat.nickname)
+                                            append("  ")
+                                        }
+                                    }
+                                    append(chat.content)
+                                },
+                                style = if (chat.kind == "emoji") {
+                                    TextStyle(fontSize = 24.sp, lineHeight = 30.sp)
+                                } else {
+                                    TextStyle(fontSize = 17.sp, lineHeight = 24.sp)
+                                },
                             )
                         }
                     } else {
@@ -3917,7 +3985,11 @@ private fun WatchChatList(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = if (overlay) {
+                        TextStyle(fontSize = 17.sp, lineHeight = 24.sp)
+                    } else {
+                        MaterialTheme.typography.bodyMedium
+                    },
                 )
             }
         }
@@ -3936,6 +4008,7 @@ private fun WatchChatInput(
     var recordSeconds by remember { mutableStateOf(0) }
     var voiceStatus by remember { mutableStateOf("") }
     var showEmoji by remember { mutableStateOf(false) }
+    var voiceMode by rememberSaveable { mutableStateOf(false) } // [59v11] 点麦克风切换语音输入
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var voiceFile by remember { mutableStateOf<File?>(null) }
     var recordStartedAt by remember { mutableStateOf(0L) }
@@ -4027,109 +4100,259 @@ private fun WatchChatInput(
         }
     }
     if (overlay) {
+        // [59v11] 参考图胶囊输入框：聊天图标、输入、表情、麦克风都在框内且真实可用。
         Column {
             if (showEmoji) {
-                Row(
-                    modifier = Modifier
-                        .clip(MaterialTheme.shapes.large)
-                        .background(Color.Black.copy(alpha = 0.42f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                Surface(
+                    color = Color.Black.copy(alpha = 0.50f),
+                    contentColor = Color.White,
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    listOf("😀", "😂", "👍", "❤️", "🍿").forEach { emoji ->
-                        TextButton(
-                            onClick = {
-                                WatchRoomManager.sendChat("emoji", emoji)
-                                showEmoji = false
-                            },
-                            modifier = Modifier.size(38.dp),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                        ) {
-                            Text(emoji, style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        listOf("😀", "😂", "👍", "❤️", "🍿", "🎉", "😮", "👏").forEach { emoji ->
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        WatchRoomManager.sendChat("emoji", emoji)
+                                        showEmoji = false
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = emoji,
+                                    style = TextStyle(fontSize = 24.sp, lineHeight = 30.sp),
+                                )
+                            }
                         }
                     }
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it.take(500) },
-                    placeholder = { Text("和朋友们边看边聊吧") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedContainerColor = Color.Black.copy(alpha = 0.42f),
-                        unfocusedContainerColor = Color.Black.copy(alpha = 0.42f),
-                        focusedBorderColor = Color.White.copy(alpha = 0.35f),
-                        unfocusedBorderColor = Color.Transparent,
-                        focusedPlaceholderColor = Color.White.copy(alpha = 0.72f),
-                        unfocusedPlaceholderColor = Color.White.copy(alpha = 0.72f),
-                        cursorColor = Color.White,
-                    ),
-                )
-                Spacer(Modifier.width(6.dp))
-                if (text.isNotBlank()) {
-                    Button(
-                        onClick = {
-                            WatchRoomManager.sendChat("text", text)
-                            text = ""
-                        },
-                        modifier = Modifier.height(42.dp),
-                    ) { Text("发送", maxLines = 1, softWrap = false) }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.42f))
-                            .clickable { showEmoji = !showEmoji },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("😀", style = MaterialTheme.typography.titleMedium)
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    WatchVoiceHoldButton(
-                        recording = recording,
-                        recordSeconds = recordSeconds,
-                        modifier = Modifier
-                            .width(92.dp)
-                            .height(42.dp),
-                        overlay = true,
-                        onStart = { startRecording() },
-                        onStop = { stopRecording() },
+            if (voiceStatus.isNotEmpty() && !recording) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.50f),
+                    contentColor = Color.White,
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    Text(
+                        text = voiceStatus,
+                        style = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                     )
                 }
+                Spacer(Modifier.height(8.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    color = Color.Black.copy(alpha = if (recording) 0.58f else 0.42f),
+                    contentColor = Color.White,
+                    shape = RoundedCornerShape(26.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = 14.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_watch_chat),
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.92f),
+                            modifier = Modifier.size(26.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        if (voiceMode) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp)
+                                    .clip(RoundedCornerShape(21.dp))
+                                    .background(
+                                        if (recording) {
+                                            MaterialTheme.colorScheme.error.copy(alpha = 0.72f)
+                                        } else {
+                                            Color.White.copy(alpha = 0.10f)
+                                        },
+                                    )
+                                    .pointerInput(Unit) {
+                                        awaitPointerEventScope {
+                                            while (true) {
+                                                val down = awaitPointerEvent().changes
+                                                    .firstOrNull { it.changedToDown() } ?: continue
+                                                down.consume()
+                                                startRecording()
+                                                while (true) {
+                                                    val event = awaitPointerEvent()
+                                                    val change = event.changes
+                                                        .firstOrNull { it.id == down.id } ?: break
+                                                    change.consume()
+                                                    if (!change.pressed) break
+                                                }
+                                                stopRecording()
+                                            }
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = if (recording) {
+                                        "正在录音 ${recordSeconds}秒，松开发送"
+                                    } else {
+                                        "按住说话"
+                                    },
+                                    style = TextStyle(fontSize = 17.sp, lineHeight = 24.sp),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                )
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (text.isEmpty()) {
+                                    Text(
+                                        text = "和朋友们边看边聊吧",
+                                        color = Color.White.copy(alpha = 0.72f),
+                                        style = TextStyle(fontSize = 17.sp, lineHeight = 24.sp),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                BasicTextField(
+                                    value = text,
+                                    onValueChange = { text = it.take(500) },
+                                    singleLine = true,
+                                    textStyle = TextStyle(
+                                        color = Color.White,
+                                        fontSize = 17.sp,
+                                        lineHeight = 24.sp,
+                                    ),
+                                    cursorBrush = SolidColor(Color.White),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                    keyboardActions = KeyboardActions(
+                                        onSend = {
+                                            if (text.isNotBlank()) {
+                                                WatchRoomManager.sendChat("text", text)
+                                                text = ""
+                                            }
+                                        },
+                                    ),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (showEmoji) {
+                                        Color.White.copy(alpha = 0.16f)
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                )
+                                .clickable { showEmoji = !showEmoji },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_watch_emoji),
+                                contentDescription = "表情",
+                                tint = Color.White,
+                                modifier = Modifier.size(27.dp),
+                            )
+                        }
+                        if (voiceMode) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .clickable(enabled = !recording) {
+                                        voiceMode = false
+                                        showEmoji = false
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_watch_keyboard),
+                                    contentDescription = "切换文字输入",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(27.dp),
+                                )
+                            }
+                        } else if (text.isBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        voiceMode = true
+                                        showEmoji = false
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_watch_mic),
+                                    contentDescription = "切换语音输入",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(27.dp),
+                                )
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .height(38.dp)
+                                    .clip(RoundedCornerShape(19.dp))
+                                    .background(MaterialTheme.colorScheme.primary)
+                                    .clickable {
+                                        WatchRoomManager.sendChat("text", text)
+                                        text = ""
+                                    }
+                                    .padding(horizontal = 14.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "发送",
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    style = TextStyle(fontSize = 15.sp, lineHeight = 20.sp),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+                }
                 if (onCollapse != null) {
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(8.dp))
                     Box(
                         modifier = Modifier
-                            .size(42.dp)
+                            .size(52.dp)
                             .clip(CircleShape)
                             .background(Color.Black.copy(alpha = 0.42f))
                             .clickable(onClick = onCollapse),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = "‹≡",
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
+                        Icon(
+                            painter = painterResource(R.drawable.ic_watch_collapse),
+                            contentDescription = "收起聊天区域",
+                            tint = Color.White,
+                            modifier = Modifier.size(28.dp),
                         )
                     }
                 }
-            }
-            if (voiceStatus.isNotEmpty()) {
-                Spacer(Modifier.height(5.dp))
-                Text(
-                    text = voiceStatus,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
             }
         }
         return
@@ -4361,7 +4584,126 @@ cat > avbox/app/src/main/res/drawable/ic_watch_room.xml <<'EOF59'
 </vector>
 EOF59
 
-for f in   avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt   avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt   avbox/app/src/main/res/drawable/ic_watch_room.xml
+cat > avbox/app/src/main/res/drawable/ic_watch_chat.xml <<'EOF59'
+<?xml version="1.0" encoding="utf-8"?>
+<!-- [59v1][59v11] 一起看聊天输入图标 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M4,5.5C4,4.12 5.12,3 6.5,3h11C18.88,3 20,4.12 20,5.5v8c0,1.38 -1.12,2.5 -2.5,2.5H9l-5,4z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M7.6,9.2a1.15,1.15 0,1 1,0 2.3a1.15,1.15 0,1 1,0 -2.3zM12,9.2a1.15,1.15 0,1 1,0 2.3a1.15,1.15 0,1 1,0 -2.3zM16.4,9.2a1.15,1.15 0,1 1,0 2.3a1.15,1.15 0,1 1,0 -2.3z" />
+</vector>
+EOF59
+
+cat > avbox/app/src/main/res/drawable/ic_watch_emoji.xml <<'EOF59'
+<?xml version="1.0" encoding="utf-8"?>
+<!-- [59v1][59v11] 一起看表情按钮图标 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M12,3a9,9 0,1 0,0 18a9,9 0,1 0,0 -18zM8,14c1,1.4 2.4,2.1 4,2.1s3,-0.7 4,-2.1" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M8.5,8.8a1.15,1.15 0,1 1,0 2.3a1.15,1.15 0,1 1,0 -2.3zM15.5,8.8a1.15,1.15 0,1 1,0 2.3a1.15,1.15 0,1 1,0 -2.3z" />
+</vector>
+EOF59
+
+cat > avbox/app/src/main/res/drawable/ic_watch_mic.xml <<'EOF59'
+<?xml version="1.0" encoding="utf-8"?>
+<!-- [59v1][59v11] 一起看按住说话麦克风图标 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M12,3a3,3 0,0 1,3 3v5a3,3 0,0 1,-6 0V6a3,3 0,0 1,3 -3zM5.5,11a6.5,6.5 0,0 0,13 0M12,17.5V21M8.5,21h7" />
+</vector>
+EOF59
+
+cat > avbox/app/src/main/res/drawable/ic_watch_collapse.xml <<'EOF59'
+<?xml version="1.0" encoding="utf-8"?>
+<!-- [59v1][59v11] 一起看收起聊天区域图标 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M10,7l-4,5l4,5M13,8h6M13,12h6M13,16h6" />
+</vector>
+EOF59
+
+cat > avbox/app/src/main/res/drawable/ic_watch_speaker.xml <<'EOF59'
+<?xml version="1.0" encoding="utf-8"?>
+<!-- [59v1][59v11] 一起看系统消息喇叭图标 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M4,10v4h3l5,4V6L7,10z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:pathData="M15,9a4,4 0,0 1,0 6M17.5,6.5a8,8 0,0 1,0 11" />
+</vector>
+EOF59
+
+cat > avbox/app/src/main/res/drawable/ic_watch_keyboard.xml <<'EOF59'
+<?xml version="1.0" encoding="utf-8"?>
+<!-- [59v1][59v11] 一起看切换文字输入键盘图标 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M3,6.5C3,5.12 4.12,4 5.5,4h13C19.88,4 21,5.12 21,6.5v11c0,1.38 -1.12,2.5 -2.5,2.5h-13C4.12,20 3,18.88 3,17.5zM7,17h10" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M6.2,7.2a1,1 0,1 1,0 2a1,1 0,1 1,0 -2zM10.2,7.2a1,1 0,1 1,0 2a1,1 0,1 1,0 -2zM14.2,7.2a1,1 0,1 1,0 2a1,1 0,1 1,0 -2zM18.2,7.2a1,1 0,1 1,0 2a1,1 0,1 1,0 -2zM6.2,11.2a1,1 0,1 1,0 2a1,1 0,1 1,0 -2zM10.2,11.2a1,1 0,1 1,0 2a1,1 0,1 1,0 -2zM14.2,11.2a1,1 0,1 1,0 2a1,1 0,1 1,0 -2zM18.2,11.2a1,1 0,1 1,0 2a1,1 0,1 1,0 -2z" />
+</vector>
+EOF59
+
+for f in   avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt   avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt   avbox/app/src/main/res/drawable/ic_watch_room.xml   avbox/app/src/main/res/drawable/ic_watch_chat.xml   avbox/app/src/main/res/drawable/ic_watch_emoji.xml   avbox/app/src/main/res/drawable/ic_watch_mic.xml   avbox/app/src/main/res/drawable/ic_watch_collapse.xml   avbox/app/src/main/res/drawable/ic_watch_speaker.xml   avbox/app/src/main/res/drawable/ic_watch_keyboard.xml
 do
   if [ ! -s "$f" ] || ! grep -q '\[59v1\]' "$f"; then
     echo "[59v1] ERROR 新文件写入后校验失败 $f" >&2
