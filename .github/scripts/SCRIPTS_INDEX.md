@@ -34,7 +34,7 @@
 | 02 | `02_settings_appname.sh` | 设置页应用名：AudioVideoBox→HarBox |
 | 03 | `03_cat_avatar.sh` | 猫头头像资源 |
 | 04 | `04_home_icon.sh` | 首页图标 |
-| 05 | `05_music_tab.sh` | 音乐 Tab 入口（05→11→12→13→14→15→16→17 为音乐能力链） |
+| 05 | `05_music_tab.sh` | 音乐 Tab 入口（05→11→12→13→14→15→16→17 为音乐能力链）；[05v2] 底部 tab 导航栏文字标签全部常显（胶囊 FloatingNavBar + ShortNavigationBar，直播槽位显“直播”，图标 24→22dp，胶囊高/槽位不变） |
 | 06 | `06_icons.sh` | 图标资源：只写猫头像；前景矢量不再删、Hello 前景不再写（原版蓝条） |
 | 07 | `07_keystore.sh` | 签名配置：固定 debug keystore（alias androiddebugkey，SHA256 指纹 0E:60:46:1A:0C:E6:E1:DE:6F:C9:4B:1B:57:48:DC:96:4F:8C:D2:EF:8D:CD:10:20:42:27:CA:4E:12:FC:F6:FE，有效期 2026-10-07 至 2054-02-22）写入 ~/.android/debug.keystore。[07v2]（2026-12-01）：11:04 包实测未用固定 keystore 签名（与 744 冲突）——Gradle 默认 debug 配置在跑者上没用上它；修法：build.gradle.kts 里 getByName("debug") 把 storeFile 写死成 07 刚写出的绝对路径，debug buildType 显式引用。仿真 19 项全过（首跑＋幂等二跑＋反向 exit 1×2）。修好后下一包仍会跟当前已装包冲突（当前包是随机签的），需再卸一次，之后永久一致。 |
 | 09 | `09_appicon.sh` | 应用图标：不再覆盖 mipmap，只校验原版在位（蓝条） |

@@ -105,4 +105,60 @@ PYEOF2
 python3 "$SCRIPT_DIR/insert_music_toggle.py"
 python3 "$SCRIPT_DIR/insert_music_filter.py"
 
+# [05v2] 底部 tab 导航栏文字标签全部常显（用户 2026-12-07 定）。
+# 原状：液态玻璃胶囊 FloatingNavBar.NavTabItem 与非玻璃 ShortNavigationBar
+# 都只给选中 tab 显示文字，未选中只有图标；直播槽位无文字。
+# 改法：两处 label 改无条件常显（直播槽位显“直播”），图标 24dp→22dp
+# 给文字让高（胶囊高 64dp/内层 56dp 不变，槽位与直播 FAB 位置不动）；
+# NavigationRail 本就常显，不动。颜色走 colorScheme 原有选中/未选中色。
+python3 << 'PYEOF3'
+import sys
+
+def patch(path, pairs, name):
+    with open(path, encoding='utf-8') as f:
+        c = f.read()
+    if '[05v2]' in c:
+        print(name + ' [05v2] 已存在，跳过')
+        return
+    for old, new, label in pairs:
+        assert c.count(old) == 1, '[05v2] %s %s 锚点异常（期望 1，实际 %d）' % (name, label, c.count(old))
+        c = c.replace(old, new, 1)
+    assert c.count('{') == c.count('}'), '[05v2] ' + name + ' 括号失衡'
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(c)
+    print(name + ' [05v2] 标签常显已写入')
+
+patch('app/src/main/java/com/github/avbox/osc/ui/navbar/FloatingNavBar.kt', [
+    ("""        if (selected) {
+            Text(
+                text = tab.label,
+                style = MaterialTheme.typography.labelSmall,
+                color = textColor,
+                maxLines = 1
+            )
+        }""",
+     """        // [05v2] 标签全部常显，不只选中
+        Text(
+            text = tab.label,
+            style = MaterialTheme.typography.labelSmall,
+            color = textColor,
+            maxLines = 1
+        )""", '胶囊标签'),
+    ('modifier = Modifier.size(24.dp)',
+     'modifier = Modifier.size(22.dp)', '胶囊图标'),
+], 'FloatingNavBar.kt')
+
+patch('app/src/main/java/com/github/avbox/osc/ui/page/MainScreen.kt', [
+    ("""                                    label = if (selected) {
+                                        { Text(stringResource(tab.labelRes)) }
+                                    } else {
+                                        null
+                                    },""",
+     """                                    // [05v2] 标签全部常显，不只选中
+                                    label = { Text(stringResource(tab.labelRes)) },""", '底栏标签'),
+    ('                                        label = null,',
+     '                                        label = { Text(liveActionItem.label) }, // [05v2] 直播槽位也显文字', '直播标签'),
+], 'MainScreen.kt')
+PYEOF3
+
 echo "=== 音乐 tab 添加完成 ==="
