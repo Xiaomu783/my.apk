@@ -10,6 +10,7 @@
 # [59v9] 无真实头像时按成员生成彩色首字头像。
 # [59v10] 修 DetailScreen 覆盖层多余闭合括号导致的构建红。
 # [59v11] 全屏聊天按参考图排版：大字气泡、胶囊输入框内真实表情/语音按钮。
+# [59v12] 聊天文字气泡与语音气泡一起调小，输入框保持大字。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -2447,6 +2448,7 @@ import kotlinx.coroutines.delay
 // [59v8] 全屏横屏直播式布局：左下透明聊天，右下成员头像。
 // [59v9] 无真实头像时按成员生成彩色首字头像。
 // [59v11] 全屏聊天按参考图排版：大字气泡、胶囊输入框内真实表情/语音按钮。
+// [59v12] 聊天文字气泡与语音气泡一起调小，输入框保持大字。
 // 颜色全部走 MaterialTheme.colorScheme，不写死颜色。
 
 class WatchRoomActivity : BaseActivity() {
@@ -3849,7 +3851,7 @@ private fun WatchChatList(
                 Surface(
                     color = bubbleColor,
                     contentColor = bubbleContentColor,
-                    shape = if (overlay) RoundedCornerShape(18.dp) else MaterialTheme.shapes.medium,
+                    shape = if (overlay) RoundedCornerShape(16.dp) else MaterialTheme.shapes.medium,
                     modifier = if (chat.kind == "voice" && chat.audioBase64.isNotEmpty()) {
                         Modifier.clickable { toggleVoice(chat) }
                     } else {
@@ -3862,19 +3864,19 @@ private fun WatchChatList(
                         Column(
                             modifier = Modifier
                                 .widthIn(
-                                    min = if (overlay) 220.dp else 168.dp,
-                                    max = if (overlay) 330.dp else 248.dp,
+                                    min = if (overlay) 190.dp else 168.dp,
+                                    max = if (overlay) 280.dp else 248.dp,
                                 )
                                 .padding(
-                                    horizontal = if (overlay) 14.dp else 12.dp,
-                                    vertical = if (overlay) 11.dp else 9.dp,
+                                    horizontal = 12.dp,
+                                    vertical = 9.dp,
                                 ),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     text = if (playing) "暂停" else "播放",
                                     style = if (overlay) {
-                                        TextStyle(fontSize = 16.sp, lineHeight = 22.sp)
+                                        TextStyle(fontSize = 14.sp, lineHeight = 20.sp)
                                     } else {
                                         MaterialTheme.typography.labelLarge
                                     },
@@ -3901,7 +3903,7 @@ private fun WatchChatList(
                                 Text(
                                     text = "${seconds}秒",
                                     style = if (overlay) {
-                                        TextStyle(fontSize = 16.sp, lineHeight = 22.sp)
+                                        TextStyle(fontSize = 14.sp, lineHeight = 20.sp)
                                     } else {
                                         MaterialTheme.typography.labelLarge
                                     },
@@ -3918,7 +3920,7 @@ private fun WatchChatList(
                                     "点按播放语音"
                                 },
                                 style = if (overlay) {
-                                    TextStyle(fontSize = 14.sp, lineHeight = 20.sp)
+                                    TextStyle(fontSize = 13.sp, lineHeight = 18.sp)
                                 } else {
                                     MaterialTheme.typography.bodySmall
                                 },
@@ -3926,7 +3928,7 @@ private fun WatchChatList(
                         }
                     } else if (overlay) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.Top,
                         ) {
                             if (chat.kind == "system") {
@@ -3936,7 +3938,7 @@ private fun WatchChatList(
                                     tint = Color.White,
                                     modifier = Modifier
                                         .padding(top = 2.dp)
-                                        .size(20.dp),
+                                        .size(18.dp),
                                 )
                                 Spacer(Modifier.width(8.dp))
                             }
@@ -3956,9 +3958,9 @@ private fun WatchChatList(
                                     append(chat.content)
                                 },
                                 style = if (chat.kind == "emoji") {
-                                    TextStyle(fontSize = 24.sp, lineHeight = 30.sp)
+                                    TextStyle(fontSize = 21.sp, lineHeight = 27.sp)
                                 } else {
-                                    TextStyle(fontSize = 17.sp, lineHeight = 24.sp)
+                                    TextStyle(fontSize = 15.sp, lineHeight = 21.sp)
                                 },
                             )
                         }
@@ -3986,7 +3988,7 @@ private fun WatchChatList(
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     style = if (overlay) {
-                        TextStyle(fontSize = 17.sp, lineHeight = 24.sp)
+                        TextStyle(fontSize = 15.sp, lineHeight = 21.sp)
                     } else {
                         MaterialTheme.typography.bodyMedium
                     },
