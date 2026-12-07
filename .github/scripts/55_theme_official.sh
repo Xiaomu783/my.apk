@@ -5,6 +5,9 @@
 # 纯黑/液态玻璃等其它设置保留在后面。首页海报底色调接近官方（饱和度提高、scrim 降低）。
 # [55v2] 配色风格下拉末尾加“质感”= PaletteStyle.Cmf（MaterialKolor 6.0.0，tertiarySeedColor
 # 可选第二种子色，由种子色色相旋转 60° 派生；Cmf 恒 SPEC_2026，specVersion 被引擎忽略）。
+# [55v3] 彩虹圆=复位（莫奈开+默认种子/风格/SPEC），刷新图标同复位，自定义只走 + 号；
+# 莫奈开时配色风格/色彩规范也能调：取系统动态种子色（system_accent1_500）按所选
+# PaletteStyle+specVersion 重新生成方案，切换立刻变色。
 set -e
 cd avbox
 python3 - <<'PYEOF'
@@ -557,8 +560,131 @@ ats = rep(ats, "                dynamicColorScheme(seedColor = Color(seedArgb), 
 pathlib.Path(ATS).write_text(ats, encoding="utf-8")
 print("[55v2] 质感 Cmf 已落盘")
 PYEOF
+python3 - <<'PYEOF'
+import pathlib, sys
+def die(m): print("[55v3] ERROR " + m); sys.exit(1)
+def read(p):
+    f = pathlib.Path(p)
+    if not f.exists(): die("缺失文件 " + p)
+    return f.read_text(encoding="utf-8")
+def rep(s, old, new, label):
+    n = s.count(old)
+    if n != 1: die("%s 锚点异常（期望 1，实际 %d）" % (label, n))
+    return s.replace(old, new, 1)
+
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt"
+ATS = "app/src/main/java/com/github/avbox/osc/ui/theme/AppThemeState.kt"
+page = read(PAGE); ats = read(ATS)
+if "[55v3]" in page:
+    for s, k, label in [
+        (page, "isResetState", "彩虹复位选中态"),
+        (ats, "system_accent1_500", "莫奈种子色"),
+        (ats, "customScheme(systemSeedArgb(context, dark), dark, config.style, config.spec)", "莫奈走风格/SPEC"),
+    ]:
+        if k not in s: die("已标记但缺 " + label)
+    if "theme_custom_only_hint" in page: die("已标记但副标题未去掉")
+    print("[55v3] 已应用，跳过"); sys.exit(0)
+
+# ---- 页面：彩虹=复位、刷新同复位、+ 自定义、下拉常开去副标题 ----
+s = page
+s = rep(s, """                    SeedColorGrid(
+                        currentSeed = config.seedArgb,""",
+        """                    SeedColorGrid(
+                        currentSeed = config.seedArgb,
+                        isCustom = isCustom, // [55v3]
+                        isResetState = !isCustom && config.seedArgb == DefaultSeedArgb && // [55v3] 复位态
+                            config.style == DefaultPaletteStyle && config.spec == DefaultSpecVersion,""",
+        "SeedColorGrid 复位态参数")
+s = rep(s, """                        onResetClick = {
+                            AppThemeState.source = ThemeSource.CUSTOM""",
+        """                        onResetClick = { // [55v3] 复位=莫奈开+默认种子/风格/SPEC
+                            AppThemeState.source = ThemeSource.SYSTEM""",
+        "复位回莫奈")
+s = rep(s, """                        title = stringResource(R.string.theme_palette_style),
+                        subtitle = stringResource(R.string.theme_custom_only_hint),""",
+        """                        title = stringResource(R.string.theme_palette_style),
+                        subtitle = "", // [55v3] 莫奈开也能调""",
+        "风格下拉副标题")
+s = rep(s, """                        title = stringResource(R.string.theme_spec),
+                        subtitle = stringResource(R.string.theme_custom_only_hint),""",
+        """                        title = stringResource(R.string.theme_spec),
+                        subtitle = "", // [55v3] 莫奈开也能调""",
+        "规范下拉副标题")
+s = rep(s, """                        enabled = isCustom,
+                        options = PaletteStyles.map { it.first to stringResource(it.second) },""",
+        """                        enabled = true, // [55v3]
+                        options = PaletteStyles.map { it.first to stringResource(it.second) },""",
+        "风格下拉常开")
+s = rep(s, """                        enabled = isCustom,
+                        options = SpecVersions,""",
+        """                        enabled = true, // [55v3]
+                        options = SpecVersions,""",
+        "规范下拉常开")
+s = rep(s, """private fun SeedColorGrid(
+    currentSeed: Int,""",
+        """private fun SeedColorGrid(
+    currentSeed: Int,
+    isCustom: Boolean, // [55v3]
+    isResetState: Boolean, // [55v3]""",
+        "SeedColorGrid 签名")
+s = rep(s, "                SeedCircle(selected = !isPreset, onClick = onCustomClick) {",
+        "                SeedCircle(selected = isResetState, onClick = onResetClick) { // [55v3] 彩虹=复位",
+        "彩虹复位")
+s = rep(s, "                    SeedCircle(selected = currentSeed == argb, onClick = { onSeedSelected(argb) }) {",
+        "                    SeedCircle(selected = isCustom && currentSeed == argb, onClick = { onSeedSelected(argb) }) { // [55v3]",
+        "预设选中态")
+s = rep(s, "                SeedCircle(selected = false, onClick = onCustomClick) {",
+        "                SeedCircle(selected = isCustom && !isPreset, onClick = onCustomClick) { // [55v3] 自定义只走加号",
+        "加号自定义选中态")
+s = rep(s, """                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )""",
+        """                if (subtitle.isNotEmpty()) { // [55v3] 无副标题不占行
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }""",
+        "下拉副标题条件渲染")
+pathlib.Path(PAGE).write_text(s, encoding="utf-8")
+
+# ---- AppThemeState：莫奈开取系统种子色按风格/SPEC 生成 ----
+ats = rep(ats, """    fun resolveScheme(context: Context, config: ThemeConfig, dark: Boolean): ColorScheme = when {
+        config.source == ThemeSource.CUSTOM -> customScheme(config.seedArgb, dark, config.style, config.spec) // [55v1]
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        dark -> darkColorScheme()
+        else -> lightColorScheme()
+    }""",
+        """    // [55v3] 莫奈种子色：系统动态取色的 accent1 500 色阶（取不到回落动态方案 primary）
+    private fun systemSeedArgb(context: Context, dark: Boolean): Int {
+        val resId = context.resources.getIdentifier("system_accent1_500", "color", "android")
+        if (resId != 0) {
+            runCatching { context.getColor(resId) }.getOrNull()?.let { return it }
+        }
+        val system = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        return system.primary.toArgb()
+    }
+
+    fun resolveScheme(context: Context, config: ThemeConfig, dark: Boolean): ColorScheme = when {
+        config.source == ThemeSource.CUSTOM -> customScheme(config.seedArgb, dark, config.style, config.spec) // [55v1]
+        // [55v3] 莫奈开也走所选配色风格+色彩规范，切换立刻变色
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+            customScheme(systemSeedArgb(context, dark), dark, config.style, config.spec)
+        dark -> darkColorScheme()
+        else -> lightColorScheme()
+    }""",
+        "resolveScheme 莫奈走风格/SPEC")
+pathlib.Path(ATS).write_text(ats, encoding="utf-8")
+print("[55v3] 彩虹复位 + 莫奈风格/SPEC 已落盘")
+PYEOF
 grep -F -q "[55v1]" app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt || { echo "[55v1] 收尾缺标记"; exit 1; }
 grep -F -q "specVersion = spec" app/src/main/java/com/github/avbox/osc/ui/theme/AppThemeState.kt || { echo "[55v1] 收尾缺 specVersion"; exit 1; }
 grep -F -q "PaletteStyle.Cmf() to R.string.theme_style_cmf" app/src/main/java/com/github/avbox/osc/ui/theme/ThemeConfig.kt || { echo "[55v2] 收尾缺 Cmf 列表项"; exit 1; }
 grep -F -q "tertiarySeedColor" app/src/main/java/com/github/avbox/osc/ui/theme/AppThemeState.kt || { echo "[55v2] 收尾缺 tertiarySeedColor"; exit 1; }
-echo "[55v2] done"
+grep -F -q "[55v3]" app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt || { echo "[55v3] 收尾缺标记"; exit 1; }
+grep -F -q "system_accent1_500" app/src/main/java/com/github/avbox/osc/ui/theme/AppThemeState.kt || { echo "[55v3] 收尾缺莫奈种子色"; exit 1; }
+echo "[55v3] done"
