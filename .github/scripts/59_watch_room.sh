@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # [59v1] HarBox 观影室（一起看）App 端。
 # [59v2] 服务器地址内置固定，不在页面显示或编辑，避免误删。
+# [59v3] 取消二维码、扫码、复制邀请与刷新按钮，只显示 6 位纯数字房间码。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
-# 未进房：创建/加入切换（昵称、可选密码、6 位码、扫码加入）。
-# 已进房：大厅（房间码/二维码/复制邀请/成员状态/当前剧目/聊天/退出或解散），
+# 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
+# 已进房：大厅（房间码/成员状态/当前剧目/聊天/退出或解散），
 # 房主可离开大厅去选剧且房间不退出，浏览时有小房间条显示人数与未读。
 # 房主独占播放/暂停/拖动/倍速/切集/换线路/换剧；成员本地可调音量/亮度/
 # 弹幕/字幕/全屏，自动跳同一 sourceKey/vodId/lineFlag/episode，找不到明确
@@ -1200,7 +1201,7 @@ object WatchRoomManager {
 
     fun configureServer(context: Context, rawUrl: String): Boolean {
         ensureInit(context)
-        val url = DEFAULT_SERVER_URL // [59v2] 不接受页面或二维码改写服务器
+        val url = DEFAULT_SERVER_URL // [59v2] 不接受页面改写服务器
         if (normalizeServerUrl(url) == null) {
             setError("观影室服务器配置异常")
             return false
@@ -1288,10 +1289,10 @@ object WatchRoomManager {
 
     fun joinRoom(context: Context, roomCode: String, nickname: String, password: String) {
         ensureInit(context)
-        val code = roomCode.trim().uppercase()
+        val code = roomCode.trim()
         val cleanNickname = nickname.trim().take(24)
-        if (!code.matches(Regex("[A-Z0-9]{6}"))) {
-            setError("房间码应为 6 位字母或数字")
+        if (!code.matches(Regex("[0-9]{6}"))) { // [59v3]
+            setError("房间码应为 6 位数字")
             return
         }
         if (cleanNickname.isEmpty()) {
@@ -1380,13 +1381,6 @@ object WatchRoomManager {
 
     fun clearPanelRequest() {
         _state.update { it.copy(panelRequested = false) }
-    }
-
-    fun inviteText(): String {
-        val current = _state.value
-        if (current.roomCode.isEmpty()) return ""
-        return "harbox://watch-room?server=" + android.net.Uri.encode(current.serverUrl) +
-            "&code=" + current.roomCode
     }
 
     fun isMemberLocked(): Boolean {
@@ -2169,18 +2163,8 @@ EOF59
 cat > avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt <<'EOF59'
 package com.github.avbox.osc.ui
 
-import android.Manifest
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.net.Uri
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -2208,7 +2192,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -2229,8 +2212,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.res.painterResource
@@ -2239,7 +2220,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import com.github.avbox.osc.R
 import com.github.avbox.osc.player.WatchMember
 import com.github.avbox.osc.player.WatchPlaybackInput
@@ -2247,11 +2227,8 @@ import com.github.avbox.osc.player.WatchRoomManager
 import com.github.avbox.osc.player.WatchRoomState
 import com.github.avbox.osc.ui.base.BaseActivity
 import com.github.avbox.osc.ui.components.SheetHostScaffold
-import com.github.avbox.osc.ui.page.QrScanView
 import com.github.avbox.osc.ui.theme.AVBoxTheme
 import com.github.avbox.osc.ui.theme.enableTransparentEdgeToEdge
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.MultiFormatWriter
 
 // [59v1] 观影室页面：创建/加入、大厅、聊天/成员面板、浏览小房间条。
 // 颜色全部走 MaterialTheme.colorScheme，不写死颜色。
@@ -2378,23 +2355,6 @@ private fun WatchRoomEntry(
     var nickname by rememberSaveable(state.nickname) { mutableStateOf(state.nickname) }
     var password by rememberSaveable { mutableStateOf("") }
     var roomCode by rememberSaveable { mutableStateOf("") }
-    var scanning by rememberSaveable { mutableStateOf(false) }
-    var hasCameraPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                PackageManager.PERMISSION_GRANTED,
-        )
-    }
-    val cameraLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        hasCameraPermission = granted
-        scanning = granted
-        if (!granted) {
-            Toast.makeText(context, "没有相机权限，无法扫码", Toast.LENGTH_SHORT).show()
-        }
-    }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -2475,11 +2435,11 @@ private fun WatchRoomEntry(
             OutlinedTextField(
                 value = roomCode,
                 onValueChange = {
-                    roomCode = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(6)
+                    roomCode = it.filter { ch -> ch.isDigit() }.take(6) // [59v3]
                 },
-                label = { Text("6 位房间码") },
+                label = { Text("6 位数字房间码") },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -2524,47 +2484,6 @@ private fun WatchRoomEntry(
             }
             Text(if (createMode) "创建并进入大厅" else "加入房间")
         }
-        if (!createMode) {
-            Spacer(Modifier.height(12.dp))
-            OutlinedButton(
-                onClick = {
-                    if (hasCameraPermission) scanning = true
-                    else cameraLauncher.launch(Manifest.permission.CAMERA)
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("扫二维码加入")
-            }
-            if (scanning && hasCameraPermission) {
-                Spacer(Modifier.height(12.dp))
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    ),
-                    shape = MaterialTheme.shapes.large,
-                ) {
-                    Column(Modifier.padding(12.dp)) {
-                        QrScanView(
-                            onResult = { content ->
-                                scanning = false
-                                val invite = parseWatchInvite(content)
-                                if (invite == null) {
-                                    Toast.makeText(context, "不是观影室邀请二维码", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    roomCode = invite.second
-                                    Toast.makeText(context, "已识别房间码，填昵称后加入", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(280.dp)
-                                .clip(MaterialTheme.shapes.medium),
-                        )
-                        TextButton(onClick = { scanning = false }) { Text("取消扫码") }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -2574,11 +2493,8 @@ private fun WatchRoomLobby(
     onBrowse: () -> Unit,
     onBack: () -> Unit,
 ) {
-    val context = LocalContext.current
     var confirmLeave by remember { mutableStateOf(false) }
     var confirmDissolve by remember { mutableStateOf(false) }
-    val invite = remember(state.roomCode, state.serverUrl) { WatchRoomManager.inviteText() }
-    val qrBitmap = rememberWatchQrBitmap(invite)
 
     Column(
         modifier = Modifier
@@ -2634,30 +2550,6 @@ private fun WatchRoomLobby(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                if (qrBitmap != null) {
-                    Spacer(Modifier.height(12.dp))
-                    Image(
-                        bitmap = qrBitmap.asImageBitmap(),
-                        contentDescription = "观影室邀请二维码",
-                        modifier = Modifier
-                            .size(180.dp)
-                            .clip(MaterialTheme.shapes.medium)
-                            .background(MaterialTheme.colorScheme.surface)
-                            .padding(8.dp),
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    FilledTonalButton(
-                        onClick = {
-                            copyText(context, "观影室邀请", invite)
-                            Toast.makeText(context, "邀请已复制", Toast.LENGTH_SHORT).show()
-                        },
-                    ) { Text("复制邀请") }
-                    OutlinedButton(onClick = { WatchRoomManager.requestSnapshot() }) {
-                        Text("刷新")
-                    }
-                }
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -3128,47 +3020,6 @@ fun WatchRoomBar(
     }
 }
 
-@Composable
-private fun rememberWatchQrBitmap(content: String): Bitmap? {
-    val foreground = MaterialTheme.colorScheme.onSurface.toArgb()
-    val background = MaterialTheme.colorScheme.surface.toArgb()
-    return remember(content, foreground, background) {
-        if (content.isEmpty()) {
-            null
-        } else {
-            runCatching {
-                val size = 512
-                val matrix = MultiFormatWriter().encode(content, BarcodeFormat.QR_CODE, size, size)
-                val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-                for (x in 0 until size) {
-                    for (y in 0 until size) {
-                        bitmap.setPixel(x, y, if (matrix[x, y]) foreground else background)
-                    }
-                }
-                bitmap
-            }.getOrNull()
-        }
-    }
-}
-
-private fun parseWatchInvite(content: String): Pair<String, String>? {
-    val text = content.trim()
-    if (text.matches(Regex("[A-Za-z0-9]{6}"))) {
-        return "" to text.uppercase()
-    }
-    return runCatching {
-        val uri = Uri.parse(text)
-        if (uri.scheme != "harbox" || uri.host != "watch-room") return null
-        val code = uri.getQueryParameter("code").orEmpty().uppercase()
-        if (!code.matches(Regex("[A-Z0-9]{6}"))) return null
-        uri.getQueryParameter("server").orEmpty() to code
-    }.getOrNull()
-}
-
-private fun copyText(context: Context, label: String, text: String) {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-    clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
-}
 EOF59
 
 cat > avbox/app/src/main/res/drawable/ic_watch_room.xml <<'EOF59'
