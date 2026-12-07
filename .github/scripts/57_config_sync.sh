@@ -4262,3 +4262,414 @@ grep -q "57v15" avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt
 grep -q "57v15" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
 grep -q "CircularProgressIndicator" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
 echo "[57v15] 完成"
+
+# === 57 v16 接收页百分比进度条（用户 2026-12-07 定）===
+# 接收进度 StateFlow：等待 0%；中转下载按已收字节/Content-Length
+# 真算（占 0-70%），无总长只报阶段 10%+已收字节数不编百分比；
+# 解密 75%、校验 80%、待确认 90%、应用 95%、成功 100%。
+# 直连 body 由 NanoHTTPD 先整包解析、拿不到逐字节进度，到达后
+# 直接进校验阶段（80%），不假装逐字节。失败停在当前百分比并
+# 显示失败原因；成功显示同步成功。
+python3 - <<'PYEOF'
+import pathlib, sys
+root = pathlib.Path("avbox")
+def patch(rel, old, new, label):
+    path = root / rel
+    if not path.is_file():
+        print(f"[57v16] ERROR 缺文件 {rel}", file=sys.stderr); sys.exit(1)
+    text = path.read_text(encoding="utf-8")
+    if "[57v16]" in text and new.splitlines() and next((l.strip() for l in new.splitlines() if "[57v16]" in l), new.splitlines()[0].strip()) in text:
+        return
+    count = text.count(old)
+    if count != 1:
+        print(f"[57v16] ERROR {label} 锚点异常（期望 1，实际 {count}）", file=sys.stderr); sys.exit(1)
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+CS = "app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt"
+PG = "app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt"
+
+patch(CS,
+"""import java.io.File
+""",
+"""import java.io.ByteArrayOutputStream // [57v16] 中转下载按字节报进度
+import java.io.File
+""",
+"进度 import")
+
+# 接收进度状态（private MutableStateFlow，只读投影）
+patch(CS,
+"""    private val _pending = MutableStateFlow<Pending?>(null)
+    val pending: StateFlow<Pending?> = _pending.asStateFlow()
+""",
+"""    private val _pending = MutableStateFlow<Pending?>(null)
+    val pending: StateFlow<Pending?> = _pending.asStateFlow()
+
+    // [57v16] 接收进度：百分比+文案，传完 finished 标成功/失败
+    class ReceiveProgress(
+        val percent: Int,
+        val text: String,
+        val finished: Boolean,
+        val success: Boolean,
+    )
+
+    private val _receiveProgress =
+        MutableStateFlow(ReceiveProgress(0, "等待连接…", false, false))
+    val receiveProgress: StateFlow<ReceiveProgress> =
+        _receiveProgress.asStateFlow()
+
+    fun resetReceiveProgress() { // [57v16]
+        _receiveProgress.value = ReceiveProgress(0, "等待连接…", false, false)
+    }
+
+    private fun reportReceiveProgress(percent: Int, text: String) {
+        val current = _receiveProgress.value
+        val next = percent.coerceIn(0, 100)
+        // 已结束的上一轮不挡新一轮；同一轮内只进不退
+        val value = if (current.finished) next else maxOf(current.percent, next)
+        _receiveProgress.value = ReceiveProgress(value, text, false, false)
+    }
+
+    /** [57v16] 接收失败：停在当前百分比，文案带原因。 */
+    fun failReceive(reason: String) {
+        val current = _receiveProgress.value
+        if (current.finished && current.success) return
+        _receiveProgress.value =
+            ReceiveProgress(current.percent, reason, true, false)
+    }
+
+    private fun succeedReceive() { // [57v16]
+        _receiveProgress.value = ReceiveProgress(100, "同步成功", true, true)
+    }
+""",
+"接收进度状态")
+
+# 校验阶段 80% -> 待确认 90%，校验不过报失败
+patch(CS,
+"""    /** 接收端点收到数据后暂存，等用户在接收页确认。 */
+    fun offerPayload(body: String): Boolean {
+        val payload = try {
+            JSONObject(body)
+        } catch (e: Throwable) {
+            AppLog.e("config-sync parse failed: " + e.message)
+            return false
+        }
+        if (!validate(payload)) return false
+        _pending.value = Pending(payload, summaryOf(payload))
+        return true
+    }
+
+    fun discardPending() {
+        _pending.value = null
+    }
+""",
+"""    /** 接收端点收到数据后暂存，等用户在接收页确认。 */
+    fun offerPayload(body: String): Boolean {
+        // [57v16] 数据已整包到达（直连由 NanoHTTPD 先解析），进校验阶段
+        reportReceiveProgress(80, "正在校验配置…")
+        val payload = try {
+            JSONObject(body)
+        } catch (e: Throwable) {
+            AppLog.e("config-sync parse failed: " + e.message)
+            failReceive("接收失败：配置数据损坏")
+            return false
+        }
+        if (!validate(payload)) {
+            failReceive("接收失败：配置校验不过")
+            return false
+        }
+        _pending.value = Pending(payload, summaryOf(payload))
+        reportReceiveProgress(90, "已收到配置，待确认") // [57v16]
+        return true
+    }
+
+    fun discardPending() {
+        if (_pending.value != null) failReceive("已取消接收") // [57v16]
+        _pending.value = null
+    }
+""",
+"校验进度")
+
+# 应用阶段 95% -> 成功 100%
+patch(CS,
+"""    fun applyPending(context: Context): Applied? {
+        val pending = _pending.value ?: return null
+        val payload = pending.payload
+        if (!validate(payload)) {
+            _pending.value = null
+            return null
+        }
+""",
+"""    fun applyPending(context: Context): Applied? {
+        val pending = _pending.value ?: return null
+        val payload = pending.payload
+        reportReceiveProgress(95, "正在应用配置…") // [57v16]
+        if (!validate(payload)) {
+            _pending.value = null
+            failReceive("同步失败：配置校验不过") // [57v16]
+            return null
+        }
+""",
+"应用进度")
+
+patch(CS,
+"""        val lxUrl = payload.optString("customLxUrl", "").ifEmpty { null }
+        _pending.value = null
+        return Applied(apiUrl, liveApiUrl, lxUrl)
+""",
+"""        val lxUrl = payload.optString("customLxUrl", "").ifEmpty { null }
+        _pending.value = null
+        succeedReceive() // [57v16] 100% 同步成功
+        return Applied(apiUrl, liveApiUrl, lxUrl)
+""",
+"成功进度")
+
+# 中转下载按字节报进度（0-70%），无总长只报阶段+字节数
+patch(CS,
+"""    /** 接收端轮询自己信箱：0 还没到，1 已取到暂存，-1 网络失败可重试，
+""",
+"""    /** [57v16] 读响应体并按已收字节报进度（下载占 0-70%）。
+     *  无 Content-Length 时只报阶段 10%，文案带已收字节数，不编百分比。 */
+    private fun readBodyWithProgress(connection: HttpURLConnection): String {
+        val total = connection.contentLengthLong
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        var received = 0L
+        reportReceiveProgress(0, "正在接收…")
+        connection.inputStream.use { input ->
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                output.write(buffer, 0, count)
+                received += count
+                val percent = if (total > 0) {
+                    (received * 70 / total).toInt().coerceIn(0, 70)
+                } else {
+                    10
+                }
+                val receivedKb = if (received > 0) {
+                    maxOf(1L, received / 1024)
+                } else {
+                    0L
+                }
+                val sizeText = if (total > 0) {
+                    receivedKb.toString() + "KB/" +
+                        maxOf(1L, total / 1024).toString() + "KB"
+                } else {
+                    receivedKb.toString() + "KB"
+                }
+                reportReceiveProgress(percent, "正在接收 " + sizeText)
+            }
+        }
+        reportReceiveProgress(70, "接收完成，正在解密…")
+        return String(output.toByteArray(), Charsets.UTF_8)
+    }
+
+    /** 接收端轮询自己信箱：0 还没到，1 已取到暂存，-1 网络失败可重试，
+""",
+"下载进度函数")
+
+# 信箱下载走字节进度，格式/解密失败报失败原因
+patch(CS,
+"""            val text = connection.inputStream.bufferedReader().readText()
+            val parts = text.trim().split(".")
+            if (parts.size != 3 || parts[0] != "v1") return -2 // [57v15]
+""",
+"""            val text = readBodyWithProgress(connection) // [57v16]
+            val parts = text.trim().split(".")
+            if (parts.size != 3 || parts[0] != "v1") {
+                failReceive("接收失败：数据格式不对，请刷新二维码让对方重发")
+                return -2 // [57v15]
+            }
+            reportReceiveProgress(75, "正在解密…") // [57v16]
+""",
+"信箱下载进度")
+
+patch(CS,
+"""            if (offerPayload(plain)) 1 else -2 // [57v15] 校验不过已取走
+        } catch (e: Throwable) {
+            AppLog.e("config-sync relay box pull failed: " + e.message)
+            if (taken) -2 else -1 // [57v15]
+""",
+"""            if (offerPayload(plain)) 1 else -2 // [57v15] 校验不过已取走
+        } catch (e: Throwable) {
+            AppLog.e("config-sync relay box pull failed: " + e.message)
+            if (taken) {
+                // [57v16] 已取走后失败（下载中断/解密失败）明示原因
+                failReceive("接收失败：解密失败，请刷新二维码让对方重发")
+                -2
+            } else {
+                -1 // [57v15]
+            }
+""",
+"信箱失败进度")
+
+# 旧取件码下载同样走字节进度+失败原因
+patch(CS,
+"""            when (val responseCode = connection.responseCode) {
+                200 -> Unit
+                404 -> return "取件失败：已过期或已被取走，让对方重新发送"
+                else -> return "取件失败：服务器返回 " + responseCode
+            }
+            val text = connection.inputStream.bufferedReader().readText()
+            val parts = text.trim().split(".")
+            if (parts.size != 3 || parts[0] != "v1") {
+                return "取到的内容不对，已丢弃"
+            }
+""",
+"""            when (val responseCode = connection.responseCode) {
+                200 -> Unit
+                404 -> {
+                    failReceive("接收失败：已过期或已被取走") // [57v16]
+                    return "取件失败：已过期或已被取走，让对方重新发送"
+                }
+                else -> {
+                    failReceive("接收失败：中转服务器返回 " + responseCode)
+                    return "取件失败：服务器返回 " + responseCode
+                }
+            }
+            val text = readBodyWithProgress(connection) // [57v16]
+            val parts = text.trim().split(".")
+            if (parts.size != 3 || parts[0] != "v1") {
+                failReceive("接收失败：取到的内容不对，已丢弃") // [57v16]
+                return "取到的内容不对，已丢弃"
+            }
+            reportReceiveProgress(75, "正在解密…") // [57v16]
+""",
+"取件下载进度")
+
+patch(CS,
+"""        } catch (e: Throwable) {
+            AppLog.e("config-sync relay pull failed: " + e.message)
+            "取件失败：连不上中转服务器或解密失败"
+""",
+"""        } catch (e: Throwable) {
+            AppLog.e("config-sync relay pull failed: " + e.message)
+            failReceive("接收失败：连不上中转服务器或解密失败") // [57v16]
+            "取件失败：连不上中转服务器或解密失败"
+""",
+"取件失败进度")
+
+# 接收页进度条 import
+patch(PG,
+"""import androidx.compose.material3.CircularProgressIndicator // [57v15] 接收页等待转圈
+""",
+"""import androidx.compose.material3.CircularProgressIndicator // [57v15] 接收页等待转圈
+import androidx.compose.material3.LinearProgressIndicator // [57v16] 接收进度条
+""",
+"进度条 import")
+
+patch(PG,
+"""    val pending by ConfigSync.pending.collectAsState()
+""",
+"""    val pending by ConfigSync.pending.collectAsState()
+    val receiveProgress by ConfigSync.receiveProgress.collectAsState() // [57v16]
+    // [57v16] 进接收页重置进度（已有待确认配置时不重置）
+    LaunchedEffect(Unit) {
+        if (ConfigSync.pending.value == null) ConfigSync.resetReceiveProgress()
+    }
+""",
+"进度收集")
+
+patch(PG,
+"""        if (ConfigSync.pending.value == null) {
+            status = "二维码已过期，请刷新二维码"
+        }
+""",
+"""        if (ConfigSync.pending.value == null) {
+            status = "二维码已过期，请刷新二维码"
+            ConfigSync.failReceive("接收失败：二维码已过期，请刷新二维码") // [57v16]
+        }
+""",
+"过期失败进度")
+
+# 进度条+百分比+成功/失败文案（替换 v15 转圈状态行）
+patch(PG,
+"""            // [57v15] 等待转圈+状态文案：等待连接/已收到待确认
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (pending == null) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp))
+                }
+                Text(
+                    text = if (pending != null) "已收到配置，待确认" else status,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+""",
+"""            // [57v16] 接收进度条+百分比，传完实时显示成功/失败
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                LinearProgressIndicator(
+                    progress = { receiveProgress.percent / 100f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp),
+                    color = if (receiveProgress.finished &&
+                        !receiveProgress.success
+                    ) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    drawStopIndicator = {},
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (!receiveProgress.finished && pending == null) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp))
+                    }
+                    Text(
+                        text = (when {
+                            pending != null -> "已收到配置，待确认"
+                            receiveProgress.finished -> receiveProgress.text
+                            status.startsWith("中转连接失败") -> status
+                            else -> receiveProgress.text
+                        }) + " " + receiveProgress.percent + "%",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (receiveProgress.finished &&
+                            !receiveProgress.success
+                        ) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                    )
+                }
+            }
+""",
+"接收进度条 UI")
+
+patch(PG,
+"""            Button(onClick = {
+                ConfigSync.discardPending()
+                status = "等待连接…"
+                round++
+            }) {
+                Text("刷新二维码")
+            }
+""",
+"""            Button(onClick = {
+                ConfigSync.discardPending()
+                ConfigSync.resetReceiveProgress() // [57v16] 刷新回 0%
+                status = "等待连接…"
+                round++
+            }) {
+                Text("刷新二维码")
+            }
+""",
+"刷新重置进度")
+
+print("[57v16] 补丁完成")
+PYEOF
+grep -q "57v16" avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt
+grep -q "57v16" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+grep -q "LinearProgressIndicator" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+echo "[57v16] 完成"
