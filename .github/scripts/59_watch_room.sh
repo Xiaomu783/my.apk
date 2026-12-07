@@ -14,6 +14,7 @@
 # [59v13] 右下头像右划收起后只留房主头像，点房主展开。
 # [59v14] 只有右上一起看随控制栏隐身，左右不变；点一起看关闭/展开左右。
 # [59v15] 去掉顶栏正上方一起看，开关缩小移到正上方；进横屏全屏自动打开一起看。
+# [59v16] 左下输入框调矮调短，底色变淡。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -2392,6 +2393,7 @@ import kotlinx.coroutines.delay
 // [59v13] 右下头像右划收起后只留房主头像，点房主展开。
 // [59v14] 只有右上一起看随控制栏隐身，左右不变；点一起看关闭/展开左右。
 // [59v15] 去掉顶栏正上方一起看，开关缩小移到正上方并沿用控制栏显隐。
+// [59v16] 左下输入框调矮调短，底色变淡。
 // 颜色全部走 MaterialTheme.colorScheme，不写死颜色。
 
 class WatchRoomActivity : BaseActivity() {
@@ -4093,12 +4095,13 @@ private fun WatchChatInput(
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(
-                    color = Color.Black.copy(alpha = if (recording) 0.58f else 0.42f),
+                    color = Color.Black.copy(alpha = if (recording) 0.45f else 0.28f),
                     contentColor = Color.White,
-                    shape = RoundedCornerShape(26.dp),
+                    shape = RoundedCornerShape(22.dp),
                     modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp),
+                        .widthIn(max = 340.dp)
+                        .weight(1f, fill = false)
+                        .height(44.dp),
                 ) {
                     Row(
                         modifier = Modifier
@@ -4110,15 +4113,15 @@ private fun WatchChatInput(
                             painter = painterResource(R.drawable.ic_watch_chat),
                             contentDescription = null,
                             tint = Color.White.copy(alpha = 0.92f),
-                            modifier = Modifier.size(26.dp),
+                            modifier = Modifier.size(24.dp),
                         )
                         Spacer(Modifier.width(10.dp))
                         if (voiceMode) {
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(42.dp)
-                                    .clip(RoundedCornerShape(21.dp))
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(18.dp))
                                     .background(
                                         if (recording) {
                                             MaterialTheme.colorScheme.error.copy(alpha = 0.72f)
@@ -4197,7 +4200,7 @@ private fun WatchChatInput(
                         Spacer(Modifier.width(4.dp))
                         Box(
                             modifier = Modifier
-                                .size(42.dp)
+                                .size(38.dp)
                                 .clip(CircleShape)
                                 .background(
                                     if (showEmoji) {
@@ -4213,13 +4216,13 @@ private fun WatchChatInput(
                                 painter = painterResource(R.drawable.ic_watch_emoji),
                                 contentDescription = "表情",
                                 tint = Color.White,
-                                modifier = Modifier.size(27.dp),
+                                modifier = Modifier.size(25.dp),
                             )
                         }
                         if (voiceMode) {
                             Box(
                                 modifier = Modifier
-                                    .size(42.dp)
+                                    .size(38.dp)
                                     .clip(CircleShape)
                                     .clickable(enabled = !recording) {
                                         voiceMode = false
@@ -4231,13 +4234,13 @@ private fun WatchChatInput(
                                     painter = painterResource(R.drawable.ic_watch_keyboard),
                                     contentDescription = "切换文字输入",
                                     tint = Color.White,
-                                    modifier = Modifier.size(27.dp),
+                                    modifier = Modifier.size(25.dp),
                                 )
                             }
                         } else if (text.isBlank()) {
                             Box(
                                 modifier = Modifier
-                                    .size(42.dp)
+                                    .size(38.dp)
                                     .clip(CircleShape)
                                     .clickable {
                                         voiceMode = true
@@ -4249,14 +4252,14 @@ private fun WatchChatInput(
                                     painter = painterResource(R.drawable.ic_watch_mic),
                                     contentDescription = "切换语音输入",
                                     tint = Color.White,
-                                    modifier = Modifier.size(27.dp),
+                                    modifier = Modifier.size(25.dp),
                                 )
                             }
                         } else {
                             Box(
                                 modifier = Modifier
-                                    .height(38.dp)
-                                    .clip(RoundedCornerShape(19.dp))
+                                    .height(34.dp)
+                                    .clip(RoundedCornerShape(17.dp))
                                     .background(MaterialTheme.colorScheme.primary)
                                     .clickable {
                                         WatchRoomManager.sendChat("text", text)
@@ -4281,9 +4284,9 @@ private fun WatchChatInput(
                     Spacer(Modifier.width(8.dp))
                     Box(
                         modifier = Modifier
-                            .size(52.dp)
+                            .size(44.dp)
                             .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.42f))
+                            .background(Color.Black.copy(alpha = 0.28f))
                             .clickable(onClick = onCollapse),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -4291,7 +4294,7 @@ private fun WatchChatInput(
                             painter = painterResource(R.drawable.ic_watch_collapse),
                             contentDescription = "收起聊天区域",
                             tint = Color.White,
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier.size(24.dp),
                         )
                     }
                 }
