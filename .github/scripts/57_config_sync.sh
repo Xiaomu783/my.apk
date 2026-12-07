@@ -4066,3 +4066,199 @@ grep -q "57v14" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncP
 grep -q "relayPushToBox" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
 grep -q "relayPullBox" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
 echo "[57v14] 完成"
+
+# === 57 v15 接收页确认弹窗修复（用户 2026-12-07 实机）===
+# 根因：直连拿到非 200（令牌过期/数据包被拒）时 sendPayloadInternal
+# 仍返回 true，发送端以为已送达、不再回落中转信箱，接收页永远等
+# 不到；轮询失败又静默无提示。v15：只有 200 算直连成功，其余一律
+# 回落信箱；接收页加转圈+状态文案，轮询失败明示重试，信箱取走后
+# 解密/校验失败明示刷新重发（服务端取走即删，无法重试同一份）。
+python3 - <<'PYEOF'
+import pathlib, sys
+root = pathlib.Path("avbox")
+def patch(rel, old, new, label):
+    path = root / rel
+    if not path.is_file():
+        print(f"[57v15] ERROR 缺文件 {rel}", file=sys.stderr); sys.exit(1)
+    text = path.read_text(encoding="utf-8")
+    if "[57v15]" in text and new.splitlines() and next((l.strip() for l in new.splitlines() if "[57v15]" in l), new.splitlines()[0].strip()) in text:
+        return
+    count = text.count(old)
+    if count != 1:
+        print(f"[57v15] ERROR {label} 锚点异常（期望 1，实际 {count}）", file=sys.stderr); sys.exit(1)
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+CS = "app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt"
+PG = "app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt"
+
+# 直连只有 200 算成功，非 200 回落中转信箱（v8 旧口径拿到响应不回落，
+# 单码下信箱与直连令牌无关，必须回落，否则接收页永远等不到）
+patch(CS,
+"""                200 -> true to "已通过局域网直连发送，等对方在接收页确认"
+                403 -> true to "发送失败：二维码已过期或已被使用，请让对方刷新二维码"
+                else -> true to "发送失败：对方返回 $code"
+""",
+"""                200 -> true to "已通过局域网直连发送，等对方在接收页确认"
+                // [57v15] 非 200 一律算直连失败，发送端回落中转信箱
+                403 -> false to "直连令牌已过期或已被使用"
+                else -> false to "直连对方返回 $code"
+""",
+"直连非200回落")
+
+# 信箱取走后解密/校验失败单独报 -2（服务端取走即删，重试无用）
+patch(CS,
+"""    /** 接收端轮询自己信箱：0 还没到，1 已取到暂存，-1 失败。 */
+    fun relayPullBox(session: String, keyText: String): Int {
+        val key = try { unb64(keyText) } catch (e: Throwable) { ByteArray(0) }
+        if (!relayBoxRegex.matches(session) || key.size != 32) return -1
+        var connection: HttpURLConnection? = null
+        return try {
+""",
+"""    /** 接收端轮询自己信箱：0 还没到，1 已取到暂存，-1 网络失败可重试，
+     *  -2 已取走但解密/校验失败（[57v15] 服务端取走即删，须刷新重发）。 */
+    fun relayPullBox(session: String, keyText: String): Int {
+        val key = try { unb64(keyText) } catch (e: Throwable) { ByteArray(0) }
+        if (!relayBoxRegex.matches(session) || key.size != 32) return -1
+        var connection: HttpURLConnection? = null
+        var taken = false // [57v15] 已从信箱取走
+        return try {
+""",
+"信箱取走标记")
+
+patch(CS,
+"""            when (connection.responseCode) {
+                200 -> Unit
+                404 -> return 0
+                else -> return -1
+            }
+            val text = connection.inputStream.bufferedReader().readText()
+            val parts = text.trim().split(".")
+            if (parts.size != 3 || parts[0] != "v1") return -1
+""",
+"""            when (connection.responseCode) {
+                200 -> taken = true // [57v15]
+                404 -> return 0
+                else -> return -1
+            }
+            val text = connection.inputStream.bufferedReader().readText()
+            val parts = text.trim().split(".")
+            if (parts.size != 3 || parts[0] != "v1") return -2 // [57v15]
+""",
+"信箱格式失败码")
+
+patch(CS,
+"""            val plain = String(cipher.doFinal(unb64(parts[2])), Charsets.UTF_8)
+            if (offerPayload(plain)) 1 else -1
+        } catch (e: Throwable) {
+            AppLog.e("config-sync relay box pull failed: " + e.message)
+            -1
+""",
+"""            val plain = String(cipher.doFinal(unb64(parts[2])), Charsets.UTF_8)
+            if (offerPayload(plain)) 1 else -2 // [57v15] 校验不过已取走
+        } catch (e: Throwable) {
+            AppLog.e("config-sync relay box pull failed: " + e.message)
+            if (taken) -2 else -1 // [57v15]
+""",
+"信箱解密失败码")
+
+# 接收页转圈 import
+patch(PG,
+"""import androidx.compose.material3.Button
+""",
+"""import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator // [57v15] 接收页等待转圈
+""",
+"转圈 import")
+
+# 轮询：立即先拉一次，失败明示，-2 停轮询提示刷新
+patch(PG,
+"""    // [57v14] 本页轮询会话信箱（约 5 分钟，与二维码有效期一致）
+    LaunchedEffect(round) {
+        repeat(100) {
+            if (ConfigSync.pending.value != null) return@LaunchedEffect
+            delay(3_000)
+            val result = withContext(Dispatchers.IO) {
+                ConfigSync.relayPullBox(relaySession.first, relaySession.second)
+            }
+            if (result == 1) {
+                status = "已收到配置，确认后覆盖"
+                return@LaunchedEffect
+            }
+        }
+    }
+""",
+"""    // [57v14] 本页轮询会话信箱（约 5 分钟，与二维码有效期一致）
+    // [57v15] 立即先拉一次；失败明示重试，不再静默
+    LaunchedEffect(round) {
+        repeat(100) {
+            if (ConfigSync.pending.value != null) return@LaunchedEffect
+            val result = withContext(Dispatchers.IO) {
+                ConfigSync.relayPullBox(relaySession.first, relaySession.second)
+            }
+            when (result) {
+                1 -> {
+                    status = "已收到配置，待确认"
+                    return@LaunchedEffect
+                }
+                -2 -> {
+                    status = "收到但解不开，请刷新二维码让对方重发"
+                    return@LaunchedEffect
+                }
+                -1 -> status = "中转连接失败，正在重试…"
+                else -> if (status.startsWith("中转连接失败")) {
+                    status = "等待连接…"
+                }
+            }
+            delay(3_000)
+        }
+        if (ConfigSync.pending.value == null) {
+            status = "二维码已过期，请刷新二维码"
+        }
+    }
+    // [57v15] 直连送达同样明示待确认（弹窗由 pending 触发）
+    LaunchedEffect(pending) {
+        if (pending != null) status = "已收到配置，待确认"
+    }
+""",
+"接收页轮询明示")
+
+# 接收页等待转圈+状态行（二维码卡内、刷新按钮上方）
+patch(PG,
+"""            Button(onClick = {
+                ConfigSync.discardPending()
+                status = "等待连接…"
+                round++
+            }) {
+                Text("刷新二维码")
+            }
+""",
+"""            // [57v15] 等待转圈+状态文案：等待连接/已收到待确认
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (pending == null) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp))
+                }
+                Text(
+                    text = if (pending != null) "已收到配置，待确认" else status,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            Button(onClick = {
+                ConfigSync.discardPending()
+                status = "等待连接…"
+                round++
+            }) {
+                Text("刷新二维码")
+            }
+""",
+"接收页转圈状态行")
+
+print("[57v15] 补丁完成")
+PYEOF
+grep -q "57v15" avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt
+grep -q "57v15" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+grep -q "CircularProgressIndicator" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+echo "[57v15] 完成"
