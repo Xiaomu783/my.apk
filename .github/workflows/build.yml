@@ -149,7 +149,7 @@ jobs:
           cp "$APK" "../harbox_${{ inputs.version }}.apk"
       - name: 发布到 Releases
         if: success()
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ inputs.version }}
           name: HarBox ${{ inputs.version }}
