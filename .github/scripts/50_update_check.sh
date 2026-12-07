@@ -51,6 +51,10 @@
 #      UpToDate 按钮改“已是最新版本”且禁用、下载入口守卫非 Available 不下；
 #      等号/旧包拦截后清 pending 并持久化已验证 asset 身份（assetId+updatedAt+size），
 #      同一 asset 再查直接判已是最新，不再重复下载验证；新 asset 不受影响。
+#   ⑭ [50v14]（2026-12-07 修 bug）：1.0.9 外部包可覆盖、OPPO App 内下载报已装更高，
+#      包 versionCode 递增正常，问题在 App 内链路。下载前重新 check 刷新 pendingRelease；
+#      下载文件名带 assetId 防固定名并发覆盖；asset digest SHA256 校验对上才装；
+#      安装 intent 补 ClipData URI 授权。
 #   ④ Manifest 不用改：REQUEST_INSTALL_PACKAGES 与 FileProvider（cache-path）已在基线里。
 #
 # 约定：set -e；UTF-8/LF；幂等可重入（重跑只跳过已完成的步骤，不报错）；
@@ -2915,5 +2919,263 @@ if grep -F -q "is UpdateUiState.UpToDate -> if (apkCached) onDownloadAndInstall"
 if grep -F -q '!!' "$UP"; then die "13 收尾：AppUpdater 含裸 !!"; fi
 if grep -F -q '!!' "$SP"; then die "13 收尾：SettingsPage 含裸 !!"; fi
 info "[50v13] 已是最新断下载循环完成"
+# ============ 14. [50v14] 下载前重查 + assetId 文件名 + digest 校验 + ClipData ============
+# 实证：1.0.9 外部下载可覆盖 1.0.8，OPPO App 内下载调安装器报已装更高；两包
+# versionCode 实测递增（29943798 -> 29943820），包本身没问题，问题在 App 内链路：
+# pendingRelease 打开弹窗时钉死可能过期、固定文件名 harbox_update.apk 并发覆盖窗口、
+# 无 digest 身份校验、安装 intent 缺 ClipData URI 授权（部分 OEM 读包异常）。
+# 修法：下载前重新 checkForUpdate 刷新 pendingRelease；下载文件名带 assetId；
+# asset digest SHA256 下完/直装前校验对上才装；安装 intent 补 ClipData 授权。
+info "== 14. [50v14] 下载链路四修 =="
+[ -f "$UP" ] || die "[50v14] 缺失前置文件: $UP"
+[ -f "$SP" ] || die "[50v14] 缺失前置文件: $SP"
+python3 - "$UP" "$SP" <<'PYEOF14'
+import sys
+up_path, sp_path = sys.argv[1], sys.argv[2]
+
+def rep(s, old, new, label):
+    assert s.count(old) == 1, "[50v14] %s 锚点异常（期望 1，实际 %d）" % (label, s.count(old))
+    return s.replace(old, new)
+
+s = open(up_path, encoding="utf-8").read()
+brace_before = s.count("{") - s.count("}")
+if "[50v14]" in s:
+    assert s.count("fun digestMatches") == 1, "[50v14] digestMatches 锚点异常"
+    assert s.count("apkDigest") >= 4, "[50v14] apkDigest 锚点异常"
+    assert s.count("ClipData.newUri") == 1, "[50v14] ClipData 锚点异常"
+    print("[50v14] AppUpdater 四修已存在，跳过")
+else:
+    s = rep(s,
+        "import android.content.Context\n",
+        "import android.content.ClipData // [50v14] 安装 intent URI 授权\nimport android.content.Context\n",
+        "ClipData import")
+    s = rep(s,
+        "import java.net.URL\n",
+        "import java.net.URL\nimport java.security.MessageDigest // [50v14] asset digest 校验\n",
+        "MessageDigest import")
+    s = rep(s,
+        """        /** [50v9] 本次 Release 里 APK 的 asset id；<=0 表示取不到（缓存身份校验用）。 */
+        val apkAssetId: Long,
+    )""",
+        """        /** [50v9] 本次 Release 里 APK 的 asset id；<=0 表示取不到（缓存身份校验用）。 */
+        val apkAssetId: Long,
+        /** [50v14] asset 的 SHA256 digest（去 sha256: 前缀）；空表示 API 没给。 */
+        val apkDigest: String,
+    )""",
+        "ReleaseInfo digest 字段")
+    s = rep(s,
+        "            var apkAssetId = 0L // [50v9]\n",
+        "            var apkAssetId = 0L // [50v9]\n            var apkDigest = \"\" // [50v14]\n",
+        "apkDigest 变量")
+    s = rep(s,
+        "                        apkAssetId = asset.optLong(\"id\", 0L)\n",
+        "                        apkAssetId = asset.optLong(\"id\", 0L)\n                        apkDigest = asset.optString(\"digest\", \"\").substringAfter(\"sha256:\", \"\").lowercase(Locale.ROOT) // [50v14]\n",
+        "apkDigest 取值")
+    s = rep(s,
+        "            val release = ReleaseInfo(tagName, url, apkUpdatedAtMs, apkSize, apkAssetId) // [50v9]\n",
+        "            val release = ReleaseInfo(tagName, url, apkUpdatedAtMs, apkSize, apkAssetId, apkDigest) // [50v9][50v14]\n",
+        "ReleaseInfo 构造带 digest")
+    s = rep(s,
+        "            val meta = File(context.cacheDir, APK_META_FILE_NAME)\n",
+        "            val meta = metaFile(context, release) // [50v14] meta 跟 assetId 文件名走\n",
+        "cacheMetaMatches meta 路径")
+    s = rep(s,
+        "            File(context.cacheDir, APK_META_FILE_NAME).writeText(\n",
+        "            metaFile(context, release).writeText( // [50v14]\n",
+        "writeCacheMeta meta 路径")
+    s = rep(s,
+        """    /** [50v9] 缓存与 meta 一起删，防残留 meta 认错包。 */
+    private fun deleteCache(context: Context) {
+        File(context.cacheDir, APK_FILE_NAME).delete()
+        File(context.cacheDir, APK_META_FILE_NAME).delete()
+    }""",
+        """    /** [50v14] 下载文件名带 assetId，防固定文件名并发覆盖/旧包混淆；assetId 取不到回落旧名。 */
+    private fun apkFile(context: Context, release: ReleaseInfo): File {
+        return File(
+            context.cacheDir,
+            if (release.apkAssetId > 0L) "harbox_update_" + release.apkAssetId + ".apk" else APK_FILE_NAME,
+        )
+    }
+
+    /** [50v14] meta 跟 apk 文件名走（同名加 .meta）。 */
+    private fun metaFile(context: Context, release: ReleaseInfo): File {
+        return File(context.cacheDir, apkFile(context, release).name + ".meta")
+    }
+
+    /** [50v9] 缓存与 meta 一起删，防残留 meta 认错包。[50v14] 连旧固定名一起清。 */
+    private fun deleteCache(context: Context, release: ReleaseInfo? = null) {
+        File(context.cacheDir, APK_FILE_NAME).delete()
+        File(context.cacheDir, APK_META_FILE_NAME).delete()
+        if (release != null) {
+            apkFile(context, release).delete()
+            metaFile(context, release).delete()
+        }
+    }
+
+    /** [50v14] 文件 SHA256 与 asset digest 对上才算下到的是本次包；API 没给 digest 时
+     * 返回 true 靠 versionCode 校验兜底，算不出/对不上返回 false 不装。 */
+    private fun digestMatches(file: File, release: ReleaseInfo): Boolean {
+        if (release.apkDigest.isEmpty()) return true
+        return try {
+            val md = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buf = ByteArray(8192)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    md.update(buf, 0, n)
+                }
+            }
+            md.digest().joinToString("") { "%02x".format(it) } == release.apkDigest
+        } catch (e: Exception) {
+            false
+        }
+    }""",
+        "assetId 文件名与 digest helper")
+    # release 在作用域内的 deleteCache 调用补 release 参数（前 11 处；installApk 两处无 release 不动）
+    parts = s.split("deleteCache(context)")
+    assert len(parts) - 1 == 13, "[50v14] deleteCache 调用数异常（期望 13，实际 %d）" % (len(parts) - 1)
+    s = "deleteCache(context, release)".join(parts[:12]) + "deleteCache(context)" + "deleteCache(context)".join(parts[12:])
+    s = rep(s,
+        "        val f = File(context.cacheDir, APK_FILE_NAME)\n",
+        "        val f = apkFile(context, release) // [50v14]\n",
+        "cachedApkIfComplete 文件路径")
+    s = rep(s,
+        "            if (archiveIsNewer(context, f)) return f // [50v12] 等号不直装\n",
+        "            if (archiveIsNewer(context, f) && digestMatches(f, release)) return f // [50v12][50v14] 等号不直装、digest 对上才直装\n",
+        "缓存直装 digest 校验")
+    s = rep(s,
+        "            if (archiveValidNotNewer(context, f)) markVerifiedNotNewer(context, release) // [50v13] 缓存已验等号/旧包，记身份防重下\n",
+        "            if (archiveValidNotNewer(context, f) && digestMatches(f, release)) markVerifiedNotNewer(context, release) // [50v13][50v14] 缓存已验等号/旧包且 digest 对上，记身份防重下\n",
+        "缓存记已验证 digest 守卫")
+    s = rep(s,
+        "        val outFile = File(context.cacheDir, APK_FILE_NAME)\n",
+        "        val outFile = apkFile(context, release) // [50v14] 文件名带 assetId\n",
+        "downloadApk 文件路径")
+    s = rep(s,
+        "                if (archiveIsNewer(context, outFile)) { // [50v11][50v12] 直返前统一校验，等号不直返\n",
+        "                if (archiveIsNewer(context, outFile) && digestMatches(outFile, release)) { // [50v11][50v12][50v14] 直返前统一校验，等号不直返、digest 对上才直返\n",
+        "已下满直返 digest 校验")
+    s = rep(s,
+        "                if (archiveValidNotNewer(context, outFile)) { // [50v13] 已下满且等号/旧包，不删了重下\n",
+        "                if (archiveValidNotNewer(context, outFile) && digestMatches(outFile, release)) { // [50v13][50v14] 已下满且等号/旧包且 digest 对上，不删了重下\n",
+        "已下满记已验证 digest 守卫")
+    s = rep(s,
+        "                if (archiveIsNewer(context, outFile)) { // [50v11][50v12] 下完统一校验，严格大于才装\n",
+        "                if (archiveIsNewer(context, outFile) && digestMatches(outFile, release)) { // [50v11][50v12][50v14] 下完统一校验，严格大于且 digest 对上才装\n",
+        "下完 digest 校验")
+    s = rep(s,
+        "                } else if (archiveValidNotNewer(context, outFile)) { // [50v13] 等号/旧包记已验证，回已是最新不再循环下载\n",
+        "                } else if (archiveValidNotNewer(context, outFile) && digestMatches(outFile, release)) { // [50v13][50v14] 等号/旧包且 digest 对上记已验证，回已是最新不再循环下载\n",
+        "下完记已验证 digest 守卫")
+    # installApk 删包时连 meta 一起删（两处）
+    assert s.count("                apkFile.delete()\n") == 2, "[50v14] installApk 删包锚点异常（期望 2，实际 %d）" % s.count("                apkFile.delete()\n")
+    s = s.replace(
+        "                apkFile.delete()\n",
+        "                apkFile.delete()\n                File(apkFile.absolutePath + \".meta\").delete() // [50v14] meta 一起删\n")
+    s = rep(s,
+        """            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }""",
+        """            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                clipData = ClipData.newUri(context.contentResolver, "harbox_update", apkUri) // [50v14] 补 URI 授权，部分 OEM 安装器只认 ClipData
+            }""",
+        "installIntent ClipData 授权")
+    open(up_path, "w", encoding="utf-8").write(s)
+    print("[50v14] AppUpdater 四修已加")
+brace_after = s.count("{") - s.count("}")
+assert brace_after == brace_before, "[50v14] AppUpdater.kt 花括号差值变了：改前 %d，改后 %d" % (brace_before, brace_after)
+print("[50v14] AppUpdater.kt 花括号差值未变")
+
+sp = open(sp_path, encoding="utf-8").read()
+sp_brace_before = sp.count("{") - sp.count("}")
+if "[50v14]" in sp:
+    assert sp.count("下载前重新查最新") == 1, "[50v14] 下载前重查锚点异常"
+    print("[50v14] SettingsPage 下载前重查已存在，跳过")
+else:
+    sp = rep(sp,
+        """    fun downloadAndInstall(appContext: Context) {
+        val release = pendingRelease ?: return
+        if (downloadJob?.isActive == true) return
+        val cur = _updateState.value
+        if (cur is UpdateUiState.Checking) return
+        if (cur is UpdateUiState.Downloading) return
+        if (!pendingWasAvailable) return // [50v13] 已是最新不下载，防等号拦截后循环重下
+        if (cur !is UpdateUiState.Paused) {
+            val cached = AppUpdater.cachedApkIfComplete(appContext, release) // [50v9] 身份三验
+            if (cached != null) {
+                _apkCached.value = true
+                installFile(appContext, cached)
+                return
+            }
+        }
+        pauseRequested = false
+        _apkCached.value = false
+        downloadJob = viewModelScope.launch {
+            val startProgress = (cur as? UpdateUiState.Paused)?.progress ?: 0f""",
+        """    fun downloadAndInstall(appContext: Context) {
+        val oldAssetId = pendingRelease?.apkAssetId ?: return
+        if (downloadJob?.isActive == true) return
+        val cur = _updateState.value
+        if (cur is UpdateUiState.Checking) return
+        if (cur is UpdateUiState.Downloading) return
+        if (!pendingWasAvailable) return // [50v13] 已是最新不下载，防等号拦截后循环重下
+        pauseRequested = false
+        downloadJob = viewModelScope.launch {
+            _updateState.value = UpdateUiState.Checking // [50v14] 下载前重新查最新，刷新 pendingRelease 防拿过期 Release 下旧包
+            val outcome = withContext(Dispatchers.IO) { AppUpdater.checkForUpdate(appContext) }
+            val release = when (outcome) {
+                is AppUpdater.CheckOutcome.UpdateAvailable -> {
+                    pendingRelease = outcome.release
+                    pendingWasAvailable = true
+                    pendingWasNewVersion = outcome.isNewVersion
+                    outcome.release
+                }
+                is AppUpdater.CheckOutcome.UpToDate -> {
+                    pendingRelease = outcome.release
+                    pendingWasAvailable = false
+                    pendingWasNewVersion = false
+                    _apkCached.value = false
+                    _updateState.value = UpdateUiState.UpToDate(outcome.release)
+                    return@launch
+                }
+                AppUpdater.CheckOutcome.Failed -> {
+                    _updateState.value = UpdateUiState.CheckFailed
+                    return@launch
+                }
+            }
+            if (cur !is UpdateUiState.Paused) {
+                val cached = withContext(Dispatchers.IO) { AppUpdater.cachedApkIfComplete(appContext, release) }
+                if (cached != null) {
+                    _apkCached.value = true
+                    installFile(appContext, cached)
+                    return@launch
+                }
+            }
+            _apkCached.value = false
+            val startProgress = if (release.apkAssetId == oldAssetId) {
+                (cur as? UpdateUiState.Paused)?.progress ?: 0f
+            } else {
+                0f // [50v14] 重查到新 asset，旧暂停进度不算数
+            }""",
+        "downloadAndInstall 下载前重查")
+    open(sp_path, "w", encoding="utf-8").write(sp)
+    print("[50v14] SettingsPage 下载前重查已加")
+sp_brace_after = sp.count("{") - sp.count("}")
+assert sp_brace_after == sp_brace_before, "[50v14] SettingsPage.kt 花括号差值变了：改前 %d，改后 %d" % (sp_brace_before, sp_brace_after)
+print("[50v14] SettingsPage.kt 花括号差值未变")
+PYEOF14
+grep -F -q "fun digestMatches" "$UP" || die "14 收尾：缺 digestMatches"
+grep -F -q "harbox_update_\" + release.apkAssetId" "$UP" || die "14 收尾：文件名未带 assetId"
+grep -F -q "ClipData.newUri" "$UP" || die "14 收尾：缺 ClipData 授权"
+grep -F -q "下载前重新查最新" "$SP" || die "14 收尾：下载前未重查"
+if grep -F -q '!!' "$UP"; then die "14 收尾：AppUpdater 含裸 !!"; fi
+if grep -F -q '!!' "$SP"; then die "14 收尾：SettingsPage 含裸 !!"; fi
+info "[50v14] 下载链路四修完成"
 echo "=== [50] 应用内检查更新脚本执行完成 ==="
 echo "[50] 推后步骤：用户在网页端给 build.yml 加 50 调用行（放 49 之后）→ 手动触发 workflow_dispatch → 按验收清单装机验证。"
