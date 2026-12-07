@@ -36,6 +36,12 @@
 #   ⑩ [50v10]（2026-12-06 构建红修复）：v9 替换 checkUpdate 两处缓存调用时行尾注释
 #      吞掉了原行尾的 != null，File? 直接赋给 Boolean（CI SettingsPage.kt:187,194）；
 #      v10 把 != null 移回注释前。
+#   ⑪ [50v11]（2026-12-07 修 bug）：同版本 App 内下载报“已安装更高版本”（手动下同一
+#      Release 包能覆盖，单 asset 排除选错，系旧缓存/拼接包或 stale pendingRelease 穿过
+#      v9 身份校验）；缓存直装、existing==size 直返、下载完成、调安装器前四处验包内
+#      versionCode（getPackageArchiveInfo），低于已装删缓存不装、回 AlreadyNewer 显示
+#      已是最新，等于已装允许重装；checkUpdate 失败清 pendingRelease；asset 选择改
+#      文件名含 tag/版本号、harbox_ 前缀优先，再比 updated_at。
 #   ④ Manifest 不用改：REQUEST_INSTALL_PACKAGES 与 FileProvider（cache-path）已在基线里。
 #
 # 约定：set -e；UTF-8/LF；幂等可重入（重跑只跳过已完成的步骤，不报错）；
@@ -2381,5 +2387,243 @@ PYEOF10
 assert_count "$SP" "_apkCached.value = AppUpdater.cachedApkIfComplete(appContext, outcome.release) != null // [50v9][50v10]" 2 "10 收尾两处赋值"
 if grep -F -q "身份三验 != null" "$SP"; then die "10 收尾：SettingsPage 仍有 != null 被注释吞的坏行"; fi
 info "[50v10] != null 修复完成"
+# ============ 11. [50v11] 包内 versionCode 预检：堵旧缓存/拼接包直装 ============
+# 实证：已装 g1.0.5+，App 内下载同版本报“已安装更高版本”，GitHub 手动下同一 Release
+# 单 asset 包能覆盖——App 内装到的不是那个包（旧缓存、续传拼接包，或 pendingRelease
+# 停在旧 Release 时缓存身份与旧 pending 对上）。v9 只验 meta 身份+大小，不验包内容。
+# 修法：缓存直装、existing==size 直返、下载完成、调安装器前四处用
+# getPackageArchiveInfo 读待装包 packageName/versionCode 与已装比对；低于已装删缓存
+# 不装（AlreadyNewer，UI 回已是最新），等于已装允许重装；checkUpdate 失败清
+# pendingRelease 防 stale；asset 选择改文件名含 tag/版本号、harbox_ 前缀优先。
+# meta 的 \n 已核：脚本内 "\\n" 经 Python 生成 Kotlin "\n" 转义，落盘是真换行，无误。
+info "== 11. [50v11] 包内 versionCode 预检 =="
+[ -f "$UP" ] || die "[50v11] 缺失前置文件: $UP"
+[ -f "$SP" ] || die "[50v11] 缺失前置文件: $SP"
+python3 - "$UP" "$SP" <<'PYEOF11'
+import sys
+up_path, sp_path = sys.argv[1], sys.argv[2]
+
+def rep(s, old, new, label, count=1):
+    assert s.count(old) == count, "[50v11] %s 锚点异常（期望 %d，实际 %d）" % (label, count, s.count(old))
+    return s.replace(old, new)
+
+s = open(up_path, encoding="utf-8").read()
+brace_before = s.count("{") - s.count("}")
+if "[50v11]" in s:
+    assert s.count("object AlreadyNewer : InstallOutcome()") == 1, "[50v11] InstallOutcome.AlreadyNewer 锚点异常"
+    assert s.count("object AlreadyNewer : DownloadResult()") == 1, "[50v11] DownloadResult.AlreadyNewer 锚点异常"
+    assert s.count("fun archiveVersionCode") == 1, "[50v11] archiveVersionCode 锚点异常"
+    assert s.count("var apkScore") == 1, "[50v11] apkScore 锚点异常"
+    print("[50v11] AppUpdater 预检已存在，跳过")
+else:
+    s = rep(s,
+        """    sealed class InstallOutcome {
+        object Launched : InstallOutcome()
+        object NeedInstallPermission : InstallOutcome()
+        object Failed : InstallOutcome()
+    }""",
+        """    sealed class InstallOutcome {
+        object Launched : InstallOutcome()
+        object NeedInstallPermission : InstallOutcome()
+        /** [50v11] 待装包 versionCode 低于已装：不调安装器，缓存已删。 */
+        object AlreadyNewer : InstallOutcome()
+        object Failed : InstallOutcome()
+    }""",
+        "InstallOutcome.AlreadyNewer")
+    s = rep(s,
+        "            var apkAssetId = 0L // [50v9]",
+        "            var apkAssetId = 0L // [50v9]\n            var apkScore = -1 // [50v11] asset 文件名评分",
+        "apkScore 变量")
+    s = rep(s,
+        """                if (name.endsWith(".apk", ignoreCase = true)) { // [50v9] 取 updated_at 最新 APK
+                    val updatedAtMs = parseIso8601(asset.optString("updated_at", ""))
+                    if (apkUrl == null || updatedAtMs >= apkUpdatedAtMs) {
+                        apkUrl = asset.optString("browser_download_url", "")
+                        apkUpdatedAtMs = updatedAtMs
+                        apkSize = asset.optLong("size", 0L)
+                        apkAssetId = asset.optLong("id", 0L)
+                    }
+                }""",
+        """                if (name.endsWith(".apk", ignoreCase = true)) { // [50v9][50v11] 文件名含 tag/版本号、harbox_ 前缀优先，再比 updated_at
+                    val updatedAtMs = parseIso8601(asset.optString("updated_at", ""))
+                    val tagCore = tagName.trim().trimStart('v', 'V', 'g', 'G').trimEnd('+', '⁺')
+                    var score = 0
+                    if (name.contains(tagName, ignoreCase = true)) {
+                        score += 8
+                    } else if (tagCore.isNotEmpty() && name.contains(tagCore, ignoreCase = true)) {
+                        score += 4
+                    }
+                    if (name.startsWith("harbox_", ignoreCase = true)) {
+                        score += 2
+                    } else if (name.contains("harbox", ignoreCase = true)) {
+                        score += 1
+                    }
+                    if (apkUrl == null || score > apkScore ||
+                        (score == apkScore && updatedAtMs >= apkUpdatedAtMs)
+                    ) {
+                        apkUrl = asset.optString("browser_download_url", "")
+                        apkUpdatedAtMs = updatedAtMs
+                        apkSize = asset.optLong("size", 0L)
+                        apkAssetId = asset.optLong("id", 0L)
+                        apkScore = score
+                    }
+                }""",
+        "asset 评分选择")
+    s = rep(s,
+        "        if (f.length() == release.apkSize) return f",
+        """        if (f.length() == release.apkSize) { // [50v11] meta 对上也要验包内 versionCode，防旧包/拼接包直装
+            if (archiveVersionCode(context, f) >= installedVersionCode(context)) return f
+            deleteCache(context)
+            return null
+        }""",
+        "缓存直装验包")
+    s = rep(s,
+        """    sealed class DownloadResult {
+        data class Done(val file: File) : DownloadResult()
+        data class Paused(val downloaded: Long, val total: Long) : DownloadResult()
+        object Failed : DownloadResult()
+    }""",
+        """    sealed class DownloadResult {
+        data class Done(val file: File) : DownloadResult()
+        data class Paused(val downloaded: Long, val total: Long) : DownloadResult()
+        /** [50v11] 下到的包 versionCode 低于已装（pendingRelease 已旧）：缓存已删，不装。 */
+        object AlreadyNewer : DownloadResult()
+        object Failed : DownloadResult()
+    }""",
+        "DownloadResult.AlreadyNewer")
+    s = rep(s,
+        """            if (existing > 0L && release.apkSize > 0L && existing == release.apkSize) {
+                return DownloadResult.Done(outFile)
+            }""",
+        """            if (existing > 0L && release.apkSize > 0L && existing == release.apkSize) {
+                if (archiveVersionCode(context, outFile) >= installedVersionCode(context)) { // [50v11] 直返前验包
+                    return DownloadResult.Done(outFile)
+                }
+                deleteCache(context)
+                existing = 0L
+            }""",
+        "existing 直返验包")
+    s = rep(s,
+        """            ) { // [50v9] 下完大小须与本次 asset 一致
+                DownloadResult.Done(outFile)""",
+        """            ) { // [50v9] 下完大小须与本次 asset 一致
+                if (archiveVersionCode(context, outFile) < installedVersionCode(context)) { // [50v11] 下完验包，旧包不装
+                    deleteCache(context)
+                    DownloadResult.AlreadyNewer
+                } else {
+                    DownloadResult.Done(outFile)
+                }""",
+        "下载完成验包")
+    s = rep(s,
+        """    fun installApk(context: Context, apkFile: File): InstallOutcome {
+        return try {""",
+        """    /** [50v11] 已装包 versionCode（longVersionCode 兼容 minSdk 24）。 */
+    private fun installedVersionCode(context: Context): Long {
+        return try {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                info.versionCode.toLong()
+            }
+        } catch (e: Exception) {
+            0L
+        }
+    }
+
+    /** [50v11] 待装包 versionCode；读不出或包名不对返回 -1。 */
+    private fun archiveVersionCode(context: Context, apkFile: File): Long {
+        return try {
+            val info = context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+                ?: return -1L
+            if (info.packageName != context.packageName) return -1L
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                info.versionCode.toLong()
+            }
+        } catch (e: Exception) {
+            -1L
+        }
+    }
+
+    fun installApk(context: Context, apkFile: File): InstallOutcome {
+        return try {
+            val archiveCode = archiveVersionCode(context, apkFile) // [50v11] 调安装器前预检，防系统报已装更高
+            if (archiveCode < 0L) return InstallOutcome.Failed
+            if (archiveCode < installedVersionCode(context)) {
+                deleteCache(context)
+                apkFile.delete()
+                return InstallOutcome.AlreadyNewer
+            }""",
+        "installApk 预检")
+    open(up_path, "w", encoding="utf-8").write(s)
+    print("[50v11] AppUpdater 预检已加")
+brace_after = s.count("{") - s.count("}")
+assert brace_after == brace_before, "[50v11] AppUpdater.kt 花括号差值变了：改前 %d，改后 %d" % (brace_before, brace_after)
+print("[50v11] AppUpdater.kt 花括号差值未变")
+
+sp = open(sp_path, encoding="utf-8").read()
+sp_brace_before = sp.count("{") - sp.count("}")
+if "[50v11]" in sp:
+    assert sp.count("InstallOutcome.AlreadyNewer") == 1, "[50v11] SettingsPage InstallOutcome.AlreadyNewer 锚点异常"
+    assert sp.count("DownloadResult.AlreadyNewer") == 1, "[50v11] SettingsPage DownloadResult.AlreadyNewer 锚点异常"
+    print("[50v11] SettingsPage 已接 AlreadyNewer，跳过")
+else:
+    sp = rep(sp,
+        """                AppUpdater.CheckOutcome.Failed -> {
+                    _updateState.value = UpdateUiState.CheckFailed
+                }""",
+        """                AppUpdater.CheckOutcome.Failed -> {
+                    pendingRelease = null // [50v11] 查失败清旧 pending，防拿旧 Release 缓存装旧包
+                    _apkCached.value = false
+                    _updateState.value = UpdateUiState.CheckFailed
+                }""",
+        "checkUpdate 失败清 pending")
+    sp = rep(sp,
+        """                AppUpdater.DownloadResult.Failed -> {
+                    _updateState.value = UpdateUiState.DownloadFailed
+                }""",
+        """                AppUpdater.DownloadResult.AlreadyNewer -> { // [50v11] 已装更新，不装旧包
+                    _apkCached.value = false
+                    _updateState.value = UpdateUiState.UpToDate(release)
+                }
+                AppUpdater.DownloadResult.Failed -> {
+                    _updateState.value = UpdateUiState.DownloadFailed
+                }""",
+        "downloadAndInstall AlreadyNewer 分支")
+    sp = rep(sp,
+        """                AppUpdater.InstallOutcome.NeedInstallPermission -> {
+                    _updateState.value = UpdateUiState.NeedInstallPermission
+                }
+                AppUpdater.InstallOutcome.Failed -> {
+                    _updateState.value = UpdateUiState.InstallFailed
+                }""",
+        """                AppUpdater.InstallOutcome.NeedInstallPermission -> {
+                    _updateState.value = UpdateUiState.NeedInstallPermission
+                }
+                AppUpdater.InstallOutcome.AlreadyNewer -> { // [50v11] 已装更新，显示已是最新
+                    _apkCached.value = false
+                    _updateState.value = UpdateUiState.UpToDate(release)
+                }
+                AppUpdater.InstallOutcome.Failed -> {
+                    _updateState.value = UpdateUiState.InstallFailed
+                }""",
+        "installFile AlreadyNewer 分支")
+    open(sp_path, "w", encoding="utf-8").write(sp)
+    print("[50v11] SettingsPage 已接 AlreadyNewer")
+sp_brace_after = sp.count("{") - sp.count("}")
+assert sp_brace_after == sp_brace_before, "[50v11] SettingsPage.kt 花括号差值变了：改前 %d，改后 %d" % (sp_brace_before, sp_brace_after)
+print("[50v11] SettingsPage.kt 花括号差值未变")
+PYEOF11
+grep -F -q "object AlreadyNewer : InstallOutcome()" "$UP" || die "11 收尾：缺 InstallOutcome.AlreadyNewer"
+grep -F -q "object AlreadyNewer : DownloadResult()" "$UP" || die "11 收尾：缺 DownloadResult.AlreadyNewer"
+grep -F -q "fun archiveVersionCode" "$UP" || die "11 收尾：缺 archiveVersionCode"
+grep -F -q "getPackageArchiveInfo" "$UP" || die "11 收尾：缺 getPackageArchiveInfo"
+grep -F -q "var apkScore" "$UP" || die "11 收尾：缺 asset 评分"
+grep -F -q "InstallOutcome.AlreadyNewer" "$SP" || die "11 收尾：SettingsPage 未接 InstallOutcome.AlreadyNewer"
+grep -F -q "DownloadResult.AlreadyNewer" "$SP" || die "11 收尾：SettingsPage 未接 DownloadResult.AlreadyNewer"
+if grep -F -q '!!' "$UP"; then die "11 收尾：AppUpdater 含裸 !!"; fi
+info "[50v11] 包内 versionCode 预检完成"
 echo "=== [50] 应用内检查更新脚本执行完成 ==="
 echo "[50] 推后步骤：用户在网页端给 build.yml 加 50 调用行（放 49 之后）→ 手动触发 workflow_dispatch → 按验收清单装机验证。"
