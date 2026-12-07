@@ -122,6 +122,8 @@ jobs:
         run: bash .github/scripts/55_theme_official.sh
       - name: 58_danmu_auto_match
         run: bash .github/scripts/58_danmu_auto_match.sh
+      - name: 59_watch_room
+        run: bash .github/scripts/59_watch_room.sh
       - name: 设置 JDK
         uses: actions/setup-java@v4
         with:
