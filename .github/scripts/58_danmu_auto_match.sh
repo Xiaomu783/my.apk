@@ -957,3 +957,336 @@ if "[58v4]" not in b:
 
 print("[58v4] OK")
 PYEOF
+
+# [58v5] 此刻的生活（臻彩）自动不出：括号噪音词未清（选片分 0）、
+# 腾讯 by-url 首拉慢（实测 12s/19971 条/1.9MB）20s 超时易断、2 万条全量解析过载。
+# 1) cleanDanmuName 清括号噪音词（臻彩/真彩/国配/中字等，与服务端 TITLE_NOISE_FILTER 对齐）
+# 2) comment 拉取超时 20s -> 60s（by-url 上游分片拉取慢）
+# 3) commentJsonToXml 等间隔采样封顶 8000 条，防解析/渲染过载
+python3 - <<'PYEOF'
+import pathlib, sys
+def die(m):
+    print("[58v5] ERROR " + m); sys.exit(1)
+def read(p):
+    f = pathlib.Path(p)
+    if not f.exists(): die("缺失文件 " + p)
+    return f.read_text(encoding="utf-8")
+def rep(s, old, new, label, n=1):
+    c = s.count(old)
+    if c != n: die("%s 锚点异常（期望 %d，实际 %d）" % (label, n, c))
+    return s.replace(old, new)
+P = "app/src/main/java/com/github/avbox/osc/api/DanmakuApi.kt"
+s = read(P)
+if "[58v5]" in s:
+    for k in ["臻彩", "COMMENT_TIMEOUT", "8000"]:
+        if k not in s: die("已标记但缺 " + k)
+    print("[58v5] 已应用，跳过"); sys.exit(0)
+if "[58v4]" not in s: die("缺 58v4，先跑 v1-v4")
+s = rep(s,
+    '            s = s.replace(Regex("[\\\\(（][^\\\\)）]*\\\\d[^\\\\)）]*[\\\\)）]"), " ")',
+    '            s = s.replace(Regex("[\\\\(（\\\\[［【](?:臻彩|真彩|高清|标清|超清|国配|中配|日配|粤语|原声|台配|无修|未删减|完整版|日语版|国语版|英语版|中字|字幕|助听|原版)[\\\\)）\\\\]］】]"), " ") // [58v5]\n'
+    '            s = s.replace(Regex("[\\\\(（][^\\\\)）]*\\\\d[^\\\\)）]*[\\\\)）]"), " ")',
+    "括号噪音词清洗")
+s = rep(s,
+    "        private val BUILTIN_TIMEOUT = TimeUnit.SECONDS.toMillis(20)",
+    "        private val BUILTIN_TIMEOUT = TimeUnit.SECONDS.toMillis(20)\n        private val COMMENT_TIMEOUT = TimeUnit.SECONDS.toMillis(60) // [58v5] by-url 上游拉取慢",
+    "COMMENT_TIMEOUT 常量")
+s = rep(s,
+    "                requestText(OkHttp.newCall(OkHttp.client(BUILTIN_TIMEOUT), commentUrl, TAG), seq)",
+    "                requestText(OkHttp.newCall(OkHttp.client(COMMENT_TIMEOUT), commentUrl, TAG), seq) // [58v5]",
+    "fetchCommentXml 超时")
+s = rep(s,
+    "                            val body = requestText(OkHttp.newCall(OkHttp.client(BUILTIN_TIMEOUT), u, TAG), seq, true)",
+    "                            val body = requestText(OkHttp.newCall(OkHttp.client(COMMENT_TIMEOUT), u, TAG), seq, true) // [58v5]",
+    "手动列表超时")
+s = rep(s,
+    "            for (i in 0 until comments.length()) {",
+    "            val step = if (comments.length() > 8000) comments.length() / 8000 + 1 else 1 // [58v5] 等间隔采样封顶\n"
+    "            for (i in 0 until comments.length() step step) { // [58v5]",
+    "弹幕采样封顶")
+for k in ["[58v5]", "臻彩", "COMMENT_TIMEOUT"]:
+    if k not in s: die("写入后缺 " + k)
+pathlib.Path(P).write_text(s, encoding="utf-8")
+print("[58v5] OK")
+PYEOF
+
+# [58v6] 弹幕出得快：串行回落链太慢（候选逐个试、by-url 重试两次才试 id、
+# 搜索 20s 超时还重试两次、候选 comment 全失败又空集数重搜一遍）。
+# 1) 候选 comment 错峰竞速：首候选立即直取，后续每 1.2s 错峰启动，
+#    首个成功即返回并取消其余；候选按 url+id 去重封顶 4，避免重复请求。
+# 2) by-url 与合成 id 错峰竞速（id 晚 0.8s 启动），都失败才 by-url 重试一次（缓存）。
+# 3) 超时分档：搜索/详情 20s -> 10s，搜索重试 2 次 -> 1 次、间隔 1.5s -> 0.5s；
+#    comment 保持 60s 长超时（上游拉取慢）。
+# 4) 已有候选但 comment 全失败时不再空集数重搜，直接走 anime 回落。
+python3 - <<'PYEOF'
+import pathlib, sys
+def die(m):
+    print("[58v6] ERROR " + m); sys.exit(1)
+def read(p):
+    f = pathlib.Path(p)
+    if not f.exists(): die("缺失文件 " + p)
+    return f.read_text(encoding="utf-8")
+def rep(s, old, new, label, n=1):
+    c = s.count(old)
+    if c != n: die("%s 锚点异常（期望 %d，实际 %d）" % (label, n, c))
+    return s.replace(old, new)
+P = "app/src/main/java/com/github/avbox/osc/api/DanmakuApi.kt"
+s = read(P)
+if "[58v6]" in s:
+    for k in ["raceEpisodeComments", "raceCommentUrls"]:
+        if k not in s: die("已标记但缺 " + k)
+    print("[58v6] 已应用，跳过"); sys.exit(0)
+if "[58v5]" not in s: die("缺 58v5，先跑 v1-v5")
+
+s = rep(s,
+    "import kotlinx.coroutines.CancellationException\n",
+    "import kotlinx.coroutines.CancellationException\n"
+    "import kotlinx.coroutines.async // [58v6]\n"
+    "import kotlinx.coroutines.coroutineScope // [58v6]\n",
+    "竞速 imports")
+s = rep(s,
+    "        private val BUILTIN_TIMEOUT = TimeUnit.SECONDS.toMillis(20)\n",
+    "        private val BUILTIN_TIMEOUT = TimeUnit.SECONDS.toMillis(10) // [58v6] 搜索短超时，comment 长超时见下\n",
+    "搜索超时分档")
+s = rep(s,
+    "        private const val BUILTIN_MAX_RETRY = 2\n",
+    "        private const val BUILTIN_MAX_RETRY = 1 // [58v6] 搜索只重试一次\n",
+    "搜索重试次数")
+s = rep(s,
+    "                    delay(1500L * (attempt + 1))\n",
+    "                    delay(500L) // [58v6]\n",
+    "搜索重试间隔")
+
+old_loop = """            // [58v3] 合成 episodeId 可能失效（comment 404/空），逐个候选试，全失败继续回落
+            for (episodeMatch in episodeMatches) {
+                if (TextUtils.isEmpty(episodeMatch.id) && !episodeMatch.url.startsWith("http")) continue // [58v4]
+                val xml = loadBuiltinComment(baseUrl, simpleName, simpleEpisode, episodeMatch, seq)
+                if (!xml.isNullOrEmpty()) return xml
+            }
+"""
+new_loop = """            // [58v6] 候选 comment 错峰竞速，首成功即返回，不等串行回落链
+            val racedXml = raceEpisodeComments(baseUrl, simpleName, simpleEpisode, episodeMatches, seq)
+            if (!racedXml.isNullOrEmpty()) return racedXml
+"""
+s = rep(s, old_loop, new_loop, "searchBuiltin 候选竞速")
+
+s = rep(s,
+    """            val nextMode = nextEpisodeQueryMode(simpleEpisode, queryMode)
+            if (nextMode >= 0) return searchBuiltin(apiUrl, name, episode, seq, nextMode)
+            AppLog.i("echo-danmaku builtin episode not matched, title: " + safeLog(simpleName) + ", episode: " + safeLog(simpleEpisode))
+""",
+    """            val nextMode = nextEpisodeQueryMode(simpleEpisode, queryMode)
+            // [58v6] 已有候选是 comment 失败而非搜索失败，不重复空集数搜索
+            if (episodeMatches.isEmpty() && nextMode >= 0) return searchBuiltin(apiUrl, name, episode, seq, nextMode)
+            AppLog.i("echo-danmaku builtin episode not matched, title: " + safeLog(simpleName) + ", episode: " + safeLog(simpleEpisode))
+""",
+    "跳过重复空集数搜索")
+
+old_bangumi_loop = """            for (episodeMatch in episodeMatches) {
+                if (TextUtils.isEmpty(episodeMatch.id) && !episodeMatch.url.startsWith("http")) continue // [58v4]
+                val xml = loadBuiltinComment(baseUrl, "", episode, episodeMatch, seq)
+                if (!xml.isNullOrEmpty()) return xml
+            }
+            return null
+"""
+new_bangumi_loop = """            // [58v6] bangumi 候选同样错峰竞速
+            return raceEpisodeComments(baseUrl, "", episode, episodeMatches, seq)
+"""
+s = rep(s, old_bangumi_loop, new_bangumi_loop, "bangumi 候选竞速")
+
+old_comment = """            // [58v4] 集 url 无状态直取优先（合成 id 跨 isolate 会失效），失败重试一次再回落 id
+            if (episodeMatch.url.startsWith("http")) {
+                val byUrl = baseUrl + "/api/v2/comment?url=" + encode(episodeMatch.url) + "&format=json"
+                for (attempt in 0..1) {
+                    val xml = fetchCommentXml(byUrl, seq)
+                    if (!xml.isNullOrEmpty()) return xml
+                }
+            }
+            if (TextUtils.isEmpty(episodeMatch.id)) return null
+            return fetchCommentXml(baseUrl + "/api/v2/comment/" + episodeMatch.id + "?format=json", seq)
+"""
+new_comment = """            // [58v6] by-url 直取与合成 id 错峰竞速，都失败才 by-url 重试一次（服务端缓存）
+            val byUrl = if (episodeMatch.url.startsWith("http")) {
+                baseUrl + "/api/v2/comment?url=" + encode(episodeMatch.url) + "&format=json"
+            } else null
+            val idUrl = if (TextUtils.isEmpty(episodeMatch.id)) null else {
+                baseUrl + "/api/v2/comment/" + episodeMatch.id + "?format=json"
+            }
+            val urls = listOfNotNull(byUrl, idUrl)
+            if (urls.isEmpty()) return null
+            val xml = raceCommentUrls(urls, seq)
+            if (!xml.isNullOrEmpty()) return xml
+            return if (byUrl != null) fetchCommentXml(byUrl, seq) else null
+"""
+s = rep(s, old_comment, new_comment, "by-url/id 竞速")
+
+anchor = "        // [58v4] 拉 comment 并转 XML，失败/0 条回 null 让上层继续回落\n"
+helpers = """        // [58v6] 候选错峰竞速：首候选立即直取，后续每 1.2s 错峰，首成功取消其余
+        private suspend fun raceEpisodeComments(
+            baseUrl: String,
+            title: String,
+            episode: String,
+            matches: List<EpisodeMatch>,
+            seq: Int
+        ): String? {
+            val uniq = matches
+                .filter { it.id.isNotEmpty() || it.url.startsWith("http") }
+                .distinctBy { it.url + "|" + it.id }
+                .take(4)
+            if (uniq.isEmpty()) return null
+            if (uniq.size == 1) return loadBuiltinComment(baseUrl, title, episode, uniq[0], seq)
+            return coroutineScope {
+                val jobs = uniq.mapIndexed { index, match ->
+                    async {
+                        if (index > 0) delay(index * 1200L)
+                        loadBuiltinComment(baseUrl, title, episode, match, seq)
+                    }
+                }
+                try {
+                    while (true) {
+                        for (job in jobs) {
+                            if (!job.isCompleted) continue
+                            val xml = try {
+                                job.await()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (th: Throwable) {
+                                null
+                            }
+                            if (!xml.isNullOrEmpty()) return@coroutineScope xml
+                        }
+                        if (jobs.all { it.isCompleted }) return@coroutineScope null
+                        delay(50L)
+                    }
+                } finally {
+                    jobs.forEach { it.cancel() }
+                }
+            }
+        }
+
+        // [58v6] comment 地址错峰竞速：首地址立即拉，后续晚 0.8s，首成功取消其余
+        private suspend fun raceCommentUrls(urls: List<String>, seq: Int): String? {
+            val uniq = urls.distinct()
+            if (uniq.isEmpty()) return null
+            if (uniq.size == 1) return fetchCommentXml(uniq[0], seq)
+            return coroutineScope {
+                val jobs = uniq.mapIndexed { index, url ->
+                    async {
+                        if (index > 0) delay(index * 800L)
+                        fetchCommentXml(url, seq)
+                    }
+                }
+                try {
+                    while (true) {
+                        for (job in jobs) {
+                            if (!job.isCompleted) continue
+                            val xml = try {
+                                job.await()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (th: Throwable) {
+                                null
+                            }
+                            if (!xml.isNullOrEmpty()) return@coroutineScope xml
+                        }
+                        if (jobs.all { it.isCompleted }) return@coroutineScope null
+                        delay(50L)
+                    }
+                } finally {
+                    jobs.forEach { it.cancel() }
+                }
+            }
+        }
+
+"""
+s = rep(s, anchor, helpers + anchor, "竞速 helpers")
+
+for k in ["[58v6]", "raceEpisodeComments", "raceCommentUrls", "coroutineScope"]:
+    if k not in s: die("写入后缺 " + k)
+pathlib.Path(P).write_text(s, encoding="utf-8")
+print("[58v6] OK")
+PYEOF
+
+# [58v7] 深查收尾：by-url 与合成 id 竞速重复打上游、自动链无总时限可拖过 30s、
+# comment 全失败又走 anime/bangumi 把同一批候选再拉一遍、搜索 10s 超时偏紧。
+# 1) 有 http 集地址只走 by-url 直取（失败重试一次吃服务端缓存），不与合成 id 竞速；
+#    无 http 地址才走 id。
+# 2) 自动链（search 内置链）30 秒总时限，超时放弃不拖播放。
+# 3) 已有候选但 comment 全失败直接返回，不再走 anime/bangumi 重复链。
+# 4) 搜索超时 10s -> 15s（comment 仍 60s，受自动链总时限封顶）。
+python3 - <<'PYEOF'
+import pathlib, sys
+def die(m):
+    print("[58v7] ERROR " + m); sys.exit(1)
+def read(p):
+    f = pathlib.Path(p)
+    if not f.exists(): die("缺失文件 " + p)
+    return f.read_text(encoding="utf-8")
+def rep(s, old, new, label, n=1):
+    c = s.count(old)
+    if c != n: die("%s 锚点异常（期望 %d，实际 %d）" % (label, n, c))
+    return s.replace(old, new)
+P = "app/src/main/java/com/github/avbox/osc/api/DanmakuApi.kt"
+s = read(P)
+if "[58v7]" in s:
+    for k in ["withTimeoutOrNull", "30_000L"]:
+        if k not in s: die("已标记但缺 " + k)
+    print("[58v7] 已应用，跳过"); sys.exit(0)
+if "[58v6]" not in s: die("缺 58v6，先跑 v1-v6")
+
+s = rep(s,
+    "import kotlinx.coroutines.withContext\n",
+    "import kotlinx.coroutines.withContext\n"
+    "import kotlinx.coroutines.withTimeoutOrNull // [58v7]\n",
+    "总时限 import")
+s = rep(s,
+    "        private val BUILTIN_TIMEOUT = TimeUnit.SECONDS.toMillis(10) // [58v6] 搜索短超时，comment 长超时见下\n",
+    "        private val BUILTIN_TIMEOUT = TimeUnit.SECONDS.toMillis(15) // [58v6][58v7] 搜索超时 15s，comment 长超时见下\n",
+    "搜索超时 15s")
+s = rep(s,
+    "                        searchBuiltin(apiUrl, name, episode, seq)\n",
+    "                        withTimeoutOrNull(30_000L) { searchBuiltin(apiUrl, name, episode, seq) } // [58v7] 自动链总时限 30s\n",
+    "自动链总时限")
+s = rep(s,
+    """            val racedXml = raceEpisodeComments(baseUrl, simpleName, simpleEpisode, episodeMatches, seq)
+            if (!racedXml.isNullOrEmpty()) return racedXml
+""",
+    """            val racedXml = raceEpisodeComments(baseUrl, simpleName, simpleEpisode, episodeMatches, seq)
+            if (!racedXml.isNullOrEmpty()) return racedXml
+            // [58v7] 已有候选 comment 全失败，不再走 anime/bangumi 重复链
+            if (episodeMatches.isNotEmpty()) return null
+""",
+    "comment 全失败不走 bangumi")
+
+old_comment = """            // [58v6] by-url 直取与合成 id 错峰竞速，都失败才 by-url 重试一次（服务端缓存）
+            val byUrl = if (episodeMatch.url.startsWith("http")) {
+                baseUrl + "/api/v2/comment?url=" + encode(episodeMatch.url) + "&format=json"
+            } else null
+            val idUrl = if (TextUtils.isEmpty(episodeMatch.id)) null else {
+                baseUrl + "/api/v2/comment/" + episodeMatch.id + "?format=json"
+            }
+            val urls = listOfNotNull(byUrl, idUrl)
+            if (urls.isEmpty()) return null
+            val xml = raceCommentUrls(urls, seq)
+            if (!xml.isNullOrEmpty()) return xml
+            return if (byUrl != null) fetchCommentXml(byUrl, seq) else null
+"""
+new_comment = """            // [58v7] 有 http 集地址只走 by-url 直取，不与合成 id 竞速（id 跨 isolate 不可靠）
+            if (episodeMatch.url.startsWith("http")) {
+                val byUrl = baseUrl + "/api/v2/comment?url=" + encode(episodeMatch.url) + "&format=json"
+                for (attempt in 0..1) {
+                    val xml = fetchCommentXml(byUrl, seq)
+                    if (!xml.isNullOrEmpty()) return xml
+                }
+                return null
+            }
+            if (TextUtils.isEmpty(episodeMatch.id)) return null
+            return fetchCommentXml(baseUrl + "/api/v2/comment/" + episodeMatch.id + "?format=json", seq)
+"""
+s = rep(s, old_comment, new_comment, "http 集地址不与 id 竞速")
+
+for k in ["[58v7]", "withTimeoutOrNull", "30_000L", "toMillis(15)"]:
+    if k not in s: die("写入后缺 " + k)
+pathlib.Path(P).write_text(s, encoding="utf-8")
+print("[58v7] OK")
+PYEOF
