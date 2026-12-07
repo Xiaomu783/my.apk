@@ -120,6 +120,8 @@ jobs:
         run: bash .github/scripts/57_config_sync.sh
       - name: 55_theme_official
         run: bash .github/scripts/55_theme_official.sh
+      - name: 58_danmu_auto_match
+        run: bash .github/scripts/58_danmu_auto_match.sh
       - name: 设置 JDK
         uses: actions/setup-java@v4
         with:
