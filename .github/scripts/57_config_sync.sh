@@ -3731,3 +3731,338 @@ grep -q 'pickImage.launch(arrayOf("image/\*"))' avbox/app/src/main/java/com/gith
 grep -q 'decodeQrFromImage(context, uri)' avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
 grep -q 'onScanned(content)' avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
 echo "[57v13] 完成"
+
+# === 57 v14 单码同步（用户 2026-12-07 定）===
+# 接收端只出一个码：码内带局域网地址 + 中转会话信箱 + 加密密钥；
+# 发送端只扫一次，发送页勾选确认后先试直连，失败自动加密投进
+# 该会话信箱（不再出取件码）；接收页本页轮询信箱，拿到后本页
+# 弹窗确认覆盖。旧版二维码（无会话）仍走旧取件码流程兼容。
+python3 - <<'PYEOF'
+import pathlib, sys
+root = pathlib.Path("avbox")
+def patch(rel, old, new, label):
+    path = root / rel
+    if not path.is_file():
+        print(f"[57v14] ERROR 缺文件 {rel}", file=sys.stderr); sys.exit(1)
+    text = path.read_text(encoding="utf-8")
+    if "[57v14]" in text and new.splitlines() and next((l.strip() for l in new.splitlines() if "[57v14]" in l), new.splitlines()[0].strip()) in text:
+        return
+    count = text.count(old)
+    if count != 1:
+        print(f"[57v14] ERROR {label} 锚点异常（期望 1，实际 {count}）", file=sys.stderr); sys.exit(1)
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+CS = "app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt"
+PG = "app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt"
+
+# ConfigSync：会话信箱投递/轮询（密钥只在二维码里，不上传）
+patch(CS,
+"""    /** 加密数据包并上传中转。返回 (取件信息, 给用户看的结果文案)。 */
+""",
+"""    // [57v14] 单码会话信箱：接收端生成会话+密钥放进二维码，
+    // 发送端直连失败时加密投进信箱，接收端本页轮询取件。
+    private val relayBoxRegex = Regex("^[a-f0-9]{32}$")
+
+    fun newRelaySession(): Pair<String, String> {
+        val sessionBytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val session = sessionBytes.joinToString("") { "%02x".format(it) }
+        val key = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        return session to b64(key)
+    }
+
+    /** 发送端把数据包加密投进接收端会话信箱。 */
+    fun relayPushToBox(
+        body: String, relayRaw: String, session: String, keyText: String,
+    ): Pair<Boolean, String> {
+        val relay = relayRaw.trim().trimEnd('/')
+        val key = try { unb64(keyText) } catch (e: Throwable) { ByteArray(0) }
+        if (!relay.startsWith("https://") || !relayBoxRegex.matches(session) ||
+            key.size != 32
+        ) {
+            return false to "二维码里的中转信息不对"
+        }
+        var connection: HttpURLConnection? = null
+        return try {
+            val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(
+                Cipher.ENCRYPT_MODE,
+                SecretKeySpec(key, "AES"),
+                GCMParameterSpec(128, iv),
+            )
+            val encrypted = cipher.doFinal(body.toByteArray(Charsets.UTF_8))
+            val text = "v1." + b64(iv) + "." + b64(encrypted)
+            if (text.toByteArray(Charsets.UTF_8).size > MAX_RELAY_BYTES) {
+                return false to "数据太大，超过中转 5MB 上限"
+            }
+            connection = (URL(relay + "/push?box=" + session)
+                .openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 10_000
+                readTimeout = 30_000
+                doOutput = true
+                setRequestProperty("Content-Type", "text/plain; charset=utf-8")
+            }
+            connection.outputStream.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+            when (val code = connection.responseCode) {
+                200 -> true to "已投进对方信箱"
+                409 -> false to "对方二维码已被使用，请让对方刷新二维码"
+                else -> false to "中转服务器返回 " + code
+            }
+        } catch (e: Throwable) {
+            AppLog.e("config-sync relay box push failed: " + e.message)
+            false to "连不上中转服务器"
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    /** 接收端轮询自己信箱：0 还没到，1 已取到暂存，-1 失败。 */
+    fun relayPullBox(session: String, keyText: String): Int {
+        val key = try { unb64(keyText) } catch (e: Throwable) { ByteArray(0) }
+        if (!relayBoxRegex.matches(session) || key.size != 32) return -1
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (URL(relayUrl() + "/pull?box=" + session)
+                .openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 15_000
+            }
+            when (connection.responseCode) {
+                200 -> Unit
+                404 -> return 0
+                else -> return -1
+            }
+            val text = connection.inputStream.bufferedReader().readText()
+            val parts = text.trim().split(".")
+            if (parts.size != 3 || parts[0] != "v1") return -1
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(
+                Cipher.DECRYPT_MODE,
+                SecretKeySpec(key, "AES"),
+                GCMParameterSpec(128, unb64(parts[1])),
+            )
+            val plain = String(cipher.doFinal(unb64(parts[2])), Charsets.UTF_8)
+            if (offerPayload(plain)) 1 else -1
+        } catch (e: Throwable) {
+            AppLog.e("config-sync relay box pull failed: " + e.message)
+            -1
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    /** 加密数据包并上传中转。返回 (取件信息, 给用户看的结果文案)。 */
+""",
+"ConfigSync 会话信箱")
+
+patch(PG,
+"""import kotlinx.coroutines.Dispatchers
+""",
+"""import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay // [57v14] 接收页轮询信箱
+""",
+"ConfigSyncPage delay import")
+
+# 接收页：生成会话，码内带中转信息；无局域网地址也出码（纯中转）
+patch(PG,
+"""    val qr = remember(round) {
+""",
+"""    val relaySession = remember(round) { ConfigSync.newRelaySession() } // [57v14] 单码会话
+    val qr = remember(round) {
+""",
+"接收页会话生成")
+
+patch(PG,
+"""        val port = RemoteServer.serverPort
+        if (host.isEmpty() || host == "0.0.0.0") {
+            null
+        } else {
+            val token = ConfigSync.newToken()
+            val content = JSONObject()
+                .put("type", "harbox-config-sync")
+                .put("version", 1)
+                .put("host", host)
+                .put("port", port)
+                .put("token", token)
+                .toString()
+            Triple(host, port, makeQrBitmap(content))
+        }
+""",
+"""        val port = RemoteServer.serverPort
+        // [57v14] 单码：局域网地址可空（纯中转），码内带会话信箱+密钥
+        val token = ConfigSync.newToken()
+        val content = JSONObject()
+            .put("type", "harbox-config-sync")
+            .put("version", 2)
+            .put("host", if (host == "0.0.0.0") "" else host)
+            .put("port", port)
+            .put("token", token)
+            .put("relay", ConfigSync.relayUrl())
+            .put("session", relaySession.first)
+            .put("key", relaySession.second)
+            .toString()
+        Triple(host, port, makeQrBitmap(content))
+""",
+"接收页单码内容")
+
+# 接收页本页轮询信箱，拿到后走现有确认弹窗
+patch(PG,
+"""    SettingsCard(SettingsCardPosition.SINGLE) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 24.dp, horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            if (qr == null) {
+                Text(
+                    text = "没拿到本机局域网地址。两台设备需连同一 Wi-Fi，或在本机开热点让对方连上后重试", // [57v4]
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                )
+            } else {
+""",
+"""    // [57v14] 本页轮询会话信箱（约 5 分钟，与二维码有效期一致）
+    LaunchedEffect(round) {
+        repeat(100) {
+            if (ConfigSync.pending.value != null) return@LaunchedEffect
+            delay(3_000)
+            val result = withContext(Dispatchers.IO) {
+                ConfigSync.relayPullBox(relaySession.first, relaySession.second)
+            }
+            if (result == 1) {
+                status = "已收到配置，确认后覆盖"
+                return@LaunchedEffect
+            }
+        }
+    }
+
+    SettingsCard(SettingsCardPosition.SINGLE) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 24.dp, horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            run {
+""",
+"接收页轮询信箱")
+
+patch(PG,
+"""                    text = "本机地址 ${qr.first}:${qr.second}，$status",
+""",
+"""                    text = if (qr.first.isEmpty() || qr.first == "0.0.0.0") {
+                        "等待对方扫码（中转），$status" // [57v14] 无局域网地址纯中转
+                    } else {
+                        "本机地址 ${qr.first}:${qr.second}，$status"
+                    },
+""",
+"接收页地址文案")
+
+patch(PG,
+"""            if (qr == null && status != "等待连接…") {
+                Text(
+                    text = status,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
+""",
+"""""",
+"接收页删无地址状态块")
+
+# 发送端：解析单码（兼容旧版无会话二维码）
+patch(PG,
+"""private fun parseQrContent(content: String): Triple<String, Int, String>? {
+    return try {
+        val json = JSONObject(content)
+        if (json.optString("type") != "harbox-config-sync") return null
+        val host = json.optString("host", "")
+        val port = json.optInt("port", 0)
+        val token = json.optString("token", "")
+        if (host.isEmpty() || port !in 1..65535 || token.isEmpty()) null
+        else Triple(host, port, token)
+    } catch (e: Throwable) {
+        null
+    }
+}
+""",
+"""// [57v14] 单码目标：局域网地址可空，session/key 为中转会话信箱
+private class QrTarget(
+    val host: String,
+    val port: Int,
+    val token: String,
+    val relay: String,
+    val session: String,
+    val key: String,
+)
+
+private fun parseQrContent(content: String): QrTarget? {
+    return try {
+        val json = JSONObject(content)
+        if (json.optString("type") != "harbox-config-sync") return null
+        val host = json.optString("host", "")
+        val port = json.optInt("port", 0)
+        val token = json.optString("token", "")
+        val session = json.optString("session", "")
+        if (token.isEmpty()) return null
+        if (host.isEmpty() && session.isEmpty()) return null
+        if (host.isNotEmpty() && port !in 1..65535) return null
+        QrTarget(
+            host, port, token,
+            json.optString("relay", ""), session, json.optString("key", ""),
+        )
+    } catch (e: Throwable) {
+        null
+    }
+}
+""",
+"发送端单码解析")
+
+# 发送：直连失败投信箱，不再出取件码（旧码才走旧流程）
+patch(PG,
+"""                        val body = buildBody() // [57v5] 与中转共用打包
+                        val direct = ConfigSync.sendPayloadDirect(
+                            parsed.first, parsed.second, parsed.third, body,
+                        )
+                        if (direct.first) {
+                            null to direct.second
+                        } else {
+""",
+"""                        val body = buildBody() // [57v5] 与中转共用打包
+                        val direct = if (parsed.host.isEmpty()) {
+                            false to "" // [57v14] 无局域网地址直接走信箱
+                        } else {
+                            ConfigSync.sendPayloadDirect(
+                                parsed.host, parsed.port, parsed.token, body,
+                            )
+                        }
+                        if (direct.first) {
+                            null to direct.second
+                        } else if (parsed.session.isNotEmpty()) {
+                            // [57v14] 单码：投进对方会话信箱，不出取件码
+                            val box = ConfigSync.relayPushToBox(
+                                body, parsed.relay, parsed.session, parsed.key,
+                            )
+                            null to if (box.first) {
+                                "局域网连不上，已改走中转发送，等对方在接收页确认"
+                            } else {
+                                "局域网连不上，中转发送也失败：" + box.second
+                            }
+                        } else {
+""",
+"发送端投信箱")
+
+print("[57v14] 补丁完成")
+PYEOF
+grep -q "57v14" avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt
+grep -q "57v14" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+grep -q "relayPushToBox" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+grep -q "relayPullBox" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
+echo "[57v14] 完成"
