@@ -1290,3 +1290,80 @@ for k in ["[58v7]", "withTimeoutOrNull", "30_000L", "toMillis(15)"]:
 pathlib.Path(P).write_text(s, encoding="utf-8")
 print("[58v7] OK")
 PYEOF
+
+# [58v8] 构建红修复：DanmakuApi.kt:322,356 Return type mismatch expected
+# 'String?', actual 'Unit'。raceEpisodeComments/raceCommentUrls 的
+# coroutineScope 尾表达式是 try-finally，Kotlin 里 try 块以 while 循环结尾
+# 类型为 Unit，不是 String?。改结果变量 + 标号跳出，尾表达式回 raced。
+python3 - <<'PYEOF'
+import pathlib, sys
+def die(m):
+    print("[58v8] ERROR " + m); sys.exit(1)
+def read(p):
+    f = pathlib.Path(p)
+    if not f.exists(): die("缺失文件 " + p)
+    return f.read_text(encoding="utf-8")
+def rep(s, old, new, label, n=1):
+    c = s.count(old)
+    if c != n: die("%s 锚点异常（期望 %d，实际 %d）" % (label, n, c))
+    return s.replace(old, new)
+P = "app/src/main/java/com/github/avbox/osc/api/DanmakuApi.kt"
+s = read(P)
+if "[58v8]" in s:
+    if s.count("raced") < 2: die("已标记但缺 raced")
+    print("[58v8] 已应用，跳过"); sys.exit(0)
+if "[58v7]" not in s: die("缺 58v7，先跑 v1-v7")
+
+old_race = """                try {
+                    while (true) {
+                        for (job in jobs) {
+                            if (!job.isCompleted) continue
+                            val xml = try {
+                                job.await()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (th: Throwable) {
+                                null
+                            }
+                            if (!xml.isNullOrEmpty()) return@coroutineScope xml
+                        }
+                        if (jobs.all { it.isCompleted }) return@coroutineScope null
+                        delay(50L)
+                    }
+                } finally {
+                    jobs.forEach { it.cancel() }
+                }
+"""
+new_race = """                var raced: String? = null // [58v8] try-finally 尾表达式为 Unit，改结果变量回 String?
+                try {
+                    raceLoop@ while (raced == null) {
+                        for (job in jobs) {
+                            if (!job.isCompleted) continue
+                            val xml = try {
+                                job.await()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (th: Throwable) {
+                                null
+                            }
+                            if (!xml.isNullOrEmpty()) {
+                                raced = xml
+                                break@raceLoop
+                            }
+                        }
+                        if (jobs.all { it.isCompleted }) break
+                        delay(50L)
+                    }
+                } finally {
+                    jobs.forEach { it.cancel() }
+                }
+                raced
+"""
+s = rep(s, old_race, new_race, "竞速尾表达式 String?", n=2)
+
+for k in ["[58v8]", "var raced: String? = null", "break@raceLoop"]:
+    if k not in s: die("写入后缺 " + k)
+if "return@coroutineScope" in s: die("仍有 return@coroutineScope")
+pathlib.Path(P).write_text(s, encoding="utf-8")
+print("[58v8] OK")
+PYEOF
