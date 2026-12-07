@@ -1,0 +1,3210 @@
+#!/usr/bin/env bash
+# [59v1] HarBox 观影室（一起看）App 端。
+#
+# 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
+# 未进房：创建/加入切换（昵称、可选密码、6 位码、扫码加入、服务器地址可配置）。
+# 已进房：大厅（房间码/二维码/复制邀请/成员状态/当前剧目/聊天/退出或解散），
+# 房主可离开大厅去选剧且房间不退出，浏览时有小房间条显示人数与未读。
+# 房主独占播放/暂停/拖动/倍速/切集/换线路/换剧；成员本地可调音量/亮度/
+# 弹幕/字幕/全屏，自动跳同一 sourceKey/vodId/lineFlag/episode，找不到明确
+# 失败停大厅可重试。半屏底部抽屉、全屏顶栏人数未读、横屏右侧面板、
+# 竖屏底部抽屉。容量 8 人，聊天 text/emoji/未读/系统消息。
+# 无公开房间列表、无语音、无屏幕共享。
+#
+# 后端协议严格对齐 backend/README.md：POST /api/rooms 创建并返回
+# session/snapshot；WS /api/rooms/:code/ws 后发 room.join；客户端消息
+# room.join/ping/room.snapshot/room.leave/room.dissolve/room.transfer/
+# playback.set/playback.control/playback.sync/member.status/chat.send；
+# 服务端 room.snapshot/member 与 owner 事件/playback.updated/chat.message/
+# ack/error/pong。房主主动离开默认转移房主，room.dissolve 才解散。
+# resume/owner token 只存本机私有存储，不进日志/UI/邀请链接。
+# 同步与成员状态 2 秒一次，控制动作立即发；按服务端时间估算目标位置，
+# 小偏差平滑追赶、大偏差 seek，忽略旧 seq。
+#
+# 服务器默认连已部署的 Pages 入口且可在 App 内配置。
+# build.yml 调用行由用户后续在网页端添加（放 58 之后）。
+set -e
+cd "$(dirname "$0")/../.."
+
+if [ ! -d avbox/app/src/main ]; then
+  echo "[59v1] ERROR 缺 avbox/app/src/main" >&2
+  exit 1
+fi
+
+python3 - <<'PYEOF'
+
+import pathlib
+import sys
+
+ROOT = pathlib.Path("avbox")
+MARK = "[59v1]"
+
+def die(message):
+    print("[59v1] ERROR " + message, file=sys.stderr)
+    sys.exit(1)
+
+def load(rel):
+    path = ROOT / rel
+    if not path.is_file():
+        die("缺文件 " + rel)
+    return path, path.read_text(encoding="utf-8")
+
+def save(path, text, required):
+    for token in required:
+        if token not in text:
+            die("写入后缺 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+def patch_file(rel, required, replacements):
+    path, text = load(rel)
+    if MARK in text:
+        for token in required:
+            if token not in text:
+                die(rel + " 已有 [59v1] 但缺 " + token)
+        print("[59v1] 已应用，跳过 " + rel)
+        return
+    for label, old, new in replacements:
+        count = text.count(old)
+        if count != 1:
+            die(rel + " " + label + " 锚点异常（期望 1，实际 " + str(count) + "）")
+        text = text.replace(old, new, 1)
+    save(path, text, required + [MARK])
+    print("[59v1] patched " + rel)
+
+# 设置页：多设备新增一起看，发送行 LAST -> MIDDLE，一起看为 LAST
+patch_file(
+    "app/src/main/java/com/github/avbox/osc/ui/page/SettingsPage.kt",
+    ["WatchRoomActivity", "一起看", "ic_watch_room"],
+    [
+        (
+            "SettingsPage import",
+            "import com.github.avbox.osc.ui.ConfigSyncActivity // [57v1]\n",
+            "import com.github.avbox.osc.ui.ConfigSyncActivity // [57v1]\n"
+            "import com.github.avbox.osc.ui.WatchRoomActivity // [59v1]\n",
+        ),
+        (
+            "发送行位置",
+            "                SettingsCard(SettingsCardPosition.LAST) { // [57v9] 中转已内置默认开启，设置页不再显示中转卡片\n",
+            "                SettingsCard(SettingsCardPosition.MIDDLE) { // [57v9][59v1] 中转已内置默认开启；一起看接在后面\n",
+        ),
+        (
+            "一起看行",
+            "                        onClick = { ConfigSyncActivity.start(context, receive = false) },\n"
+            "                    )\n"
+            "                }\n"
+            "            }\n",
+            "                        onClick = { ConfigSyncActivity.start(context, receive = false) },\n"
+            "                    )\n"
+            "                }\n"
+            "                SettingsCard(SettingsCardPosition.LAST) { // [59v1]\n"
+            "                    SettingsRow(\n"
+            "                        title = \"一起看\",\n"
+            "                        subtitle = \"创建或加入观影室，和朋友同步看同一集\",\n"
+            "                        iconRes = R.drawable.ic_watch_room,\n"
+            "                        onClick = { WatchRoomActivity.start(context) },\n"
+            "                    )\n"
+            "                }\n"
+            "            }\n",
+        ),
+    ],
+)
+
+# Manifest 注册观影室 Activity（CAMERA 权限已由 57 提供）
+patch_file(
+    "app/src/main/AndroidManifest.xml",
+    ["WatchRoomActivity"],
+    [
+        (
+            "Manifest Activity",
+            '        <activity android:name=".ui.ConfigSyncActivity" android:exported="false" /> <!-- [57v1] -->\n',
+            '        <activity android:name=".ui.ConfigSyncActivity" android:exported="false" /> <!-- [57v1] -->\n'
+            '        <activity android:name=".ui.WatchRoomActivity" android:exported="false" /> <!-- [59v1] -->\n',
+        ),
+    ],
+)
+
+# 详情 Hero：播放下圆钮排第四个一起看
+patch_file(
+    "app/src/main/java/com/github/avbox/osc/ui/DetailHero.kt",
+    ["onWatchRoom", "ic_watch_room", "WatchRoomManager"],
+    [
+        (
+            "DetailHero import",
+            "import com.github.avbox.osc.R\n",
+            "import com.github.avbox.osc.R\n"
+            "import com.github.avbox.osc.player.WatchRoomManager // [59v1]\n",
+        ),
+        (
+            "DetailHero 参数",
+            "    onCollect: () -> Unit,\n"
+            "    onFollow: () -> Unit,\n"
+            "    vm: DetailViewModel,\n",
+            "    onCollect: () -> Unit,\n"
+            "    onFollow: () -> Unit,\n"
+            "    onWatchRoom: () -> Unit, // [59v1]\n"
+            "    vm: DetailViewModel,\n",
+        ),
+        (
+            "flat InfoBlock 调用",
+            "                    onMusic = onMusic,\n"
+            "                    onCast = onCast,\n"
+            "                    onFollow = onFollow,\n"
+            "                    captionColor = captionColor,\n"
+            "                    flat = true,\n",
+            "                    onMusic = onMusic,\n"
+            "                    onCast = onCast,\n"
+            "                    onFollow = onFollow,\n"
+            "                    onWatchRoom = onWatchRoom, // [59v1]\n"
+            "                    captionColor = captionColor,\n"
+            "                    flat = true,\n",
+        ),
+        (
+            "普通 InfoBlock 调用",
+            "            onMusic = onMusic,\n"
+            "            onCast = onCast,\n"
+            "            onFollow = onFollow,\n"
+            "            captionColor = captionColor,\n"
+            "            modifier = Modifier.padding(\n",
+            "            onMusic = onMusic,\n"
+            "            onCast = onCast,\n"
+            "            onFollow = onFollow,\n"
+            "            onWatchRoom = onWatchRoom, // [59v1]\n"
+            "            captionColor = captionColor,\n"
+            "            modifier = Modifier.padding(\n",
+        ),
+        (
+            "InfoBlock 参数",
+            "    onMusic: () -> Unit,\n"
+            "    onCast: () -> Unit,\n"
+            "    onFollow: () -> Unit,\n"
+            "    captionColor: Color,\n"
+            "    flat: Boolean = false,\n",
+            "    onMusic: () -> Unit,\n"
+            "    onCast: () -> Unit,\n"
+            "    onFollow: () -> Unit,\n"
+            "    onWatchRoom: () -> Unit, // [59v1]\n"
+            "    captionColor: Color,\n"
+            "    flat: Boolean = false,\n",
+        ),
+        (
+            "ActionRow 调用",
+            "        DetailActionRow(\n"
+            "            followed = followed,\n"
+            "            onMusic = onMusic,\n"
+            "            onCast = onCast,\n"
+            "            onFollow = onFollow,\n"
+            "            modifier = Modifier.padding(top = HeroButtonRowSpacing),\n"
+            "        )\n",
+            "        DetailActionRow(\n"
+            "            followed = followed,\n"
+            "            onMusic = onMusic,\n"
+            "            onCast = onCast,\n"
+            "            onFollow = onFollow,\n"
+            "            onWatchRoom = onWatchRoom, // [59v1]\n"
+            "            modifier = Modifier.padding(top = HeroButtonRowSpacing),\n"
+            "        )\n",
+        ),
+        (
+            "ActionRow 参数与状态",
+            "internal fun DetailActionRow(\n"
+            "    followed: Boolean,\n"
+            "    onMusic: () -> Unit,\n"
+            "    onCast: () -> Unit,\n"
+            "    onFollow: () -> Unit,\n"
+            "    modifier: Modifier = Modifier,\n"
+            ") {\n"
+            "    Row(\n",
+            "internal fun DetailActionRow(\n"
+            "    followed: Boolean,\n"
+            "    onMusic: () -> Unit,\n"
+            "    onCast: () -> Unit,\n"
+            "    onFollow: () -> Unit,\n"
+            "    onWatchRoom: () -> Unit, // [59v1]\n"
+            "    modifier: Modifier = Modifier,\n"
+            ") {\n"
+            "    val watchRoomState by WatchRoomManager.state.collectAsState() // [59v1]\n"
+            "    Row(\n",
+        ),
+        (
+            "第四个圆钮",
+            "        HeroCircleButton(\n"
+            "            iconRes = R.drawable.ic_tab_following,\n"
+            "            contentDescription = stringResource(R.string.tab_following),\n"
+            "            selected = followed,\n"
+            "            onClick = onFollow,\n"
+            "        )\n"
+            "    }\n"
+            "}\n",
+            "        HeroCircleButton(\n"
+            "            iconRes = R.drawable.ic_tab_following,\n"
+            "            contentDescription = stringResource(R.string.tab_following),\n"
+            "            selected = followed,\n"
+            "            onClick = onFollow,\n"
+            "        )\n"
+            "        HeroCircleButton( // [59v1] 一起看\n"
+            "            iconRes = R.drawable.ic_watch_room,\n"
+            "            contentDescription = \"一起看\",\n"
+            "            selected = watchRoomState.inRoom,\n"
+            "            onClick = onWatchRoom,\n"
+            "        )\n"
+            "    }\n"
+            "}\n",
+        ),
+    ],
+)
+
+# 详情内容：未进房用当前剧建房，已在房打开面板
+patch_file(
+    "app/src/main/java/com/github/avbox/osc/ui/DetailContent.kt",
+    ["onWatchRoom", "WatchRoomManager.requestPanel", "WatchRoomActivity.startForDetail"],
+    [
+        (
+            "DetailContent import",
+            "import com.github.avbox.osc.R\n",
+            "import com.github.avbox.osc.R\n"
+            "import com.github.avbox.osc.player.WatchRoomManager // [59v1]\n",
+        ),
+        (
+            "DetailHero 一起看回调",
+            "                onCollect = { vm.toggleCollect() },\n"
+            "                onFollow = { followScheduleOpen = true },\n"
+            "                vm = vm,\n",
+            "                onCollect = { vm.toggleCollect() },\n"
+            "                onFollow = { followScheduleOpen = true },\n"
+            "                onWatchRoom = { // [59v1]\n"
+            "                    if (WatchRoomManager.state.value.inRoom) {\n"
+            "                        WatchRoomManager.requestPanel()\n"
+            "                    } else {\n"
+            "                        WatchRoomActivity.startForDetail(\n"
+            "                            context = activity,\n"
+            "                            sourceKey = vm.sourceKey.ifEmpty { info.sourceKey.orEmpty() },\n"
+            "                            vodId = info.id.orEmpty(),\n"
+            "                            title = info.name.orEmpty(),\n"
+            "                            pic = info.pic.orEmpty(),\n"
+            "                            year = info.year,\n"
+            "                            lineFlag = currentFlag.orEmpty(),\n"
+            "                            episodeIndex = playIndex,\n"
+            "                            episodeName = episodes.getOrNull(playIndex)?.name.orEmpty(),\n"
+            "                        )\n"
+            "                    }\n"
+            "                },\n"
+            "                vm = vm,\n",
+        ),
+    ],
+)
+
+# 详情页：半屏小房间条、半屏/竖屏底部抽屉、横屏右侧面板
+patch_file(
+    "app/src/main/java/com/github/avbox/osc/ui/DetailScreen.kt",
+    ["WatchRoomPanel", "WatchRoomBar", "roomPanelOpen"],
+    [
+        (
+            "DetailScreen imports",
+            "import androidx.compose.foundation.layout.fillMaxWidth // [52v1]\n",
+            "import androidx.compose.foundation.layout.fillMaxHeight // [59v1]\n"
+            "import androidx.compose.foundation.layout.fillMaxWidth // [52v1]\n",
+        ),
+        (
+            "DetailScreen manager import",
+            "import com.github.avbox.osc.R\n",
+            "import com.github.avbox.osc.R\n"
+            "import com.github.avbox.osc.player.WatchRoomManager // [59v1]\n",
+        ),
+        (
+            "DetailScreen 房间状态",
+            "    val halfActive = halfScreen && !full && !enteringFullscreen && !exitingFullscreen // [52v1]\n",
+            "    val halfActive = halfScreen && !full && !enteringFullscreen && !exitingFullscreen // [52v1]\n"
+            "    val watchRoomState by WatchRoomManager.state.collectAsState() // [59v1]\n"
+            "    var roomPanelOpen by remember { mutableStateOf(false) } // [59v1]\n"
+            "    LaunchedEffect(watchRoomState.panelRequested) { // [59v1]\n"
+            "        if (watchRoomState.panelRequested) {\n"
+            "            roomPanelOpen = true\n"
+            "            WatchRoomManager.clearPanelRequest()\n"
+            "        }\n"
+            "    }\n",
+        ),
+        (
+            "DetailScreen 房间覆盖层",
+            "            container?.uiState()?.let { PlayerCastOverlay(it) }\n",
+            "            container?.uiState()?.let { PlayerCastOverlay(it) }\n"
+            "\n"
+            "            if (watchRoomState.inRoom && roomPanelOpen) { // [59v1]\n"
+            "                Box(\n"
+            "                    modifier = if (fullBox && isLandscapeNow) {\n"
+            "                        Modifier\n"
+            "                            .align(Alignment.CenterEnd)\n"
+            "                            .fillMaxWidth(0.42f)\n"
+            "                            .fillMaxHeight()\n"
+            "                            .padding(12.dp)\n"
+            "                    } else {\n"
+            "                        Modifier\n"
+            "                            .align(Alignment.BottomCenter)\n"
+            "                            .fillMaxWidth()\n"
+            "                            .fillMaxHeight(0.62f)\n"
+            "                            .padding(horizontal = 12.dp, vertical = 12.dp)\n"
+            "                    },\n"
+            "                ) {\n"
+            "                    WatchRoomPanel(\n"
+            "                        state = watchRoomState,\n"
+            "                        modifier = Modifier.fillMaxSize(),\n"
+            "                        onClose = { roomPanelOpen = false },\n"
+            "                    )\n"
+            "                }\n"
+            "            } else if (watchRoomState.inRoom && (halfActive || !full)) { // [59v1]\n"
+            "                WatchRoomBar(\n"
+            "                    modifier = if (halfActive) {\n"
+            "                        Modifier\n"
+            "                            .align(Alignment.TopStart)\n"
+            "                            .padding(start = 16.dp, top = halfPlayerHeight + 12.dp)\n"
+            "                    } else {\n"
+            "                        Modifier\n"
+            "                            .align(Alignment.BottomCenter)\n"
+            "                            .padding(bottom = 24.dp)\n"
+            "                    },\n"
+            "                    onClick = { roomPanelOpen = true },\n"
+            "                )\n"
+            "            }\n",
+        ),
+    ],
+)
+
+# DetailViewModel：成员自动跳同一源/剧/线路/集，失败明确报错；成员本地控制拦截
+patch_file(
+    "app/src/main/java/com/github/avbox/osc/ui/DetailViewModel.kt",
+    ["pendingWatchRoom", "applyPendingWatchRoomSelection", "blockMemberControl"],
+    [
+        (
+            "DetailViewModel import",
+            "import com.github.avbox.osc.player.PlaybackSession\n",
+            "import com.github.avbox.osc.player.PlaybackSession\n"
+            "import com.github.avbox.osc.player.WatchRoomManager // [59v1]\n",
+        ),
+        (
+            "待处理房间目标字段",
+            "    var firstsourceKey = \"\"; private set\n",
+            "    var firstsourceKey = \"\"; private set\n"
+            "\n"
+            "    private data class PendingWatchRoom( // [59v1]\n"
+            "        val sourceKey: String,\n"
+            "        val vodId: String,\n"
+            "        val lineFlag: String,\n"
+            "        val episodeIndex: Int,\n"
+            "        val episodeName: String,\n"
+            "    )\n"
+            "\n"
+            "    private var pendingWatchRoom: PendingWatchRoom? = null // [59v1]\n",
+        ),
+        (
+            "parseTarget 记录房间目标",
+            "    private fun parseTarget(intent: Intent?): DetailNavStack.Target? {\n"
+            "        val bundle = intent?.extras ?: return null\n"
+            "        return DetailNavStack.Target(\n",
+            "    private fun parseTarget(intent: Intent?): DetailNavStack.Target? {\n"
+            "        val bundle = intent?.extras ?: return null\n"
+            "        pendingWatchRoom = if (bundle.getBoolean(WatchRoomManager.EXTRA_WATCH_ROOM, false)) { // [59v1]\n"
+            "            PendingWatchRoom(\n"
+            "                sourceKey = bundle.getString(\"sourceKey\", \"\").orEmpty(),\n"
+            "                vodId = bundle.getString(\"id\", \"\").orEmpty(),\n"
+            "                lineFlag = bundle.getString(WatchRoomManager.EXTRA_WATCH_LINE, \"\").orEmpty(),\n"
+            "                episodeIndex = bundle.getInt(WatchRoomManager.EXTRA_WATCH_EPISODE_INDEX, 0),\n"
+            "                episodeName = bundle.getString(WatchRoomManager.EXTRA_WATCH_EPISODE_NAME, \"\").orEmpty(),\n"
+            "            )\n"
+            "        } else {\n"
+            "            null\n"
+            "        }\n"
+            "        return DetailNavStack.Target(\n",
+        ),
+        (
+            "同详情页房间目标与校验方法",
+            "    private fun applyTarget(target: DetailNavStack.Target) {\n",
+            "    fun applyWatchRoomIntent(intent: Intent?) { // [59v1]\n"
+            "        val bundle = intent?.extras ?: return\n"
+            "        if (!bundle.getBoolean(WatchRoomManager.EXTRA_WATCH_ROOM, false)) return\n"
+            "        pendingWatchRoom = PendingWatchRoom(\n"
+            "            sourceKey = bundle.getString(\"sourceKey\", \"\").orEmpty(),\n"
+            "            vodId = bundle.getString(\"id\", \"\").orEmpty(),\n"
+            "            lineFlag = bundle.getString(WatchRoomManager.EXTRA_WATCH_LINE, \"\").orEmpty(),\n"
+            "            episodeIndex = bundle.getInt(WatchRoomManager.EXTRA_WATCH_EPISODE_INDEX, 0),\n"
+            "            episodeName = bundle.getString(WatchRoomManager.EXTRA_WATCH_EPISODE_NAME, \"\").orEmpty(),\n"
+            "        )\n"
+            "        if (vodInfo != null) applyPendingWatchRoomSelection()\n"
+            "    }\n"
+            "\n"
+            "    private fun applyPendingWatchRoomSelection() { // [59v1]\n"
+            "        val pending = pendingWatchRoom ?: return\n"
+            "        val info = vodInfo ?: return\n"
+            "        pendingWatchRoom = null\n"
+            "        val actualSource = sourceKey.ifEmpty { info.sourceKey.orEmpty() }\n"
+            "        if (actualSource != pending.sourceKey || vodId != pending.vodId) {\n"
+            "            WatchRoomManager.reportSyncError(\"找不到房主同一源或同一剧，已停在大厅可重试\")\n"
+            "            return\n"
+            "        }\n"
+            "        val list = info.seriesMap?.get(pending.lineFlag)\n"
+            "        if (list.isNullOrEmpty()) {\n"
+            "            WatchRoomManager.reportSyncError(\"找不到房主同一线路：\" + pending.lineFlag + \"，已停在大厅可重试\")\n"
+            "            return\n"
+            "        }\n"
+            "        val index = if (pending.episodeName.isNotEmpty()) {\n"
+            "            list.indexOfFirst { it.name == pending.episodeName }\n"
+            "        } else {\n"
+            "            pending.episodeIndex\n"
+            "        }\n"
+            "        if (index !in list.indices) {\n"
+            "            WatchRoomManager.reportSyncError(\"找不到房主同一集：\" + pending.episodeName + \"，已停在大厅可重试\")\n"
+            "            return\n"
+            "        }\n"
+            "        WatchRoomManager.clearSyncError()\n"
+            "        commitVodInfo(info.copy(playFlag = pending.lineFlag, playIndex = index))\n"
+            "        applyPlaybackEntry(DetailPlaybackEntry.Episode)\n"
+            "        WatchRoomManager.applyRemoteSoon()\n"
+            "    }\n"
+            "\n"
+            "    private fun applyTarget(target: DetailNavStack.Target) {\n",
+        ),
+        (
+            "详情加载后校验房间目标",
+            "                _pageState.value = PageState.Ready\n"
+            "                bumpRevision()\n"
+            "                if (playingList.isNullOrEmpty()) {\n",
+            "                _pageState.value = PageState.Ready\n"
+            "                bumpRevision()\n"
+            "                applyPendingWatchRoomSelection() // [59v1]\n"
+            "                if (playingList.isNullOrEmpty()) {\n",
+        ),
+        (
+            "详情空态报告房间失败",
+            "    private fun enterEmpty(msg: String? = null) {\n"
+            "        sendCommand(PlaybackCommand.ClearSourceSwitchTip)\n",
+            "    private fun enterEmpty(msg: String? = null) {\n"
+            "        if (pendingWatchRoom != null) { // [59v1]\n"
+            "            pendingWatchRoom = null\n"
+            "            WatchRoomManager.reportSyncError(\"找不到房主同一源或同一剧，已停在大厅可重试\")\n"
+            "        }\n"
+            "        sendCommand(PlaybackCommand.ClearSourceSwitchTip)\n",
+        ),
+        (
+            "房间目标禁止换源搜索",
+            "    private fun startSourceSearch() {\n"
+            "        val title = searchTitle.ifEmpty { vodName.trim() }\n",
+            "    private fun startSourceSearch() {\n"
+            "        if (pendingWatchRoom != null) return // [59v1] 成员必须同源，不自动换源\n"
+            "        val title = searchTitle.ifEmpty { vodName.trim() }\n",
+        ),
+        (
+            "房间目标禁止 fallback 换源",
+            "    private fun startFallbackIfNeeded(auto: Boolean, fromLinesExhausted: Boolean = false): Boolean {\n"
+            "        val currentSource = ApiConfig.get().getSource(sourceKey)\n",
+            "    private fun startFallbackIfNeeded(auto: Boolean, fromLinesExhausted: Boolean = false): Boolean {\n"
+            "        if (pendingWatchRoom != null) return false // [59v1]\n"
+            "        val currentSource = ApiConfig.get().getSource(sourceKey)\n",
+        ),
+        (
+            "播放请求成员拦截与房主发布",
+            "    internal fun onPlayRequested(entry: DetailPlaybackEntry) {\n"
+            "        val list = vodInfo?.seriesMap?.get(vodInfo?.playFlag)\n"
+            "        if (list.isNullOrEmpty()) {\n"
+            "            _toastEvent.tryEmit(str(R.string.detail_no_playable_content))\n"
+            "            return\n"
+            "        }\n"
+            "        applyPlaybackEntry(entry)\n"
+            "    }\n",
+            "    internal fun onPlayRequested(entry: DetailPlaybackEntry) {\n"
+            "        if (WatchRoomManager.blockMemberControl()) return // [59v1]\n"
+            "        val list = vodInfo?.seriesMap?.get(vodInfo?.playFlag)\n"
+            "        if (list.isNullOrEmpty()) {\n"
+            "            _toastEvent.tryEmit(str(R.string.detail_no_playable_content))\n"
+            "            return\n"
+            "        }\n"
+            "        applyPlaybackEntry(entry)\n"
+            "        WatchRoomManager.scheduleOwnerPublish() // [59v1]\n"
+            "    }\n",
+        ),
+        (
+            "切集成员拦截",
+            "    fun onEpisodeClick(position: Int) {\n"
+            "        val info = vodInfo ?: return\n",
+            "    fun onEpisodeClick(position: Int) {\n"
+            "        if (WatchRoomManager.blockMemberControl()) return // [59v1]\n"
+            "        val info = vodInfo ?: return\n",
+        ),
+        (
+            "换线路成员拦截",
+            "    fun onFlagClick(flagName: String) {\n"
+            "        val info = vodInfo ?: return\n",
+            "    fun onFlagClick(flagName: String) {\n"
+            "        if (WatchRoomManager.blockMemberControl()) return // [59v1]\n"
+            "        val info = vodInfo ?: return\n",
+        ),
+        (
+            "倒序成员拦截",
+            "    fun toggleReverse() {\n"
+            "        val info = vodInfo ?: return\n",
+            "    fun toggleReverse() {\n"
+            "        if (WatchRoomManager.blockMemberControl()) return // [59v1]\n"
+            "        val info = vodInfo ?: return\n",
+        ),
+        (
+            "换源成员拦截",
+            "    fun switchSource(video: Movie.Video) {\n"
+            "        stopPlaybackForSwitch()\n",
+            "    fun switchSource(video: Movie.Video) {\n"
+            "        if (WatchRoomManager.blockMemberControl()) return // [59v1]\n"
+            "        stopPlaybackForSwitch()\n",
+        ),
+    ],
+)
+
+# DetailActivity：同一详情页收到房间切集时不退出全屏，直接校验选集
+patch_file(
+    "app/src/main/java/com/github/avbox/osc/ui/DetailActivity.kt",
+    ["applyWatchRoomIntent", "WatchRoomManager.EXTRA_WATCH_ROOM"],
+    [
+        (
+            "DetailActivity import",
+            "import com.github.avbox.osc.player.PlaybackService\n",
+            "import com.github.avbox.osc.player.PlaybackService\n"
+            "import com.github.avbox.osc.player.WatchRoomManager // [59v1]\n",
+        ),
+        (
+            "onNewIntent 房间同页处理",
+            "    override fun onNewIntent(intent: Intent) {\n"
+            "        super.onNewIntent(intent)\n"
+            "        setIntent(intent)\n"
+            "        pendingEpisodeSync = false\n",
+            "    override fun onNewIntent(intent: Intent) {\n"
+            "        super.onNewIntent(intent)\n"
+            "        setIntent(intent)\n"
+            "        if (intent.getBooleanExtra(WatchRoomManager.EXTRA_WATCH_ROOM, false) && // [59v1]\n"
+            "            vm.vodId == intent.getStringExtra(\"id\").orEmpty() &&\n"
+            "            vm.sourceKey == intent.getStringExtra(\"sourceKey\").orEmpty()\n"
+            "        ) {\n"
+            "            vm.applyWatchRoomIntent(intent)\n"
+            "            return\n"
+            "        }\n"
+            "        pendingEpisodeSync = false\n",
+        ),
+    ],
+)
+
+# 主界面浏览小房间条：覆盖在底部导航上方
+patch_file(
+    "app/src/main/java/com/github/avbox/osc/ui/page/MainScreen.kt",
+    ["WatchRoomBar", "WatchRoomActivity.start"],
+    [
+        (
+            "MainScreen imports",
+            "import com.github.avbox.osc.ui.DramaHomeActivity\n",
+            "import com.github.avbox.osc.ui.DramaHomeActivity\n"
+            "import com.github.avbox.osc.ui.WatchRoomActivity // [59v1]\n"
+            "import com.github.avbox.osc.ui.WatchRoomBar // [59v1]\n",
+        ),
+        (
+            "MainScreen 小房间条",
+            "            SheetHost(sheetHost)\n",
+            "            WatchRoomBar( // [59v1]\n"
+            "                modifier = Modifier\n"
+            "                    .align(Alignment.BottomCenter)\n"
+            "                    .padding(bottom = navReserve + 16.dp),\n"
+            "                onClick = { WatchRoomActivity.start(context) },\n"
+            "            )\n"
+            "            SheetHost(sheetHost)\n",
+        ),
+    ],
+)
+
+# 全屏顶栏：房间人数 + 未读，点开右侧/底部面板
+patch_file(
+    "app/src/main/java/com/github/avbox/osc/ui/player/PlayerTopBar.kt",
+    ["WatchRoomManager.requestPanel", "watchRoomState.unread"],
+    [
+        (
+            "PlayerTopBar imports",
+            "import androidx.compose.foundation.background\n",
+            "import androidx.compose.foundation.background\n"
+            "import androidx.compose.foundation.clickable // [59v1]\n",
+        ),
+        (
+            "PlayerTopBar MaterialTheme import",
+            "import androidx.compose.material3.Text\n",
+            "import androidx.compose.material3.MaterialTheme // [59v1]\n"
+            "import androidx.compose.material3.Text\n",
+        ),
+        (
+            "PlayerTopBar collect import",
+            "import androidx.compose.runtime.Composable\n",
+            "import androidx.compose.runtime.Composable\n"
+            "import androidx.compose.runtime.collectAsState // [59v1]\n",
+        ),
+        (
+            "PlayerTopBar manager import",
+            "import com.github.avbox.osc.player.state.PlayerUiState\n",
+            "import com.github.avbox.osc.player.WatchRoomManager // [59v1]\n"
+            "import com.github.avbox.osc.player.state.PlayerUiState\n",
+        ),
+        (
+            "PlayerTopBar 房间状态",
+            "fun PlayerTopBar(state: PlayerUiState, actions: PlayerActions) {\n"
+            "    val configuration = LocalConfiguration.current\n",
+            "fun PlayerTopBar(state: PlayerUiState, actions: PlayerActions) {\n"
+            "    val watchRoomState by WatchRoomManager.state.collectAsState() // [59v1]\n"
+            "    val configuration = LocalConfiguration.current\n",
+        ),
+        (
+            "PlayerTopBar 房间入口",
+            "                if (rightVisible) {\n"
+            "                    Column(horizontalAlignment = Alignment.End) {\n",
+            "                if (watchRoomState.inRoom && !state.previewMode) { // [59v1]\n"
+            "                    Box(\n"
+            "                        modifier = Modifier\n"
+            "                            .padding(start = 8.dp, end = 8.dp)\n"
+            "                            .background(\n"
+            "                                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),\n"
+            "                                MaterialTheme.shapes.large,\n"
+            "                            )\n"
+            "                            .clickable { WatchRoomManager.requestPanel() }\n"
+            "                            .padding(horizontal = 12.dp, vertical = 7.dp),\n"
+            "                    ) {\n"
+            "                        Text(\n"
+            "                            text = \"一起看 \" + watchRoomState.onlineCount + \"/\" +\n"
+            "                                watchRoomState.capacity + \"人\" +\n"
+            "                                if (watchRoomState.unread > 0) {\n"
+            "                                    \" · \" + watchRoomState.unread + \"未读\"\n"
+            "                                } else {\n"
+            "                                    \"\"\n"
+            "                                },\n"
+            "                            color = MaterialTheme.colorScheme.onSurface,\n"
+            "                            style = MaterialTheme.typography.labelLarge,\n"
+            "                            maxLines = 1,\n"
+            "                        )\n"
+            "                    }\n"
+            "                }\n"
+            "                if (rightVisible) {\n"
+            "                    Column(horizontalAlignment = Alignment.End) {\n",
+        ),
+    ],
+)
+
+# 播放器按钮：成员拦截，房主立即广播
+patch_file(
+    "app/src/main/java/com/github/avbox/osc/player/controller/PlayerActionsDelegate.kt",
+    ["blockMemberControl", "ownerControl"],
+    [
+        (
+            "PlayerActions import",
+            "import com.github.avbox.osc.player.ExoPlayer\n",
+            "import com.github.avbox.osc.player.ExoPlayer\n"
+            "import com.github.avbox.osc.player.WatchRoomManager // [59v1]\n",
+        ),
+        (
+            "下一集拦截与广播",
+            "    override fun onNextClicked() {\n"
+            "        host.listener?.playNext(false)\n"
+            "        keepControlsAlive()\n"
+            "    }\n",
+            "    override fun onNextClicked() {\n"
+            "        if (WatchRoomManager.blockMemberControl()) return // [59v1]\n"
+            "        host.listener?.playNext(false)\n"
+            "        WatchRoomManager.scheduleOwnerPublish() // [59v1]\n"
+            "        keepControlsAlive()\n"
+            "    }\n",
+        ),
+        (
+            "上一集拦截与广播",
+            "    override fun onPreClicked() {\n"
+            "        host.listener?.playPre()\n"
+            "        keepControlsAlive()\n"
+            "    }\n",
+            "    override fun onPreClicked() {\n"
+            "        if (WatchRoomManager.blockMemberControl()) return // [59v1]\n"
+            "        host.listener?.playPre()\n"
+            "        WatchRoomManager.scheduleOwnerPublish() // [59v1]\n"
+            "        keepControlsAlive()\n"
+            "    }\n",
+        ),
+        (
+            "播放暂停拦截与广播",
+            "    override fun onPlayPauseClicked() {\n"
+            "        if (host.state.tipVisible && !host.isInPlaybackState()) return\n"
+            "        host.videoView?.togglePlay()\n"
+            "        keepControlsAlive()\n"
+            "    }\n",
+            "    override fun onPlayPauseClicked() {\n"
+            "        if (WatchRoomManager.blockMemberControl()) return // [59v1]\n"
+            "        if (host.state.tipVisible && !host.isInPlaybackState()) return\n"
+            "        val willPlay = host.videoView?.isPlaying != true\n"
+            "        host.videoView?.togglePlay()\n"
+            "        WatchRoomManager.ownerControl( // [59v1]\n"
+            "            action = if (willPlay) \"play\" else \"pause\",\n"
+            "            playing = willPlay,\n"
+            "        )\n"
+            "        keepControlsAlive()\n"
+            "    }\n",
+        ),
+        (
+            "倍速入口拦截",
+            "    override fun onSpeedClicked() {\n"
+            "        keepControlsAlive()\n"
+            "        host.config.showSpeedDialog()\n"
+            "    }\n",
+            "    override fun onSpeedClicked() {\n"
+            "        if (WatchRoomManager.blockMemberControl()) return // [59v1]\n"
+            "        keepControlsAlive()\n"
+            "        host.config.showSpeedDialog()\n"
+            "    }\n",
+        ),
+        (
+            "倍速长按拦截",
+            "    override fun onSpeedLongClicked() {\n"
+            "        keepControlsAlive()\n"
+            "        host.config.applySpeed(1.0f)\n"
+            "    }\n",
+            "    override fun onSpeedLongClicked() {\n"
+            "        if (WatchRoomManager.blockMemberControl()) return // [59v1]\n"
+            "        keepControlsAlive()\n"
+            "        host.config.applySpeed(1.0f)\n"
+            "    }\n",
+        ),
+        (
+            "选集入口拦截",
+            "    override fun onEpisodeClicked() {\n"
+            "        host.listener?.showEpisodes()\n"
+            "        keepControlsAlive()\n"
+            "    }\n",
+            "    override fun onEpisodeClicked() {\n"
+            "        if (WatchRoomManager.blockMemberControl()) return // [59v1]\n"
+            "        host.listener?.showEpisodes()\n"
+            "        keepControlsAlive()\n"
+            "    }\n",
+        ),
+        (
+            "拖动开始拦截",
+            "    override fun onSeekStarted() {\n"
+            "        if (!host.state.controlsVisible) applyShowBottom()\n",
+            "    override fun onSeekStarted() {\n"
+            "        if (WatchRoomManager.blockMemberControl()) return // [59v1]\n"
+            "        if (!host.state.controlsVisible) applyShowBottom()\n",
+        ),
+        (
+            "拖动完成拦截与广播",
+            "    override fun onSeekFinished(progress: Int) {\n"
+            "        keepControlsAlive()\n",
+            "    override fun onSeekFinished(progress: Int) {\n"
+            "        if (WatchRoomManager.blockMemberControl()) return // [59v1]\n"
+            "        keepControlsAlive()\n",
+        ),
+        (
+            "拖动完成广播位置",
+            "        if (seekTarget >= 0) host.state.updatePosition(seekTarget)\n"
+            "        host.state.updateDragging(false)\n"
+            "        keySeekProgress = 0\n"
+            "        host.startProgress()\n"
+            "        keepControlsAlive()\n"
+            "    }\n"
+            "\n"
+            "    override fun onSeekCancelled() {\n",
+            "        if (seekTarget >= 0) host.state.updatePosition(seekTarget)\n"
+            "        if (seekTarget >= 0) { // [59v1]\n"
+            "            WatchRoomManager.ownerControl(\"seek\", positionMs = seekTarget.toLong())\n"
+            "        }\n"
+            "        host.state.updateDragging(false)\n"
+            "        keySeekProgress = 0\n"
+            "        host.startProgress()\n"
+            "        keepControlsAlive()\n"
+            "    }\n"
+            "\n"
+            "    override fun onSeekCancelled() {\n",
+        ),
+        (
+            "键盘拖动拦截",
+            "    override fun onSeekStep(dir: Int) {\n"
+            "        val snapshot = host.progressSnapshot() ?: return\n",
+            "    override fun onSeekStep(dir: Int) {\n"
+            "        if (WatchRoomManager.blockMemberControl()) return // [59v1]\n"
+            "        val snapshot = host.progressSnapshot() ?: return\n",
+        ),
+        (
+            "相对拖动拦截",
+            "    override fun onSeekRelative(deltaMs: Long) {\n"
+            "        val view = host.videoView ?: return\n",
+            "    override fun onSeekRelative(deltaMs: Long) {\n"
+            "        if (WatchRoomManager.blockMemberControl()) return // [59v1]\n"
+            "        val view = host.videoView ?: return\n",
+        ),
+        (
+            "相对拖动广播",
+            "        view.seekTo(target)\n"
+            "        host.state.updatePosition(target.toInt())\n",
+            "        view.seekTo(target)\n"
+            "        WatchRoomManager.ownerControl(\"seek\", positionMs = target) // [59v1]\n"
+            "        host.state.updatePosition(target.toInt())\n",
+        ),
+    ],
+)
+
+# 倍速真正落点：成员拦截，房主立即广播
+patch_file(
+    "app/src/main/java/com/github/avbox/osc/player/controller/PlayerConfigDelegate.kt",
+    ["blockMemberControl", "ownerControl"],
+    [
+        (
+            "PlayerConfig import",
+            "import com.github.avbox.osc.R\n",
+            "import com.github.avbox.osc.R\n"
+            "import com.github.avbox.osc.player.WatchRoomManager // [59v1]\n",
+        ),
+        (
+            "applySpeed 拦截与广播",
+            "    fun applySpeed(value: Float) {\n"
+            "        host.actions.keepControlsAlive()\n"
+            "        host.listener?.updatePlayerCfg { it.put(\"sp\", value.toDouble()) }\n"
+            "        host.state.updateSpeedOld(value)\n"
+            "        host.videoView?.setSpeed(value)\n"
+            "    }\n",
+            "    fun applySpeed(value: Float) {\n"
+            "        if (WatchRoomManager.blockMemberControl()) return // [59v1]\n"
+            "        host.actions.keepControlsAlive()\n"
+            "        host.listener?.updatePlayerCfg { it.put(\"sp\", value.toDouble()) }\n"
+            "        host.state.updateSpeedOld(value)\n"
+            "        host.videoView?.setSpeed(value)\n"
+            "        WatchRoomManager.ownerControl(\"rate\", speed = value.toDouble()) // [59v1]\n"
+            "    }\n",
+        ),
+    ],
+)
+
+# 手势：双击/长按倍速/横滑 seek 拦截；竖滑音量亮度完全不动
+patch_file(
+    "app/src/main/java/com/github/avbox/osc/player/controller/VideoGestureActionsImpl.kt",
+    ["blockMemberControl", "ownerControl"],
+    [
+        (
+            "Gesture import",
+            "import com.github.avbox.osc.player.BasePlayerView\n",
+            "import com.github.avbox.osc.player.BasePlayerView\n"
+            "import com.github.avbox.osc.player.WatchRoomManager // [59v1]\n",
+        ),
+        (
+            "双击拦截与广播",
+            "    override fun onDoubleTapTogglePlay() {\n"
+            "        if (host.isLocked) return\n"
+            "        if (!host.isInPlaybackState()) return\n"
+            "        host.togglePlayFromGesture()\n"
+            "    }\n",
+            "    override fun onDoubleTapTogglePlay() {\n"
+            "        if (host.isLocked) return\n"
+            "        if (WatchRoomManager.blockMemberControl()) return // [59v1]\n"
+            "        if (!host.isInPlaybackState()) return\n"
+            "        val willPlay = host.videoView?.isPlaying != true\n"
+            "        host.togglePlayFromGesture()\n"
+            "        WatchRoomManager.ownerControl( // [59v1]\n"
+            "            action = if (willPlay) \"play\" else \"pause\",\n"
+            "            playing = willPlay,\n"
+            "        )\n"
+            "    }\n",
+        ),
+        (
+            "长按倍速拦截与广播",
+            "    override fun onLongPressStart() {\n"
+            "        if (host.isLocked) return\n"
+            "        host.state.updateSpeedOld(host.currentSpeed())\n"
+            "        val boost = KV.get(KVKeys.LONG_PRESS_SPEED, KVKeys.LONG_PRESS_SPEED_DEFAULT).toFloat()\n"
+            "        host.setSpeedFromGesture(boost)\n",
+            "    override fun onLongPressStart() {\n"
+            "        if (host.isLocked) return\n"
+            "        if (WatchRoomManager.blockMemberControl()) return // [59v1]\n"
+            "        host.state.updateSpeedOld(host.currentSpeed())\n"
+            "        val boost = KV.get(KVKeys.LONG_PRESS_SPEED, KVKeys.LONG_PRESS_SPEED_DEFAULT).toFloat()\n"
+            "        host.setSpeedFromGesture(boost)\n"
+            "        WatchRoomManager.ownerControl(\"rate\", speed = boost.toDouble()) // [59v1]\n",
+        ),
+        (
+            "长按结束拦截与广播",
+            "    override fun onLongPressEnd() {\n"
+            "        host.setSpeedFromGesture(host.state.speedOld)\n"
+            "        host.state.updateSpeedBoostVisible(false)\n"
+            "    }\n",
+            "    override fun onLongPressEnd() {\n"
+            "        if (WatchRoomManager.isMemberLocked()) return // [59v1]\n"
+            "        host.setSpeedFromGesture(host.state.speedOld)\n"
+            "        WatchRoomManager.ownerControl(\"rate\", speed = host.state.speedOld.toDouble()) // [59v1]\n"
+            "        host.state.updateSpeedBoostVisible(false)\n"
+            "    }\n",
+        ),
+        (
+            "横滑 seek 预览拦截",
+            "    override fun onSeekPreview(totalDeltaX: Float) {\n"
+            "        if (host.isLocked) return\n",
+            "    override fun onSeekPreview(totalDeltaX: Float) {\n"
+            "        if (host.isLocked) return\n"
+            "        if (WatchRoomManager.isMemberLocked()) return // [59v1]\n",
+        ),
+        (
+            "横滑 seek 提交拦截与广播",
+            "        if (host.progressSnapshot() == null) return\n"
+            "        host.seekToFromGesture(target.toLong())\n"
+            "        host.saveProgressFromView()\n",
+            "        if (host.progressSnapshot() == null) return\n"
+            "        if (WatchRoomManager.blockMemberControl()) return // [59v1]\n"
+            "        host.seekToFromGesture(target.toLong())\n"
+            "        WatchRoomManager.ownerControl(\"seek\", positionMs = target.toLong()) // [59v1]\n"
+            "        host.saveProgressFromView()\n",
+        ),
+    ],
+)
+
+# 媒体会话：成员不能用通知/车机绕过控制锁，房主动作立即广播
+patch_file(
+    "app/src/main/java/com/github/avbox/osc/player/PlaybackEngine.kt",
+    ["blockMemberControl", "ownerControl"],
+    [
+        (
+            "媒体会话恢复",
+            "    override fun resumeFromMediaSession() {\n"
+            "        videoView.start()\n"
+            "        controller.updateMusicSession()\n"
+            "    }\n",
+            "    override fun resumeFromMediaSession() {\n"
+            "        if (WatchRoomManager.blockMemberControl()) return // [59v1]\n"
+            "        videoView.start()\n"
+            "        WatchRoomManager.ownerControl(\"play\", playing = true) // [59v1]\n"
+            "        controller.updateMusicSession()\n"
+            "    }\n",
+        ),
+        (
+            "媒体会话暂停",
+            "    override fun pauseFromMediaSession() {\n"
+            "        videoView.pause()\n"
+            "        controller.updateMusicSession()\n"
+            "    }\n",
+            "    override fun pauseFromMediaSession() {\n"
+            "        if (WatchRoomManager.blockMemberControl()) return // [59v1]\n"
+            "        videoView.pause()\n"
+            "        WatchRoomManager.ownerControl(\"pause\", playing = false) // [59v1]\n"
+            "        controller.updateMusicSession()\n"
+            "    }\n",
+        ),
+        (
+            "媒体会话 seek",
+            "    override fun seekFromMediaSession(position: Long) {\n"
+            "        videoView.seekTo(position)\n"
+            "        controller.updateMusicSession()\n"
+            "    }\n",
+            "    override fun seekFromMediaSession(position: Long) {\n"
+            "        if (WatchRoomManager.blockMemberControl()) return // [59v1]\n"
+            "        videoView.seekTo(position)\n"
+            "        WatchRoomManager.ownerControl(\"seek\", positionMs = position) // [59v1]\n"
+            "        controller.updateMusicSession()\n"
+            "    }\n",
+        ),
+    ],
+)
+
+print("[59v1] 接线补丁完成")
+
+PYEOF
+
+mkdir -p avbox/app/src/main/java/com/github/avbox/osc/player
+mkdir -p avbox/app/src/main/java/com/github/avbox/osc/ui
+mkdir -p avbox/app/src/main/res/drawable
+
+cat > avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt <<'EOF59'
+package com.github.avbox.osc.player
+
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
+import com.github.avbox.osc.player.core.PlayState
+import com.github.avbox.osc.util.AppContextHolder
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.abs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONArray
+import org.json.JSONObject
+
+// [59v1] 观影室客户端核心：严格对齐 backend/README.md 协议。
+// resume/owner token 只存本机私有 SharedPreferences，绝不进日志/UI/邀请链接。
+
+data class WatchPlaybackInput(
+    val sourceKey: String,
+    val vodId: String,
+    val title: String,
+    val pic: String = "",
+    val year: Int = 0,
+    val lineFlag: String = "",
+    val episodeIndex: Int = 0,
+    val episodeName: String = "",
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val playing: Boolean = false,
+    val speed: Double = 1.0,
+)
+
+data class WatchPlayback(
+    val sourceKey: String,
+    val vodId: String,
+    val title: String,
+    val pic: String,
+    val year: Int,
+    val lineFlag: String,
+    val episodeIndex: Int,
+    val episodeName: String,
+    val positionMs: Long,
+    val durationMs: Long,
+    val playing: Boolean,
+    val speed: Double,
+    val seq: Long,
+    val serverTimeMs: Long,
+    val envelopeServerTimeMs: Long,
+    val updatedBy: String,
+) {
+    val identityKey: String
+        get() = listOf(sourceKey, vodId, lineFlag, episodeIndex.toString(), episodeName).joinToString("|")
+}
+
+data class WatchMember(
+    val memberId: String,
+    val nickname: String,
+    val isOwner: Boolean,
+    val online: Boolean,
+    val ready: Boolean,
+    val buffering: Boolean,
+    val positionMs: Long,
+    val durationMs: Long,
+    val error: String?,
+)
+
+data class WatchChat(
+    val id: String,
+    val seq: Long,
+    val kind: String,
+    val memberId: String?,
+    val nickname: String,
+    val content: String,
+    val serverTimeMs: Long,
+)
+
+data class WatchRoomState(
+    val serverUrl: String = WatchRoomManager.DEFAULT_SERVER_URL,
+    val nickname: String = "",
+    val roomCode: String = "",
+    val capacity: Int = 8,
+    val selfId: String = "",
+    val isOwner: Boolean = false,
+    val connected: Boolean = false,
+    val connecting: Boolean = false,
+    val members: List<WatchMember> = emptyList(),
+    val playback: WatchPlayback? = null,
+    val chats: List<WatchChat> = emptyList(),
+    val unread: Int = 0,
+    val error: String? = null,
+    val syncError: String? = null,
+    val panelRequested: Boolean = false,
+) {
+    val inRoom: Boolean get() = roomCode.isNotEmpty()
+    val onlineCount: Int get() = members.count { it.online }
+}
+
+object WatchRoomManager {
+    const val DEFAULT_SERVER_URL = "https://harbox-watch-room.pages.dev"
+    const val EXTRA_WATCH_ROOM = "watchRoom"
+    const val EXTRA_WATCH_LINE = "watchLine"
+    const val EXTRA_WATCH_EPISODE_INDEX = "watchEpisodeIndex"
+    const val EXTRA_WATCH_EPISODE_NAME = "watchEpisodeName"
+
+    private const val PREFS = "watch_room_private"
+    private const val KEY_SERVER = "server_url"
+    private const val KEY_NICKNAME = "nickname"
+    private const val KEY_ROOM = "room_code"
+    private const val KEY_MEMBER = "member_id"
+    private const val KEY_RESUME = "resume_token"
+    private const val KEY_OWNER = "owner_token"
+    private const val KEY_IS_OWNER = "is_owner"
+
+    private val _state = MutableStateFlow(WatchRoomState())
+    val state: StateFlow<WatchRoomState> = _state.asStateFlow()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val requestSeq = AtomicInteger(0)
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
+        .build()
+
+    @Volatile private var initialized = false
+    @Volatile private var socket: WebSocket? = null
+    @Volatile private var socketGeneration = 0
+    @Volatile private var intentionalClose = false
+    @Volatile private var joinedOnce = false
+    @Volatile private var chatVisible = false
+    @Volatile private var resumeToken: String = ""
+    @Volatile private var ownerToken: String = ""
+    @Volatile private var serverOffsetMs: Long = 0L
+    @Volatile private var lastSeq: Long = Long.MIN_VALUE
+    @Volatile private var lastNavigationIdentity: String = ""
+    @Volatile private var ownerPublishArmed = false
+    @Volatile private var reconnectAttempt = 0
+    @Volatile private var lastBlockToastAt = 0L
+
+    private var reconnectJob: Job? = null
+    private var periodicJob: Job? = null
+    private var ownerPublishJob: Job? = null
+    private var correctionJob: Job? = null
+
+    fun ensureInit(context: Context? = AppContextHolder.context()) {
+        val ctx = context?.applicationContext ?: return
+        if (!initialized) {
+            initialized = true
+            val prefs = prefs(ctx)
+            resumeToken = prefs.getString(KEY_RESUME, "").orEmpty()
+            ownerToken = prefs.getString(KEY_OWNER, "").orEmpty()
+            _state.update {
+                it.copy(
+                    serverUrl = prefs.getString(KEY_SERVER, DEFAULT_SERVER_URL).orEmpty()
+                        .ifEmpty { DEFAULT_SERVER_URL },
+                    nickname = prefs.getString(KEY_NICKNAME, "").orEmpty(),
+                    roomCode = prefs.getString(KEY_ROOM, "").orEmpty(),
+                    selfId = prefs.getString(KEY_MEMBER, "").orEmpty(),
+                    isOwner = prefs.getBoolean(KEY_IS_OWNER, false),
+                )
+            }
+            startPeriodic()
+        }
+        val current = _state.value
+        if (current.roomCode.isNotEmpty() && resumeToken.isNotEmpty() &&
+            socket == null && !current.connecting && !current.connected
+        ) {
+            connect(ctx, current.roomCode, joinPayload(resume = true))
+        }
+    }
+
+    fun configureServer(context: Context, rawUrl: String): Boolean {
+        ensureInit(context)
+        val url = normalizeServerUrl(rawUrl)
+        if (url == null) {
+            setError("服务器地址不合法，请填写 https:// 开头的 Worker 地址")
+            return false
+        }
+        prefs(context).edit().putString(KEY_SERVER, url).apply()
+        _state.update { it.copy(serverUrl = url, error = null) }
+        return true
+    }
+
+    fun createRoom(
+        context: Context,
+        nickname: String,
+        password: String,
+        initialPlayback: WatchPlaybackInput?,
+    ) {
+        ensureInit(context)
+        val cleanNickname = nickname.trim().take(24)
+        if (cleanNickname.isEmpty()) {
+            setError("请填写昵称")
+            return
+        }
+        val server = usableServer() ?: return
+        saveNickname(context, cleanNickname)
+        _state.update { it.copy(connecting = true, error = null, syncError = null) }
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val body = JSONObject()
+                        .put("nickname", cleanNickname)
+                    if (password.isNotEmpty()) body.put("password", password.take(64))
+                    if (initialPlayback != null) body.put("playback", playbackInputJson(initialPlayback))
+                    val request = Request.Builder()
+                        .url(server + "/api/rooms")
+                        .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                        .build()
+                    client.newCall(request).execute().use { response ->
+                        val text = response.body?.string().orEmpty()
+                        val json = if (text.isBlank()) JSONObject() else JSONObject(text)
+                        if (!response.isSuccessful) {
+                            throw IllegalStateException(errorMessage(json, "创建房间失败（HTTP ${response.code}）"))
+                        }
+                        json
+                    }
+                }
+            }
+            result.onSuccess { json ->
+                val code = json.optStringClean("roomCode").uppercase()
+                val session = json.optJSONObject("session")
+                resumeToken = session?.optStringClean("resumeToken").orEmpty()
+                ownerToken = session?.optStringClean("ownerToken").orEmpty()
+                val memberId = session?.optStringClean("memberId").orEmpty()
+                if (code.isEmpty() || resumeToken.isEmpty()) {
+                    _state.update { it.copy(connecting = false, error = "创建房间失败：服务端返回不完整") }
+                    return@onSuccess
+                }
+                joinedOnce = false
+                lastSeq = Long.MIN_VALUE
+                lastNavigationIdentity = ""
+                ownerPublishArmed = false
+                _state.update {
+                    it.copy(
+                        roomCode = code,
+                        selfId = memberId,
+                        isOwner = true,
+                        connected = false,
+                        connecting = true,
+                        members = emptyList(),
+                        playback = null,
+                        chats = emptyList(),
+                        unread = 0,
+                        error = null,
+                        syncError = null,
+                    )
+                }
+                saveSession(context)
+                json.optJSONObject("snapshot")?.let { applySnapshot(it) }
+                connect(context, code, joinPayload(resume = true))
+            }.onFailure { error ->
+                _state.update {
+                    it.copy(connecting = false, error = error.message ?: "创建房间失败")
+                }
+            }
+        }
+    }
+
+    fun joinRoom(context: Context, roomCode: String, nickname: String, password: String) {
+        ensureInit(context)
+        val code = roomCode.trim().uppercase()
+        val cleanNickname = nickname.trim().take(24)
+        if (!code.matches(Regex("[A-Z0-9]{6}"))) {
+            setError("房间码应为 6 位字母或数字")
+            return
+        }
+        if (cleanNickname.isEmpty()) {
+            setError("请填写昵称")
+            return
+        }
+        usableServer() ?: return
+        saveNickname(context, cleanNickname)
+        resumeToken = ""
+        ownerToken = ""
+        joinedOnce = false
+        lastSeq = Long.MIN_VALUE
+        lastNavigationIdentity = ""
+        ownerPublishArmed = false
+        _state.update {
+            it.copy(
+                roomCode = code,
+                selfId = "",
+                isOwner = false,
+                connected = false,
+                connecting = true,
+                members = emptyList(),
+                playback = null,
+                chats = emptyList(),
+                unread = 0,
+                error = null,
+                syncError = null,
+            )
+        }
+        val payload = JSONObject()
+            .put("type", "room.join")
+            .put("nickname", cleanNickname)
+            .put("requestId", nextRequestId("join"))
+        if (password.isNotEmpty()) payload.put("password", password.take(64))
+        connect(context, code, payload)
+    }
+
+    fun leaveRoom() {
+        val wasInRoom = _state.value.inRoom
+        if (!wasInRoom) return
+        send(JSONObject().put("type", "room.leave"))
+        clearLocalRoom("已离开房间")
+    }
+
+    fun dissolveRoom() {
+        if (!_state.value.isOwner) return
+        send(JSONObject().put("type", "room.dissolve"))
+        clearLocalRoom("房间已解散")
+    }
+
+    fun transferOwner(memberId: String) {
+        if (!_state.value.isOwner || memberId.isEmpty()) return
+        send(
+            JSONObject()
+                .put("type", "room.transfer")
+                .put("memberId", memberId),
+        )
+    }
+
+    fun sendChat(kind: String, content: String) {
+        val clean = content.trim()
+        if (clean.isEmpty() || !_state.value.connected) return
+        val safeKind = if (kind == "emoji") "emoji" else "text"
+        send(
+            JSONObject()
+                .put("type", "chat.send")
+                .put("kind", safeKind)
+                .put("content", clean.take(if (safeKind == "emoji") 32 else 500)),
+        )
+    }
+
+    fun requestSnapshot() {
+        send(JSONObject().put("type", "room.snapshot"))
+    }
+
+    fun setChatVisible(visible: Boolean) {
+        chatVisible = visible
+        if (visible) _state.update { it.copy(unread = 0) }
+    }
+
+    fun requestPanel() {
+        if (_state.value.inRoom) {
+            _state.update { it.copy(panelRequested = true, unread = 0) }
+        }
+    }
+
+    fun clearPanelRequest() {
+        _state.update { it.copy(panelRequested = false) }
+    }
+
+    fun inviteText(): String {
+        val current = _state.value
+        if (current.roomCode.isEmpty()) return ""
+        return "harbox://watch-room?server=" + android.net.Uri.encode(current.serverUrl) +
+            "&code=" + current.roomCode
+    }
+
+    fun isMemberLocked(): Boolean {
+        val current = _state.value
+        return current.inRoom && !current.isOwner
+    }
+
+    fun blockMemberControl(): Boolean {
+        if (!isMemberLocked()) return false
+        val now = System.currentTimeMillis()
+        if (now - lastBlockToastAt > 1500L) {
+            lastBlockToastAt = now
+            AppContextHolder.context()?.let { ctx ->
+                Toast.makeText(ctx, "观影室成员不能控制播放", Toast.LENGTH_SHORT).show()
+            }
+        }
+        return true
+    }
+
+    fun ownerControl(
+        action: String,
+        positionMs: Long? = null,
+        playing: Boolean? = null,
+        speed: Double? = null,
+    ) {
+        val current = _state.value
+        if (!current.inRoom || !current.isOwner || !current.connected) return
+        ownerPublishArmed = true
+        val local = localPlaybackInput()
+        val authoritative = current.playback
+        if (local == null) {
+            scheduleOwnerPublish(700L)
+            return
+        }
+        if (authoritative == null || !sameIdentity(local, authoritative)) {
+            if (action == "episode" || action == "line" || action == "change") {
+                scheduleOwnerPublish(700L)
+            } else {
+                publishOwnerPlayback(local, forceSet = true)
+            }
+            return
+        }
+        val message = JSONObject()
+            .put("type", "playback.control")
+            .put("action", action)
+            .put("positionMs", positionMs ?: local.positionMs)
+            .put("durationMs", local.durationMs)
+            .put("playing", playing ?: local.playing)
+            .put("speed", safeSpeed(speed ?: local.speed))
+        if (action == "episode" || action == "line" || action == "change" || action == "update") {
+            putIdentity(message, local)
+        }
+        send(message)
+    }
+
+    fun scheduleOwnerPublish(delayMs: Long = 700L) {
+        val current = _state.value
+        if (!current.inRoom || !current.isOwner) return
+        ownerPublishArmed = true
+        ownerPublishJob?.cancel()
+        ownerPublishJob = scope.launch {
+            delay(delayMs)
+            publishOwnerIfNeeded(forceIdentity = true)
+        }
+    }
+
+    fun reportSyncError(message: String) {
+        if (!_state.value.inRoom || _state.value.isOwner) return
+        _state.update { it.copy(syncError = message) }
+        sendMemberStatus(error = message)
+    }
+
+    fun clearSyncError() {
+        if (_state.value.syncError != null) {
+            _state.update { it.copy(syncError = null) }
+        }
+    }
+
+    fun retrySync() {
+        val playback = _state.value.playback ?: return
+        _state.update { it.copy(syncError = null) }
+        lastNavigationIdentity = ""
+        navigateOrCorrect(playback, force = true)
+        requestSnapshot()
+    }
+
+    fun applyRemoteSoon() {
+        correctionJob?.cancel()
+        correctionJob = scope.launch {
+            for (wait in listOf(300L, 900L, 1800L)) {
+                delay(wait)
+                val playback = _state.value.playback ?: return@launch
+                if (!_state.value.isOwner) correctMemberPlayback(playback)
+            }
+        }
+    }
+
+    private fun connect(context: Context, roomCode: String, joinPayload: JSONObject) {
+        val server = usableServer() ?: return
+        intentionalClose = false
+        reconnectJob?.cancel()
+        val generation = ++socketGeneration
+        socket?.close(1000, "reconnect")
+        socket = null
+        _state.update { it.copy(connecting = true, connected = false) }
+        val wsBase = when {
+            server.startsWith("https://") -> "wss://" + server.removePrefix("https://")
+            server.startsWith("http://") -> "ws://" + server.removePrefix("http://")
+            else -> server
+        }
+        val request = Request.Builder()
+            .url(wsBase + "/api/rooms/" + roomCode + "/ws")
+            .build()
+        socket = client.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (generation != socketGeneration) return
+                webSocket.send(joinPayload.toString())
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                if (generation != socketGeneration) return
+                scope.launch { handleMessage(context, text) }
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (generation != socketGeneration) return
+                scope.launch { handleSocketClosed(context, t.message ?: "连接失败") }
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (generation != socketGeneration) return
+                scope.launch { handleSocketClosed(context, reason.ifEmpty { "连接已关闭" }) }
+            }
+        })
+    }
+
+    private fun handleSocketClosed(context: Context, reason: String) {
+        socket = null
+        if (intentionalClose || !_state.value.inRoom) return
+        _state.update { it.copy(connected = false, connecting = false) }
+        if (resumeToken.isNotEmpty() && (joinedOnce || _state.value.selfId.isNotEmpty())) {
+            reconnectAttempt += 1
+            val wait = minOf(15_000L, 2_000L shl minOf(reconnectAttempt - 1, 3))
+            _state.update {
+                it.copy(connecting = true, error = "连接已断开，正在重连")
+            }
+            reconnectJob?.cancel()
+            reconnectJob = scope.launch {
+                delay(wait)
+                if (_state.value.inRoom && resumeToken.isNotEmpty() && socket == null) {
+                    connect(context, _state.value.roomCode, joinPayload(resume = true))
+                }
+            }
+        } else {
+            _state.update {
+                it.copy(error = if (it.error.isNullOrEmpty()) reason else it.error)
+            }
+        }
+    }
+
+    private fun handleMessage(context: Context, text: String) {
+        val json = runCatching { JSONObject(text) }.getOrNull() ?: return
+        val type = json.optStringClean("type")
+        val serverTime = json.optLong("serverTimeMs", 0L)
+        if (serverTime > 0L && type != "pong") {
+            // 普通消息只能近似估算；pong 会用往返中点再校准。
+            if (serverOffsetMs == 0L) {
+                serverOffsetMs = serverTime - System.currentTimeMillis()
+            }
+        }
+        when (type) {
+            "room.snapshot" -> {
+                joinedOnce = true
+                reconnectAttempt = 0
+                applySnapshot(json)
+                saveSession(context)
+            }
+            "room.member_joined", "room.member_reconnected",
+            "room.member_disconnected", "room.member_left",
+            "room.owner_disconnected", "room.owner_transferred" -> {
+                applyRoomAndMembers(json)
+                if (type == "room.owner_transferred") {
+                    val ownerId = json.optStringClean("ownerId")
+                    val selfId = _state.value.selfId
+                    _state.update { it.copy(isOwner = ownerId.isNotEmpty() && ownerId == selfId) }
+                    saveSession(context)
+                }
+            }
+            "room.member_updated" -> {
+                json.optJSONObject("member")?.let { memberJson ->
+                    val member = parseMember(memberJson)
+                    _state.update { current ->
+                        val members = current.members.map {
+                            if (it.memberId == member.memberId) member else it
+                        }
+                        current.copy(members = members)
+                    }
+                }
+            }
+            "room.owner_token" -> {
+                val token = json.optStringClean("ownerToken")
+                if (token.isNotEmpty()) ownerToken = token
+                _state.update { it.copy(isOwner = true) }
+                saveSession(context)
+            }
+            "room.left" -> clearLocalRoom("已离开房间")
+            "room.dissolved" -> clearLocalRoom("房间已解散或过期")
+            "playback.updated" -> {
+                val playback = parsePlayback(json.optJSONObject("playback"), serverTime) ?: return
+                acceptPlayback(playback)
+            }
+            "chat.message" -> {
+                val chat = parseChat(json.optJSONObject("message")) ?: return
+                _state.update { current ->
+                    if (current.chats.any { it.id == chat.id }) {
+                        current
+                    } else {
+                        current.copy(
+                            chats = (current.chats + chat).takeLast(100),
+                            unread = if (!chatVisible && chat.memberId != current.selfId) {
+                                current.unread + 1
+                            } else {
+                                current.unread
+                            },
+                        )
+                    }
+                }
+            }
+            "ack" -> {
+                val playback = parsePlayback(json.optJSONObject("playback"), serverTime)
+                if (playback != null && playback.seq >= lastSeq) {
+                    lastSeq = playback.seq
+                    _state.update { it.copy(playback = playback) }
+                }
+            }
+            "error" -> handleError(context, json)
+            "pong" -> {
+                val sentAt = json.optLong("clientSentAt", 0L)
+                if (sentAt > 0L && serverTime > 0L) {
+                    val midpoint = (sentAt + System.currentTimeMillis()) / 2L
+                    serverOffsetMs = serverTime - midpoint
+                }
+            }
+        }
+    }
+
+    private fun handleError(context: Context, json: JSONObject) {
+        val code = json.optStringClean("code")
+        val message = when (code) {
+            "ROOM_NOT_FOUND" -> "房间不存在或已过期"
+            "ROOM_FULL" -> "房间已满（最多 8 人）"
+            "PASSWORD_WRONG" -> "房间密码错误"
+            "RATE_LIMITED" -> "操作太频繁，请稍后再试"
+            "FORBIDDEN" -> "只有房主可以这样操作"
+            "SESSION_INVALID" -> "成员会话已失效，请重新加入"
+            "NO_PLAYBACK" -> "房主尚未选择要播放的剧集"
+            else -> json.optStringClean("message").ifEmpty { "观影室请求失败" }
+        }
+        if (code == "SESSION_INVALID") {
+            resumeToken = ""
+            ownerToken = ""
+            prefs(context).edit()
+                .remove(KEY_ROOM)
+                .remove(KEY_MEMBER)
+                .remove(KEY_RESUME)
+                .remove(KEY_OWNER)
+                .remove(KEY_IS_OWNER)
+                .apply()
+            intentionalClose = true
+            socket?.close(1000, "session invalid")
+            socket = null
+            _state.update {
+                it.copy(
+                    roomCode = "",
+                    selfId = "",
+                    isOwner = false,
+                    connected = false,
+                    connecting = false,
+                    members = emptyList(),
+                    playback = null,
+                    chats = emptyList(),
+                    error = message,
+                )
+            }
+            return
+        }
+        val joining = !joinedOnce && _state.value.connecting
+        _state.update {
+            it.copy(
+                connecting = if (joining) false else it.connecting,
+                error = message,
+            )
+        }
+        if (joining && resumeToken.isEmpty()) {
+            intentionalClose = true
+            socket?.close(1000, "join failed")
+            socket = null
+            _state.update { it.copy(roomCode = "", connected = false) }
+        }
+    }
+
+    private fun applySnapshot(json: JSONObject) {
+        val room = json.optJSONObject("room")
+        val self = json.optJSONObject("self")
+        val session = self?.optJSONObject("session")
+        val sessionResume = session?.optStringClean("resumeToken").orEmpty()
+        val sessionOwner = session?.optStringClean("ownerToken").orEmpty()
+        if (sessionResume.isNotEmpty()) resumeToken = sessionResume
+        if (sessionOwner.isNotEmpty()) ownerToken = sessionOwner
+        val members = parseMembers(json.optJSONArray("members"))
+        val chats = parseChats(json.optJSONArray("chats"))
+        val playback = parsePlayback(
+            json.optJSONObject("playback"),
+            json.optLong("serverTimeMs", 0L),
+        )
+        if (playback != null && playback.seq >= lastSeq) lastSeq = playback.seq
+        _state.update { current ->
+            current.copy(
+                roomCode = room?.optStringClean("roomCode")?.uppercase()
+                    ?.ifEmpty { current.roomCode } ?: current.roomCode,
+                capacity = room?.optInt("capacity", current.capacity) ?: current.capacity,
+                selfId = self?.optStringClean("memberId")?.ifEmpty { current.selfId }
+                    ?: current.selfId,
+                isOwner = self?.optBoolean("isOwner", current.isOwner) ?: current.isOwner,
+                connected = true,
+                connecting = false,
+                members = members,
+                playback = playback ?: current.playback,
+                chats = chats,
+                error = null,
+            )
+        }
+        if (playback != null && !_state.value.isOwner) {
+            navigateOrCorrect(playback, force = false)
+        }
+    }
+
+    private fun applyRoomAndMembers(json: JSONObject) {
+        val room = json.optJSONObject("room")
+        val members = parseMembers(json.optJSONArray("members"))
+        _state.update { current ->
+            current.copy(
+                capacity = room?.optInt("capacity", current.capacity) ?: current.capacity,
+                members = if (members.isEmpty()) current.members else members,
+            )
+        }
+    }
+
+    private fun acceptPlayback(playback: WatchPlayback) {
+        if (playback.seq < lastSeq) return
+        lastSeq = playback.seq
+        _state.update { it.copy(playback = playback) }
+        if (!_state.value.isOwner) {
+            navigateOrCorrect(playback, force = false)
+        }
+    }
+
+    private fun navigateOrCorrect(playback: WatchPlayback, force: Boolean) {
+        val local = localPlaybackInput()
+        if (local != null && sameIdentity(local, playback)) {
+            clearSyncError()
+            correctMemberPlayback(playback)
+            return
+        }
+        if (!force && !playback.playing && playback.positionMs <= 1000L) return
+        if (!force && lastNavigationIdentity == playback.identityKey) return
+        val context = AppContextHolder.context() ?: return
+        lastNavigationIdentity = playback.identityKey
+        val intent = Intent()
+            .setClassName(context.packageName, "com.github.avbox.osc.ui.DetailActivity")
+            .putExtra("id", playback.vodId)
+            .putExtra("sourceKey", playback.sourceKey)
+            .putExtra("title", playback.title)
+            .putExtra("picture", playback.pic)
+            .putExtra(EXTRA_WATCH_ROOM, true)
+            .putExtra(EXTRA_WATCH_LINE, playback.lineFlag)
+            .putExtra(EXTRA_WATCH_EPISODE_INDEX, playback.episodeIndex)
+            .putExtra(EXTRA_WATCH_EPISODE_NAME, playback.episodeName)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        runCatching { context.startActivity(intent) }
+            .onFailure {
+                reportSyncError("无法打开房主正在播放的剧集，请重试")
+            }
+        applyRemoteSoon()
+    }
+
+    private fun correctMemberPlayback(playback: WatchPlayback) {
+        val engine = PlaybackService.peek() ?: return
+        val local = localPlaybackInput() ?: return
+        if (!sameIdentity(local, playback)) return
+        val player = engine.player()
+        val estimatedServerNow = System.currentTimeMillis() + serverOffsetMs
+        var target = playback.positionMs
+        if (playback.playing) {
+            // 后端 positionMs 已外推到信封 serverTimeMs，不能再减 playback.serverTimeMs。
+            target += ((estimatedServerNow - playback.envelopeServerTimeMs) * playback.speed).toLong()
+        }
+        if (target < 0L) target = 0L
+        if (playback.durationMs > 0L && target > playback.durationMs) {
+            target = playback.durationMs
+        }
+        val diff = target - player.currentPosition
+        val buffering = player.playState == PlayState.BUFFERING
+        if (!playback.playing) {
+            player.setSpeed(playback.speed.toFloat())
+            if (abs(diff) > 800L) player.seekTo(target)
+            if (player.isPlaying) player.pause()
+            return
+        }
+        if (!player.isPlaying && player.playState != PlayState.BUFFERING) {
+            player.resume()
+        }
+        when {
+            abs(diff) > 2500L && (!buffering || abs(diff) > 5000L) -> {
+                player.seekTo(target)
+                player.setSpeed(playback.speed.toFloat())
+            }
+            abs(diff) > 350L -> {
+                val factor = if (diff > 0L) 1.08 else 0.92
+                player.setSpeed((playback.speed * factor).toFloat())
+            }
+            else -> player.setSpeed(playback.speed.toFloat())
+        }
+    }
+
+    private fun startPeriodic() {
+        if (periodicJob?.isActive == true) return
+        periodicJob = scope.launch {
+            var tick = 0
+            while (isActive) {
+                delay(2000L)
+                tick += 1
+                val current = _state.value
+                if (!current.inRoom || !current.connected) continue
+                if (tick % 5 == 0) {
+                    send(
+                        JSONObject()
+                            .put("type", "ping")
+                            .put("clientSentAt", System.currentTimeMillis()),
+                    )
+                }
+                if (current.isOwner) {
+                    publishOwnerIfNeeded(forceIdentity = false)
+                } else {
+                    current.playback?.let { correctMemberPlayback(it) }
+                    sendMemberStatus(error = current.syncError)
+                }
+            }
+        }
+    }
+
+    private fun publishOwnerIfNeeded(forceIdentity: Boolean) {
+        val current = _state.value
+        if (!current.inRoom || !current.isOwner || !current.connected) return
+        val local = localPlaybackInput() ?: return
+        val authoritative = current.playback
+        if (authoritative == null || !sameIdentity(local, authoritative)) {
+            val shouldPublish = forceIdentity || ownerPublishArmed ||
+                (local.playing && (authoritative == null || authoritative.playing))
+            if (shouldPublish) publishOwnerPlayback(local, forceSet = true)
+            return
+        }
+        send(
+            JSONObject()
+                .put("type", "playback.sync")
+                .put("positionMs", local.positionMs)
+                .put("durationMs", local.durationMs)
+                .put("playing", local.playing)
+                .put("speed", safeSpeed(local.speed)),
+        )
+    }
+
+    private fun publishOwnerPlayback(local: WatchPlaybackInput, forceSet: Boolean) {
+        if (forceSet) {
+            send(
+                JSONObject()
+                    .put("type", "playback.set")
+                    .put("playback", playbackInputJson(local)),
+            )
+        } else {
+            send(
+                JSONObject()
+                    .put("type", "playback.sync")
+                    .put("positionMs", local.positionMs)
+                    .put("durationMs", local.durationMs)
+                    .put("playing", local.playing)
+                    .put("speed", safeSpeed(local.speed)),
+            )
+        }
+    }
+
+    private fun sendMemberStatus(error: String?) {
+        val current = _state.value
+        if (!current.inRoom || !current.connected) return
+        val playback = current.playback
+        val local = localPlaybackInput()
+        val engine = PlaybackService.peek()
+        val player = engine?.player()
+        val identityMatches = playback != null && local != null && sameIdentity(local, playback)
+        val ready = identityMatches && player != null && when (player.playState) {
+            PlayState.PREPARED, PlayState.PLAYING, PlayState.PAUSED, PlayState.BUFFERED -> true
+            else -> false
+        }
+        val message = JSONObject()
+            .put("type", "member.status")
+            .put("ready", ready)
+            .put("buffering", player?.playState == PlayState.BUFFERING)
+            .put("positionMs", player?.currentPosition ?: 0L)
+            .put("durationMs", player?.duration ?: 0L)
+        if (error.isNullOrEmpty()) {
+            message.put("error", JSONObject.NULL)
+        } else {
+            message.put("error", error.take(200))
+        }
+        send(message)
+    }
+
+    private fun localPlaybackInput(): WatchPlaybackInput? {
+        val engine = PlaybackService.peek() ?: return null
+        val controller = engine.controller()
+        val vod = controller.vod() ?: return null
+        val player = engine.player()
+        val selection = controller.selection.value
+        val lineFlag = selection.flag ?: vod.playFlag.orEmpty()
+        val episodeIndex = selection.index
+        val episodeName = vod.seriesMap?.get(lineFlag)?.getOrNull(episodeIndex)?.name.orEmpty()
+        val sourceKey = controller.sourceKey().ifEmpty { vod.sourceKey.orEmpty() }
+        val vodId = vod.id.orEmpty()
+        if (sourceKey.isEmpty() || vodId.isEmpty()) return null
+        return WatchPlaybackInput(
+            sourceKey = sourceKey,
+            vodId = vodId,
+            title = vod.name.orEmpty(),
+            pic = vod.pic.orEmpty(),
+            year = vod.year,
+            lineFlag = lineFlag,
+            episodeIndex = episodeIndex,
+            episodeName = episodeName,
+            positionMs = player.currentPosition.coerceAtLeast(0L),
+            durationMs = player.duration.coerceAtLeast(0L),
+            playing = player.isPlaying,
+            speed = player.speed.toDouble(),
+        )
+    }
+
+    private fun sameIdentity(local: WatchPlaybackInput, playback: WatchPlayback): Boolean {
+        if (local.sourceKey != playback.sourceKey || local.vodId != playback.vodId) return false
+        if (local.lineFlag != playback.lineFlag) return false
+        if (local.episodeIndex == playback.episodeIndex) return true
+        return local.episodeName.isNotEmpty() && local.episodeName == playback.episodeName
+    }
+
+    private fun joinPayload(resume: Boolean): JSONObject {
+        val payload = JSONObject()
+            .put("type", "room.join")
+            .put("nickname", _state.value.nickname.ifEmpty { "观众" })
+            .put("requestId", nextRequestId("join"))
+        if (resume && resumeToken.isNotEmpty()) {
+            payload.put("resumeToken", resumeToken)
+            if (ownerToken.isNotEmpty()) payload.put("ownerToken", ownerToken)
+        }
+        return payload
+    }
+
+    private fun send(message: JSONObject) {
+        val currentSocket = socket ?: return
+        if (!message.has("requestId")) {
+            message.put("requestId", nextRequestId("req"))
+        }
+        runCatching { currentSocket.send(message.toString()) }
+    }
+
+    private fun clearLocalRoom(message: String?) {
+        intentionalClose = true
+        reconnectJob?.cancel()
+        ownerPublishJob?.cancel()
+        correctionJob?.cancel()
+        socket?.close(1000, "leave room")
+        socket = null
+        socketGeneration += 1
+        resumeToken = ""
+        ownerToken = ""
+        joinedOnce = false
+        lastSeq = Long.MIN_VALUE
+        lastNavigationIdentity = ""
+        ownerPublishArmed = false
+        AppContextHolder.context()?.let { ctx ->
+            prefs(ctx).edit()
+                .remove(KEY_ROOM)
+                .remove(KEY_MEMBER)
+                .remove(KEY_RESUME)
+                .remove(KEY_OWNER)
+                .remove(KEY_IS_OWNER)
+                .apply()
+        }
+        _state.update {
+            it.copy(
+                roomCode = "",
+                selfId = "",
+                isOwner = false,
+                connected = false,
+                connecting = false,
+                members = emptyList(),
+                playback = null,
+                chats = emptyList(),
+                unread = 0,
+                error = message,
+                syncError = null,
+                panelRequested = false,
+            )
+        }
+    }
+
+    private fun saveSession(context: Context) {
+        val current = _state.value
+        prefs(context).edit()
+            .putString(KEY_SERVER, current.serverUrl)
+            .putString(KEY_NICKNAME, current.nickname)
+            .putString(KEY_ROOM, current.roomCode)
+            .putString(KEY_MEMBER, current.selfId)
+            .putString(KEY_RESUME, resumeToken)
+            .putString(KEY_OWNER, ownerToken)
+            .putBoolean(KEY_IS_OWNER, current.isOwner)
+            .apply()
+    }
+
+    private fun saveNickname(context: Context, nickname: String) {
+        prefs(context).edit().putString(KEY_NICKNAME, nickname).apply()
+        _state.update { it.copy(nickname = nickname) }
+    }
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    private fun usableServer(): String? {
+        val server = normalizeServerUrl(_state.value.serverUrl)
+        if (server == null || server.contains(".example.") || server.contains("example.workers.dev")) {
+            setError("请先填写观影室服务器地址（部署 Worker 后得到的 https 地址）")
+            return null
+        }
+        return server
+    }
+
+    private fun normalizeServerUrl(raw: String): String? {
+        var url = raw.trim().trimEnd('/')
+        if (url.startsWith("wss://")) url = "https://" + url.removePrefix("wss://")
+        if (url.startsWith("ws://")) url = "http://" + url.removePrefix("ws://")
+        if (!url.startsWith("https://") && !url.startsWith("http://")) return null
+        if (url.substringAfter("://").isBlank()) return null
+        return url
+    }
+
+    private fun setError(message: String) {
+        _state.update { it.copy(error = message, connecting = false) }
+    }
+
+    private fun nextRequestId(prefix: String): String =
+        prefix + "-" + requestSeq.incrementAndGet()
+
+    private fun playbackInputJson(input: WatchPlaybackInput): JSONObject =
+        JSONObject()
+            .put("sourceKey", input.sourceKey.take(128))
+            .put("vodId", input.vodId.take(256))
+            .put("title", input.title.ifEmpty { "当前剧" }.take(200))
+            .put("pic", input.pic.take(2048))
+            .put("year", input.year.coerceIn(0, 9999))
+            .put("lineFlag", input.lineFlag.take(128))
+            .put("episodeIndex", input.episodeIndex.coerceIn(0, 100000))
+            .put("episodeName", input.episodeName.take(200))
+            .put("positionMs", input.positionMs.coerceAtLeast(0L))
+            .put("durationMs", input.durationMs.coerceAtLeast(0L))
+            .put("playing", input.playing)
+            .put("speed", safeSpeed(input.speed))
+
+    private fun safeSpeed(speed: Double): Double =
+        if (speed.isFinite()) speed.coerceIn(0.25, 4.0) else 1.0
+
+    private fun putIdentity(message: JSONObject, input: WatchPlaybackInput) {
+        message
+            .put("sourceKey", input.sourceKey)
+            .put("vodId", input.vodId)
+            .put("title", input.title)
+            .put("pic", input.pic)
+            .put("year", input.year)
+            .put("lineFlag", input.lineFlag)
+            .put("episodeIndex", input.episodeIndex)
+            .put("episodeName", input.episodeName)
+    }
+
+    private fun parsePlayback(json: JSONObject?, envelopeServerTimeMs: Long): WatchPlayback? {
+        if (json == null) return null
+        return WatchPlayback(
+            sourceKey = json.optStringClean("sourceKey"),
+            vodId = json.optStringClean("vodId"),
+            title = json.optStringClean("title"),
+            pic = json.optStringClean("pic"),
+            year = json.optInt("year", 0),
+            lineFlag = json.optStringClean("lineFlag"),
+            episodeIndex = json.optInt("episodeIndex", 0),
+            episodeName = json.optStringClean("episodeName"),
+            positionMs = json.optLong("positionMs", 0L),
+            durationMs = json.optLong("durationMs", 0L),
+            playing = json.optBoolean("playing", false),
+            speed = json.optDouble("speed", 1.0),
+            seq = json.optLong("seq", 0L),
+            serverTimeMs = json.optLong("serverTimeMs", envelopeServerTimeMs),
+            envelopeServerTimeMs = if (envelopeServerTimeMs > 0L) {
+                envelopeServerTimeMs
+            } else {
+                json.optLong("serverTimeMs", System.currentTimeMillis())
+            },
+            updatedBy = json.optStringClean("updatedBy"),
+        )
+    }
+
+    private fun parseMembers(array: JSONArray?): List<WatchMember> {
+        if (array == null) return emptyList()
+        val result = ArrayList<WatchMember>()
+        for (i in 0 until array.length()) {
+            array.optJSONObject(i)?.let { result.add(parseMember(it)) }
+        }
+        return result
+    }
+
+    private fun parseMember(json: JSONObject): WatchMember {
+        val status = json.optJSONObject("status")
+        return WatchMember(
+            memberId = json.optStringClean("memberId"),
+            nickname = json.optStringClean("nickname").ifEmpty { "观众" },
+            isOwner = json.optBoolean("isOwner", false),
+            online = json.optBoolean("online", false),
+            ready = status?.optBoolean("ready", false) ?: false,
+            buffering = status?.optBoolean("buffering", false) ?: false,
+            positionMs = status?.optLong("positionMs", 0L) ?: 0L,
+            durationMs = status?.optLong("durationMs", 0L) ?: 0L,
+            error = status?.optStringClean("error")?.ifEmpty { null },
+        )
+    }
+
+    private fun parseChats(array: JSONArray?): List<WatchChat> {
+        if (array == null) return emptyList()
+        val result = ArrayList<WatchChat>()
+        for (i in 0 until array.length()) {
+            parseChat(array.optJSONObject(i))?.let { result.add(it) }
+        }
+        return result.takeLast(100)
+    }
+
+    private fun parseChat(json: JSONObject?): WatchChat? {
+        if (json == null) return null
+        return WatchChat(
+            id = json.optStringClean("id"),
+            seq = json.optLong("seq", 0L),
+            kind = json.optStringClean("kind").ifEmpty { "text" },
+            memberId = json.optStringClean("memberId").ifEmpty { null },
+            nickname = json.optStringClean("nickname").ifEmpty { "系统" },
+            content = json.optStringClean("content"),
+            serverTimeMs = json.optLong("serverTimeMs", 0L),
+        )
+    }
+
+    private fun errorMessage(json: JSONObject, fallback: String): String {
+        val code = json.optStringClean("code")
+        return when (code) {
+            "ROOM_FULL" -> "房间已满（最多 8 人）"
+            "PASSWORD_WRONG" -> "房间密码错误"
+            "RATE_LIMITED" -> "操作太频繁，请稍后再试"
+            else -> json.optStringClean("message").ifEmpty { fallback }
+        }
+    }
+}
+
+private fun JSONObject.optStringClean(name: String): String {
+    if (!has(name) || isNull(name)) return ""
+    val value = optString(name, "")
+    return if (value == "null") "" else value
+}
+EOF59
+
+cat > avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt <<'EOF59'
+package com.github.avbox.osc.ui
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.github.avbox.osc.R
+import com.github.avbox.osc.player.WatchMember
+import com.github.avbox.osc.player.WatchPlaybackInput
+import com.github.avbox.osc.player.WatchRoomManager
+import com.github.avbox.osc.player.WatchRoomState
+import com.github.avbox.osc.ui.base.BaseActivity
+import com.github.avbox.osc.ui.components.SheetHostScaffold
+import com.github.avbox.osc.ui.page.QrScanView
+import com.github.avbox.osc.ui.theme.AVBoxTheme
+import com.github.avbox.osc.ui.theme.enableTransparentEdgeToEdge
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.MultiFormatWriter
+
+// [59v1] 观影室页面：创建/加入、大厅、聊天/成员面板、浏览小房间条。
+// 颜色全部走 MaterialTheme.colorScheme，不写死颜色。
+
+class WatchRoomActivity : BaseActivity() {
+
+    companion object {
+        private const val EXTRA_SOURCE_KEY = "watchSourceKey"
+        private const val EXTRA_VOD_ID = "watchVodId"
+        private const val EXTRA_TITLE = "watchTitle"
+        private const val EXTRA_PIC = "watchPic"
+        private const val EXTRA_YEAR = "watchYear"
+        private const val EXTRA_LINE = "watchLine"
+        private const val EXTRA_EPISODE_INDEX = "watchEpisodeIndex"
+        private const val EXTRA_EPISODE_NAME = "watchEpisodeName"
+
+        fun start(context: Context) {
+            context.startActivity(Intent(context, WatchRoomActivity::class.java))
+        }
+
+        fun startForDetail(
+            context: Context,
+            sourceKey: String,
+            vodId: String,
+            title: String,
+            pic: String,
+            year: Int,
+            lineFlag: String,
+            episodeIndex: Int,
+            episodeName: String,
+        ) {
+            context.startActivity(
+                Intent(context, WatchRoomActivity::class.java)
+                    .putExtra(EXTRA_SOURCE_KEY, sourceKey)
+                    .putExtra(EXTRA_VOD_ID, vodId)
+                    .putExtra(EXTRA_TITLE, title)
+                    .putExtra(EXTRA_PIC, pic)
+                    .putExtra(EXTRA_YEAR, year)
+                    .putExtra(EXTRA_LINE, lineFlag)
+                    .putExtra(EXTRA_EPISODE_INDEX, episodeIndex)
+                    .putExtra(EXTRA_EPISODE_NAME, episodeName),
+            )
+        }
+    }
+
+    override fun shouldRefreshAutoSize(): Boolean = true
+
+    override fun hideSysBar() {
+    }
+
+    override fun init() {
+        enableTransparentEdgeToEdge()
+        WatchRoomManager.ensureInit(this)
+        val initialPlayback = initialPlaybackFromIntent()
+        findViewById<ComposeView>(R.id.compose_view).setContent {
+            AVBoxTheme {
+                SheetHostScaffold {
+                    WatchRoomScreen(
+                        initialPlayback = initialPlayback,
+                        onBrowse = { finish() },
+                        onBack = { finish() },
+                    )
+                }
+            }
+        }
+    }
+
+    private fun initialPlaybackFromIntent(): WatchPlaybackInput? {
+        val sourceKey = intent?.getStringExtra(EXTRA_SOURCE_KEY).orEmpty()
+        val vodId = intent?.getStringExtra(EXTRA_VOD_ID).orEmpty()
+        if (sourceKey.isEmpty() || vodId.isEmpty()) return null
+        return WatchPlaybackInput(
+            sourceKey = sourceKey,
+            vodId = vodId,
+            title = intent?.getStringExtra(EXTRA_TITLE).orEmpty(),
+            pic = intent?.getStringExtra(EXTRA_PIC).orEmpty(),
+            year = intent?.getIntExtra(EXTRA_YEAR, 0) ?: 0,
+            lineFlag = intent?.getStringExtra(EXTRA_LINE).orEmpty(),
+            episodeIndex = intent?.getIntExtra(EXTRA_EPISODE_INDEX, 0) ?: 0,
+            episodeName = intent?.getStringExtra(EXTRA_EPISODE_NAME).orEmpty(),
+            playing = false,
+        )
+    }
+}
+
+@Composable
+private fun WatchRoomScreen(
+    initialPlayback: WatchPlaybackInput?,
+    onBrowse: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val state by WatchRoomManager.state.collectAsState()
+    LaunchedEffect(Unit) { WatchRoomManager.ensureInit(context) }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background,
+    ) {
+        if (state.inRoom) {
+            WatchRoomLobby(
+                state = state,
+                onBrowse = onBrowse,
+                onBack = onBack,
+            )
+        } else {
+            WatchRoomEntry(
+                state = state,
+                initialPlayback = initialPlayback,
+                onBack = onBack,
+            )
+        }
+    }
+}
+
+@Composable
+private fun WatchRoomEntry(
+    state: WatchRoomState,
+    initialPlayback: WatchPlaybackInput?,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    var createMode by rememberSaveable { mutableStateOf(true) }
+    var nickname by rememberSaveable(state.nickname) { mutableStateOf(state.nickname) }
+    var password by rememberSaveable { mutableStateOf("") }
+    var roomCode by rememberSaveable { mutableStateOf("") }
+    var serverUrl by rememberSaveable(state.serverUrl) { mutableStateOf(state.serverUrl) }
+    var scanning by rememberSaveable { mutableStateOf(false) }
+    var hasCameraPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    val cameraLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasCameraPermission = granted
+        scanning = granted
+        if (!granted) {
+            Toast.makeText(context, "没有相机权限，无法扫码", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .imePadding()
+            .padding(horizontal = 20.dp, vertical = 24.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) { Text("返回") }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "一起看",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "最多 8 人，房主控制播放，成员自动跟随同一源、同一线路、同一集。",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (initialPlayback != null) {
+            Spacer(Modifier.height(16.dp))
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                ),
+                shape = MaterialTheme.shapes.large,
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(
+                        text = "将用当前剧创建房间",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = initialPlayback.title.ifEmpty { "当前剧" } +
+                            if (initialPlayback.episodeName.isEmpty()) "" else " · " + initialPlayback.episodeName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(20.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (createMode) {
+                Button(onClick = { createMode = true }, modifier = Modifier.weight(1f)) {
+                    Text("创建房间")
+                }
+                OutlinedButton(onClick = { createMode = false }, modifier = Modifier.weight(1f)) {
+                    Text("加入房间")
+                }
+            } else {
+                OutlinedButton(onClick = { createMode = true }, modifier = Modifier.weight(1f)) {
+                    Text("创建房间")
+                }
+                Button(onClick = { createMode = false }, modifier = Modifier.weight(1f)) {
+                    Text("加入房间")
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        OutlinedTextField(
+            value = nickname,
+            onValueChange = { nickname = it.take(24) },
+            label = { Text("昵称") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (!createMode) {
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = roomCode,
+                onValueChange = {
+                    roomCode = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(6)
+                },
+                label = { Text("6 位房间码") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = password,
+            onValueChange = { password = it.take(64) },
+            label = { Text(if (createMode) "房间密码（可选）" else "房间密码（无密码可空）") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = serverUrl,
+            onValueChange = { serverUrl = it },
+            label = { Text("观影室服务器地址") },
+            supportingText = {
+                Text("部署 Worker 后填写 https 地址；占位地址不能建房")
+            },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        state.error?.takeIf { it.isNotEmpty() }?.let { error ->
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = error,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        Spacer(Modifier.height(20.dp))
+        Button(
+            onClick = {
+                if (WatchRoomManager.configureServer(context, serverUrl)) {
+                    if (createMode) {
+                        WatchRoomManager.createRoom(context, nickname, password, initialPlayback)
+                    } else {
+                        WatchRoomManager.joinRoom(context, roomCode, nickname, password)
+                    }
+                }
+            },
+            enabled = !state.connecting,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            if (state.connecting) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    strokeWidth = 2.dp,
+                )
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(if (createMode) "创建并进入大厅" else "加入房间")
+        }
+        if (!createMode) {
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = {
+                    if (hasCameraPermission) scanning = true
+                    else cameraLauncher.launch(Manifest.permission.CAMERA)
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("扫二维码加入")
+            }
+            if (scanning && hasCameraPermission) {
+                Spacer(Modifier.height(12.dp))
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    ),
+                    shape = MaterialTheme.shapes.large,
+                ) {
+                    Column(Modifier.padding(12.dp)) {
+                        QrScanView(
+                            onResult = { content ->
+                                scanning = false
+                                val invite = parseWatchInvite(content)
+                                if (invite == null) {
+                                    Toast.makeText(context, "不是观影室邀请二维码", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    roomCode = invite.second
+                                    if (invite.first.isNotEmpty()) serverUrl = invite.first
+                                    Toast.makeText(context, "已识别房间码，填昵称后加入", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(280.dp)
+                                .clip(MaterialTheme.shapes.medium),
+                        )
+                        TextButton(onClick = { scanning = false }) { Text("取消扫码") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WatchRoomLobby(
+    state: WatchRoomState,
+    onBrowse: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    var confirmLeave by remember { mutableStateOf(false) }
+    var confirmDissolve by remember { mutableStateOf(false) }
+    val invite = remember(state.roomCode, state.serverUrl) { WatchRoomManager.inviteText() }
+    val qrBitmap = rememberWatchQrBitmap(invite)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .imePadding()
+            .padding(horizontal = 20.dp, vertical = 24.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) { Text("返回") }
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "观影室大厅",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                Text(
+                    text = if (state.connected) {
+                        "已连接 · ${state.onlineCount}/${state.capacity} 人在线"
+                    } else {
+                        "正在重连 · ${state.onlineCount}/${state.capacity} 人在线"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (state.connecting) {
+                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Card(
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            ),
+            shape = MaterialTheme.shapes.large,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = "房间码",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = state.roomCode,
+                    style = MaterialTheme.typography.displaySmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (qrBitmap != null) {
+                    Spacer(Modifier.height(12.dp))
+                    Image(
+                        bitmap = qrBitmap.asImageBitmap(),
+                        contentDescription = "观影室邀请二维码",
+                        modifier = Modifier
+                            .size(180.dp)
+                            .clip(MaterialTheme.shapes.medium)
+                            .background(MaterialTheme.colorScheme.surface)
+                            .padding(8.dp),
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    FilledTonalButton(
+                        onClick = {
+                            copyText(context, "观影室邀请", invite)
+                            Toast.makeText(context, "邀请已复制", Toast.LENGTH_SHORT).show()
+                        },
+                    ) { Text("复制邀请") }
+                    OutlinedButton(onClick = { WatchRoomManager.requestSnapshot() }) {
+                        Text("刷新")
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Card(
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            ),
+            shape = MaterialTheme.shapes.large,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                Text(
+                    text = "当前剧目",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(6.dp))
+                val playback = state.playback
+                if (playback == null) {
+                    Text(
+                        text = if (state.isOwner) {
+                            "等待房主选剧：点“去选剧”，选好线路和集数后播放"
+                        } else {
+                            "等待房主选剧"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                } else {
+                    Text(
+                        text = playback.title.ifEmpty { "当前剧" },
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = listOf(playback.lineFlag, playback.episodeName)
+                            .filter { it.isNotEmpty() }
+                            .joinToString(" · ")
+                            .ifEmpty { "第 ${playback.episodeIndex + 1} 集" } +
+                            if (playback.playing) " · 播放中" else " · 已暂停",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                state.syncError?.takeIf { it.isNotEmpty() }?.let { error ->
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    TextButton(onClick = { WatchRoomManager.retrySync() }) {
+                        Text("重试同步")
+                    }
+                }
+                state.error?.takeIf { it.isNotEmpty() }?.let { error ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        WatchRoomPanel(
+            state = state,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 420.dp, max = 560.dp),
+            onClose = null,
+        )
+        Spacer(Modifier.height(16.dp))
+        Button(onClick = onBrowse, modifier = Modifier.fillMaxWidth()) {
+            Text(if (state.isOwner) "去选剧（房间保持连接）" else "去浏览（房主播放后自动跟随）")
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(
+                onClick = { confirmLeave = true },
+                modifier = Modifier.weight(1f),
+            ) { Text("退出房间") }
+            if (state.isOwner) {
+                Button(
+                    onClick = { confirmDissolve = true },
+                    modifier = Modifier.weight(1f),
+                ) { Text("解散房间") }
+            }
+        }
+        if (state.isOwner) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "房主退出会把房主转给在线成员；只有“解散房间”才会关闭整间房。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+
+    if (confirmLeave) {
+        AlertDialog(
+            onDismissRequest = { confirmLeave = false },
+            title = { Text("退出房间？") },
+            text = {
+                Text(
+                    if (state.isOwner) {
+                        "退出后房主会转给在线成员，房间不会解散。"
+                    } else {
+                        "退出后将不再跟随房主播放。"
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmLeave = false
+                        WatchRoomManager.leaveRoom()
+                    },
+                ) { Text("退出") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmLeave = false }) { Text("取消") }
+            },
+        )
+    }
+    if (confirmDissolve) {
+        AlertDialog(
+            onDismissRequest = { confirmDissolve = false },
+            title = { Text("解散房间？") },
+            text = { Text("所有成员都会被断开，聊天和播放状态不再保留。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDissolve = false
+                        WatchRoomManager.dissolveRoom()
+                    },
+                ) { Text("解散") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDissolve = false }) { Text("取消") }
+            },
+        )
+    }
+}
+
+@Composable
+fun WatchRoomPanel(
+    state: WatchRoomState,
+    modifier: Modifier = Modifier,
+    onClose: (() -> Unit)? = null,
+) {
+    var showMembers by rememberSaveable(state.roomCode) { mutableStateOf(false) }
+    DisposableEffect(state.roomCode) {
+        WatchRoomManager.setChatVisible(true)
+        onDispose { WatchRoomManager.setChatVisible(false) }
+    }
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ),
+        shape = MaterialTheme.shapes.large,
+        modifier = modifier.imePadding(),
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_watch_room),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "一起看 ${state.roomCode}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "${state.onlineCount}/${state.capacity} 人在线" +
+                            if (state.isOwner) " · 你是房主" else " · 成员跟随房主",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (onClose != null) {
+                    TextButton(onClick = onClose) { Text("关闭") }
+                }
+            }
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (showMembers) {
+                    OutlinedButton(
+                        onClick = { showMembers = false },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("聊天") }
+                    Button(
+                        onClick = { showMembers = true },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("成员 ${state.members.size}") }
+                } else {
+                    Button(
+                        onClick = { showMembers = false },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("聊天") }
+                    OutlinedButton(
+                        onClick = { showMembers = true },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("成员 ${state.members.size}") }
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            if (showMembers) {
+                WatchMemberList(
+                    state = state,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                )
+            } else {
+                WatchChatList(
+                    state = state,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                )
+                WatchChatInput()
+            }
+        }
+    }
+}
+
+@Composable
+private fun WatchMemberList(state: WatchRoomState, modifier: Modifier = Modifier) {
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        items(state.members, key = { it.memberId }) { member ->
+            WatchMemberRow(state = state, member = member)
+        }
+        if (state.members.isEmpty()) {
+            item {
+                Text(
+                    text = "暂无成员信息，点刷新或稍等连接",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WatchMemberRow(state: WatchRoomState, member: WatchMember) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(
+                    if (member.online) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outline
+                    },
+                ),
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = member.nickname +
+                    if (member.memberId == state.selfId) "（我）" else "" +
+                    if (member.isOwner) " · 房主" else "",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = memberStatusText(member),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (member.error.isNullOrEmpty()) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.error
+                },
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (state.isOwner && member.online && member.memberId != state.selfId) {
+            TextButton(onClick = { WatchRoomManager.transferOwner(member.memberId) }) {
+                Text("转房主")
+            }
+        }
+    }
+}
+
+private fun memberStatusText(member: WatchMember): String {
+    if (!member.online) return "offline · 已离线"
+    if (!member.error.isNullOrEmpty()) return member.error
+    return when {
+        member.buffering -> "buffering · 缓冲中"
+        member.ready -> "ready · 已同步"
+        else -> "online · 等待同步"
+    }
+}
+
+@Composable
+private fun WatchChatList(state: WatchRoomState, modifier: Modifier = Modifier) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(state.chats.size) {
+        if (state.chats.isNotEmpty()) {
+            listState.animateScrollToItem(state.chats.lastIndex)
+        }
+    }
+    LazyColumn(
+        state = listState,
+        modifier = modifier,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        items(state.chats, key = { it.id.ifEmpty { it.seq.toString() } }) { chat ->
+            val mine = chat.memberId != null && chat.memberId == state.selfId
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = when {
+                    chat.kind == "system" -> Alignment.CenterHorizontally
+                    mine -> Alignment.End
+                    else -> Alignment.Start
+                },
+            ) {
+                if (chat.kind != "system") {
+                    Text(
+                        text = chat.nickname,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                }
+                Surface(
+                    color = when {
+                        chat.kind == "system" -> MaterialTheme.colorScheme.surfaceContainerHigh
+                        mine -> MaterialTheme.colorScheme.primaryContainer
+                        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    contentColor = when {
+                        chat.kind == "system" -> MaterialTheme.colorScheme.onSurfaceVariant
+                        mine -> MaterialTheme.colorScheme.onPrimaryContainer
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
+                    shape = MaterialTheme.shapes.medium,
+                ) {
+                    Text(
+                        text = chat.content,
+                        style = if (chat.kind == "emoji") {
+                            MaterialTheme.typography.headlineSmall
+                        } else {
+                            MaterialTheme.typography.bodyMedium
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+        }
+        if (state.chats.isEmpty()) {
+            item {
+                Text(
+                    text = "还没有聊天消息",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WatchChatInput() {
+    var text by rememberSaveable { mutableStateOf("") }
+    Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf("😀", "😂", "👍", "❤️", "🍿").forEach { emoji ->
+                TextButton(onClick = { WatchRoomManager.sendChat("emoji", emoji) }) {
+                    Text(emoji, style = MaterialTheme.typography.titleMedium)
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it.take(500) },
+                placeholder = { Text("说点什么") },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            Button(
+                onClick = {
+                    WatchRoomManager.sendChat("text", text)
+                    text = ""
+                },
+                enabled = text.isNotBlank(),
+            ) { Text("发送") }
+        }
+    }
+}
+
+@Composable
+fun WatchRoomBar(
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val context = LocalContext.current
+    val state by WatchRoomManager.state.collectAsState()
+    LaunchedEffect(Unit) { WatchRoomManager.ensureInit(context) }
+    if (!state.inRoom) return
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shape = MaterialTheme.shapes.large,
+        shadowElevation = 6.dp,
+        modifier = modifier.clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_watch_room),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "一起看 ${state.roomCode} · ${state.onlineCount}/${state.capacity}人",
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+            )
+            if (state.unread > 0) {
+                Spacer(Modifier.width(8.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = CircleShape,
+                ) {
+                    Text(
+                        text = state.unread.coerceAtMost(99).toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun rememberWatchQrBitmap(content: String): Bitmap? {
+    val foreground = MaterialTheme.colorScheme.onSurface.toArgb()
+    val background = MaterialTheme.colorScheme.surface.toArgb()
+    return remember(content, foreground, background) {
+        if (content.isEmpty()) {
+            null
+        } else {
+            runCatching {
+                val size = 512
+                val matrix = MultiFormatWriter().encode(content, BarcodeFormat.QR_CODE, size, size)
+                val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                for (x in 0 until size) {
+                    for (y in 0 until size) {
+                        bitmap.setPixel(x, y, if (matrix[x, y]) foreground else background)
+                    }
+                }
+                bitmap
+            }.getOrNull()
+        }
+    }
+}
+
+private fun parseWatchInvite(content: String): Pair<String, String>? {
+    val text = content.trim()
+    if (text.matches(Regex("[A-Za-z0-9]{6}"))) {
+        return "" to text.uppercase()
+    }
+    return runCatching {
+        val uri = Uri.parse(text)
+        if (uri.scheme != "harbox" || uri.host != "watch-room") return null
+        val code = uri.getQueryParameter("code").orEmpty().uppercase()
+        if (!code.matches(Regex("[A-Z0-9]{6}"))) return null
+        uri.getQueryParameter("server").orEmpty() to code
+    }.getOrNull()
+}
+
+private fun copyText(context: Context, label: String, text: String) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
+}
+EOF59
+
+cat > avbox/app/src/main/res/drawable/ic_watch_room.xml <<'EOF59'
+<?xml version="1.0" encoding="utf-8"?>
+<!-- [59v1] 一起看：双人 + 播放三角，tint 由调用方主题色决定 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M8,5a3,3 0,1 1,0 6a3,3 0,1 1,0 -6zM16,5a3,3 0,1 1,0 6a3,3 0,1 1,0 -6zM2.5,20v-1.2c0,-2.4 2.5,-4.3 5.5,-4.3c1.1,0 2.1,0.3 3,0.8c-0.6,0.8 -1,1.8 -1,2.9V20zM13.5,14.5c0.9,-0.5 1.9,-0.8 3,-0.8c3,0 5.5,1.9 5.5,4.3V20h-7.5v-1.8c0,-1.1 -0.4,-2.1 -1,-2.9zM10.8,15.2v4.6l4,-2.3z" />
+</vector>
+EOF59
+
+for f in   avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt   avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt   avbox/app/src/main/res/drawable/ic_watch_room.xml
+do
+  if [ ! -s "$f" ] || ! grep -q '\[59v1\]' "$f"; then
+    echo "[59v1] ERROR 新文件写入后校验失败 $f" >&2
+    exit 1
+  fi
+done
+
+echo "[59v1] 观影室补丁完成"
