@@ -118,6 +118,8 @@ jobs:
         run: bash .github/scripts/56_cloud_login.sh
       - name: 57 多设备配置同步
         run: bash .github/scripts/57_config_sync.sh
+      - name: 55_theme_official
+        run: bash .github/scripts/55_theme_official.sh
       - name: 设置 JDK
         uses: actions/setup-java@v4
         with:
