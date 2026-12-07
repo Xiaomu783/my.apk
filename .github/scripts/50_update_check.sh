@@ -46,6 +46,11 @@
 #      与已装相等，v11 等号放行后 OPPO 安装器拒装报已装更高；统一 archiveIsNewer
 #      严格大于才装，相等/低于/读不出删缓存不调安装器，installedVersionCode 异常
 #      回 Long.MAX_VALUE fail-closed。
+#   ⑬ [50v13]（2026-12-07 修 bug）：v12 等号拦截后回 UpToDate，但 UpToDate 仍给
+#      “重新安装”按钮，用户点下载→下完等号拦截→回 UpToDate 无限循环。修法：
+#      UpToDate 按钮改“已是最新版本”且禁用、下载入口守卫非 Available 不下；
+#      等号/旧包拦截后清 pending 并持久化已验证 asset 身份（assetId+updatedAt+size），
+#      同一 asset 再查直接判已是最新，不再重复下载验证；新 asset 不受影响。
 #   ④ Manifest 不用改：REQUEST_INSTALL_PACKAGES 与 FileProvider（cache-path）已在基线里。
 #
 # 约定：set -e；UTF-8/LF；幂等可重入（重跑只跳过已完成的步骤，不报错）；
@@ -1088,7 +1093,7 @@ else:
 PYEOF
 grep -F -q 'val onButtonClick: () -> Unit = {' "$SP" || die "[50v4] 收尾：onButtonClick 未改 lambda 包 when"
 # [50v5] 加宽：v5 的 UpToDate 分支先判 apkCached（已下好直装），也算分支已落盘。
-if ! grep -F -q 'is UpdateUiState.UpToDate -> showDownloadConfirm = true' "$SP" && ! grep -F -q 'is UpdateUiState.UpToDate -> if (apkCached) onDownloadAndInstall() else showDownloadConfirm = true' "$SP"; then die "[50v4] 收尾：when 语句分支未落盘"; fi
+if ! grep -F -q 'is UpdateUiState.UpToDate -> showDownloadConfirm = true' "$SP" && ! grep -F -q 'is UpdateUiState.UpToDate -> if (apkCached) onDownloadAndInstall() else showDownloadConfirm = true' "$SP" && ! grep -F -q 'is UpdateUiState.UpToDate -> onCheckUpdate() // [50v13]' "$SP"; then die "[50v4] 收尾：when 语句分支未落盘"; fi
 info "[50v4] onButtonClick lambda 包 when 完成"
 
 # === [50v5] 按钮内进度 + 暂停/继续 + 已下好直接装 + 打开自动检查 ===
@@ -1653,7 +1658,7 @@ if "val paused = updateState as? UpdateUiState.Paused" not in s:
     print("[50v5] buttonText 已重写")
 else:
     print("[50v5] buttonText 已重写，跳过")
-if "val buttonEnabled = updateState !is UpdateUiState.Checking\n" not in s:
+if "val buttonEnabled = updateState !is UpdateUiState.Checking\n" not in s and "[50v13]" not in s:
     old = "            val buttonEnabled = updateState !is UpdateUiState.Checking && updateState !is UpdateUiState.Downloading"
     assert s.count(old) == 1, "[50v5] buttonEnabled 锚点异常"
     s = s.replace(old, "            val buttonEnabled = updateState !is UpdateUiState.Checking")
@@ -2721,5 +2726,194 @@ grep -F -q "Long.MAX_VALUE" "$UP" || die "12 收尾：缺 fail-closed"
 if grep -F -q ">= installedVersionCode" "$UP"; then die "12 收尾：仍有等号放行"; fi
 if grep -F -q '!!' "$UP"; then die "12 收尾：AppUpdater 含裸 !!"; fi
 info "[50v12] 等号也拦统一校验完成"
+
+# ============ 13. [50v13] 已是最新不再给重新安装，断下载循环 ============
+# 实证：已是最新仍显示“重新安装”，点下载 g1.0.6+ 下完被 v12 等号拦截不调安装器，
+# 回 UpToDate 后按钮还在，用户反复下载。根因是 UpToDate 态保留了可下载入口，
+# 且同版本 asset updated_at 晚于安装时间时每次打开都会再判 Available 重下验证。
+# 修法：UpToDate 按钮改“已是最新版本”且禁用，下载入口守卫非 Available 不下；
+# 等号/旧包拦截后清 pending 并持久化已验证 asset 身份，同一 asset 再查直接已是最新。
+info "== 13. [50v13] 已是最新断下载循环 =="
+[ -f "$UP" ] || die "[50v13] 缺失前置文件: $UP"
+[ -f "$SP" ] || die "[50v13] 缺失前置文件: $SP"
+python3 - "$UP" "$SP" <<'PYEOF13'
+import sys
+up_path, sp_path = sys.argv[1], sys.argv[2]
+
+def rep(s, old, new, label):
+    assert s.count(old) == 1, "[50v13] %s 锚点异常（期望 1，实际 %d）" % (label, s.count(old))
+    return s.replace(old, new)
+
+s = open(up_path, encoding="utf-8").read()
+brace_before = s.count("{") - s.count("}")
+if "[50v13]" in s:
+    assert s.count("fun markVerifiedNotNewer") == 1, "[50v13] markVerifiedNotNewer 锚点异常"
+    assert s.count("verifiedNotNewer(context, release)") == 1, "[50v13] 已验证 asset 检查锚点异常"
+    print("[50v13] AppUpdater 已验证 asset 拦截已存在，跳过")
+else:
+    s = rep(s,
+        """            val release = ReleaseInfo(tagName, url, apkUpdatedAtMs, apkSize, apkAssetId) // [50v9]
+            val installedName = DefaultConfig.appVersionName(context) ?: \"\"""",
+        """            val release = ReleaseInfo(tagName, url, apkUpdatedAtMs, apkSize, apkAssetId) // [50v9]
+            if (verifiedNotNewer(context, release)) return CheckOutcome.UpToDate(release) // [50v13] 同一 asset 已下载验证过不比已装新，不再重复下载
+            val installedName = DefaultConfig.appVersionName(context) ?: \"\"""",
+        "checkForUpdate 已验证 asset 拦截")
+    s = rep(s,
+        "    /** [50v9] 缓存文件是不是本次要装的那个包",
+        """    /** [50v13] 已下载验证过不比已装新的 asset 身份（assetId+updatedAt+size 全等才算同一包）。 */
+    private fun verifiedNotNewer(context: Context, release: ReleaseInfo): Boolean {
+        if (release.apkAssetId <= 0L || release.apkUpdatedAtMs <= 0L || release.apkSize <= 0L) return false
+        val prefs = context.getSharedPreferences("harbox_update", Context.MODE_PRIVATE)
+        return prefs.getLong("verified_asset_id", 0L) == release.apkAssetId &&
+            prefs.getLong("verified_updated_at", 0L) == release.apkUpdatedAtMs &&
+            prefs.getLong("verified_size", 0L) == release.apkSize
+    }
+
+    /** [50v13] 记下已验证不比已装新的 asset，同一包不再重复下载验证；新 asset 身份不同不受影响。 */
+    fun markVerifiedNotNewer(context: Context, release: ReleaseInfo) {
+        if (release.apkAssetId <= 0L || release.apkUpdatedAtMs <= 0L || release.apkSize <= 0L) return
+        context.getSharedPreferences("harbox_update", Context.MODE_PRIVATE).edit()
+            .putLong("verified_asset_id", release.apkAssetId)
+            .putLong("verified_updated_at", release.apkUpdatedAtMs)
+            .putLong("verified_size", release.apkSize)
+            .apply()
+    }
+
+    /** [50v13] 包能读出且 versionCode 不大于已装（等号/旧包）；读不出不算已验证。 */
+    private fun archiveValidNotNewer(context: Context, apkFile: File): Boolean {
+        val code = archiveVersionCode(context, apkFile)
+        return code > 0L && code <= installedVersionCode(context)
+    }
+
+    /** [50v9] 缓存文件是不是本次要装的那个包""",
+        "已验证 asset helper")
+    s = rep(s,
+        """            if (archiveIsNewer(context, f)) return f // [50v12] 等号不直装
+            deleteCache(context)
+            return null""",
+        """            if (archiveIsNewer(context, f)) return f // [50v12] 等号不直装
+            if (archiveValidNotNewer(context, f)) markVerifiedNotNewer(context, release) // [50v13] 缓存已验等号/旧包，记身份防重下
+            deleteCache(context)
+            return null""",
+        "缓存等号记已验证")
+    s = rep(s,
+        """            if (existing > 0L && release.apkSize > 0L && existing == release.apkSize) {
+                if (archiveIsNewer(context, outFile)) { // [50v11][50v12] 直返前统一校验，等号不直返
+                    return DownloadResult.Done(outFile)
+                }
+                deleteCache(context)
+                existing = 0L
+            }""",
+        """            if (existing > 0L && release.apkSize > 0L && existing == release.apkSize) {
+                if (archiveIsNewer(context, outFile)) { // [50v11][50v12] 直返前统一校验，等号不直返
+                    return DownloadResult.Done(outFile)
+                }
+                if (archiveValidNotNewer(context, outFile)) { // [50v13] 已下满且等号/旧包，不删了重下
+                    markVerifiedNotNewer(context, release)
+                    deleteCache(context)
+                    return DownloadResult.AlreadyNewer
+                }
+                deleteCache(context)
+                existing = 0L
+            }""",
+        "已下满等号不重下")
+    s = rep(s,
+        """                if (!archiveIsNewer(context, outFile)) { // [50v11][50v12] 下完统一校验，等号/旧包/读不出不装
+                    deleteCache(context)
+                    DownloadResult.AlreadyNewer
+                } else {
+                    DownloadResult.Done(outFile)
+                }""",
+        """                if (archiveIsNewer(context, outFile)) { // [50v11][50v12] 下完统一校验，严格大于才装
+                    DownloadResult.Done(outFile)
+                } else if (archiveValidNotNewer(context, outFile)) { // [50v13] 等号/旧包记已验证，回已是最新不再循环下载
+                    markVerifiedNotNewer(context, release)
+                    deleteCache(context)
+                    DownloadResult.AlreadyNewer
+                } else {
+                    deleteCache(context)
+                    DownloadResult.Failed
+                }""",
+        "下完等号记已验证")
+    open(up_path, "w", encoding="utf-8").write(s)
+    print("[50v13] AppUpdater 已验证 asset 拦截已加")
+brace_after = s.count("{") - s.count("}")
+assert brace_after == brace_before, "[50v13] AppUpdater.kt 花括号差值变了：改前 %d，改后 %d" % (brace_before, brace_after)
+print("[50v13] AppUpdater.kt 花括号差值未变")
+
+sp = open(sp_path, encoding="utf-8").read()
+sp_brace_before = sp.count("{") - sp.count("}")
+if "[50v13]" in sp:
+    assert sp.count("updateState !is UpdateUiState.UpToDate") == 1, "[50v13] UpToDate 禁用锚点异常"
+    assert "update_reinstall" not in sp, "[50v13] SettingsPage 仍有重新安装入口"
+    print("[50v13] SettingsPage 已是最新断循环已存在，跳过")
+else:
+    sp = rep(sp,
+        """        if (cur is UpdateUiState.Checking) return
+        if (cur is UpdateUiState.Downloading) return""",
+        """        if (cur is UpdateUiState.Checking) return
+        if (cur is UpdateUiState.Downloading) return
+        if (!pendingWasAvailable) return // [50v13] 已是最新不下载，防等号拦截后循环重下""",
+        "downloadAndInstall 非 Available 守卫")
+    sp = rep(sp,
+        """                AppUpdater.DownloadResult.AlreadyNewer -> { // [50v11] 已装更新，不装旧包
+                    _apkCached.value = false
+                    _updateState.value = UpdateUiState.UpToDate(release)
+                }""",
+        """                AppUpdater.DownloadResult.AlreadyNewer -> { // [50v11][50v13] 已装不旧于待装包，清状态回已是最新
+                    AppUpdater.markVerifiedNotNewer(appContext, release)
+                    pendingRelease = null
+                    pendingWasAvailable = false
+                    pendingWasNewVersion = false
+                    _apkCached.value = false
+                    _updateState.value = UpdateUiState.UpToDate(release)
+                }""",
+        "Download AlreadyNewer 清状态")
+    sp = rep(sp,
+        """                AppUpdater.InstallOutcome.AlreadyNewer -> { // [50v11] 已装更新，显示已是最新
+                    _apkCached.value = false
+                    _updateState.value = UpdateUiState.UpToDate(release)
+                }""",
+        """                AppUpdater.InstallOutcome.AlreadyNewer -> { // [50v11][50v13] 已装不旧于待装包，清状态回已是最新
+                    AppUpdater.markVerifiedNotNewer(appContext, release)
+                    pendingRelease = null
+                    pendingWasAvailable = false
+                    pendingWasNewVersion = false
+                    _apkCached.value = false
+                    _updateState.value = UpdateUiState.UpToDate(release)
+                }""",
+        "Install AlreadyNewer 清状态")
+    sp = rep(sp,
+        "                is UpdateUiState.UpToDate -> if (apkCached) stringResource(R.string.update_install) else stringResource(R.string.update_reinstall)",
+        "                is UpdateUiState.UpToDate -> stringResource(R.string.update_up_to_date) // [50v13] 已是最新不再给重新安装",
+        "UpToDate 按钮文案")
+    sp = rep(sp,
+        "            val buttonEnabled = updateState !is UpdateUiState.Checking",
+        "            val buttonEnabled = updateState !is UpdateUiState.Checking && updateState !is UpdateUiState.UpToDate // [50v13] 已是最新按钮禁用",
+        "UpToDate 按钮禁用")
+    sp = rep(sp,
+        "                    is UpdateUiState.UpToDate -> if (apkCached) onDownloadAndInstall() else showDownloadConfirm = true",
+        "                    is UpdateUiState.UpToDate -> onCheckUpdate() // [50v13] 按钮已禁用，不再弹下载确认",
+        "UpToDate 点击断下载")
+    sp = rep(sp,
+        """                    is UpdateUiState.Available -> updateState.release.tagName
+                    is UpdateUiState.UpToDate -> updateState.release.tagName""",
+        "                    is UpdateUiState.Available -> updateState.release.tagName // [50v13] 确认弹窗只给真有新版",
+        "确认弹窗只给 Available")
+    open(sp_path, "w", encoding="utf-8").write(sp)
+    print("[50v13] SettingsPage 已是最新断循环已加")
+sp_brace_after = sp.count("{") - sp.count("}")
+assert sp_brace_after == sp_brace_before, "[50v13] SettingsPage.kt 花括号差值变了：改前 %d，改后 %d" % (sp_brace_before, sp_brace_after)
+print("[50v13] SettingsPage.kt 花括号差值未变")
+PYEOF13
+grep -F -q "fun markVerifiedNotNewer" "$UP" || die "13 收尾：缺 markVerifiedNotNewer"
+grep -F -q "verifiedNotNewer(context, release)" "$UP" || die "13 收尾：缺已验证 asset 检查"
+grep -F -q "updateState !is UpdateUiState.UpToDate" "$SP" || die "13 收尾：UpToDate 按钮未禁用"
+grep -F -q "if (!pendingWasAvailable) return" "$SP" || die "13 收尾：下载入口缺守卫"
+if grep -F -q "update_reinstall" "$SP"; then die "13 收尾：SettingsPage 仍有重新安装入口"; fi
+if grep -F -q "is UpdateUiState.UpToDate -> if (apkCached) onDownloadAndInstall" "$SP"; then die "13 收尾：UpToDate 仍可下载"; fi
+if grep -F -q '!!' "$UP"; then die "13 收尾：AppUpdater 含裸 !!"; fi
+if grep -F -q '!!' "$SP"; then die "13 收尾：SettingsPage 含裸 !!"; fi
+info "[50v13] 已是最新断下载循环完成"
 echo "=== [50] 应用内检查更新脚本执行完成 ==="
 echo "[50] 推后步骤：用户在网页端给 build.yml 加 50 调用行（放 49 之后）→ 手动触发 workflow_dispatch → 按验收清单装机验证。"
