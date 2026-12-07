@@ -4,6 +4,7 @@
 # [59v3] 取消二维码、扫码、复制邀请与刷新按钮，只显示 6 位纯数字房间码。
 # [59v4] 公开房间列表：默认公开可关；剧名默认不显示，房主可单独打开。
 # [59v5] 房间简介（创建可选、房主可改、公开卡片显示）与按住说话语音消息。
+# [59v6] 创建页顶部留白/页签不换行；横屏弹窗紧凑保聊天区；语音播放压低电影声。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -1493,6 +1494,10 @@ object WatchRoomManager {
         return true
     }
 
+    fun clearError() { // [59v6] 切页签时清残留错误
+        if (_state.value.error != null) _state.update { it.copy(error = null) }
+    }
+
     fun requestSnapshot() {
         send(JSONObject().put("type", "room.snapshot"))
     }
@@ -2331,8 +2336,12 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.MediaRecorder
+import android.os.Build
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -2340,6 +2349,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -2349,6 +2359,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -2411,6 +2422,7 @@ import kotlinx.coroutines.delay
 
 // [59v1] 观影室页面：创建/加入、大厅、聊天/成员面板、浏览小房间条。
 // [59v5] 房间简介与按住说话：简介进公开卡片/大厅，语音点按播放。
+// [59v6] 顶部留白、弹窗紧凑排版保聊天区、语音播放压低播放器声音。
 // 颜色全部走 MaterialTheme.colorScheme，不写死颜色。
 
 class WatchRoomActivity : BaseActivity() {
@@ -2556,9 +2568,10 @@ private fun WatchRoomEntry(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .imePadding()
-            .padding(horizontal = 20.dp, vertical = 24.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 24.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("返回") }
@@ -2606,12 +2619,32 @@ private fun WatchRoomEntry(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("创建房间", "加入房间", "公开房间").forEachIndexed { index, label ->
                 if (mode == index) {
-                    Button(onClick = { mode = index }, modifier = Modifier.weight(1f)) {
-                        Text(label)
+                    Button(
+                        onClick = {
+                            mode = index
+                            WatchRoomManager.clearError()
+                        },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                            horizontal = 4.dp,
+                            vertical = 8.dp,
+                        ),
+                    ) {
+                        Text(label, maxLines = 1, softWrap = false)
                     }
                 } else {
-                    OutlinedButton(onClick = { mode = index }, modifier = Modifier.weight(1f)) {
-                        Text(label)
+                    OutlinedButton(
+                        onClick = {
+                            mode = index
+                            WatchRoomManager.clearError()
+                        },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                            horizontal = 4.dp,
+                            vertical = 8.dp,
+                        ),
+                    ) {
+                        Text(label, maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -2853,9 +2886,10 @@ private fun WatchRoomLobby(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .imePadding()
-            .padding(horizontal = 20.dp, vertical = 24.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 24.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("返回") }
@@ -3161,76 +3195,101 @@ fun WatchRoomPanel(
         shape = MaterialTheme.shapes.large,
         modifier = modifier.imePadding(),
     ) {
-        Column(Modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_watch_room),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = "一起看 ${state.roomCode}",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            // [59v6] 横屏弹窗高度有限：压缩头栏/页签/输入区，聊天记录优先。
+            val compact = maxHeight < 560.dp
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier.padding(
+                        start = 14.dp,
+                        end = 6.dp,
+                        top = if (compact) 8.dp else 12.dp,
+                    ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_watch_room),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(if (compact) 20.dp else 22.dp),
                     )
-                    Text(
-                        text = "${state.onlineCount}/${state.capacity} 人在线" +
-                            if (state.isOwner) " · 你是房主" else " · 成员跟随房主",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "一起看 ${state.roomCode}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "${state.onlineCount}/${state.capacity} 人在线" +
+                                if (state.isOwner) " · 你是房主" else " · 成员跟随房主",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                    if (onClose != null) {
+                        TextButton(onClick = onClose) { Text("关闭") }
+                    }
+                }
+                Row(
+                    modifier = Modifier.padding(
+                        horizontal = 14.dp,
+                        vertical = if (compact) 5.dp else 8.dp,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    val tabModifier = Modifier
+                        .weight(1f)
+                        .height(if (compact) 38.dp else 44.dp)
+                    val tabPadding = androidx.compose.foundation.layout.PaddingValues(
+                        horizontal = 8.dp,
+                        vertical = 0.dp,
                     )
+                    if (showMembers) {
+                        OutlinedButton(
+                            onClick = { showMembers = false },
+                            modifier = tabModifier,
+                            contentPadding = tabPadding,
+                        ) { Text("聊天", maxLines = 1, softWrap = false) }
+                        Button(
+                            onClick = { showMembers = true },
+                            modifier = tabModifier,
+                            contentPadding = tabPadding,
+                        ) { Text("成员 ${state.members.size}", maxLines = 1, softWrap = false) }
+                    } else {
+                        Button(
+                            onClick = { showMembers = false },
+                            modifier = tabModifier,
+                            contentPadding = tabPadding,
+                        ) { Text("聊天", maxLines = 1, softWrap = false) }
+                        OutlinedButton(
+                            onClick = { showMembers = true },
+                            modifier = tabModifier,
+                            contentPadding = tabPadding,
+                        ) { Text("成员 ${state.members.size}", maxLines = 1, softWrap = false) }
+                    }
                 }
-                if (onClose != null) {
-                    TextButton(onClick = onClose) { Text("关闭") }
-                }
-            }
-            Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 if (showMembers) {
-                    OutlinedButton(
-                        onClick = { showMembers = false },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("聊天") }
-                    Button(
-                        onClick = { showMembers = true },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("成员 ${state.members.size}") }
+                    WatchMemberList(
+                        state = state,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    )
                 } else {
-                    Button(
-                        onClick = { showMembers = false },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("聊天") }
-                    OutlinedButton(
-                        onClick = { showMembers = true },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("成员 ${state.members.size}") }
+                    WatchChatList(
+                        state = state,
+                        compact = compact,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    )
+                    WatchChatInput(compact = compact)
                 }
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            if (showMembers) {
-                WatchMemberList(
-                    state = state,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                )
-            } else {
-                WatchChatList(
-                    state = state,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                )
-                WatchChatInput()
             }
         }
     }
@@ -3315,15 +3374,60 @@ private fun memberStatusText(member: WatchMember): String {
 }
 
 @Composable
-private fun WatchChatList(state: WatchRoomState, modifier: Modifier = Modifier) {
+private fun WatchChatList(state: WatchRoomState, compact: Boolean = false, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val listState = rememberLazyListState()
     var playingVoiceId by remember { mutableStateOf("") }
     var voicePlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var duckFocusRequest by remember { mutableStateOf<AudioFocusRequest?>(null) }
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+    val duckListener = remember { AudioManager.OnAudioFocusChangeListener { } }
+    fun abandonDuck() {
+        // [59v6] 语音结束放弃焦点，播放器收到 GAIN 后恢复原音量。
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                duckFocusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager?.abandonAudioFocus(duckListener)
+            }
+        }
+        duckFocusRequest = null
+    }
+    fun requestDuck() {
+        // [59v6] MAY_DUCK 让本机播放器把电影声压到约 10%，语音听得清。
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val request = AudioFocusRequest.Builder(
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK,
+                )
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build(),
+                    )
+                    .setOnAudioFocusChangeListener(duckListener)
+                    .build()
+                duckFocusRequest = request
+                audioManager?.requestAudioFocus(request)
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager?.requestAudioFocus(
+                    duckListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK,
+                )
+            }
+        }
+    }
     DisposableEffect(Unit) {
         onDispose {
             runCatching { voicePlayer?.release() }
             voicePlayer = null
+            abandonDuck()
         }
     }
     fun stopVoice() {
@@ -3331,6 +3435,7 @@ private fun WatchChatList(state: WatchRoomState, modifier: Modifier = Modifier) 
         runCatching { voicePlayer?.release() }
         voicePlayer = null
         playingVoiceId = ""
+        abandonDuck()
     }
     fun toggleVoice(chat: WatchChat) {
         if (chat.audioBase64.isEmpty()) return
@@ -3343,21 +3448,30 @@ private fun WatchChatList(state: WatchRoomState, modifier: Modifier = Modifier) 
             val file = File(context.cacheDir, "watch_voice_play.amr")
             file.writeBytes(Base64.decode(chat.audioBase64, Base64.DEFAULT))
             val player = MediaPlayer()
+            player.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build(),
+            )
             player.setDataSource(file.absolutePath)
             player.setOnCompletionListener {
                 runCatching { it.release() }
                 if (voicePlayer === it) voicePlayer = null
                 if (playingVoiceId == chat.id) playingVoiceId = ""
+                abandonDuck()
             }
             player.setOnErrorListener { mp, _, _ ->
                 runCatching { mp.release() }
                 if (voicePlayer === mp) voicePlayer = null
                 if (playingVoiceId == chat.id) playingVoiceId = ""
+                abandonDuck()
                 true
             }
             player.prepare()
             voicePlayer = player
             playingVoiceId = chat.id
+            requestDuck()
             player.start()
         }.onFailure {
             stopVoice()
@@ -3371,8 +3485,11 @@ private fun WatchChatList(state: WatchRoomState, modifier: Modifier = Modifier) 
     LazyColumn(
         state = listState,
         modifier = modifier,
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            horizontal = 14.dp,
+            vertical = if (compact) 8.dp else 14.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 10.dp),
     ) {
         items(state.chats, key = { it.id.ifEmpty { it.seq.toString() } }) { chat ->
             val mine = chat.memberId != null && chat.memberId == state.selfId
@@ -3489,7 +3606,7 @@ private fun WatchChatList(state: WatchRoomState, modifier: Modifier = Modifier) 
 }
 
 @Composable
-private fun WatchChatInput() {
+private fun WatchChatInput(compact: Boolean = false) {
     val context = LocalContext.current
     var text by rememberSaveable { mutableStateOf("") }
     var recording by remember { mutableStateOf(false) }
@@ -3580,11 +3697,24 @@ private fun WatchChatInput() {
             runCatching { voiceFile?.delete() }
         }
     }
-    Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            listOf("😀", "😂", "👍", "❤️", "🍿").forEach { emoji ->
-                TextButton(onClick = { WatchRoomManager.sendChat("emoji", emoji) }) {
-                    Text(emoji, style = MaterialTheme.typography.titleMedium)
+    Column(
+        Modifier.padding(
+            horizontal = 12.dp,
+            vertical = if (compact) 6.dp else 10.dp,
+        ),
+    ) {
+        if (!compact) {
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                listOf("😀", "😂", "👍", "❤️", "🍿").forEach { emoji ->
+                    TextButton(
+                        onClick = { WatchRoomManager.sendChat("emoji", emoji) },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                            horizontal = 8.dp,
+                            vertical = 4.dp,
+                        ),
+                    ) {
+                        Text(emoji, style = MaterialTheme.typography.titleMedium)
+                    }
                 }
             }
         }
@@ -3594,7 +3724,9 @@ private fun WatchChatInput() {
                 onValueChange = { text = it.take(500) },
                 placeholder = { Text("说点什么") },
                 singleLine = true,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(if (compact) 50.dp else 56.dp),
             )
             Spacer(Modifier.width(8.dp))
             Button(
@@ -3603,54 +3735,43 @@ private fun WatchChatInput() {
                     text = ""
                 },
                 enabled = text.isNotBlank(),
-            ) { Text("发送") }
+                modifier = Modifier.height(if (compact) 42.dp else 48.dp),
+            ) { Text("发送", maxLines = 1, softWrap = false) }
         }
-        Spacer(Modifier.height(8.dp))
-        Surface(
-            color = if (recording) {
-                MaterialTheme.colorScheme.errorContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerHigh
-            },
-            contentColor = if (recording) {
-                MaterialTheme.colorScheme.onErrorContainer
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
-            shape = MaterialTheme.shapes.large,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val down = awaitPointerEvent().changes
-                                .firstOrNull { it.changedToDown() } ?: continue
-                            down.consume()
-                            startRecording()
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes
-                                    .firstOrNull { it.id == down.id } ?: break
-                                change.consume()
-                                if (!change.pressed) break
-                            }
-                            stopRecording()
-                        }
+        Spacer(Modifier.height(if (compact) 6.dp else 8.dp))
+        if (compact) {
+            // [59v6] 横屏把表情和按住说话并一行，省出的高度全给聊天记录。
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                listOf("😀", "😂", "👍", "❤️", "🍿").forEach { emoji ->
+                    TextButton(
+                        onClick = { WatchRoomManager.sendChat("emoji", emoji) },
+                        modifier = Modifier.size(38.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                    ) {
+                        Text(emoji, style = MaterialTheme.typography.titleMedium)
                     }
-                },
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(
-                    text = if (recording) {
-                        "松开发送 · ${recordSeconds}秒"
-                    } else {
-                        "按住说话"
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
+                }
+                Spacer(Modifier.width(6.dp))
+                WatchVoiceHoldButton(
+                    recording = recording,
+                    recordSeconds = recordSeconds,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp),
+                    onStart = { startRecording() },
+                    onStop = { stopRecording() },
                 )
             }
+        } else {
+            WatchVoiceHoldButton(
+                recording = recording,
+                recordSeconds = recordSeconds,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp),
+                onStart = { startRecording() },
+                onStop = { stopRecording() },
+            )
         }
         if (voiceStatus.isNotEmpty()) {
             Spacer(Modifier.height(5.dp))
@@ -3659,6 +3780,61 @@ private fun WatchChatInput() {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun WatchVoiceHoldButton(
+    recording: Boolean,
+    recordSeconds: Int,
+    modifier: Modifier = Modifier,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
+) {
+    Surface(
+        color = if (recording) {
+            MaterialTheme.colorScheme.errorContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        contentColor = if (recording) {
+            MaterialTheme.colorScheme.onErrorContainer
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        },
+        shape = MaterialTheme.shapes.large,
+        modifier = modifier.pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val down = awaitPointerEvent().changes
+                        .firstOrNull { it.changedToDown() } ?: continue
+                    down.consume()
+                    onStart()
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes
+                            .firstOrNull { it.id == down.id } ?: break
+                        change.consume()
+                        if (!change.pressed) break
+                    }
+                    onStop()
+                }
+            }
+        },
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = if (recording) {
+                    "松开发送 · ${recordSeconds}秒"
+                } else {
+                    "按住说话"
+                },
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
             )
         }
     }
