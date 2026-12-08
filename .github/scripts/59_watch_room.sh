@@ -21,6 +21,7 @@
 # [59v20] 半屏小条与半屏播放器全屏钮同排同色同高，大小不突兀。
 # [59v21] 控制栏出现时左右一起看变淡不消失，控制栏隐藏恢复正常。
 # [59v22] 半屏一起看小条移到剧名行右侧对齐，再调小、黑底调淡。
+# [59v23] 成员同名回落：源对不上时搜成员自己的源，候选逐个试，用不了换下一条。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -2056,10 +2057,13 @@ object WatchRoomManager {
     }
 
     private fun sameIdentity(local: WatchPlaybackInput, playback: WatchPlayback): Boolean {
-        if (local.sourceKey != playback.sourceKey || local.vodId != playback.vodId) return false
-        if (local.lineFlag != playback.lineFlag) return false
-        if (local.episodeIndex == playback.episodeIndex) return true
-        return local.episodeName.isNotEmpty() && local.episodeName == playback.episodeName
+        val episodeMatches = local.episodeIndex == playback.episodeIndex ||
+            (local.episodeName.isNotEmpty() && local.episodeName == playback.episodeName)
+        if (local.sourceKey == playback.sourceKey && local.vodId == playback.vodId) {
+            return local.lineFlag == playback.lineFlag && episodeMatches
+        }
+        // [59v23] 同名回落：成员用自己的源播同名同集，也算跟上，不再反复跳转。
+        return playback.title.isNotEmpty() && local.title.trim() == playback.title.trim() && episodeMatches
     }
 
     private fun joinPayload(resume: Boolean): JSONObject {
@@ -4704,3 +4708,26 @@ do
 done
 
 echo "[59v1] 观影室补丁完成"
+
+# [59v23] 成员同名回落补丁（在 v1 目标校验之上）
+python3 - <<'PYEOF23'
+import pathlib, sys
+def die23(m): print("[59v23] ERROR " + m); sys.exit(1)
+P23 = "avbox/app/src/main/java/com/github/avbox/osc/ui/DetailViewModel.kt"
+f23 = pathlib.Path(P23)
+if not f23.exists(): die23("缺失文件 " + P23)
+s23 = f23.read_text(encoding="utf-8")
+if "[59v23]" not in s23:
+    pairs23 = [('        val sourceKey: String,\n        val vodId: String,\n        val lineFlag: String,', '        val sourceKey: String,\n        val vodId: String,\n        val title: String,\n        val lineFlag: String,'), ('    private var pendingWatchRoom: PendingWatchRoom? = null // [59v1]', '    private var pendingWatchRoom: PendingWatchRoom? = null // [59v1]\n    private var watchFallbackTried = false // [59v23] 同名回落只试一轮，候选逐个试\n    private var watchFallbackActive = false // [59v23]'), ('            PendingWatchRoom(\n                sourceKey = bundle.getString("sourceKey", "").orEmpty(),\n                vodId = bundle.getString("id", "").orEmpty(),', '            PendingWatchRoom(\n                sourceKey = bundle.getString("sourceKey", "").orEmpty(),\n                vodId = bundle.getString("id", "").orEmpty(),\n                title = bundle.getString("title", "").orEmpty(),'), ('        pendingWatchRoom = PendingWatchRoom(\n            sourceKey = bundle.getString("sourceKey", "").orEmpty(),\n            vodId = bundle.getString("id", "").orEmpty(),', '        pendingWatchRoom = PendingWatchRoom(\n            sourceKey = bundle.getString("sourceKey", "").orEmpty(),\n            vodId = bundle.getString("id", "").orEmpty(),\n            title = bundle.getString("title", "").orEmpty(),'), ('    private fun enterEmpty(msg: String? = null) {\n        if (pendingWatchRoom != null) { // [59v1]\n            pendingWatchRoom = null\n            WatchRoomManager.reportSyncError("找不到房主同一源或同一剧，已停在大厅可重试")\n        }', '    private fun enterEmpty(msg: String? = null) {\n        val pending = pendingWatchRoom\n        if (pending != null) { // [59v1][59v23] 先同名回落，候选全用不了才报错停大厅\n            if (tryNextWatchCandidate()) return\n            if (startWatchFallback(pending)) return\n            pendingWatchRoom = null\n            WatchRoomManager.reportSyncError("成员源里找不到能播的同名剧集，已停在大厅可重试")\n        }'), ('    private fun startSourceSearch() {\n        if (pendingWatchRoom != null) return // [59v1] 成员必须同源，不自动换源\n', '    private fun startSourceSearch() {\n'), ('    private fun startFallbackIfNeeded(auto: Boolean, fromLinesExhausted: Boolean = false): Boolean {\n        if (pendingWatchRoom != null) return false // [59v1]\n        val currentSource = ApiConfig.get().getSource(sourceKey)\n        if (currentSource != null && !currentSource.isChangeable()) return false', '    private fun startFallbackIfNeeded(auto: Boolean, fromLinesExhausted: Boolean = false): Boolean {\n        val currentSource = ApiConfig.get().getSource(sourceKey)\n        if (pendingWatchRoom == null && currentSource != null && !currentSource.isChangeable()) return false // [59v23] 观影室回落不受换源限制'), ('        fallbackKeepCurrentDetail = fromLinesExhausted && vodInfo != null && !vodInfo?.seriesMap.isNullOrEmpty()\n        captureFallbackEpisode()', '        fallbackKeepCurrentDetail = fromLinesExhausted && vodInfo != null && !vodInfo?.seriesMap.isNullOrEmpty()\n        captureFallbackEpisode()\n        pendingWatchRoom?.let { pending -> // [59v23] 候选详情按房主集名/集号定位\n            if (fallbackEpisode == null) {\n                fallbackEpisode = VodInfo.VodSeries(name = pending.episodeName.ifEmpty { null })\n                fallbackEpisodeIndex = pending.episodeIndex\n            }\n        }')]
+    for old23, new23 in pairs23:
+        n23 = s23.count(old23)
+        if n23 != 1: die23("锚点异常（期望 1，实际 " + str(n23) + "）: " + old23[:80])
+        s23 = s23.replace(old23, new23, 1)
+    a23 = s23.index("    private fun applyPendingWatchRoomSelection()")
+    b23 = s23.index("    private fun applyTarget(", a23)
+    s23 = s23[:a23] + '    private fun applyPendingWatchRoomSelection() { // [59v1]\n        val pending = pendingWatchRoom ?: return\n        val info = vodInfo ?: return\n        val actualSource = sourceKey.ifEmpty { info.sourceKey.orEmpty() }\n        val sameSource = actualSource == pending.sourceKey && vodId == pending.vodId\n        // [59v23] 同名回落候选：剧名一致就接受，在候选线路里找同一集。\n        val sameTitle = pending.title.isNotEmpty() && info.name?.trim() == pending.title.trim()\n        if (!sameSource && !sameTitle) {\n            if (tryNextWatchCandidate()) return\n            if (startWatchFallback(pending)) return\n            pendingWatchRoom = null\n            WatchRoomManager.reportSyncError("找不到房主同一源或同一剧，已停在大厅可重试")\n            return\n        }\n        val flags = buildList {\n            if (pending.lineFlag.isNotEmpty()) add(pending.lineFlag)\n            addAll(info.seriesMap?.keys.orEmpty())\n        }.distinct()\n        var chosenFlag: String? = null\n        var chosenIndex = -1\n        for (flag in flags) {\n            val list = info.seriesMap?.get(flag) ?: continue\n            if (list.isEmpty()) continue\n            val byName = if (pending.episodeName.isNotEmpty()) {\n                list.indexOfFirst { it.name == pending.episodeName }\n            } else {\n                -1\n            }\n            if (byName >= 0) {\n                chosenFlag = flag\n                chosenIndex = byName\n                break\n            }\n            if (chosenFlag == null && pending.episodeIndex in list.indices) {\n                chosenFlag = flag\n                chosenIndex = pending.episodeIndex\n            }\n        }\n        if (chosenFlag == null || chosenIndex < 0) {\n            if (!sameSource && tryNextWatchCandidate()) return\n            if (!sameSource && startWatchFallback(pending)) return\n            pendingWatchRoom = null\n            WatchRoomManager.reportSyncError("找不到房主同一集：" + pending.episodeName + "，已停在大厅可重试")\n            return\n        }\n        pendingWatchRoom = null\n        WatchRoomManager.clearSyncError()\n        commitVodInfo(info.copy(playFlag = chosenFlag, playIndex = chosenIndex))\n        applyPlaybackEntry(DetailPlaybackEntry.Episode)\n        WatchRoomManager.applyRemoteSoon()\n    }\n\n    // [59v23] 源对不上时在成员自己的源里搜同名，候选逐个试，用不了自动换下一条。\n    private fun startWatchFallback(pending: PendingWatchRoom): Boolean {\n        if (watchFallbackTried) return false\n        if (pending.title.isBlank()) return false\n        watchFallbackTried = true\n        watchFallbackActive = true\n        searchTitle = pending.title.trim()\n        startSourceSearch()\n        return startFallbackIfNeeded(auto = true)\n    }\n\n    // [59v23] 当前候选详情用不了（无同一集/空详情）时换下一条候选，搜索中先等结果。\n    private fun tryNextWatchCandidate(): Boolean {\n        if (!watchFallbackActive) return false\n        val hasCandidate = synchronized(fallbackCandidates) { fallbackCandidates.isNotEmpty() }\n        if (!hasCandidate && !_sourcesSearching.value) return false\n        fallbackActive = true\n        fallbackAutoSwitch = true\n        loadNextFallbackCandidate()\n        return true\n    }\n\n' + s23[b23:]
+    f23.write_text(s23, encoding="utf-8")
+for k23 in ["[59v23]", "startWatchFallback", "tryNextWatchCandidate"]:
+    if k23 not in s23: die23("写入后缺 " + k23)
+print("[59v23] OK")
+PYEOF23
