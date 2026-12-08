@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# [61v1][61v2] 观影统计与称号：本地记账、统计页、解锁动画弹窗；v2 统计页对齐主体规范（AppTopBarScaffold 顶栏+整体收小）
+# [61v1][61v2][61v3] 观影统计与称号：本地记账、统计页、解锁动画弹窗；v2 统计页对齐主体规范（AppTopBarScaffold 顶栏+整体收小）；v3 manifest 锚点兼容 59v38 adjustResize 新行（构建红修复）
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 mkdir -p avbox/app/src/main/java/com/github/avbox/osc/util
@@ -755,9 +755,14 @@ new_card = """                SettingsCard(SettingsCardPosition.MIDDLE) { // [59
 patch(settings, old_card, new_card)
 
 manifest = "avbox/app/src/main/AndroidManifest.xml"
-patch(manifest,
- '<activity android:name=".ui.WatchRoomActivity" android:exported="false" /> <!-- [59v1] -->',
- '<activity android:name=".ui.WatchRoomActivity" android:exported="false" /> <!-- [59v1] -->\n        <activity android:name=".ui.WatchStatsActivity" android:exported="false" /> <!-- [61v1] -->')
+# [61v3] 59v38 给 WatchRoomActivity 加了 windowSoftInputMode=adjustResize，锚点兼容新旧两行
+stats_line = '        <activity android:name=".ui.WatchStatsActivity" android:exported="false" /> <!-- [61v1] -->'
+room_new = '<activity android:name=".ui.WatchRoomActivity" android:exported="false" android:windowSoftInputMode="adjustResize" /> <!-- [59v1][59v38] -->'
+room_old = '<activity android:name=".ui.WatchRoomActivity" android:exported="false" /> <!-- [59v1] -->'
+ms = pathlib.Path(manifest).read_text(encoding="utf-8")
+if stats_line not in ms:
+    anchor = room_new if ms.count(room_new) == 1 else room_old
+    patch(manifest, anchor, anchor + "\n" + stats_line)
 
 detail = "avbox/app/src/main/java/com/github/avbox/osc/ui/DetailScreen.kt"
 patch(detail,
