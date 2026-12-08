@@ -20,6 +20,7 @@
 # [59v19] 半屏一起看小条缩小变淡，放视频内左下不盖剧名。
 # [59v20] 半屏小条与半屏播放器全屏钮同排同色同高，大小不突兀。
 # [59v21] 控制栏出现时左右一起看变淡不消失，控制栏隐藏恢复正常。
+# [59v22] 半屏一起看小条移到剧名行右侧对齐，再调小、黑底调淡。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -276,7 +277,7 @@ patch_file(
 # 详情内容：未进房用当前剧建房，已在房打开面板
 patch_file(
     "app/src/main/java/com/github/avbox/osc/ui/DetailContent.kt",
-    ["onWatchRoom", "WatchRoomManager.requestPanel", "WatchRoomActivity.startForDetail"],
+    ["onWatchRoom", "WatchRoomManager.requestPanel", "WatchRoomActivity.startForDetail", "WatchRoomBar"],
     [
         (
             "DetailContent import",
@@ -309,6 +310,37 @@ patch_file(
             "                    }\n"
             "                },\n"
             "                vm = vm,\n",
+        ),
+        (
+            "半屏剧名行一起看小条",
+            "                    Text(\n"
+            "                        text = info.name ?: \"TVBox\",\n"
+            "                        style = MaterialTheme.typography.titleLarge,\n"
+            "                        fontWeight = FontWeight.SemiBold,\n"
+            "                        color = MaterialTheme.colorScheme.onSurface,\n"
+            "                        maxLines = 1,\n"
+            "                        overflow = TextOverflow.Ellipsis,\n"
+            "                    )\n",
+            "                    Row(\n"
+            "                        verticalAlignment = Alignment.CenterVertically,\n"
+            "                        modifier = Modifier.fillMaxWidth(),\n"
+            "                    ) {\n"
+            "                        Text(\n"
+            "                            text = info.name ?: \"TVBox\",\n"
+            "                            style = MaterialTheme.typography.titleLarge,\n"
+            "                            fontWeight = FontWeight.SemiBold,\n"
+            "                            color = MaterialTheme.colorScheme.onSurface,\n"
+            "                            maxLines = 1,\n"
+            "                            overflow = TextOverflow.Ellipsis,\n"
+            "                            modifier = Modifier.weight(1f),\n"
+            "                        )\n"
+            "                        // [59v22] 半屏一起看小条与剧名同排右侧对齐，随详情滚动。\n"
+            "                        WatchRoomBar(\n"
+            "                            modifier = Modifier.padding(start = 8.dp),\n"
+            "                            showRoomCode = false,\n"
+            "                            onClick = { WatchRoomManager.requestPanel() },\n"
+            "                        )\n"
+            "                    }\n",
         ),
     ],
 )
@@ -380,17 +412,11 @@ patch_file(
             "                        )\n"
             "                    }\n"
             "                }\n"
-            "            } else if (watchRoomState.inRoom && (halfActive || !full)) { // [59v1]\n"
+            "            } else if (watchRoomState.inRoom && !full && !halfActive) { // [59v1][59v22] 半屏小条在剧名行，这里只管非半屏浏览\n"
             "                WatchRoomBar(\n"
-            "                    modifier = if (halfActive) {\n"
-            "                        Modifier\n"
-            "                            .align(Alignment.TopStart)\n"
-            "                            .padding(start = 12.dp, top = 44.dp) // [59v20] 与半屏全屏钮同排，不盖剧名\n"
-            "                    } else {\n"
-            "                        Modifier\n"
-            "                            .align(Alignment.BottomCenter)\n"
-            "                            .padding(bottom = 24.dp)\n"
-            "                    },\n"
+            "                    modifier = Modifier\n"
+            "                        .align(Alignment.BottomCenter)\n"
+            "                        .padding(bottom = 24.dp),\n"
             "                    onClick = { roomPanelOpen = true },\n"
             "                )\n"
             "            }\n",
@@ -2409,6 +2435,7 @@ import kotlinx.coroutines.delay
 // [59v19] 半屏一起看小条缩小变淡，不抢选集位置。
 // [59v20] 半屏小条与半屏播放器全屏钮同排同色同高，大小不突兀。
 // [59v21] 控制栏出现时左右一起看变淡不消失，控制栏隐藏恢复正常。
+// [59v22] 半屏一起看小条移到剧名行右侧对齐，再调小、黑底调淡。
 // 颜色全部走 MaterialTheme.colorScheme，不写死颜色。
 
 class WatchRoomActivity : BaseActivity() {
@@ -4485,6 +4512,7 @@ private fun WatchVoiceHoldButton(
 @Composable
 fun WatchRoomBar(
     modifier: Modifier = Modifier,
+    showRoomCode: Boolean = true,
     onClick: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -4492,26 +4520,26 @@ fun WatchRoomBar(
     LaunchedEffect(Unit) { WatchRoomManager.ensureInit(context) }
     if (!state.inRoom) return
     Surface(
-        color = Color.Black.copy(alpha = 0.55f),
+        color = Color.Black.copy(alpha = 0.38f),
         contentColor = Color.White,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(13.dp),
         shadowElevation = 0.dp,
         modifier = modifier.clickable(onClick = onClick),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
                 painter = painterResource(R.drawable.ic_watch_room),
                 contentDescription = null,
                 tint = Color.White,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(14.dp),
             )
             Spacer(Modifier.width(6.dp))
             Text(
-                text = "一起看 ${state.roomCode} · ${state.onlineCount}/${state.capacity}人",
-                style = MaterialTheme.typography.labelLarge,
+                text = if (showRoomCode) "一起看 ${state.roomCode} · ${state.onlineCount}/${state.capacity}人" else "一起看 · ${state.onlineCount}/${state.capacity}人", // [59v22] 半屏剧名行不显示房间号
+                style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
             )
             if (state.unread > 0) {
