@@ -1167,6 +1167,9 @@ object WatchRoomManager {
     @Volatile private var resumeToken: String = ""
     @Volatile private var ownerToken: String = ""
     @Volatile private var serverOffsetMs: Long = 0L
+    @Volatile private var bestRttMs: Long = Long.MAX_VALUE // [59v29] 时钟偏移只认最小往返样本
+    @Volatile private var offsetUpdatedAtMs: Long = 0L // [59v29]
+    @Volatile private var lastSeekAtMs: Long = 0L // [59v29] seek 冷却，防频繁跳
     @Volatile private var lastSeq: Long = Long.MIN_VALUE
     @Volatile private var lastNavigationIdentity: String = ""
     @Volatile private var ownerPublishArmed = false
@@ -1748,8 +1751,14 @@ object WatchRoomManager {
             "pong" -> {
                 val sentAt = json.optLong("clientSentAt", 0L)
                 if (sentAt > 0L && serverTime > 0L) {
-                    val midpoint = (sentAt + System.currentTimeMillis()) / 2L
-                    serverOffsetMs = serverTime - midpoint
+                    // [59v29] 只认最小往返样本的偏移，网络抖动样本会把目标位置估偏。
+                    val nowMs = System.currentTimeMillis()
+                    val rtt = nowMs - sentAt
+                    if (rtt in 0..bestRttMs || nowMs - offsetUpdatedAtMs > 60_000L) {
+                        bestRttMs = rtt
+                        offsetUpdatedAtMs = nowMs
+                        serverOffsetMs = serverTime - (sentAt + nowMs) / 2L
+                    }
                 }
             }
         }
@@ -1938,13 +1947,23 @@ object WatchRoomManager {
         if (!player.isPlaying && player.playState != PlayState.BUFFERING) {
             player.resume()
         }
+        // [59v29] 缓冲中不 seek 不变速，等缓冲结束再纠偏，免得越跳越卡。
+        if (buffering) {
+            player.setSpeed(playback.speed.toFloat())
+            return
+        }
         when {
-            abs(diff) > 2500L && (!buffering || abs(diff) > 5000L) -> {
+            // [59v29] 偏差超 1.8 秒直接 seek 对齐；4 秒冷却防频繁跳，超 6 秒不等冷却。
+            abs(diff) > 1800L &&
+                (System.currentTimeMillis() - lastSeekAtMs > 4000L || abs(diff) > 6000L) -> {
+                lastSeekAtMs = System.currentTimeMillis()
                 player.seekTo(target)
                 player.setSpeed(playback.speed.toFloat())
             }
-            abs(diff) > 350L -> {
-                val factor = if (diff > 0L) 1.08 else 0.92
+            // [59v29] 平滑追赶按偏差比例放大（旧固定 ±8% 时 2 秒偏差要 25 秒才追平）。
+            abs(diff) > 250L -> {
+                val adjust = (abs(diff) / 4000.0).coerceIn(0.06, 0.25)
+                val factor = if (diff > 0L) 1.0 + adjust else 1.0 - adjust
                 player.setSpeed((playback.speed * factor).toFloat())
             }
             else -> player.setSpeed(playback.speed.toFloat())
@@ -1956,11 +1975,11 @@ object WatchRoomManager {
         periodicJob = scope.launch {
             var tick = 0
             while (isActive) {
-                delay(2000L)
+                delay(1000L) // [59v29] 本地纠偏 1 秒一次（不发网络），上报仍 2 秒一次
                 tick += 1
                 val current = _state.value
                 if (!current.inRoom || !current.connected) continue
-                if (tick % 5 == 0) {
+                if (tick % 10 == 0) {
                     send(
                         JSONObject()
                             .put("type", "ping")
@@ -1968,10 +1987,10 @@ object WatchRoomManager {
                     )
                 }
                 if (current.isOwner) {
-                    publishOwnerIfNeeded(forceIdentity = false)
+                    if (tick % 2 == 0) publishOwnerIfNeeded(forceIdentity = false)
                 } else {
                     current.playback?.let { correctMemberPlayback(it) }
-                    sendMemberStatus(error = current.syncError)
+                    if (tick % 2 == 0) sendMemberStatus(error = current.syncError)
                 }
             }
         }
@@ -5110,7 +5129,8 @@ for name27, text27, token27 in [
 print("[59v27] OK")
 PYEOF27
 
-# [59v28] 半屏观影室贴满视频下方（DetailContent 已有 [59v27] 时单独补丁去外边距）
+# [59v28] 半屏观影室整体排版：房间信息卡/成员头像排/聊天卡/退出，贴满视频下方无详情残留。
+# [59v29] 同步收敛：seek 阈值 1800ms、平滑追赶按偏差比例放大、缓冲中不 seek、本地纠偏 1 秒一次。
 python3 - <<'PYEOF28'
 import pathlib, sys
 def die28(m): print("[59v28] ERROR " + m); sys.exit(1)
