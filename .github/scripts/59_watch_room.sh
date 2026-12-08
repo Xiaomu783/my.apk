@@ -23,6 +23,7 @@
 # [59v22] 半屏一起看小条移到剧名行右侧对齐，再调小、黑底调淡。
 # [59v23] 成员同名回落：源对不上时搜成员自己的源，候选逐个试，用不了换下一条。
 # [59v24] 创建页说明收成一句备注。
+# [59v25] 房主状态显示播放中，不显示等待同步。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -3718,6 +3719,7 @@ private fun WatchMemberRow(state: WatchRoomState, member: WatchMember) {
 }
 
 private fun memberStatusText(member: WatchMember): String {
+    if (member.isOwner) return "房主 · 播放中" // [59v25]
     if (!member.online) return "offline · 已离线"
     if (!member.error.isNullOrEmpty()) return member.error
     return when {
