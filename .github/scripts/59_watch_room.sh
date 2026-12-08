@@ -18,6 +18,7 @@
 # [59v17] 右下成员区右划阈值降到 28dp 并消费拖动，贴边也能收起；左下输入框调矮调短底色变浅，右边收起圆钮不改。
 # [59v18] 对照腾讯：控制栏显示时左右一起看淡出，只留正上方开关；气泡透明描边，字号调小能放五条；输入框更小更淡；一起看开关移右上图标下方不压标题。
 # [59v19] 半屏一起看小条缩小变淡，放视频内左下不盖剧名。
+# [59v20] 半屏小条与半屏播放器全屏钮同排同色同高，大小不突兀。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -383,7 +384,7 @@ patch_file(
             "                    modifier = if (halfActive) {\n"
             "                        Modifier\n"
             "                            .align(Alignment.TopStart)\n"
-            "                            .padding(start = 12.dp, top = halfPlayerHeight - 40.dp) // [59v19] 放视频内左下，不盖剧名\n"
+            "                            .padding(start = 12.dp, top = 44.dp) // [59v20] 与半屏全屏钮同排，不盖剧名\n"
             "                    } else {\n"
             "                        Modifier\n"
             "                            .align(Alignment.BottomCenter)\n"
@@ -2402,6 +2403,7 @@ import kotlinx.coroutines.delay
 // [59v17] 右下成员区右划阈值降到 28dp 并消费拖动，贴边也能收起；左下输入框调矮调短底色变浅，右边收起圆钮不改。
 // [59v18] 对照腾讯：控制栏显示时左右一起看淡出，只留正上方开关；气泡透明描边，字号调小能放五条；输入框更小更淡；一起看开关移右上图标下方不压标题。
 // [59v19] 半屏一起看小条缩小变淡，不抢选集位置。
+// [59v20] 半屏小条与半屏播放器全屏钮同排同色同高，大小不突兀。
 // 颜色全部走 MaterialTheme.colorScheme，不写死颜色。
 
 class WatchRoomActivity : BaseActivity() {
@@ -4472,26 +4474,26 @@ fun WatchRoomBar(
     LaunchedEffect(Unit) { WatchRoomManager.ensureInit(context) }
     if (!state.inRoom) return
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f),
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        shape = MaterialTheme.shapes.large,
-        shadowElevation = 2.dp,
+        color = Color.Black.copy(alpha = 0.55f),
+        contentColor = Color.White,
+        shape = RoundedCornerShape(16.dp),
+        shadowElevation = 0.dp,
         modifier = modifier.clickable(onClick = onClick),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
                 painter = painterResource(R.drawable.ic_watch_room),
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp),
+                tint = Color.White,
+                modifier = Modifier.size(18.dp),
             )
             Spacer(Modifier.width(6.dp))
             Text(
                 text = "一起看 ${state.roomCode} · ${state.onlineCount}/${state.capacity}人",
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelLarge,
                 maxLines = 1,
             )
             if (state.unread > 0) {
