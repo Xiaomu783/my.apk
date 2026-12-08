@@ -129,7 +129,7 @@ jobs:
       - name: 61 观影统计与称号
         run: bash .github/scripts/61_watch_stats.sh
       - name: 设置 JDK
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '17'
