@@ -22,6 +22,7 @@
 # [59v21] 控制栏出现时左右一起看变淡不消失，控制栏隐藏恢复正常。
 # [59v22] 半屏一起看小条移到剧名行右侧对齐，再调小、黑底调淡。
 # [59v23] 成员同名回落：源对不上时搜成员自己的源，候选逐个试，用不了换下一条。
+# [59v24] 创建页说明收成一句备注。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -2648,8 +2649,14 @@ private fun WatchRoomEntry(
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "最多 8 人，房主控制播放，成员自动跟随同一源、同一线路、同一集。",
+            text = "最多 8 人，房主控制播放，成员自动跟随。",
             style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "备注：成员同订阅源最稳；不同源会自动搜同名剧集跟随。",
+            style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (initialPlayback != null) {
