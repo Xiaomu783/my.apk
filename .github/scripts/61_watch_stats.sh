@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# [61v1] 观影统计与称号：本地记账、统计页、解锁动画弹窗
+# [61v1][61v2] 观影统计与称号：本地记账、统计页、解锁动画弹窗；v2 统计页对齐主体规范（AppTopBarScaffold 顶栏+整体收小）
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 mkdir -p avbox/app/src/main/java/com/github/avbox/osc/util
@@ -218,11 +218,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.github.avbox.osc.R
+import com.github.avbox.osc.ui.components.AppTopBarScaffold
+import com.github.avbox.osc.ui.components.TopBarActionBox
 import com.github.avbox.osc.util.WatchStats
 import kotlin.math.max
 import kotlinx.coroutines.delay
 
-// [61v1] 观影统计页：称号卡、四格数据、近 7 天柱子（可点）、最常看的源；全部真数据。
+// [61v1][61v2] 观影统计页：称号卡、四格数据、近 7 天柱子（可点）、最常看的源；全部真数据。v2 对齐主体其他页规范。
 @Composable
 fun WatchStatsScreen(onNavigateBack: () -> Unit) {
     var period by remember { mutableIntStateOf(1) } // 0 本周 1 本月 2 累计
@@ -253,31 +256,35 @@ fun WatchStatsScreen(onNavigateBack: () -> Unit) {
         0
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onNavigateBack) { Text("返回") }
+    AppTopBarScaffold(
+        titleContent = {
             Text(
                 text = "观影统计",
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-        }
-        Spacer(Modifier.height(12.dp))
+        },
+        navigationIcon = {
+            TopBarActionBox(R.drawable.ic_arrow_left, "返回", onClick = onNavigateBack)
+        },
+    ) { topPad, _ ->
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 8.dp),
+    ) {
+        Spacer(Modifier.height(topPad + 8.dp))
 
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surface,
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable { showTitles = true },
         ) {
-            Column(Modifier.padding(16.dp)) {
+            Column(Modifier.padding(12.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(
                         "当前称号",
@@ -297,7 +304,7 @@ fun WatchStatsScreen(onNavigateBack: () -> Unit) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(
                         current?.name ?: "还没称号",
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -307,7 +314,7 @@ fun WatchStatsScreen(onNavigateBack: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 val progress = if (next != null) {
                     val from = (current?.hours ?: 0L) * 3600L
                     val to = next.hours * 3600L
@@ -324,7 +331,7 @@ fun WatchStatsScreen(onNavigateBack: () -> Unit) {
                 )
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("本周", "本月", "累计").forEachIndexed { index, label ->
@@ -339,7 +346,7 @@ fun WatchStatsScreen(onNavigateBack: () -> Unit) {
                 ) {
                     Text(
                         label,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         color = if (period == index) {
                             MaterialTheme.colorScheme.onPrimaryContainer
                         } else {
@@ -349,25 +356,25 @@ fun WatchStatsScreen(onNavigateBack: () -> Unit) {
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             StatCard(periodLabel + "时长", formatHours(periodSec), Modifier.weight(1f))
             StatCard(periodLabel + "集数", periodEps.toString() + " 集", Modifier.weight(1f))
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             StatCard("追完", WatchStats.finishedCount().toString() + " 部", Modifier.weight(1f))
             StatCard("连续天数", WatchStats.streakDays().toString() + " 天", Modifier.weight(1f))
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
 
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surface,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Column(Modifier.padding(16.dp)) {
+            Column(Modifier.padding(12.dp)) {
                 val selDay = WatchStats.dayKeyDaysAgo(selectedDay)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("近 7 天", style = MaterialTheme.typography.titleMedium)
@@ -378,13 +385,13 @@ fun WatchStatsScreen(onNavigateBack: () -> Unit) {
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
                 val days = (6 downTo 0).toList()
                 val maxSec = max(1L, days.maxOf { WatchStats.daySec(WatchStats.dayKeyDaysAgo(it)) })
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .height(150.dp),
+                        .height(120.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.Bottom,
                 ) {
@@ -399,8 +406,8 @@ fun WatchStatsScreen(onNavigateBack: () -> Unit) {
                         ) {
                             Box(
                                 Modifier
-                                    .width(18.dp)
-                                    .height((120f * fraction).dp)
+                                    .width(16.dp)
+                                    .height((92f * fraction).dp)
                                     .clip(RoundedCornerShape(4.dp))
                                     .background(
                                         if (selectedDay == ago) {
@@ -425,16 +432,16 @@ fun WatchStatsScreen(onNavigateBack: () -> Unit) {
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
 
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surface,
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable { showSources = true },
         ) {
-            Column(Modifier.padding(16.dp)) {
+            Column(Modifier.padding(12.dp)) {
                 Text(
                     "最常看的源",
                     style = MaterialTheme.typography.bodySmall,
@@ -452,12 +459,13 @@ fun WatchStatsScreen(onNavigateBack: () -> Unit) {
                 )
             }
         }
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(16.dp))
         Text(
             "数据从装上这版开始记，只存本机。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
     }
 
     if (showTitles) {
@@ -537,11 +545,11 @@ fun WatchStatsScreen(onNavigateBack: () -> Unit) {
 @Composable
 private fun StatCard(label: String, value: String, modifier: Modifier = Modifier) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
-        modifier = modifier.height(86.dp),
+        modifier = modifier.height(72.dp),
     ) {
-        Column(Modifier.padding(14.dp)) {
+        Column(Modifier.padding(12.dp)) {
             Text(
                 label,
                 style = MaterialTheme.typography.bodySmall,
@@ -550,7 +558,7 @@ private fun StatCard(label: String, value: String, modifier: Modifier = Modifier
             Spacer(Modifier.height(8.dp))
             Text(
                 value,
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
             )
