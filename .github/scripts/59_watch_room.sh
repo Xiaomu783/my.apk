@@ -35,6 +35,7 @@
 # [59v34] 一起看入口页（创建/加入/公开）对齐其他列表页规范：统一顶栏、调淡光晕底、卡片圆角 16dp、开关 titleMedium、按钮高 48dp，不做单独一页。
 # [59v35] 大厅聊天消息区让高：房间码收字号、简介与编辑按钮并排、当前剧目单行、卡间距与面板头栏收紧，消息区能看 4-5 条。
 # [59v36] 大厅胶囊输入编辑区收小：高 44→40dp、图标盒/发送 pill/字号同步收，省高给消息区。
+# [59v37] 大厅消息字体收小一档、气泡内边距同步收，整页字号层级与间距协调；半屏/抽屉/全屏不变。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -3567,6 +3568,7 @@ fun WatchRoomPanel(
                     WatchChatList(
                         state = state,
                         compact = compact,
+                        lobbyStyle = lobbyStyle, // [59v37] 仅大厅消息收小
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
@@ -4198,6 +4200,7 @@ private fun WatchChatList(
     state: WatchRoomState,
     compact: Boolean = false,
     overlay: Boolean = false,
+    lobbyStyle: Boolean = false, // [59v37] 仅大厅消息字号收小，半屏/抽屉/全屏不变
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -4271,9 +4274,9 @@ private fun WatchChatList(
         modifier = modifier,
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
             horizontal = if (overlay) 0.dp else 14.dp,
-            vertical = if (overlay) 4.dp else if (compact) 8.dp else 14.dp,
+            vertical = if (overlay) 4.dp else if (lobbyStyle) 6.dp else if (compact) 8.dp else 14.dp, // [59v37]
         ),
-        verticalArrangement = Arrangement.spacedBy(if (overlay) 6.dp else if (compact) 7.dp else 10.dp),
+        verticalArrangement = Arrangement.spacedBy(if (overlay) 6.dp else if (lobbyStyle) 6.dp else if (compact) 7.dp else 10.dp), // [59v37]
     ) {
         items(state.chats, key = { it.id.ifEmpty { it.seq.toString() } }) { chat ->
             val mine = chat.memberId != null && chat.memberId == state.selfId
@@ -4331,8 +4334,8 @@ private fun WatchChatList(
                                     max = if (overlay) 250.dp else 248.dp,
                                 )
                                 .padding(
-                                    horizontal = 10.dp,
-                                    vertical = 6.dp,
+                                    horizontal = if (lobbyStyle) 9.dp else 10.dp, // [59v37]
+                                    vertical = if (lobbyStyle) 5.dp else 6.dp,
                                 ),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -4430,12 +4433,19 @@ private fun WatchChatList(
                     } else {
                         Text(
                             text = chat.content,
-                            style = if (chat.kind == "emoji") {
-                                MaterialTheme.typography.headlineSmall
-                            } else {
-                                MaterialTheme.typography.bodyMedium
+                            style = when { // [59v37] 大厅消息收小一档与输入框协调
+                                chat.kind == "emoji" && lobbyStyle ->
+                                    TextStyle(fontSize = 20.sp, lineHeight = 26.sp)
+                                chat.kind == "emoji" ->
+                                    MaterialTheme.typography.headlineSmall
+                                lobbyStyle ->
+                                    TextStyle(fontSize = 13.sp, lineHeight = 18.sp)
+                                else -> MaterialTheme.typography.bodyMedium
                             },
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(
+                                horizontal = if (lobbyStyle) 10.dp else 12.dp,
+                                vertical = if (lobbyStyle) 6.dp else 8.dp,
+                            ),
                         )
                     }
                 }
@@ -5848,3 +5858,17 @@ for token36 in ["[59v36]", "胶囊输入收小给消息区让高", ".height(40.d
 if "WatchChatInput(compact = true)" not in s36: die36("半屏输入调用被改动")
 print("[59v36] OK")
 PYEOF36
+
+# [59v37] 大厅消息收小断言：lobbyStyle 隔离在位，半屏输入不变。
+python3 - <<'PYEOF37'
+import pathlib, sys
+def die37(m): print("[59v37] ERROR " + m); sys.exit(1)
+P37 = "avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+f37 = pathlib.Path(P37)
+if not f37.exists(): die37("缺失文件 " + P37)
+s37 = f37.read_text(encoding="utf-8")
+for token37 in ["[59v37]", "lobbyStyle = lobbyStyle", "大厅消息收小一档与输入框协调"]:
+    if token37 not in s37: die37("写入后缺 " + token37)
+if "WatchChatInput(compact = true)" not in s37: die37("半屏输入调用被改动")
+print("[59v37] OK")
+PYEOF37
