@@ -34,6 +34,7 @@
 # [59v33] 大厅对齐其他列表页规范：统一 AppTopBarScaffold 顶栏、卡片圆角 16dp、内边距 16/12dp、字号层级与按钮高 48dp，光晕调淡不脱离其他页面。
 # [59v34] 一起看入口页（创建/加入/公开）对齐其他列表页规范：统一顶栏、调淡光晕底、卡片圆角 16dp、开关 titleMedium、按钮高 48dp，不做单独一页。
 # [59v35] 大厅聊天消息区让高：房间码收字号、简介与编辑按钮并排、当前剧目单行、卡间距与面板头栏收紧，消息区能看 4-5 条。
+# [59v36] 大厅胶囊输入编辑区收小：高 44→40dp、图标盒/发送 pill/字号同步收，省高给消息区。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -4828,7 +4829,7 @@ private fun WatchChatInput(
     if (capsule) {
         // [59v32] 大厅胶囊输入框：表情/麦克风在框内、发送在右侧，按住说话切换保留。
         Column(
-            Modifier.padding(horizontal = 12.dp, vertical = 8.dp), // [59v35]
+            Modifier.padding(horizontal = 10.dp, vertical = 6.dp), // [59v35][59v36] 输入区收小给消息区让高
         ) {
             if (showEmoji) {
                 Surface(
@@ -4864,24 +4865,24 @@ private fun WatchChatInput(
             }
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f),
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(20.dp), // [59v36]
                 border = BorderStroke(
                     1.dp,
                     MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(44.dp), // [59v35] 胶囊输入收矮给消息区让高
+                    .height(40.dp), // [59v35][59v36] 胶囊输入收小给消息区让高
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(start = 6.dp, end = 6.dp),
+                        .padding(start = 4.dp, end = 4.dp), // [59v36]
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(32.dp) // [59v36]
                             .clip(CircleShape)
                             .background(
                                 if (showEmoji) {
@@ -4897,15 +4898,15 @@ private fun WatchChatInput(
                             painter = painterResource(R.drawable.ic_watch_emoji),
                             contentDescription = "表情",
                             tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(23.dp),
+                            modifier = Modifier.size(21.dp), // [59v36]
                         )
                     }
                     if (voiceMode) {
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(36.dp)
-                                .clip(RoundedCornerShape(18.dp))
+                                .height(32.dp) // [59v36]
+                                .clip(RoundedCornerShape(16.dp))
                                 .background(
                                     if (recording) {
                                         MaterialTheme.colorScheme.error.copy(alpha = 0.72f)
@@ -4940,7 +4941,7 @@ private fun WatchChatInput(
                                     "按住说话"
                                 },
                                 color = MaterialTheme.colorScheme.onSurface,
-                                style = TextStyle(fontSize = 15.sp, lineHeight = 20.sp),
+                                style = TextStyle(fontSize = 14.sp, lineHeight = 19.sp), // [59v36]
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                             )
@@ -4954,7 +4955,7 @@ private fun WatchChatInput(
                                 Text(
                                     text = "说点什么",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    style = TextStyle(fontSize = 15.sp, lineHeight = 20.sp),
+                                    style = TextStyle(fontSize = 14.sp, lineHeight = 19.sp), // [59v36]
                                     maxLines = 1,
                                 )
                             }
@@ -4965,8 +4966,8 @@ private fun WatchChatInput(
                                 singleLine = true,
                                 textStyle = TextStyle(
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 15.sp,
-                                    lineHeight = 20.sp,
+                                    fontSize = 14.sp, // [59v36]
+                                    lineHeight = 19.sp,
                                 ),
                                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
@@ -4984,7 +4985,7 @@ private fun WatchChatInput(
                     }
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(32.dp) // [59v36]
                             .clip(CircleShape)
                             .clickable(enabled = enabled && !recording) {
                                 voiceMode = !voiceMode
@@ -5002,14 +5003,14 @@ private fun WatchChatInput(
                             ),
                             contentDescription = if (voiceMode) "切换文字输入" else "切换语音输入",
                             tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(23.dp),
+                            modifier = Modifier.size(21.dp), // [59v36]
                         )
                     }
                     Spacer(Modifier.width(2.dp))
                     Box(
                         modifier = Modifier
-                            .height(34.dp)
-                            .clip(RoundedCornerShape(17.dp))
+                            .height(30.dp) // [59v36]
+                            .clip(RoundedCornerShape(15.dp))
                             .background(
                                 MaterialTheme.colorScheme.primary.copy(
                                     alpha = if (text.isBlank()) 0.45f else 1f,
@@ -5019,13 +5020,13 @@ private fun WatchChatInput(
                                 WatchRoomManager.sendChat("text", text)
                                 text = ""
                             }
-                            .padding(horizontal = 16.dp),
+                            .padding(horizontal = 13.dp), // [59v36]
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = "发送",
                             color = MaterialTheme.colorScheme.onPrimary,
-                            style = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
+                            style = TextStyle(fontSize = 13.sp, lineHeight = 19.sp), // [59v36]
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             softWrap = false,
@@ -5833,3 +5834,17 @@ if "displaySmall" in s35: die35("房间码旧大字号仍在")
 if "WatchChatInput(compact = true)" not in s35: die35("半屏输入调用被改动")
 print("[59v35] OK")
 PYEOF35
+
+# [59v36] 大厅胶囊输入收小断言：40dp 高在位，半屏输入不变。
+python3 - <<'PYEOF36'
+import pathlib, sys
+def die36(m): print("[59v36] ERROR " + m); sys.exit(1)
+P36 = "avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+f36 = pathlib.Path(P36)
+if not f36.exists(): die36("缺失文件 " + P36)
+s36 = f36.read_text(encoding="utf-8")
+for token36 in ["[59v36]", "胶囊输入收小给消息区让高", ".height(40.dp)"]:
+    if token36 not in s36: die36("写入后缺 " + token36)
+if "WatchChatInput(compact = true)" not in s36: die36("半屏输入调用被改动")
+print("[59v36] OK")
+PYEOF36
