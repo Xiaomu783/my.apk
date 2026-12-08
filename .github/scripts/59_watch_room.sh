@@ -24,6 +24,7 @@
 # [59v23] 成员同名回落：源对不上时搜成员自己的源，候选逐个试，用不了换下一条。
 # [59v24] 创建页说明收成一句备注。
 # [59v25] 房主状态显示播放中，不显示等待同步。
+# [59v26] 成员只有声音没画面修复：强制重进详情页拉回前台，大厅与首页小条加进入播放入口。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -1583,6 +1584,14 @@ object WatchRoomManager {
         requestSnapshot()
     }
 
+    // [59v26] 大厅/小条“进入播放”入口：把正在跟随的详情页拉回前台看画面。
+    fun enterPlayback() {
+        val playback = _state.value.playback ?: return
+        _state.update { it.copy(syncError = null) }
+        lastNavigationIdentity = ""
+        navigateOrCorrect(playback, force = true)
+    }
+
     fun applyRemoteSoon() {
         correctionJob?.cancel()
         correctionJob = scope.launch {
@@ -1872,7 +1881,9 @@ object WatchRoomManager {
 
     private fun navigateOrCorrect(playback: WatchPlayback, force: Boolean) {
         val local = localPlaybackInput()
-        if (local != null && sameIdentity(local, playback)) {
+        // [59v26] force 时本地已在播同一集也要重进详情页：成员退回大厅/首页后只有声音没画面，
+        // 不能只纠偏不导航。
+        if (!force && local != null && sameIdentity(local, playback)) {
             clearSyncError()
             correctMemberPlayback(playback)
             return
@@ -1891,7 +1902,7 @@ object WatchRoomManager {
             .putExtra(EXTRA_WATCH_LINE, playback.lineFlag)
             .putExtra(EXTRA_WATCH_EPISODE_INDEX, playback.episodeIndex)
             .putExtra(EXTRA_WATCH_EPISODE_NAME, playback.episodeName)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP) // [59v26] 拉回已有详情页，不让大厅压在上面
         runCatching { context.startActivity(intent) }
             .onFailure {
                 reportSyncError("无法打开房主正在播放的剧集，请重试")
@@ -3176,6 +3187,15 @@ private fun WatchRoomLobby(
             onClose = null,
         )
         Spacer(Modifier.height(16.dp))
+        if (state.playback != null) { // [59v26] 已开播：大厅直接进播放，不用去浏览找入口
+            Button(
+                onClick = { WatchRoomManager.enterPlayback() },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("进入播放")
+            }
+            Spacer(Modifier.height(12.dp))
+        }
         Button(onClick = onBrowse, modifier = Modifier.fillMaxWidth()) {
             Text(if (state.isOwner) "去选剧（房间保持连接）" else "去浏览（房主播放后自动跟随）")
         }
@@ -4526,18 +4546,20 @@ private fun WatchVoiceHoldButton(
 fun WatchRoomBar(
     modifier: Modifier = Modifier,
     showRoomCode: Boolean = true,
+    enterPlaybackOnClick: Boolean = false, // [59v26] 首页小条播放中点进播放
     onClick: () -> Unit,
 ) {
     val context = LocalContext.current
     val state by WatchRoomManager.state.collectAsState()
     LaunchedEffect(Unit) { WatchRoomManager.ensureInit(context) }
     if (!state.inRoom) return
+    val canEnterPlayback = enterPlaybackOnClick && !state.isOwner && state.playback?.playing == true // [59v26]
     Surface(
         color = Color.Black.copy(alpha = 0.38f),
         contentColor = Color.White,
         shape = RoundedCornerShape(13.dp),
         shadowElevation = 0.dp,
-        modifier = modifier.clickable(onClick = onClick),
+        modifier = modifier.clickable { if (canEnterPlayback) WatchRoomManager.enterPlayback() else onClick() }, // [59v26]
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
@@ -4551,7 +4573,7 @@ fun WatchRoomBar(
             )
             Spacer(Modifier.width(6.dp))
             Text(
-                text = if (showRoomCode) "一起看 ${state.roomCode} · ${state.onlineCount}/${state.capacity}人" else "一起看 · ${state.onlineCount}/${state.capacity}人", // [59v22] 半屏剧名行不显示房间号
+                text = (if (showRoomCode) "一起看 ${state.roomCode} · ${state.onlineCount}/${state.capacity}人" else "一起看 · ${state.onlineCount}/${state.capacity}人") + if (canEnterPlayback) " · 进入播放" else "", // [59v22][59v26] 半屏剧名行不显示房间号；播放中首页小条点进播放
                 style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
             )
@@ -4740,3 +4762,29 @@ for k23 in ["[59v23]", "startWatchFallback", "tryNextWatchCandidate"]:
     if k23 not in s23: die23("写入后缺 " + k23)
 print("[59v23] OK")
 PYEOF23
+
+# [59v26] 首页小条播放中点进播放（MainScreen 已有 [59v1] 时 v1 块会跳过，故单独补丁）
+python3 - <<'PYEOF26'
+import pathlib, sys
+def die26(m): print("[59v26] ERROR " + m); sys.exit(1)
+P26 = "avbox/app/src/main/java/com/github/avbox/osc/ui/page/MainScreen.kt"
+f26 = pathlib.Path(P26)
+if not f26.exists(): die26("缺失文件 " + P26)
+s26 = f26.read_text(encoding="utf-8")
+if "[59v26]" not in s26:
+    old26 = "                onClick = { WatchRoomActivity.start(context) },\n            )\n            SheetHost(sheetHost)"
+    new26 = "                enterPlaybackOnClick = true, // [59v26] 播放中小条点进播放\n                onClick = { WatchRoomActivity.start(context) },\n            )\n            SheetHost(sheetHost)"
+    n26 = s26.count(old26)
+    if n26 != 1: die26("MainScreen 小条锚点异常（期望 1，实际 " + str(n26) + "）")
+    s26 = s26.replace(old26, new26, 1)
+    f26.write_text(s26, encoding="utf-8")
+for rel26, token26 in [
+    ("avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt", "fun enterPlayback()"),
+    ("avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt", "FLAG_ACTIVITY_CLEAR_TOP"),
+    ("avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt", "进入播放"),
+    (P26, "enterPlaybackOnClick = true"),
+]:
+    t26 = pathlib.Path(rel26).read_text(encoding="utf-8")
+    if token26 not in t26 or "[59v26]" not in t26: die26("写入后缺 " + token26 + " in " + rel26)
+print("[59v26] OK")
+PYEOF26
