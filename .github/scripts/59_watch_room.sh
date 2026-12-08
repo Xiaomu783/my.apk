@@ -38,6 +38,7 @@
 # [59v38] 大厅键盘弹起输入框可见：WatchRoomActivity 加 adjustResize（原默认 adjustPan 整窗上推把聊天顶没）、大厅面板去双重 imePadding、键盘弹起隐藏底部按钮区保胶囊输入贴键盘上方。
 # [59v37] 大厅消息字体收小一档、气泡内边距同步收，整页字号层级与间距协调；半屏/抽屉/全屏不变。
 # [59v39] 半屏编辑区合一条胶囊输入框（表情/麦克风框内、发送右侧）+消息字号同大厅；键盘弹起隐藏房间卡与退出行、去双重 imePadding，胶囊贴键盘上方。
+# [59v40] 半屏键盘态胶囊输入被键盘盖住修复：DetailActivity 是 edge-to-edge，adjustResize 不缩 Compose 高度，半屏面板加回 imePadding（外层无 imePadding，非双重），消息区 weight 压缩、胶囊贴键盘上方；大厅不动。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -3603,7 +3604,8 @@ fun WatchRoomHalfPanel(
     Column(
         modifier = modifier
             .background(MaterialTheme.colorScheme.surface)
-            .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 14.dp), // [59v39] DetailActivity 已 adjustResize，再 imePadding 会双倍压扁聊天
+            .imePadding() // [59v39][59v40] edge-to-edge 下 adjustResize 不缩高度，须 imePadding 保胶囊贴键盘上方
+            .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 14.dp),
     ) {
         if (!imeVisible) { // [59v39]
         Card(
@@ -5924,3 +5926,16 @@ for token39 in ["[59v39]", "WatchChatInput(compact = true, capsule = true)", "�
 if "WatchChatInput(compact = true)" in s39: die39("半屏旧两行输入仍在")
 print("[59v39] OK")
 PYEOF39
+
+# [59v40] 半屏键盘态断言：面板 imePadding 在位（edge-to-edge 须手动避键盘）、胶囊输入与 ime 隐藏保留。
+python3 - <<'PYEOF40'
+import pathlib, sys
+def die40(m): print("[59v40] ERROR " + m); sys.exit(1)
+P40 = "avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+f40 = pathlib.Path(P40)
+if not f40.exists(): die40("缺失文件 " + P40)
+s40 = f40.read_text(encoding="utf-8")
+for token40 in ["[59v40]", ".imePadding() // [59v39][59v40]", "WatchChatInput(compact = true, capsule = true)", "键盘弹起隐藏房间卡与退出行"]:
+    if token40 not in s40: die40("写入后缺 " + token40)
+print("[59v40] OK")
+PYEOF40
