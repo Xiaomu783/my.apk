@@ -35,6 +35,7 @@
 # [59v34] 一起看入口页（创建/加入/公开）对齐其他列表页规范：统一顶栏、调淡光晕底、卡片圆角 16dp、开关 titleMedium、按钮高 48dp，不做单独一页。
 # [59v35] 大厅聊天消息区让高：房间码收字号、简介与编辑按钮并排、当前剧目单行、卡间距与面板头栏收紧，消息区能看 4-5 条。
 # [59v36] 大厅胶囊输入编辑区收小：高 44→40dp、图标盒/发送 pill/字号同步收，省高给消息区。
+# [59v38] 大厅键盘弹起输入框可见：WatchRoomActivity 加 adjustResize（原默认 adjustPan 整窗上推把聊天顶没）、大厅面板去双重 imePadding、键盘弹起隐藏底部按钮区保胶囊输入贴键盘上方。
 # [59v37] 大厅消息字体收小一档、气泡内边距同步收，整页字号层级与间距协调；半屏/抽屉/全屏不变。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
@@ -154,7 +155,7 @@ patch_file(
             "Manifest Activity",
             '        <activity android:name=".ui.ConfigSyncActivity" android:exported="false" /> <!-- [57v1] -->\n',
             '        <activity android:name=".ui.ConfigSyncActivity" android:exported="false" /> <!-- [57v1] -->\n'
-            '        <activity android:name=".ui.WatchRoomActivity" android:exported="false" /> <!-- [59v1] -->\n',
+            '        <activity android:name=".ui.WatchRoomActivity" android:exported="false" android:windowSoftInputMode="adjustResize" /> <!-- [59v1][59v38] -->\n',
         ),
     ],
 )
@@ -2412,7 +2413,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.WindowInsets // [59v38]
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible // [59v38]
 import androidx.compose.foundation.layout.offset // [59v32]
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -3054,6 +3057,7 @@ private fun WatchRoomLobby(
 
     // [59v32][59v33] 大厅光晕底调淡 + 统一顶栏/卡片规范，一页看完（聊天卡 weight 填满，不滚动）。
     val lobbyDark = AppThemeState.isDark(isSystemInDarkTheme())
+    val imeVisible = WindowInsets.isImeVisible // [59v38] 键盘弹起隐藏底部按钮区，保输入框可见
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -3301,6 +3305,7 @@ private fun WatchRoomLobby(
             onClose = null,
             lobbyStyle = true, // [59v32] 大厅毛玻璃卡 + 胶囊输入框
         )
+        if (!imeVisible) { // [59v38] 键盘弹起收起底部按钮区，胶囊输入贴键盘上方可见可发送
         Spacer(Modifier.height(10.dp)) // [59v35]
         // [59v32] 开播后进入播放与去选剧/去浏览并排一行；没开播只有去选剧/去浏览大按钮。
         if (state.playback != null) { // [59v26] 已开播：大厅直接进播放，不用去浏览找入口
@@ -3359,6 +3364,7 @@ private fun WatchRoomLobby(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        } // [59v38]
     }
     }
     }
@@ -3477,7 +3483,7 @@ fun WatchRoomPanel(
         } else {
             null
         },
-        modifier = modifier.imePadding(),
+        modifier = if (lobbyStyle) modifier else modifier.imePadding(), // [59v38] 大厅外层已 imePadding，面板再加会双倍顶没聊天
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             // [59v6] 横屏弹窗高度有限：压缩头栏/页签/输入区，聊天记录优先。
@@ -5872,3 +5878,29 @@ for token37 in ["[59v37]", "lobbyStyle = lobbyStyle", "大厅消息收小一档�
 if "WatchChatInput(compact = true)" not in s37: die37("半屏输入调用被改动")
 print("[59v37] OK")
 PYEOF37
+
+# [59v38] 大厅键盘输入可见：manifest adjustResize 升级补丁 + 断言。
+python3 - <<'PYEOF38'
+import pathlib, sys
+def die38(m): print("[59v38] ERROR " + m); sys.exit(1)
+M38 = "avbox/app/src/main/AndroidManifest.xml"
+fm38 = pathlib.Path(M38)
+if not fm38.exists(): die38("缺失文件 " + M38)
+m38 = fm38.read_text(encoding="utf-8")
+old38 = '<activity android:name=".ui.WatchRoomActivity" android:exported="false" /> <!-- [59v1] -->'
+new38 = '<activity android:name=".ui.WatchRoomActivity" android:exported="false" android:windowSoftInputMode="adjustResize" /> <!-- [59v1][59v38] -->'
+if new38 not in m38:
+    if m38.count(old38) != 1: die38("WatchRoomActivity manifest 锚点异常")
+    m38 = m38.replace(old38, new38, 1)
+    fm38.write_text(m38, encoding="utf-8")
+if 'android:windowSoftInputMode="adjustResize"' not in fm38.read_text(encoding="utf-8"):
+    die38("adjustResize 未写入 manifest")
+P38 = "avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+f38 = pathlib.Path(P38)
+if not f38.exists(): die38("缺失文件 " + P38)
+s38 = f38.read_text(encoding="utf-8")
+for token38 in ["[59v38]", "WindowInsets.isImeVisible", "if (!imeVisible)", "if (lobbyStyle) modifier else modifier.imePadding()"]:
+    if token38 not in s38: die38("写入后缺 " + token38)
+if "WatchChatInput(compact = true)" not in s38: die38("半屏输入调用被改动")
+print("[59v38] OK")
+PYEOF38
