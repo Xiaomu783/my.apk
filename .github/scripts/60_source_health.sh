@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# [60v1][60v2] 源测活探到能播 + 订阅源列表两排并列小字，选中框住整格，首页加载完成再探
+# [60v1][60v2][60v3] 源测活探分类列表 + 订阅源列表两排并列小字，选中框住整格，首页加载完成再探
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 mkdir -p avbox/app/src/main/java/com/github/avbox/osc/ui/page
@@ -26,7 +26,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 
-// [60v1][60v2] 源测活探到能播：首页第一条 -> 详情 -> 播放地址，能出地址才绿。
+// [60v1][60v2][60v3] 源测活探分类列表：首页分类 -> 第一类影片列表，有数据算活，不碰详情播放防副作用。
 object SourceHealth {
 
     data class Health(val ms: Long, val ok: Boolean, val at: Long)
@@ -35,14 +35,14 @@ object SourceHealth {
     val state: StateFlow<Map<String, Health>> = _state.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val semaphore = Semaphore(6)
+    private val semaphore = Semaphore(4) // [60v3]
     private val client = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(6, TimeUnit.SECONDS)
         .build()
 
     private const val CACHE_MS = 5 * 60 * 1000L
-    private const val TIMEOUT_MS = 10000L
+    private const val TIMEOUT_MS = 8000L // [60v3]
 
     fun probe(sources: List<SourceBean>) {
         val now = System.currentTimeMillis()
@@ -67,7 +67,7 @@ object SourceHealth {
         val start = System.currentTimeMillis()
         val ok = BoundedCall.call(Callable<Boolean> {
             runCatching {
-                if (bean.type == 3) probeSpiderPlayable(bean) else probeApiAlive(bean)
+                if (bean.type == 3) probeSpiderCategory(bean) else probeApiAlive(bean)
             }.getOrDefault(false)
         }, TIMEOUT_MS, "echo--source-health--" + bean.key) ?: false
         return Health(
@@ -77,28 +77,20 @@ object SourceHealth {
         )
     }
 
-    private fun probeSpiderPlayable(bean: SourceBean): Boolean {
+    private fun probeSpiderCategory(bean: SourceBean): Boolean {
         val spider = ApiConfig.get().getCSP(bean)
         val home = SpiderReaper.track(spider) { spider.homeContent(true) }
         if (home.isNullOrEmpty()) return false
-        val list = JSONObject(home).optJSONArray("list") ?: return false
-        if (list.length() == 0) return false
-        val vodId = list.optJSONObject(0)?.optString("vod_id").orEmpty()
-        if (vodId.isEmpty()) return false
-        val detail = SpiderReaper.track(spider) { spider.detailContent(arrayListOf(vodId)) }
-        if (detail.isNullOrEmpty()) return false
-        val vod = JSONObject(detail).optJSONArray("list")?.optJSONObject(0) ?: return false
-        val flag = vod.optString("vod_play_from").split("$$$").firstOrNull().orEmpty()
-        val playUrl = vod.optString("vod_play_url").split("$$$").firstOrNull().orEmpty()
-        val episode = playUrl.split("#").firstOrNull().orEmpty()
-        val episodeUrl = episode.substringAfter("$", episode)
-        if (episodeUrl.isEmpty()) return false
-        val play = SpiderReaper.track(spider) {
-            spider.playerContent(flag, episodeUrl, ApiConfig.get().vipParseFlags)
+        val classes = JSONObject(home).optJSONArray("class") ?: return false
+        if (classes.length() == 0) return false
+        val typeId = classes.optJSONObject(0)?.optString("type_id").orEmpty()
+        if (typeId.isEmpty()) return false
+        val category = SpiderReaper.track(spider) {
+            spider.categoryContent(typeId, "1", true, HashMap())
         }
-        if (play.isNullOrEmpty()) return false
-        val url = JSONObject(play).optString("url")
-        return url.startsWith("http")
+        if (category.isNullOrEmpty()) return false
+        val list = JSONObject(category).optJSONArray("list") ?: return false
+        return list.length() > 0
     }
 
     private fun probeApiAlive(bean: SourceBean): Boolean {
