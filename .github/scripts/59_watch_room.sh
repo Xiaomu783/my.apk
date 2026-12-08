@@ -29,6 +29,7 @@
 # [59v28] 半屏观影室整体排版：房间信息卡/成员头像排/聊天卡/退出，贴满视频下方无详情残留。
 # [59v29] 同步收敛：seek 阈值 1800ms、平滑追赶按偏差比例放大、缓冲中不 seek、本地纠偏 1 秒一次。
 # [59v30] 修分钟级偏差：同集不同线路也纠偏、缓冲中大偏差照样 seek、房主位置读到 0 不覆盖权威进度。
+# [59v31] 全场景同步审计：导航失败有限重试、同名回落每集重置、房主换线/换源发布新身份、快照防旧覆盖。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -5191,3 +5192,225 @@ if "return local.lineFlag == playback.lineFlag" in s30:
     die30("sameIdentity 仍要求 lineFlag 全等，成员换线路永不纠偏")
 print("[59v30] OK")
 PYEOF30
+
+# [59v31] 全场景同步审计修复：导航失败有限重试、同名回落每集重置、
+# 房主换线/换源发布新身份、快照防旧覆盖、成员准备中限频 seek、暂停片头也拉成员。
+python3 - <<'PYEOF31'
+import pathlib, sys
+def die31(m): print("[59v31] ERROR " + m); sys.exit(1)
+def patch31(rel, pairs):
+    f = pathlib.Path(rel)
+    if not f.exists(): die31("缺失文件 " + rel)
+    t = f.read_text(encoding="utf-8")
+    if "[59v31]" not in t:
+        for old, new in pairs:
+            n = t.count(old)
+            if n != 1: die31(rel + " 锚点异常（期望 1，实际 " + str(n) + "）: " + old[:80])
+            t = t.replace(old, new, 1)
+        f.write_text(t, encoding="utf-8")
+    if "[59v31]" not in t: die31("写入后缺 [59v31] in " + rel)
+    return t
+
+manager31 = patch31(
+    "avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt",
+    [
+        (
+            "    @Volatile private var lastNavigationIdentity: String = \"\"\n",
+            "    @Volatile private var lastNavigationIdentity: String = \"\"\n"
+            "    @Volatile private var navigationMatchedIdentity: String = \"\" // [59v31] 导航后本地真跟上过才算成功\n"
+            "    @Volatile private var navigationAttempts: Int = 0 // [59v31] 导航失败有限重试，防详情加载失败后永不拉回\n"
+            "    @Volatile private var lastNavigationAtMs: Long = 0L // [59v31]\n",
+        ),
+        (
+            "    fun retrySync() {\n"
+            "        val playback = _state.value.playback ?: return\n"
+            "        _state.update { it.copy(syncError = null) }\n"
+            "        lastNavigationIdentity = \"\"\n",
+            "    fun retrySync() {\n"
+            "        val playback = _state.value.playback ?: return\n"
+            "        _state.update { it.copy(syncError = null) }\n"
+            "        lastNavigationIdentity = \"\"\n"
+            "        navigationMatchedIdentity = \"\" // [59v31]\n"
+            "        navigationAttempts = 0 // [59v31]\n",
+        ),
+        (
+            "    fun enterPlayback() {\n"
+            "        val playback = _state.value.playback ?: return\n"
+            "        _state.update { it.copy(syncError = null) }\n"
+            "        lastNavigationIdentity = \"\"\n",
+            "    fun enterPlayback() {\n"
+            "        val playback = _state.value.playback ?: return\n"
+            "        _state.update { it.copy(syncError = null) }\n"
+            "        lastNavigationIdentity = \"\"\n"
+            "        navigationMatchedIdentity = \"\" // [59v31]\n"
+            "        navigationAttempts = 0 // [59v31]\n",
+        ),
+        (
+            "            \"playback.updated\" -> {\n"
+            "                val playback = parsePlayback(json.optJSONObject(\"playback\"), serverTime) ?: return\n"
+            "                acceptPlayback(playback)\n"
+            "            }\n",
+            "            \"playback.updated\" -> {\n"
+            "                val playback = parsePlayback(json.optJSONObject(\"playback\"), serverTime)\n"
+            "                if (playback == null) { // [59v31] 房主清空播放，成员不能继续跟旧剧\n"
+            "                    val clearSeq = json.optLong(\"seq\", 0L)\n"
+            "                    if (clearSeq >= lastSeq) {\n"
+            "                        lastSeq = clearSeq\n"
+            "                        lastNavigationIdentity = \"\"\n"
+            "                        _state.update { it.copy(playback = null) }\n"
+            "                    }\n"
+            "                } else {\n"
+            "                    acceptPlayback(playback)\n"
+            "                }\n"
+            "            }\n",
+        ),
+        (
+            "        if (playback != null && playback.seq >= lastSeq) lastSeq = playback.seq\n",
+            "        // [59v31] 快照可能与更新的 playback.updated 乱序到达，旧快照不能覆盖新进度。\n"
+            "        val acceptSnapshotPlayback = json.optLong(\"seq\", 0L) >= lastSeq\n"
+            "        if (acceptSnapshotPlayback && playback != null && playback.seq >= lastSeq) {\n"
+            "            lastSeq = playback.seq\n"
+            "        }\n",
+        ),
+        (
+            "                playback = playback ?: current.playback,\n",
+            "                playback = if (acceptSnapshotPlayback) playback else current.playback, // [59v31]\n",
+        ),
+        (
+            "        if (playback != null && !_state.value.isOwner) {\n"
+            "            navigateOrCorrect(playback, force = false)\n"
+            "        }\n"
+            "    }\n"
+            "\n"
+            "    private fun applyRoomAndMembers(json: JSONObject) {\n",
+            "        if (acceptSnapshotPlayback && playback != null && !_state.value.isOwner) { // [59v31]\n"
+            "            navigateOrCorrect(playback, force = false)\n"
+            "        }\n"
+            "    }\n"
+            "\n"
+            "    private fun applyRoomAndMembers(json: JSONObject) {\n",
+        ),
+        (
+            "        if (!force && local != null && sameIdentity(local, playback)) {\n"
+            "            clearSyncError()\n"
+            "            correctMemberPlayback(playback)\n"
+            "            return\n"
+            "        }\n"
+            "        if (!force && !playback.playing && playback.positionMs <= 1000L) return\n"
+            "        if (!force && lastNavigationIdentity == playback.identityKey) {\n"
+            "            // [59v30] 已导航过同一集不再重复跳页，但纠偏不能停，否则差几分钟没人拉回。\n"
+            "            correctMemberPlayback(playback)\n"
+            "            return\n"
+            "        }\n"
+            "        val context = AppContextHolder.context() ?: return\n"
+            "        lastNavigationIdentity = playback.identityKey\n",
+            "        if (!force && local != null && sameIdentity(local, playback)) {\n"
+            "            navigationMatchedIdentity = playback.identityKey // [59v31]\n"
+            "            clearSyncError()\n"
+            "            correctMemberPlayback(playback)\n"
+            "            return\n"
+            "        }\n"
+            "        // [59v31] 房主暂停在片头也要把成员拉到同一集，不能成员自己播别的。\n"
+            "        if (!force && lastNavigationIdentity == playback.identityKey) {\n"
+            "            // [59v30] 已导航过同一集不再重复跳页，但纠偏不能停，否则差几分钟没人拉回。\n"
+            "            // [59v31] 导航后本地从没跟上（详情加载/回落失败）则隔 15 秒重试，最多 3 次；\n"
+            "            // 已跟上后成员退回大厅浏览不强拉，靠进入播放入口回来。\n"
+            "            val canRetry = navigationMatchedIdentity != playback.identityKey &&\n"
+            "                navigationAttempts < 3 &&\n"
+            "                System.currentTimeMillis() - lastNavigationAtMs > 15_000L\n"
+            "            if (!canRetry) {\n"
+            "                correctMemberPlayback(playback)\n"
+            "                return\n"
+            "            }\n"
+            "        }\n"
+            "        val context = AppContextHolder.context() ?: return\n"
+            "        if (lastNavigationIdentity != playback.identityKey) navigationAttempts = 0 // [59v31]\n"
+            "        navigationAttempts += 1 // [59v31]\n"
+            "        lastNavigationAtMs = System.currentTimeMillis() // [59v31]\n"
+            "        navigationMatchedIdentity = \"\" // [59v31]\n"
+            "        lastNavigationIdentity = playback.identityKey\n",
+        ),
+        (
+            "        val buffering = player.playState == PlayState.BUFFERING\n"
+            "        if (!playback.playing) {\n",
+            "        val buffering = player.playState == PlayState.BUFFERING\n"
+            "        // [59v31] 成员准备中位置读到 0 时限频 seek，免得每秒跳一次把缓冲打断。\n"
+            "        if (player.currentPosition <= 0L && player.duration <= 0L && abs(diff) > 6000L) {\n"
+            "            if (System.currentTimeMillis() - lastSeekAtMs > 4000L) {\n"
+            "                lastSeekAtMs = System.currentTimeMillis()\n"
+            "                player.seekTo(target)\n"
+            "            }\n"
+            "            player.setSpeed(playback.speed.toFloat())\n"
+            "            return\n"
+            "        }\n"
+            "        if (!playback.playing) {\n",
+        ),
+        (
+            "                    current.playback?.let { correctMemberPlayback(it) }\n",
+            "                    // [59v31] 周期走 navigateOrCorrect：漏收更新/导航失败也能补拉，已跟上不强拉。\n"
+            "                    current.playback?.let { navigateOrCorrect(it, force = false) }\n",
+        ),
+        (
+            "        // [59v30] 房主切集/重连准备中 currentPosition/duration 读到 0 时不上报，\n",
+            "        // [59v31] 房主换线路/换源后身份变了要发布新身份，只 sync 位置成员还停在旧线路。\n"
+            "        val exactIdentity = local.sourceKey == authoritative.sourceKey &&\n"
+            "            local.vodId == authoritative.vodId &&\n"
+            "            local.lineFlag == authoritative.lineFlag &&\n"
+            "            local.episodeIndex == authoritative.episodeIndex &&\n"
+            "            local.episodeName == authoritative.episodeName\n"
+            "        if (!exactIdentity && (forceIdentity || ownerPublishArmed)) {\n"
+            "            publishOwnerPlayback(local, forceSet = true)\n"
+            "            return\n"
+            "        }\n"
+            "        // [59v30] 房主切集/重连准备中 currentPosition/duration 读到 0 时不上报，\n",
+        ),
+    ],
+)
+
+detail31 = patch31(
+    "avbox/app/src/main/java/com/github/avbox/osc/ui/DetailViewModel.kt",
+    [
+        (
+            "        } else {\n"
+            "            null\n"
+            "        }\n"
+            "        return DetailNavStack.Target(\n",
+            "        } else {\n"
+            "            null\n"
+            "        }\n"
+            "        if (pendingWatchRoom != null) { // [59v31] 新一集重新给同名回落机会\n"
+            "            watchFallbackTried = false\n"
+            "            watchFallbackActive = false\n"
+            "        }\n"
+            "        return DetailNavStack.Target(\n",
+        ),
+        (
+            "            episodeName = bundle.getString(WatchRoomManager.EXTRA_WATCH_EPISODE_NAME, \"\").orEmpty(),\n"
+            "        )\n"
+            "        if (vodInfo != null) applyPendingWatchRoomSelection()\n",
+            "            episodeName = bundle.getString(WatchRoomManager.EXTRA_WATCH_EPISODE_NAME, \"\").orEmpty(),\n"
+            "        )\n"
+            "        watchFallbackTried = false // [59v31] 切集/换剧后回落标志不能残留\n"
+            "        watchFallbackActive = false // [59v31]\n"
+            "        if (vodInfo != null) applyPendingWatchRoomSelection()\n",
+        ),
+        (
+            "        if (chosenFlag == null || chosenIndex < 0) {\n"
+            "            if (!sameSource && tryNextWatchCandidate()) return\n"
+            "            if (!sameSource && startWatchFallback(pending)) return\n",
+            "        if (chosenFlag == null || chosenIndex < 0) {\n"
+            "            // [59v31] 同源详情缺这一集时也走同名回落，不能直接停大厅。\n"
+            "            if (tryNextWatchCandidate()) return\n"
+            "            if (startWatchFallback(pending)) return\n",
+        ),
+    ],
+)
+
+for token31 in ["navigationAttempts < 3", "acceptSnapshotPlayback", "exactIdentity"]:
+    if token31 not in manager31: die31("WatchRoomManager 写入后缺 " + token31)
+if "playback.positionMs <= 1000L) return" in manager31:
+    die31("暂停片头不拉成员的旧逻辑仍在")
+for token31 in ["watchFallbackTried = false", "同源详情缺这一集"]:
+    if token31 not in detail31: die31("DetailViewModel 写入后缺 " + token31)
+print("[59v31] OK")
+PYEOF31
