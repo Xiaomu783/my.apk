@@ -1826,3 +1826,53 @@ for k in ["[58v11]", "searchBuiltinMatch", "danmuMatchFileName", "danmuMatchBase
 pathlib.Path(P).write_text(s, encoding="utf-8")
 print("[58v11] OK")
 PYEOF
+
+# [58v12] 弹幕设置弹窗加弹幕开关（开启/关闭，与偏好设置同一开关，立即生效）。
+python3 - <<'PYEOF12'
+import pathlib, sys
+def die12(m): print("[58v12] ERROR " + m); sys.exit(1)
+P12 = "app/src/main/java/com/github/avbox/osc/ui/player/DanmuSheets.kt"
+f12 = pathlib.Path(P12)
+if not f12.exists(): die12("缺失文件 " + P12)
+s12 = f12.read_text(encoding="utf-8")
+if "[58v12]" not in s12:
+    def rep12(old, new, label):
+        global s12
+        n = s12.count(old)
+        if n != 1: die12(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+        s12 = s12.replace(old, new, 1)
+    rep12(
+        "            var alpha by remember { mutableIntStateOf(Math.round(DanmuSettingsState.config.alpha * 100)) }\n",
+        "            var alpha by remember { mutableIntStateOf(Math.round(DanmuSettingsState.config.alpha * 100)) }\n"
+        "            var openIdx by remember { mutableIntStateOf(if (DanmuSettingsState.config.open) 0 else 1) } // [58v12]\n",
+        "v12 开关状态",
+    )
+    rep12(
+        "                        alpha = Math.round(DanmuSettingsState.config.alpha * 100)\n",
+        "                        alpha = Math.round(DanmuSettingsState.config.alpha * 100)\n"
+        "                        openIdx = if (DanmuSettingsState.config.open) 0 else 1 // [58v12]\n",
+        "v12 重置同步",
+    )
+    rep12(
+        "            SheetLabelRow(stringResource(R.string.danmu_online)) {\n",
+        "            SheetLabelRow(stringResource(R.string.settings_danmu_switch)) { // [58v12]\n"
+        "                SheetChipRow(\n"
+        "                    listOf(\n"
+        "                        stringResource(R.string.common_on),\n"
+        "                        stringResource(R.string.common_off),\n"
+        "                    ),\n"
+        "                    openIdx,\n"
+        "                    onSelect = { idx ->\n"
+        "                        openIdx = idx\n"
+        "                        DanmuSettingsState.open = idx == 0\n"
+        "                        postSettings(true)\n"
+        "                    })\n"
+        "            }\n"
+        "            SheetLabelRow(stringResource(R.string.danmu_online)) {\n",
+        "v12 开关行",
+    )
+    f12.write_text(s12, encoding="utf-8")
+for k in ["[58v12]", "settings_danmu_switch", "DanmuSettingsState.open = idx == 0"]:
+    if k not in s12: die12("写入后缺 " + k)
+print("[58v12] OK")
+PYEOF12
