@@ -27,6 +27,8 @@
 # [59v26] 成员只有声音没画面修复：强制重进详情页拉回前台，大厅与首页小条加进入播放入口。
 # [59v27] 一起看播放中半屏：视频下方换观影室面板（聊天/成员/退出），不显示选集/线路/换源/演员。
 # [59v28] 半屏观影室整体排版：房间信息卡/成员头像排/聊天卡/退出，贴满视频下方无详情残留。
+# [59v29] 同步收敛：seek 阈值 1800ms、平滑追赶按偏差比例放大、缓冲中不 seek、本地纠偏 1 秒一次。
+# [59v30] 修分钟级偏差：同集不同线路也纠偏、缓冲中大偏差照样 seek、房主位置读到 0 不覆盖权威进度。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -1548,7 +1550,15 @@ object WatchRoomManager {
         val message = JSONObject()
             .put("type", "playback.control")
             .put("action", action)
-            .put("positionMs", positionMs ?: local.positionMs)
+            // [59v30] 本地位置读到 0（准备中）时用权威位置兜底，不把成员拉回片头。
+            .put(
+                "positionMs",
+                positionMs ?: if (local.positionMs <= 0L && local.durationMs <= 0L) {
+                    authoritative.positionMs
+                } else {
+                    local.positionMs
+                },
+            )
             .put("durationMs", local.durationMs)
             .put("playing", playing ?: local.playing)
             .put("speed", safeSpeed(speed ?: local.speed))
@@ -1900,7 +1910,11 @@ object WatchRoomManager {
             return
         }
         if (!force && !playback.playing && playback.positionMs <= 1000L) return
-        if (!force && lastNavigationIdentity == playback.identityKey) return
+        if (!force && lastNavigationIdentity == playback.identityKey) {
+            // [59v30] 已导航过同一集不再重复跳页，但纠偏不能停，否则差几分钟没人拉回。
+            correctMemberPlayback(playback)
+            return
+        }
         val context = AppContextHolder.context() ?: return
         lastNavigationIdentity = playback.identityKey
         val intent = Intent()
@@ -1948,7 +1962,9 @@ object WatchRoomManager {
             player.resume()
         }
         // [59v29] 缓冲中不 seek 不变速，等缓冲结束再纠偏，免得越跳越卡。
-        if (buffering) {
+        // [59v30] 但偏差超 6 秒（中途加入/重连差几分钟）缓冲中也要 seek 对齐，
+        // 否则成员卡在缓冲态时永远不纠偏；seekTo 在 BUFFERING 态是允许的。
+        if (buffering && abs(diff) <= 6000L) {
             player.setSpeed(playback.speed.toFloat())
             return
         }
@@ -2005,6 +2021,13 @@ object WatchRoomManager {
             val shouldPublish = forceIdentity || ownerPublishArmed ||
                 (local.playing && (authoritative == null || authoritative.playing))
             if (shouldPublish) publishOwnerPlayback(local, forceSet = true)
+            return
+        }
+        // [59v30] 房主切集/重连准备中 currentPosition/duration 读到 0 时不上报，
+        // 免得把权威进度覆盖成 0、成员被拉回片头差几分钟。
+        if (local.positionMs <= 0L && local.durationMs <= 0L &&
+            authoritative.positionMs > 5000L
+        ) {
             return
         }
         send(
@@ -2094,7 +2117,9 @@ object WatchRoomManager {
         val episodeMatches = local.episodeIndex == playback.episodeIndex ||
             (local.episodeName.isNotEmpty() && local.episodeName == playback.episodeName)
         if (local.sourceKey == playback.sourceKey && local.vodId == playback.vodId) {
-            return local.lineFlag == playback.lineFlag && episodeMatches
+            // [59v30] 线路名两边可能不同（夸克原画#编号/回落线路），同源同剧同集就纠偏；
+            // 旧版要求 lineFlag 全等，成员选了别的线路时 sameIdentity 常假、永不纠偏，差几分钟。
+            return episodeMatches
         }
         // [59v23] 同名回落：成员用自己的源播同名同集，也算跟上，不再反复跳转。
         return playback.title.isNotEmpty() && local.title.trim() == playback.title.trim() && episodeMatches
@@ -5151,3 +5176,18 @@ for token28 in ["fun WatchRoomHalfPanel(", "horizontalScroll", "[59v28]"]:
 if "[59v28]" not in s28: die28("DetailContent 写入后缺 [59v28]")
 print("[59v28] OK")
 PYEOF28
+
+# [59v30] 分钟级偏差修复断言：生成文件必须含三处修复，缺一处大声失败。
+python3 - <<'PYEOF30'
+import pathlib, sys
+def die30(m): print("[59v30] ERROR " + m); sys.exit(1)
+P30 = "avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt"
+f30 = pathlib.Path(P30)
+if not f30.exists(): die30("缺失文件 " + P30)
+s30 = f30.read_text(encoding="utf-8")
+for token30 in ["[59v30]", "buffering && abs(diff) <= 6000L", "authoritative.positionMs > 5000L"]:
+    if token30 not in s30: die30("WatchRoomManager 写入后缺 " + token30)
+if "return local.lineFlag == playback.lineFlag" in s30:
+    die30("sameIdentity 仍要求 lineFlag 全等，成员换线路永不纠偏")
+print("[59v30] OK")
+PYEOF30
