@@ -33,6 +33,7 @@
 # [59v32] 大厅花哨抽象改版：光晕底+毛玻璃卡一页看完、简介大胶囊、聊天一条胶囊输入框、开播按钮并排。
 # [59v33] 大厅对齐其他列表页规范：统一 AppTopBarScaffold 顶栏、卡片圆角 16dp、内边距 16/12dp、字号层级与按钮高 48dp，光晕调淡不脱离其他页面。
 # [59v34] 一起看入口页（创建/加入/公开）对齐其他列表页规范：统一顶栏、调淡光晕底、卡片圆角 16dp、开关 titleMedium、按钮高 48dp，不做单独一页。
+# [59v35] 大厅聊天消息区让高：房间码收字号、简介与编辑按钮并排、当前剧目单行、卡间距与面板头栏收紧，消息区能看 4-5 条。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -3093,7 +3094,7 @@ private fun WatchRoomLobby(
         modifier = Modifier
             .fillMaxSize()
             .imePadding()
-            .padding(start = 16.dp, end = 16.dp, top = topPad + 8.dp, bottom = 14.dp),
+            .padding(start = 16.dp, end = 16.dp, top = topPad + 4.dp, bottom = 10.dp), // [59v35] 上下收紧给聊天让高
     ) {
         Card(
             colors = CardDefaults.cardColors(
@@ -3103,7 +3104,7 @@ private fun WatchRoomLobby(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) { // [59v35]
               Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                 Text(
@@ -3113,7 +3114,7 @@ private fun WatchRoomLobby(
                 )
                 Text(
                     text = state.roomCode,
-                    style = MaterialTheme.typography.displaySmall,
+                    style = MaterialTheme.typography.headlineSmall, // [59v35] 房间码收字号给聊天让高
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -3151,32 +3152,36 @@ private fun WatchRoomLobby(
                         ) { Text("保存简介") }
                     }
                 } else {
-                    if (state.description.isNotEmpty()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = state.description,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (state.isOwner) {
-                        Spacer(Modifier.height(8.dp))
-                        // [59v32] 添加简介改大胶囊按钮，好点；成员只看简介无此按钮。
-                        Button(
-                            onClick = {
-                                descriptionDraft = state.description
-                                editingDescription = true
-                            },
-                            shape = RoundedCornerShape(18.dp),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                                horizontal = 18.dp,
-                                vertical = 0.dp,
-                            ),
-                            modifier = Modifier.height(36.dp),
-                        ) {
-                            Text(if (state.description.isEmpty()) "＋ 添加简介" else "编辑简介")
+                    // [59v35] 简介与编辑按钮并排一行，给聊天消息区让高；成员只看简介无按钮。
+                    Spacer(Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (state.description.isNotEmpty()) {
+                            Text(
+                                text = state.description,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        if (state.isOwner) {
+                            // [59v32] 添加简介改大胶囊按钮，好点；成员只看简介无此按钮。
+                            Button(
+                                onClick = {
+                                    descriptionDraft = state.description
+                                    editingDescription = true
+                                },
+                                shape = RoundedCornerShape(18.dp),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                    horizontal = 14.dp,
+                                    vertical = 0.dp,
+                                ),
+                                modifier = Modifier.height(36.dp),
+                            ) {
+                                Text(if (state.description.isEmpty()) "＋ 添加简介" else "编辑简介")
+                            }
                         }
                     }
                 }
@@ -3216,7 +3221,7 @@ private fun WatchRoomLobby(
               }
             }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp)) // [59v35]
         Card(
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f), // [59v33] 贴近其他列表卡底色
@@ -3225,13 +3230,13 @@ private fun WatchRoomLobby(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) { // [59v35]
                 Text(
                     text = "当前剧目",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp)) // [59v35]
                 val playback = state.playback
                 if (playback == null) {
                     Text(
@@ -3242,7 +3247,7 @@ private fun WatchRoomLobby(
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
+                        maxLines = 1, // [59v35] 等待文案单行省略给聊天让高
                         overflow = TextOverflow.Ellipsis,
                     )
                 } else {
@@ -3251,7 +3256,7 @@ private fun WatchRoomLobby(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
+                        maxLines = 1, // [59v35]
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
@@ -3285,7 +3290,7 @@ private fun WatchRoomLobby(
                 }
             }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp)) // [59v35]
         WatchRoomPanel(
             state = state,
             modifier = Modifier
@@ -3294,7 +3299,7 @@ private fun WatchRoomLobby(
             onClose = null,
             lobbyStyle = true, // [59v32] 大厅毛玻璃卡 + 胶囊输入框
         )
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp)) // [59v35]
         // [59v32] 开播后进入播放与去选剧/去浏览并排一行；没开播只有去选剧/去浏览大按钮。
         if (state.playback != null) { // [59v26] 已开播：大厅直接进播放，不用去浏览找入口
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -3325,7 +3330,7 @@ private fun WatchRoomLobby(
                 Text(if (state.isOwner) "去选剧（房间保持连接）" else "去浏览（房主播放后自动跟随）")
             }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp)) // [59v35]
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(
                 onClick = { confirmLeave = true },
@@ -3343,11 +3348,13 @@ private fun WatchRoomLobby(
             }
         }
         if (state.isOwner) {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp)) // [59v35]
             Text(
-                text = "房主退出会把房主转给在线成员；只有“解散房间”才会关闭整间房。",
+                text = "房主退出转给在线成员；只有“解散房间”才关闭整间房。", // [59v35] 单行给聊天让高
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -3472,7 +3479,7 @@ fun WatchRoomPanel(
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             // [59v6] 横屏弹窗高度有限：压缩头栏/页签/输入区，聊天记录优先。
-            val compact = maxHeight < 560.dp
+            val compact = lobbyStyle || maxHeight < 560.dp // [59v35] 大厅面板紧凑头栏/页签，给消息区让高
             Column(Modifier.fillMaxSize()) {
                 Row(
                     modifier = Modifier.padding(
@@ -4821,7 +4828,7 @@ private fun WatchChatInput(
     if (capsule) {
         // [59v32] 大厅胶囊输入框：表情/麦克风在框内、发送在右侧，按住说话切换保留。
         Column(
-            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            Modifier.padding(horizontal = 12.dp, vertical = 8.dp), // [59v35]
         ) {
             if (showEmoji) {
                 Surface(
@@ -4864,7 +4871,7 @@ private fun WatchChatInput(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp),
+                    .height(44.dp), // [59v35] 胶囊输入收矮给消息区让高
             ) {
                 Row(
                     modifier = Modifier
@@ -5811,3 +5818,18 @@ if s34.count("AppTopBarScaffold(") < 2: die34("入口页统一顶栏缺失")
 if "headlineMedium" in s34: die34("入口页旧大标题仍在")
 print("[59v34] OK")
 PYEOF34
+
+# [59v35] 大厅聊天让高断言：简介并排/单行/紧凑面板在位，半屏输入不变。
+python3 - <<'PYEOF35'
+import pathlib, sys
+def die35(m): print("[59v35] ERROR " + m); sys.exit(1)
+P35 = "avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+f35 = pathlib.Path(P35)
+if not f35.exists(): die35("缺失文件 " + P35)
+s35 = f35.read_text(encoding="utf-8")
+for token35 in ["[59v35]", "简介与编辑按钮并排", "compact = lobbyStyle", "房主退出转给在线成员", "等待文案单行省略"]:
+    if token35 not in s35: die35("写入后缺 " + token35)
+if "displaySmall" in s35: die35("房间码旧大字号仍在")
+if "WatchChatInput(compact = true)" not in s35: die35("半屏输入调用被改动")
+print("[59v35] OK")
+PYEOF35
