@@ -30,6 +30,7 @@
 # [59v29] 同步收敛：seek 阈值 1800ms、平滑追赶按偏差比例放大、缓冲中不 seek、本地纠偏 1 秒一次。
 # [59v30] 修分钟级偏差：同集不同线路也纠偏、缓冲中大偏差照样 seek、房主位置读到 0 不覆盖权威进度。
 # [59v31] 全场景同步审计：导航失败有限重试、同名回落每集重置、房主换线/换源发布新身份、快照防旧覆盖。
+# [59v32] 大厅花哨抽象改版：光晕底+毛玻璃卡一页看完、简介大胶囊、聊天一条胶囊输入框、开播按钮并排。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -2394,6 +2395,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll // [59v28]
+import androidx.compose.foundation.isSystemInDarkTheme // [59v32]
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -2406,6 +2408,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset // [59v32]
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
@@ -2453,6 +2456,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape // [59v32]
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
@@ -2480,6 +2484,7 @@ import com.github.avbox.osc.player.WatchRoomState
 import com.github.avbox.osc.ui.base.BaseActivity
 import com.github.avbox.osc.ui.components.SheetHostScaffold
 import com.github.avbox.osc.ui.theme.AVBoxTheme
+import com.github.avbox.osc.ui.theme.AppThemeState // [59v32]
 import com.github.avbox.osc.ui.theme.enableTransparentEdgeToEdge
 import java.io.File
 import kotlinx.coroutines.delay
@@ -2504,6 +2509,7 @@ import kotlinx.coroutines.delay
 // [59v22] 半屏一起看小条移到剧名行右侧对齐，再调小、黑底调淡。
 // [59v27] 半屏播放中视频下方观影室面板，聊天/成员/退出都在下面。
 // [59v28] 半屏观影室按房间页结构排：信息卡、成员排、聊天流、输入、退出。
+// [59v32] 大厅花哨抽象：光晕底+毛玻璃卡一页看完，聊天一条胶囊输入框。
 // 颜色全部走 MaterialTheme.colorScheme，不写死颜色。
 
 class WatchRoomActivity : BaseActivity() {
@@ -3016,13 +3022,21 @@ private fun WatchRoomLobby(
         mutableStateOf(state.description)
     }
 
+    // [59v32] 大厅抽象光晕底 + 毛玻璃卡，一页看完（聊天卡 weight 填满，不滚动）。
+    val lobbyDark = AppThemeState.isDark(isSystemInDarkTheme())
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .clip(RectangleShape),
+    ) {
+        WatchLobbyBackdrop(dark = lobbyDark)
     Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
             .imePadding()
-            .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 24.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("返回") }
@@ -3030,7 +3044,7 @@ private fun WatchRoomLobby(
             Column(Modifier.weight(1f)) {
                 Text(
                     text = "观影室大厅",
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
@@ -3040,7 +3054,7 @@ private fun WatchRoomLobby(
                     } else {
                         "正在重连 · ${state.onlineCount}/${state.capacity} 人在线"
                     },
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -3048,18 +3062,18 @@ private fun WatchRoomLobby(
                 CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
             }
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(12.dp))
         Card(
             colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f),
             ),
-            shape = MaterialTheme.shapes.large,
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
+            Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
                 Text(
                     text = "房间码",
                     style = MaterialTheme.typography.labelLarge,
@@ -3106,72 +3120,80 @@ private fun WatchRoomLobby(
                     }
                 } else {
                     if (state.description.isNotEmpty()) {
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(4.dp))
                         Text(
                             text = state.description,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 3,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
                     if (state.isOwner) {
-                        TextButton(
+                        Spacer(Modifier.height(8.dp))
+                        // [59v32] 添加简介改大胶囊按钮，好点；成员只看简介无此按钮。
+                        Button(
                             onClick = {
                                 descriptionDraft = state.description
                                 editingDescription = true
                             },
+                            shape = RoundedCornerShape(18.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                horizontal = 18.dp,
+                                vertical = 0.dp,
+                            ),
+                            modifier = Modifier.height(36.dp),
                         ) {
-                            Text(if (state.description.isEmpty()) "添加简介" else "编辑简介")
+                            Text(if (state.description.isEmpty()) "＋ 添加简介" else "编辑简介")
                         }
                     }
                 }
+                }
+                Spacer(Modifier.width(12.dp))
                 if (state.isOwner) {
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("公开房间", modifier = Modifier.weight(1f))
-                        Switch(
-                            checked = state.isPublic,
-                            onCheckedChange = {
-                                WatchRoomManager.setVisibility(context, isPublic = it)
-                            },
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("显示剧名", modifier = Modifier.weight(1f))
-                        Switch(
-                            checked = state.showTitle,
-                            onCheckedChange = {
-                                WatchRoomManager.setVisibility(context, showTitle = it)
-                            },
-                            enabled = state.isPublic,
-                        )
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("公开房间")
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = state.isPublic,
+                                onCheckedChange = {
+                                    WatchRoomManager.setVisibility(context, isPublic = it)
+                                },
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("显示剧名")
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = state.showTitle,
+                                onCheckedChange = {
+                                    WatchRoomManager.setVisibility(context, showTitle = it)
+                                },
+                                enabled = state.isPublic,
+                            )
+                        }
                     }
                 } else {
-                    Spacer(Modifier.height(6.dp))
                     Text(
                         text = if (state.isPublic) "公开房间" else "私密房间",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+              }
             }
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(12.dp))
         Card(
             colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f),
             ),
-            shape = MaterialTheme.shapes.large,
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Column(Modifier.padding(16.dp)) {
+            Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
                 Text(
                     text = "当前剧目",
                     style = MaterialTheme.typography.labelLarge,
@@ -3186,8 +3208,10 @@ private fun WatchRoomLobby(
                         } else {
                             "等待房主选剧"
                         },
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 } else {
                     Text(
@@ -3229,37 +3253,65 @@ private fun WatchRoomLobby(
                 }
             }
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(12.dp))
         WatchRoomPanel(
             state = state,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 420.dp, max = 560.dp),
+                .weight(1f),
             onClose = null,
+            lobbyStyle = true, // [59v32] 大厅毛玻璃卡 + 胶囊输入框
         )
-        Spacer(Modifier.height(16.dp))
-        if (state.playback != null) { // [59v26] 已开播：大厅直接进播放，不用去浏览找入口
-            Button(
-                onClick = { WatchRoomManager.enterPlayback() },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("进入播放")
-            }
-            Spacer(Modifier.height(12.dp))
-        }
-        Button(onClick = onBrowse, modifier = Modifier.fillMaxWidth()) {
-            Text(if (state.isOwner) "去选剧（房间保持连接）" else "去浏览（房主播放后自动跟随）")
-        }
         Spacer(Modifier.height(12.dp))
+        // [59v32] 开播后进入播放与去选剧/去浏览并排一行；没开播只有去选剧/去浏览大按钮。
+        if (state.playback != null) { // [59v26] 已开播：大厅直接进播放，不用去浏览找入口
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = { WatchRoomManager.enterPlayback() },
+                    shape = RoundedCornerShape(26.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp),
+                ) {
+                    Text("进入播放")
+                }
+                OutlinedButton(
+                    onClick = onBrowse,
+                    shape = RoundedCornerShape(26.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp),
+                ) {
+                    Text(if (state.isOwner) "去选剧" else "去浏览")
+                }
+            }
+        } else {
+            Button(
+                onClick = onBrowse,
+                shape = RoundedCornerShape(26.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+            ) {
+                Text(if (state.isOwner) "去选剧（房间保持连接）" else "去浏览（房主播放后自动跟随）")
+            }
+        }
+        Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(
                 onClick = { confirmLeave = true },
-                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(25.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(50.dp),
             ) { Text("退出房间") }
             if (state.isOwner) {
                 Button(
                     onClick = { confirmDissolve = true },
-                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(25.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp),
                 ) { Text("解散房间") }
             }
         }
@@ -3271,6 +3323,7 @@ private fun WatchRoomLobby(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
     }
 
     if (confirmLeave) {
@@ -3319,11 +3372,54 @@ private fun WatchRoomLobby(
     }
 }
 
+// [59v32] 大厅抽象光晕底：深色如效果图，浅色淡彩光晕，颜色全走 colorScheme。
+@Composable
+private fun WatchLobbyBackdrop(dark: Boolean) {
+    val scheme = MaterialTheme.colorScheme
+    val a1 = if (dark) 0.38f else 0.20f
+    val a2 = if (dark) 0.32f else 0.18f
+    Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .align(Alignment.TopStart)
+                .offset(x = (-80).dp, y = (-100).dp)
+                .size(260.dp)
+                .clip(CircleShape)
+                .background(scheme.primary.copy(alpha = a1)),
+        )
+        Box(
+            Modifier
+                .align(Alignment.TopEnd)
+                .offset(x = 100.dp, y = (-70).dp)
+                .size(300.dp)
+                .clip(CircleShape)
+                .background(scheme.tertiary.copy(alpha = a2)),
+        )
+        Box(
+            Modifier
+                .align(Alignment.BottomStart)
+                .offset(x = (-110).dp, y = 140.dp)
+                .size(320.dp)
+                .clip(CircleShape)
+                .background(scheme.secondary.copy(alpha = a2)),
+        )
+        Box(
+            Modifier
+                .align(Alignment.BottomEnd)
+                .offset(x = 90.dp, y = 110.dp)
+                .size(240.dp)
+                .clip(CircleShape)
+                .background(scheme.error.copy(alpha = if (dark) 0.20f else 0.12f)),
+        )
+    }
+}
+
 @Composable
 fun WatchRoomPanel(
     state: WatchRoomState,
     modifier: Modifier = Modifier,
     onClose: (() -> Unit)? = null,
+    lobbyStyle: Boolean = false, // [59v32] 仅大厅毛玻璃+胶囊输入，抽屉/半屏不变
 ) {
     var showMembers by rememberSaveable(state.roomCode) { mutableStateOf(false) }
     DisposableEffect(state.roomCode) {
@@ -3332,9 +3428,18 @@ fun WatchRoomPanel(
     }
     Card(
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            containerColor = if (lobbyStyle) {
+                MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainer
+            },
         ),
-        shape = MaterialTheme.shapes.large,
+        shape = if (lobbyStyle) RoundedCornerShape(24.dp) else MaterialTheme.shapes.large,
+        border = if (lobbyStyle) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+        } else {
+            null
+        },
         modifier = modifier.imePadding(),
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -3430,7 +3535,7 @@ fun WatchRoomPanel(
                             .weight(1f)
                             .fillMaxWidth(),
                     )
-                    WatchChatInput(compact = compact)
+                    WatchChatInput(compact = compact, capsule = lobbyStyle) // [59v32]
                 }
             }
         }
@@ -4326,6 +4431,7 @@ private fun WatchChatInput(
     overlay: Boolean = false,
     enabled: Boolean = true,
     onCollapse: (() -> Unit)? = null,
+    capsule: Boolean = false, // [59v32] 大厅一条胶囊输入框
 ) {
     val context = LocalContext.current
     var text by rememberSaveable { mutableStateOf("") }
@@ -4680,6 +4786,226 @@ private fun WatchChatInput(
                         )
                     }
                 }
+            }
+        }
+        return
+    }
+    if (capsule) {
+        // [59v32] 大厅胶囊输入框：表情/麦克风在框内、发送在右侧，按住说话切换保留。
+        Column(
+            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            if (showEmoji) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        listOf("😀", "😂", "👍", "❤️", "🍿", "🎉", "😮", "👏").forEach { emoji ->
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        WatchRoomManager.sendChat("emoji", emoji)
+                                        showEmoji = false
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = emoji,
+                                    style = TextStyle(fontSize = 22.sp, lineHeight = 28.sp),
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = 6.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (showEmoji) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                                } else {
+                                    Color.Transparent
+                                },
+                            )
+                            .clickable(enabled = enabled) { showEmoji = !showEmoji },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_watch_emoji),
+                            contentDescription = "表情",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(23.dp),
+                        )
+                    }
+                    if (voiceMode) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(
+                                    if (recording) {
+                                        MaterialTheme.colorScheme.error.copy(alpha = 0.72f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.45f)
+                                    },
+                                )
+                                .pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            val down = awaitPointerEvent().changes
+                                                .firstOrNull { it.changedToDown() } ?: continue
+                                            down.consume()
+                                            startRecording()
+                                            while (true) {
+                                                val event = awaitPointerEvent()
+                                                val change = event.changes
+                                                    .firstOrNull { it.id == down.id } ?: break
+                                                change.consume()
+                                                if (!change.pressed) break
+                                            }
+                                            stopRecording()
+                                        }
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (recording) {
+                                    "正在录音 ${recordSeconds}秒，松开发送"
+                                } else {
+                                    "按住说话"
+                                },
+                                color = MaterialTheme.colorScheme.onSurface,
+                                style = TextStyle(fontSize = 15.sp, lineHeight = 20.sp),
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (text.isEmpty()) {
+                                Text(
+                                    text = "说点什么",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = TextStyle(fontSize = 15.sp, lineHeight = 20.sp),
+                                    maxLines = 1,
+                                )
+                            }
+                            BasicTextField(
+                                value = text,
+                                enabled = enabled,
+                                onValueChange = { text = it.take(500) },
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 15.sp,
+                                    lineHeight = 20.sp,
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                keyboardActions = KeyboardActions(
+                                    onSend = {
+                                        if (text.isNotBlank()) {
+                                            WatchRoomManager.sendChat("text", text)
+                                            text = ""
+                                        }
+                                    },
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = enabled && !recording) {
+                                voiceMode = !voiceMode
+                                showEmoji = false
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(
+                                if (voiceMode) {
+                                    R.drawable.ic_watch_keyboard
+                                } else {
+                                    R.drawable.ic_watch_mic
+                                },
+                            ),
+                            contentDescription = if (voiceMode) "切换文字输入" else "切换语音输入",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(23.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(2.dp))
+                    Box(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(17.dp))
+                            .background(
+                                MaterialTheme.colorScheme.primary.copy(
+                                    alpha = if (text.isBlank()) 0.45f else 1f,
+                                ),
+                            )
+                            .clickable(enabled = enabled && text.isNotBlank()) {
+                                WatchRoomManager.sendChat("text", text)
+                                text = ""
+                            }
+                            .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "发送",
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            style = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+            if (voiceStatus.isNotEmpty()) {
+                Spacer(Modifier.height(5.dp))
+                Text(
+                    text = voiceStatus,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
         return
@@ -5414,3 +5740,17 @@ for token31 in ["watchFallbackTried = false", "同源详情缺这一集"]:
     if token31 not in detail31: die31("DetailViewModel 写入后缺 " + token31)
 print("[59v31] OK")
 PYEOF31
+
+# [59v32] 大厅改版断言：光晕底/毛玻璃/胶囊输入/按钮并排必须在位，半屏输入不变。
+python3 - <<'PYEOF32'
+import pathlib, sys
+def die32(m): print("[59v32] ERROR " + m); sys.exit(1)
+P32 = "avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+f32 = pathlib.Path(P32)
+if not f32.exists(): die32("缺失文件 " + P32)
+s32 = f32.read_text(encoding="utf-8")
+for token32 in ["[59v32]", "WatchLobbyBackdrop", "lobbyStyle = true", "capsule = lobbyStyle", "＋ 添加简介"]:
+    if token32 not in s32: die32("写入后缺 " + token32)
+if "WatchChatInput(compact = true)" not in s32: die32("半屏输入调用被改动")
+print("[59v32] OK")
+PYEOF32
