@@ -32,6 +32,7 @@
 # [59v31] 全场景同步审计：导航失败有限重试、同名回落每集重置、房主换线/换源发布新身份、快照防旧覆盖。
 # [59v32] 大厅花哨抽象改版：光晕底+毛玻璃卡一页看完、简介大胶囊、聊天一条胶囊输入框、开播按钮并排。
 # [59v33] 大厅对齐其他列表页规范：统一 AppTopBarScaffold 顶栏、卡片圆角 16dp、内边距 16/12dp、字号层级与按钮高 48dp，光晕调淡不脱离其他页面。
+# [59v34] 一起看入口页（创建/加入/公开）对齐其他列表页规范：统一顶栏、调淡光晕底、卡片圆角 16dp、开关 titleMedium、按钮高 48dp，不做单独一页。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -2703,25 +2704,41 @@ private fun WatchRoomEntry(
             delay(10_000L)
         }
     }
+    // [59v34] 入口页与大厅同一套：调淡光晕底 + 统一顶栏，不做单独一页。
+    val entryDark = AppThemeState.isDark(isSystemInDarkTheme())
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .clip(RectangleShape),
+    ) {
+        WatchLobbyBackdrop(dark = entryDark)
+    AppTopBarScaffold(
+        containerColor = Color.Transparent,
+        collapseEnabled = false,
+        titleContent = {
+            Text(
+                text = "一起看",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        },
+        navigationIcon = {
+            TopBarActionBox(R.drawable.ic_arrow_left, stringResource(R.string.common_back), onClick = onBack)
+        },
+        actions = {
+            if (state.connecting) {
+                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+            }
+        },
+    ) { topPad, _ ->
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .imePadding()
-            .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 24.dp),
+            .padding(start = 16.dp, end = 16.dp, top = topPad + 8.dp, bottom = 14.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("返回") }
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "一起看",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-        }
-        Spacer(Modifier.height(8.dp))
         Text(
             text = "最多 8 人，房主控制播放，成员自动跟随。",
             style = MaterialTheme.typography.bodyMedium,
@@ -2737,11 +2754,13 @@ private fun WatchRoomEntry(
             Spacer(Modifier.height(16.dp))
             Card(
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f), // [59v34]
                 ),
-                shape = MaterialTheme.shapes.large,
+                shape = RoundedCornerShape(16.dp), // [59v34] 与列表卡圆角一致
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(Modifier.padding(16.dp)) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Text(
                         text = "将用当前剧创建房间",
                         style = MaterialTheme.typography.labelLarge,
@@ -2760,7 +2779,7 @@ private fun WatchRoomEntry(
             }
         }
         Spacer(Modifier.height(20.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { // [59v34]
             listOf("创建房间", "加入房间", "公开房间").forEachIndexed { index, label ->
                 if (mode == index) {
                     Button(
@@ -2768,7 +2787,7 @@ private fun WatchRoomEntry(
                             mode = index
                             WatchRoomManager.clearError()
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).height(48.dp), // [59v34] 按钮高与其他页一致
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(
                             horizontal = 4.dp,
                             vertical = 8.dp,
@@ -2782,7 +2801,7 @@ private fun WatchRoomEntry(
                             mode = index
                             WatchRoomManager.clearError()
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).height(48.dp), // [59v34] 按钮高与其他页一致
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(
                             horizontal = 4.dp,
                             vertical = 8.dp,
@@ -2843,7 +2862,7 @@ private fun WatchRoomEntry(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("公开房间", style = MaterialTheme.typography.bodyLarge)
+                    Text("公开房间", style = MaterialTheme.typography.titleMedium) // [59v34]
                     Text(
                         "别人能在公开房间里看到并加入",
                         style = MaterialTheme.typography.bodySmall,
@@ -2857,7 +2876,7 @@ private fun WatchRoomEntry(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("显示剧名", style = MaterialTheme.typography.bodyLarge)
+                    Text("显示剧名", style = MaterialTheme.typography.titleMedium) // [59v34]
                     Text(
                         if (showTitle) "公开列表会显示正在看的剧" else "公开列表不显示剧名",
                         style = MaterialTheme.typography.bodySmall,
@@ -2892,12 +2911,13 @@ private fun WatchRoomEntry(
                 else -> publicRooms.forEach { room ->
                     Card(
                         colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f), // [59v34]
                         ),
-                        shape = MaterialTheme.shapes.large,
+                        shape = RoundedCornerShape(16.dp), // [59v34]
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 10.dp)
+                            .padding(bottom = 12.dp) // [59v34]
                             .clickable {
                                 if (room.hasPassword) {
                                     roomCode = room.roomCode
@@ -2911,7 +2931,7 @@ private fun WatchRoomEntry(
                                 }
                             },
                     ) {
-                        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) { // [59v34]
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     text = if (room.showTitle && room.title.isNotEmpty()) {
@@ -2993,7 +3013,7 @@ private fun WatchRoomEntry(
                     }
                 },
                 enabled = !state.connecting,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().height(48.dp), // [59v34]
             ) {
                 if (state.connecting) {
                     CircularProgressIndicator(
@@ -3006,6 +3026,8 @@ private fun WatchRoomEntry(
                 Text(if (mode == 0) "创建并进入大厅" else "加入房间")
             }
         }
+    }
+    }
     }
 }
 @Composable
@@ -5774,3 +5796,18 @@ for token33 in ["[59v33]", "AppTopBarScaffold(", "TopBarActionBox(R.drawable.ic_
 if "WatchChatInput(compact = true)" not in s33: die33("半屏输入调用被改动")
 print("[59v33] OK")
 PYEOF33
+
+# [59v34] 入口页对齐其他列表页断言：统一顶栏/光晕/圆角/按钮高在位，功能文案保留。
+python3 - <<'PYEOF34'
+import pathlib, sys
+def die34(m): print("[59v34] ERROR " + m); sys.exit(1)
+P34 = "avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+f34 = pathlib.Path(P34)
+if not f34.exists(): die34("缺失文件 " + P34)
+s34 = f34.read_text(encoding="utf-8")
+for token34 in ["[59v34]", "entryDark", "WatchLobbyBackdrop(dark = entryDark)", "创建并进入大厅", "6 位数字房间码", "现在没有公开房间"]:
+    if token34 not in s34: die34("写入后缺 " + token34)
+if s34.count("AppTopBarScaffold(") < 2: die34("入口页统一顶栏缺失")
+if "headlineMedium" in s34: die34("入口页旧大标题仍在")
+print("[59v34] OK")
+PYEOF34
