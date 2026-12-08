@@ -16,6 +16,7 @@
 # [59v15] 去掉顶栏正上方一起看，开关缩小移到正上方；进横屏全屏自动打开一起看。
 # [59v16] 左下输入框调矮调短，底色变淡。
 # [59v17] 右下成员区右划阈值降到 28dp 并消费拖动，贴边也能收起；左下输入框调矮调短底色变浅，右边收起圆钮不改。
+# [59v18] 对照腾讯：控制栏显示时左右一起看淡出，只留正上方开关；气泡透明描边，字号调小能放五条；输入框更小更淡；一起看开关移右上图标下方不压标题。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -2295,6 +2296,7 @@ import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -2397,6 +2399,7 @@ import kotlinx.coroutines.delay
 // [59v15] 去掉顶栏正上方一起看，开关缩小移到正上方并沿用控制栏显隐。
 // [59v16] 左下输入框调矮调短，底色变淡。
 // [59v17] 右下成员区右划阈值降到 28dp 并消费拖动，贴边也能收起；左下输入框调矮调短底色变浅，右边收起圆钮不改。
+// [59v18] 对照腾讯：控制栏显示时左右一起看淡出，只留正上方开关；气泡透明描边，字号调小能放五条；输入框更小更淡；一起看开关移右上图标下方不压标题。
 // 颜色全部走 MaterialTheme.colorScheme，不写死颜色。
 
 class WatchRoomActivity : BaseActivity() {
@@ -3386,13 +3389,13 @@ fun WatchRoomOverlay(
     var membersCollapsed by rememberSaveable(state.roomCode) { mutableStateOf(false) }
     var chatCollapsed by rememberSaveable(state.roomCode) { mutableStateOf(false) }
     var sidesVisible by rememberSaveable(state.roomCode) { mutableStateOf(true) }
-    DisposableEffect(state.roomCode, sidesVisible, chatCollapsed) {
-        WatchRoomManager.setChatVisible(sidesVisible && !chatCollapsed)
+    DisposableEffect(state.roomCode, controlsVisible, sidesVisible, chatCollapsed) {
+        WatchRoomManager.setChatVisible(!controlsVisible && sidesVisible && !chatCollapsed)
         onDispose { WatchRoomManager.setChatVisible(false) }
     }
     BoxWithConstraints(modifier = modifier.imePadding()) {
         // [59v8] 参考腾讯一起看：左下透明聊天，右下成员，成员面板从右侧展开。
-        if (sidesVisible && chatCollapsed) {
+        if (!controlsVisible && sidesVisible && chatCollapsed) {
             Surface(
                 color = Color.Black.copy(alpha = 0.48f),
                 contentColor = Color.White,
@@ -3429,7 +3432,7 @@ fun WatchRoomOverlay(
                     }
                 }
             }
-        } else if (sidesVisible) {
+        } else if (!controlsVisible && sidesVisible) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -3461,8 +3464,8 @@ fun WatchRoomOverlay(
                 contentColor = Color.White,
                 shape = MaterialTheme.shapes.large,
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 12.dp)
+                    .align(Alignment.TopEnd)
+                    .padding(top = 68.dp, end = 14.dp)
                     .clickable { sidesVisible = !sidesVisible },
             ) {
                 Text(
@@ -3476,7 +3479,7 @@ fun WatchRoomOverlay(
             }
         }
 
-        if (sidesVisible && showMembers) {
+        if (!controlsVisible && sidesVisible && showMembers) {
             Card(
                 colors = CardDefaults.cardColors(
                     containerColor = Color.Black.copy(alpha = 0.88f),
@@ -3520,7 +3523,7 @@ fun WatchRoomOverlay(
                     )
                 }
             }
-        } else if (sidesVisible && membersCollapsed) {
+        } else if (!controlsVisible && sidesVisible && membersCollapsed) {
             // [59v13] 收起后只留房主在外面，点房主头像重新展开全部成员。
             val host = state.members.firstOrNull { it.isOwner } ?: state.members.firstOrNull()
             if (host != null) {
@@ -3533,7 +3536,7 @@ fun WatchRoomOverlay(
                     WatchAvatar(member = host, size = 44.dp)
                 }
             }
-        } else if (sidesVisible) {
+        } else if (!controlsVisible && sidesVisible) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -3746,13 +3749,12 @@ private fun WatchChatList(
             horizontal = if (overlay) 0.dp else 14.dp,
             vertical = if (overlay) 4.dp else if (compact) 8.dp else 14.dp,
         ),
-        verticalArrangement = Arrangement.spacedBy(if (overlay) 8.dp else if (compact) 7.dp else 10.dp),
+        verticalArrangement = Arrangement.spacedBy(if (overlay) 6.dp else if (compact) 7.dp else 10.dp),
     ) {
         items(state.chats, key = { it.id.ifEmpty { it.seq.toString() } }) { chat ->
             val mine = chat.memberId != null && chat.memberId == state.selfId
             val bubbleColor = when {
-                overlay && mine -> MaterialTheme.colorScheme.primary.copy(alpha = 0.52f)
-                overlay -> Color.Black.copy(alpha = 0.42f)
+                overlay -> Color.Black.copy(alpha = 0.18f)
                 chat.kind == "system" -> MaterialTheme.colorScheme.surfaceContainerHigh
                 mine -> MaterialTheme.colorScheme.primaryContainer
                 else -> MaterialTheme.colorScheme.surfaceContainerHigh
@@ -3788,6 +3790,7 @@ private fun WatchChatList(
                     color = bubbleColor,
                     contentColor = bubbleContentColor,
                     shape = if (overlay) RoundedCornerShape(16.dp) else MaterialTheme.shapes.medium,
+                    border = if (overlay) BorderStroke(1.dp, Color.White.copy(alpha = 0.55f)) else null,
                     modifier = if (chat.kind == "voice" && chat.audioBase64.isNotEmpty()) {
                         Modifier.clickable { toggleVoice(chat) }
                     } else {
@@ -3800,19 +3803,19 @@ private fun WatchChatList(
                         Column(
                             modifier = Modifier
                                 .widthIn(
-                                    min = if (overlay) 190.dp else 168.dp,
-                                    max = if (overlay) 280.dp else 248.dp,
+                                    min = if (overlay) 170.dp else 168.dp,
+                                    max = if (overlay) 250.dp else 248.dp,
                                 )
                                 .padding(
-                                    horizontal = 12.dp,
-                                    vertical = 9.dp,
+                                    horizontal = 10.dp,
+                                    vertical = 6.dp,
                                 ),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     text = if (playing) "暂停" else "播放",
                                     style = if (overlay) {
-                                        TextStyle(fontSize = 14.sp, lineHeight = 20.sp)
+                                        TextStyle(fontSize = 13.sp, lineHeight = 18.sp)
                                     } else {
                                         MaterialTheme.typography.labelLarge
                                     },
@@ -3839,7 +3842,7 @@ private fun WatchChatList(
                                 Text(
                                     text = "${seconds}秒",
                                     style = if (overlay) {
-                                        TextStyle(fontSize = 14.sp, lineHeight = 20.sp)
+                                        TextStyle(fontSize = 13.sp, lineHeight = 18.sp)
                                     } else {
                                         MaterialTheme.typography.labelLarge
                                     },
@@ -3856,7 +3859,7 @@ private fun WatchChatList(
                                     "点按播放语音"
                                 },
                                 style = if (overlay) {
-                                    TextStyle(fontSize = 13.sp, lineHeight = 18.sp)
+                                    TextStyle(fontSize = 12.sp, lineHeight = 16.sp)
                                 } else {
                                     MaterialTheme.typography.bodySmall
                                 },
@@ -3864,7 +3867,7 @@ private fun WatchChatList(
                         }
                     } else if (overlay) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.Top,
                         ) {
                             if (chat.kind == "system") {
@@ -3888,15 +3891,15 @@ private fun WatchChatList(
                                             ),
                                         ) {
                                             append(chat.nickname)
-                                            append("  ")
+                                            append(" : ")
                                         }
                                     }
                                     append(chat.content)
                                 },
                                 style = if (chat.kind == "emoji") {
-                                    TextStyle(fontSize = 21.sp, lineHeight = 27.sp)
+                                    TextStyle(fontSize = 18.sp, lineHeight = 23.sp)
                                 } else {
-                                    TextStyle(fontSize = 15.sp, lineHeight = 21.sp)
+                                    TextStyle(fontSize = 13.sp, lineHeight = 18.sp)
                                 },
                             )
                         }
@@ -3924,7 +3927,7 @@ private fun WatchChatList(
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     style = if (overlay) {
-                        TextStyle(fontSize = 15.sp, lineHeight = 21.sp)
+                        TextStyle(fontSize = 13.sp, lineHeight = 18.sp)
                     } else {
                         MaterialTheme.typography.bodyMedium
                     },
@@ -4089,33 +4092,33 @@ private fun WatchChatInput(
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(
-                    color = Color.Black.copy(alpha = if (recording) 0.45f else 0.28f),
+                    color = Color.Black.copy(alpha = if (recording) 0.38f else 0.20f),
                     contentColor = Color.White,
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(19.dp),
                     modifier = Modifier
-                        .widthIn(max = 340.dp)
+                        .widthIn(max = 300.dp)
                         .weight(1f, fill = false)
-                        .height(44.dp),
+                        .height(38.dp),
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(start = 14.dp, end = 6.dp),
+                            .padding(start = 12.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_watch_chat),
                             contentDescription = null,
                             tint = Color.White.copy(alpha = 0.92f),
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(22.dp),
                         )
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.width(8.dp))
                         if (voiceMode) {
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(36.dp)
-                                    .clip(RoundedCornerShape(18.dp))
+                                    .height(32.dp)
+                                    .clip(RoundedCornerShape(16.dp))
                                     .background(
                                         if (recording) {
                                             MaterialTheme.colorScheme.error.copy(alpha = 0.72f)
@@ -4149,7 +4152,7 @@ private fun WatchChatInput(
                                     } else {
                                         "按住说话"
                                     },
-                                    style = TextStyle(fontSize = 17.sp, lineHeight = 24.sp),
+                                    style = TextStyle(fontSize = 15.sp, lineHeight = 20.sp),
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                 )
@@ -4163,7 +4166,7 @@ private fun WatchChatInput(
                                     Text(
                                         text = "和朋友们边看边聊吧",
                                         color = Color.White.copy(alpha = 0.72f),
-                                        style = TextStyle(fontSize = 17.sp, lineHeight = 24.sp),
+                                        style = TextStyle(fontSize = 15.sp, lineHeight = 20.sp),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -4174,8 +4177,8 @@ private fun WatchChatInput(
                                     singleLine = true,
                                     textStyle = TextStyle(
                                         color = Color.White,
-                                        fontSize = 17.sp,
-                                        lineHeight = 24.sp,
+                                        fontSize = 15.sp,
+                                        lineHeight = 20.sp,
                                     ),
                                     cursorBrush = SolidColor(Color.White),
                                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
@@ -4194,7 +4197,7 @@ private fun WatchChatInput(
                         Spacer(Modifier.width(4.dp))
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
                                 .background(
                                     if (showEmoji) {
@@ -4210,13 +4213,13 @@ private fun WatchChatInput(
                                 painter = painterResource(R.drawable.ic_watch_emoji),
                                 contentDescription = "表情",
                                 tint = Color.White,
-                                modifier = Modifier.size(25.dp),
+                                modifier = Modifier.size(23.dp),
                             )
                         }
                         if (voiceMode) {
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
+                                    .size(34.dp)
                                     .clip(CircleShape)
                                     .clickable(enabled = !recording) {
                                         voiceMode = false
@@ -4228,13 +4231,13 @@ private fun WatchChatInput(
                                     painter = painterResource(R.drawable.ic_watch_keyboard),
                                     contentDescription = "切换文字输入",
                                     tint = Color.White,
-                                    modifier = Modifier.size(25.dp),
+                                    modifier = Modifier.size(23.dp),
                                 )
                             }
                         } else if (text.isBlank()) {
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
+                                    .size(34.dp)
                                     .clip(CircleShape)
                                     .clickable {
                                         voiceMode = true
@@ -4246,14 +4249,14 @@ private fun WatchChatInput(
                                     painter = painterResource(R.drawable.ic_watch_mic),
                                     contentDescription = "切换语音输入",
                                     tint = Color.White,
-                                    modifier = Modifier.size(25.dp),
+                                    modifier = Modifier.size(23.dp),
                                 )
                             }
                         } else {
                             Box(
                                 modifier = Modifier
-                                    .height(34.dp)
-                                    .clip(RoundedCornerShape(17.dp))
+                                    .height(30.dp)
+                                    .clip(RoundedCornerShape(15.dp))
                                     .background(MaterialTheme.colorScheme.primary)
                                     .clickable {
                                         WatchRoomManager.sendChat("text", text)
