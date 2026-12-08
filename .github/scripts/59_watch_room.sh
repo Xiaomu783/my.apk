@@ -31,6 +31,7 @@
 # [59v30] 修分钟级偏差：同集不同线路也纠偏、缓冲中大偏差照样 seek、房主位置读到 0 不覆盖权威进度。
 # [59v31] 全场景同步审计：导航失败有限重试、同名回落每集重置、房主换线/换源发布新身份、快照防旧覆盖。
 # [59v32] 大厅花哨抽象改版：光晕底+毛玻璃卡一页看完、简介大胶囊、聊天一条胶囊输入框、开播按钮并排。
+# [59v33] 大厅对齐其他列表页规范：统一 AppTopBarScaffold 顶栏、卡片圆角 16dp、内边距 16/12dp、字号层级与按钮高 48dp，光晕调淡不脱离其他页面。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -2463,6 +2464,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource // [59v33]
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -2482,7 +2484,9 @@ import com.github.avbox.osc.player.WatchPublicRoom
 import com.github.avbox.osc.player.WatchRoomManager
 import com.github.avbox.osc.player.WatchRoomState
 import com.github.avbox.osc.ui.base.BaseActivity
+import com.github.avbox.osc.ui.components.AppTopBarScaffold // [59v33]
 import com.github.avbox.osc.ui.components.SheetHostScaffold
+import com.github.avbox.osc.ui.components.TopBarActionBox // [59v33]
 import com.github.avbox.osc.ui.theme.AVBoxTheme
 import com.github.avbox.osc.ui.theme.AppThemeState // [59v32]
 import com.github.avbox.osc.ui.theme.enableTransparentEdgeToEdge
@@ -2510,6 +2514,7 @@ import kotlinx.coroutines.delay
 // [59v27] 半屏播放中视频下方观影室面板，聊天/成员/退出都在下面。
 // [59v28] 半屏观影室按房间页结构排：信息卡、成员排、聊天流、输入、退出。
 // [59v32] 大厅花哨抽象：光晕底+毛玻璃卡一页看完，聊天一条胶囊输入框。
+// [59v33] 大厅对齐其他列表页：统一顶栏/卡片圆角 16dp/内边距 16dp/按钮高 48dp，光晕调淡。
 // 颜色全部走 MaterialTheme.colorScheme，不写死颜色。
 
 class WatchRoomActivity : BaseActivity() {
@@ -3022,7 +3027,7 @@ private fun WatchRoomLobby(
         mutableStateOf(state.description)
     }
 
-    // [59v32] 大厅抽象光晕底 + 毛玻璃卡，一页看完（聊天卡 weight 填满，不滚动）。
+    // [59v32][59v33] 大厅光晕底调淡 + 统一顶栏/卡片规范，一页看完（聊天卡 weight 填满，不滚动）。
     val lobbyDark = AppThemeState.isDark(isSystemInDarkTheme())
     Box(
         modifier = Modifier
@@ -3031,22 +3036,16 @@ private fun WatchRoomLobby(
             .clip(RectangleShape),
     ) {
         WatchLobbyBackdrop(dark = lobbyDark)
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .imePadding()
-            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 14.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("返回") }
-            Spacer(Modifier.width(8.dp))
-            Column(Modifier.weight(1f)) {
+    // [59v33] 与其他列表页同一套顶栏：AppTopBarScaffold + headlineSmall + 返回钮。
+    AppTopBarScaffold(
+        containerColor = Color.Transparent,
+        collapseEnabled = false,
+        titleContent = {
+            Column {
                 Text(
                     text = "观影室大厅",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onBackground,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
                     text = if (state.connected) {
@@ -3058,20 +3057,31 @@ private fun WatchRoomLobby(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        },
+        navigationIcon = {
+            TopBarActionBox(R.drawable.ic_arrow_left, stringResource(R.string.common_back), onClick = onBack)
+        },
+        actions = {
             if (state.connecting) {
                 CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
             }
-        }
-        Spacer(Modifier.height(12.dp))
+        },
+    ) { topPad, _ ->
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding()
+            .padding(start = 16.dp, end = 16.dp, top = topPad + 8.dp, bottom = 14.dp),
+    ) {
         Card(
             colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f),
+                containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f), // [59v33] 贴近其他列表卡底色
             ),
-            shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+            shape = RoundedCornerShape(16.dp), // [59v33] 与列表卡圆角一致
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
               Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                 Text(
@@ -3153,7 +3163,7 @@ private fun WatchRoomLobby(
                 if (state.isOwner) {
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("公开房间")
+                            Text("公开房间", style = MaterialTheme.typography.titleMedium)
                             Spacer(Modifier.width(8.dp))
                             Switch(
                                 checked = state.isPublic,
@@ -3163,7 +3173,7 @@ private fun WatchRoomLobby(
                             )
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("显示剧名")
+                            Text("显示剧名", style = MaterialTheme.typography.titleMedium)
                             Spacer(Modifier.width(8.dp))
                             Switch(
                                 checked = state.showTitle,
@@ -3187,13 +3197,13 @@ private fun WatchRoomLobby(
         Spacer(Modifier.height(12.dp))
         Card(
             colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f),
+                containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f), // [59v33] 贴近其他列表卡底色
             ),
-            shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+            shape = RoundedCornerShape(16.dp), // [59v33] 与列表卡圆角一致
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                 Text(
                     text = "当前剧目",
                     style = MaterialTheme.typography.labelLarge,
@@ -3208,7 +3218,7 @@ private fun WatchRoomLobby(
                         } else {
                             "等待房主选剧"
                         },
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -3216,7 +3226,7 @@ private fun WatchRoomLobby(
                 } else {
                     Text(
                         text = playback.title.ifEmpty { "当前剧" },
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
@@ -3265,22 +3275,20 @@ private fun WatchRoomLobby(
         Spacer(Modifier.height(12.dp))
         // [59v32] 开播后进入播放与去选剧/去浏览并排一行；没开播只有去选剧/去浏览大按钮。
         if (state.playback != null) { // [59v26] 已开播：大厅直接进播放，不用去浏览找入口
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(
                     onClick = { WatchRoomManager.enterPlayback() },
-                    shape = RoundedCornerShape(26.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(52.dp),
+                        .height(48.dp),
                 ) {
                     Text("进入播放")
                 }
                 OutlinedButton(
                     onClick = onBrowse,
-                    shape = RoundedCornerShape(26.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(52.dp),
+                        .height(48.dp),
                 ) {
                     Text(if (state.isOwner) "去选剧" else "去浏览")
                 }
@@ -3288,30 +3296,27 @@ private fun WatchRoomLobby(
         } else {
             Button(
                 onClick = onBrowse,
-                shape = RoundedCornerShape(26.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp),
+                    .height(48.dp),
             ) {
                 Text(if (state.isOwner) "去选剧（房间保持连接）" else "去浏览（房主播放后自动跟随）")
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(
                 onClick = { confirmLeave = true },
-                shape = RoundedCornerShape(25.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .height(50.dp),
+                    .height(48.dp),
             ) { Text("退出房间") }
             if (state.isOwner) {
                 Button(
                     onClick = { confirmDissolve = true },
-                    shape = RoundedCornerShape(25.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(50.dp),
+                        .height(48.dp),
                 ) { Text("解散房间") }
             }
         }
@@ -3323,6 +3328,7 @@ private fun WatchRoomLobby(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
     }
     }
 
@@ -3376,8 +3382,8 @@ private fun WatchRoomLobby(
 @Composable
 private fun WatchLobbyBackdrop(dark: Boolean) {
     val scheme = MaterialTheme.colorScheme
-    val a1 = if (dark) 0.38f else 0.20f
-    val a2 = if (dark) 0.32f else 0.18f
+    val a1 = if (dark) 0.22f else 0.14f // [59v33] 光晕调淡，不脱离其他页面
+    val a2 = if (dark) 0.18f else 0.12f
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
@@ -3409,7 +3415,7 @@ private fun WatchLobbyBackdrop(dark: Boolean) {
                 .offset(x = 90.dp, y = 110.dp)
                 .size(240.dp)
                 .clip(CircleShape)
-                .background(scheme.error.copy(alpha = if (dark) 0.20f else 0.12f)),
+                .background(scheme.error.copy(alpha = if (dark) 0.12f else 0.08f)),
         )
     }
 }
@@ -3429,14 +3435,14 @@ fun WatchRoomPanel(
     Card(
         colors = CardDefaults.cardColors(
             containerColor = if (lobbyStyle) {
-                MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f)
+                MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)
             } else {
                 MaterialTheme.colorScheme.surfaceContainer
             },
         ),
-        shape = if (lobbyStyle) RoundedCornerShape(24.dp) else MaterialTheme.shapes.large,
+        shape = if (lobbyStyle) RoundedCornerShape(16.dp) else MaterialTheme.shapes.large, // [59v33]
         border = if (lobbyStyle) {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
         } else {
             null
         },
@@ -5754,3 +5760,17 @@ for token32 in ["[59v32]", "WatchLobbyBackdrop", "lobbyStyle = true", "capsule =
 if "WatchChatInput(compact = true)" not in s32: die32("半屏输入调用被改动")
 print("[59v32] OK")
 PYEOF32
+
+# [59v33] 大厅对齐其他列表页断言：统一顶栏/圆角/按钮高在位，光晕调淡。
+python3 - <<'PYEOF33'
+import pathlib, sys
+def die33(m): print("[59v33] ERROR " + m); sys.exit(1)
+P33 = "avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+f33 = pathlib.Path(P33)
+if not f33.exists(): die33("缺失文件 " + P33)
+s33 = f33.read_text(encoding="utf-8")
+for token33 in ["[59v33]", "AppTopBarScaffold(", "TopBarActionBox(R.drawable.ic_arrow_left", "headlineSmall", "RoundedCornerShape(16.dp)", "height(48.dp)"]:
+    if token33 not in s33: die33("写入后缺 " + token33)
+if "WatchChatInput(compact = true)" not in s33: die33("半屏输入调用被改动")
+print("[59v33] OK")
+PYEOF33
