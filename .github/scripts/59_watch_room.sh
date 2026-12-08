@@ -26,6 +26,7 @@
 # [59v25] 房主状态显示播放中，不显示等待同步。
 # [59v26] 成员只有声音没画面修复：强制重进详情页拉回前台，大厅与首页小条加进入播放入口。
 # [59v27] 一起看播放中半屏：视频下方换观影室面板（聊天/成员/退出），不显示选集/线路/换源/演员。
+# [59v28] 半屏观影室整体排版：房间信息卡/成员头像排/聊天卡/退出，贴满视频下方无详情残留。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -2347,6 +2348,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll // [59v28]
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -2376,6 +2378,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults // [59v28]
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -2455,6 +2458,7 @@ import kotlinx.coroutines.delay
 // [59v21] 控制栏出现时左右一起看变淡不消失，控制栏隐藏恢复正常。
 // [59v22] 半屏一起看小条移到剧名行右侧对齐，再调小、黑底调淡。
 // [59v27] 半屏播放中视频下方观影室面板，聊天/成员/退出都在下面。
+// [59v28] 半屏观影室按房间页结构排：信息卡、成员排、聊天流、输入、退出。
 // 颜色全部走 MaterialTheme.colorScheme，不写死颜色。
 
 class WatchRoomActivity : BaseActivity() {
@@ -3388,7 +3392,7 @@ fun WatchRoomPanel(
     }
 }
 
-// [59v27] 半屏播放中视频下方观影室面板：聊天/成员复用 WatchRoomPanel，退出/解散沿用大厅逻辑。
+// [59v27][59v28] 半屏播放中视频下方观影室：房间信息卡、成员头像排、聊天卡、退出，层次分明。
 @Composable
 fun WatchRoomHalfPanel(
     state: WatchRoomState,
@@ -3396,24 +3400,200 @@ fun WatchRoomHalfPanel(
 ) {
     var confirmLeave by remember { mutableStateOf(false) }
     var confirmDissolve by remember { mutableStateOf(false) }
-    Column(modifier = modifier) {
-        WatchRoomPanel(
-            state = state,
+    DisposableEffect(state.roomCode) {
+        WatchRoomManager.setChatVisible(true)
+        onDispose { WatchRoomManager.setChatVisible(false) }
+    }
+    Column(
+        modifier = modifier
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 14.dp)
+            .imePadding(),
+    ) {
+        Card(
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ),
+            shape = RoundedCornerShape(20.dp),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_watch_room),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "一起看 ${state.roomCode}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "${state.onlineCount}/${state.capacity} 人在线" +
+                                if (state.isOwner) " · 你是房主" else " · 成员跟随房主",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        shape = RoundedCornerShape(percent = 50),
+                    ) {
+                        Text(
+                            text = if (state.playback?.playing == true) "播放中" else "已暂停",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+                state.playback?.let { playback ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = listOf(playback.title, playback.episodeName)
+                            .filter { it.isNotEmpty() }
+                            .joinToString(" · ")
+                            .ifEmpty { "当前剧" },
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(Modifier.height(12.dp))
+                if (state.members.isEmpty()) {
+                    Text(
+                        text = "暂无成员信息，稍等连接",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        state.members.forEach { member ->
+                            Column(
+                                modifier = Modifier.width(56.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                WatchAvatar(member = member, size = 42.dp, showHostLabel = true)
+                                Spacer(Modifier.height(5.dp))
+                                Text(
+                                    text = member.nickname +
+                                        if (member.memberId == state.selfId) "（我）" else "",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = when {
+                                        member.isOwner -> "房主"
+                                        member.online -> "在线"
+                                        else -> "离线"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (member.online) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Card(
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            ),
+            shape = RoundedCornerShape(20.dp),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            onClose = null,
-        )
-        Spacer(Modifier.height(10.dp))
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "聊天",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "${state.onlineCount} 人一起看",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                WatchChatList(
+                    state = state,
+                    compact = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                )
+                WatchChatInput(compact = true)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(
                 onClick = { confirmLeave = true },
-                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(46.dp),
             ) { Text("退出房间") }
             if (state.isOwner) {
                 Button(
                     onClick = { confirmDissolve = true },
-                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp),
                 ) { Text("解散房间") }
             }
         }
@@ -4929,3 +5109,25 @@ for name27, text27, token27 in [
     if token27 not in text27 or "[59v27]" not in text27: die27("写入后缺 " + token27 + " in " + name27)
 print("[59v27] OK")
 PYEOF27
+
+# [59v28] 半屏观影室贴满视频下方（DetailContent 已有 [59v27] 时单独补丁去外边距）
+python3 - <<'PYEOF28'
+import pathlib, sys
+def die28(m): print("[59v28] ERROR " + m); sys.exit(1)
+P28 = "avbox/app/src/main/java/com/github/avbox/osc/ui/DetailContent.kt"
+f28 = pathlib.Path(P28)
+if not f28.exists(): die28("缺失文件 " + P28)
+s28 = f28.read_text(encoding="utf-8")
+if "[59v28]" not in s28:
+    old28 = "                .padding(top = halfPlayerHeight + 12.dp, start = 12.dp, end = 12.dp, bottom = 12.dp),\n"
+    new28 = "                .padding(top = halfPlayerHeight), // [59v28] 观影室贴满视频下方，内边距在面板里\n"
+    n28 = s28.count(old28)
+    if n28 != 1: die28("DetailContent 半屏边距锚点异常（期望 1，实际 " + str(n28) + "）")
+    s28 = s28.replace(old28, new28, 1)
+    f28.write_text(s28, encoding="utf-8")
+ui28 = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt").read_text(encoding="utf-8")
+for token28 in ["fun WatchRoomHalfPanel(", "horizontalScroll", "[59v28]"]:
+    if token28 not in ui28: die28("WatchRoomUi 写入后缺 " + token28)
+if "[59v28]" not in s28: die28("DetailContent 写入后缺 [59v28]")
+print("[59v28] OK")
+PYEOF28
