@@ -37,6 +37,7 @@
 # [59v36] 大厅胶囊输入编辑区收小：高 44→40dp、图标盒/发送 pill/字号同步收，省高给消息区。
 # [59v38] 大厅键盘弹起输入框可见：WatchRoomActivity 加 adjustResize（原默认 adjustPan 整窗上推把聊天顶没）、大厅面板去双重 imePadding、键盘弹起隐藏底部按钮区保胶囊输入贴键盘上方。
 # [59v37] 大厅消息字体收小一档、气泡内边距同步收，整页字号层级与间距协调；半屏/抽屉/全屏不变。
+# [59v39] 半屏编辑区合一条胶囊输入框（表情/麦克风框内、发送右侧）+消息字号同大厅；键盘弹起隐藏房间卡与退出行、去双重 imePadding，胶囊贴键盘上方。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -3598,12 +3599,13 @@ fun WatchRoomHalfPanel(
         WatchRoomManager.setChatVisible(true)
         onDispose { WatchRoomManager.setChatVisible(false) }
     }
+    val imeVisible = WindowInsets.isImeVisible // [59v39] 键盘弹起隐藏房间卡与退出行，保胶囊输入贴键盘上方
     Column(
         modifier = modifier
             .background(MaterialTheme.colorScheme.surface)
-            .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 14.dp)
-            .imePadding(),
+            .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 14.dp), // [59v39] DetailActivity 已 adjustResize，再 imePadding 会双倍压扁聊天
     ) {
+        if (!imeVisible) { // [59v39]
         Card(
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -3725,6 +3727,7 @@ fun WatchRoomHalfPanel(
             }
         }
         Spacer(Modifier.height(12.dp))
+        } // [59v39]
         Card(
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -3757,13 +3760,15 @@ fun WatchRoomHalfPanel(
                 WatchChatList(
                     state = state,
                     compact = true,
+                    lobbyStyle = true, // [59v39] 半屏消息字号同大厅协调
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
                 )
-                WatchChatInput(compact = true)
+                WatchChatInput(compact = true, capsule = true) // [59v39] 半屏一条胶囊输入框，表情/麦克风框内
             }
         }
+        if (!imeVisible) { // [59v39] 键盘弹起收起退出/解散行
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(
@@ -3791,6 +3796,7 @@ fun WatchRoomHalfPanel(
                 ) { Text("解散房间") }
             }
         }
+        } // [59v39]
     }
     if (confirmLeave) {
         AlertDialog(
@@ -5803,7 +5809,7 @@ if not f32.exists(): die32("缺失文件 " + P32)
 s32 = f32.read_text(encoding="utf-8")
 for token32 in ["[59v32]", "WatchLobbyBackdrop", "lobbyStyle = true", "capsule = lobbyStyle", "＋ 添加简介"]:
     if token32 not in s32: die32("写入后缺 " + token32)
-if "WatchChatInput(compact = true)" not in s32: die32("半屏输入调用被改动")
+if "WatchChatInput(compact = true, capsule = true)" not in s32: die32("半屏胶囊输入调用缺失")
 print("[59v32] OK")
 PYEOF32
 
@@ -5817,7 +5823,7 @@ if not f33.exists(): die33("缺失文件 " + P33)
 s33 = f33.read_text(encoding="utf-8")
 for token33 in ["[59v33]", "AppTopBarScaffold(", "TopBarActionBox(R.drawable.ic_arrow_left", "headlineSmall", "RoundedCornerShape(16.dp)", "height(48.dp)"]:
     if token33 not in s33: die33("写入后缺 " + token33)
-if "WatchChatInput(compact = true)" not in s33: die33("半屏输入调用被改动")
+if "WatchChatInput(compact = true, capsule = true)" not in s33: die33("半屏输入调用被改动")
 print("[59v33] OK")
 PYEOF33
 
@@ -5847,7 +5853,7 @@ s35 = f35.read_text(encoding="utf-8")
 for token35 in ["[59v35]", "简介与编辑按钮并排", "compact = lobbyStyle", "房主退出转给在线成员", "等待文案单行省略"]:
     if token35 not in s35: die35("写入后缺 " + token35)
 if "displaySmall" in s35: die35("房间码旧大字号仍在")
-if "WatchChatInput(compact = true)" not in s35: die35("半屏输入调用被改动")
+if "WatchChatInput(compact = true, capsule = true)" not in s35: die35("半屏输入调用被改动")
 print("[59v35] OK")
 PYEOF35
 
@@ -5861,7 +5867,7 @@ if not f36.exists(): die36("缺失文件 " + P36)
 s36 = f36.read_text(encoding="utf-8")
 for token36 in ["[59v36]", "胶囊输入收小给消息区让高", ".height(40.dp)"]:
     if token36 not in s36: die36("写入后缺 " + token36)
-if "WatchChatInput(compact = true)" not in s36: die36("半屏输入调用被改动")
+if "WatchChatInput(compact = true, capsule = true)" not in s36: die36("半屏输入调用被改动")
 print("[59v36] OK")
 PYEOF36
 
@@ -5875,7 +5881,7 @@ if not f37.exists(): die37("缺失文件 " + P37)
 s37 = f37.read_text(encoding="utf-8")
 for token37 in ["[59v37]", "lobbyStyle = lobbyStyle", "大厅消息收小一档与输入框协调"]:
     if token37 not in s37: die37("写入后缺 " + token37)
-if "WatchChatInput(compact = true)" not in s37: die37("半屏输入调用被改动")
+if "WatchChatInput(compact = true, capsule = true)" not in s37: die37("半屏输入调用被改动")
 print("[59v37] OK")
 PYEOF37
 
@@ -5901,6 +5907,20 @@ if not f38.exists(): die38("缺失文件 " + P38)
 s38 = f38.read_text(encoding="utf-8")
 for token38 in ["[59v38]", "WindowInsets.isImeVisible", "if (!imeVisible)", "if (lobbyStyle) modifier else modifier.imePadding()"]:
     if token38 not in s38: die38("写入后缺 " + token38)
-if "WatchChatInput(compact = true)" not in s38: die38("半屏输入调用被改动")
+if "WatchChatInput(compact = true, capsule = true)" not in s38: die38("半屏输入调用被改动")
 print("[59v38] OK")
 PYEOF38
+
+# [59v39] 半屏胶囊输入+键盘缩放断言：胶囊调用/ime 隐藏/去双重 imePadding 在位。
+python3 - <<'PYEOF39'
+import pathlib, sys
+def die39(m): print("[59v39] ERROR " + m); sys.exit(1)
+P39 = "avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+f39 = pathlib.Path(P39)
+if not f39.exists(): die39("缺失文件 " + P39)
+s39 = f39.read_text(encoding="utf-8")
+for token39 in ["[59v39]", "WatchChatInput(compact = true, capsule = true)", "半屏消息字号同大厅协调", "键盘弹起隐藏房间卡与退出行"]:
+    if token39 not in s39: die39("写入后缺 " + token39)
+if "WatchChatInput(compact = true)" in s39: die39("半屏旧两行输入仍在")
+print("[59v39] OK")
+PYEOF39
