@@ -126,6 +126,8 @@ jobs:
         run: bash .github/scripts/59_watch_room.sh
       - name: 60_source_health
         run: bash .github/scripts/60_source_health.sh
+      - name: 61 观影统计与称号
+        run: bash .github/scripts/61_watch_stats.sh
       - name: 设置 JDK
         uses: actions/setup-java@v4
         with:
