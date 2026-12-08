@@ -25,6 +25,7 @@
 # [59v24] 创建页说明收成一句备注。
 # [59v25] 房主状态显示播放中，不显示等待同步。
 # [59v26] 成员只有声音没画面修复：强制重进详情页拉回前台，大厅与首页小条加进入播放入口。
+# [59v27] 一起看播放中半屏：视频下方换观影室面板（聊天/成员/退出），不显示选集/线路/换源/演员。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -2453,6 +2454,7 @@ import kotlinx.coroutines.delay
 // [59v20] 半屏小条与半屏播放器全屏钮同排同色同高，大小不突兀。
 // [59v21] 控制栏出现时左右一起看变淡不消失，控制栏隐藏恢复正常。
 // [59v22] 半屏一起看小条移到剧名行右侧对齐，再调小、黑底调淡。
+// [59v27] 半屏播放中视频下方观影室面板，聊天/成员/退出都在下面。
 // 颜色全部走 MaterialTheme.colorScheme，不写死颜色。
 
 class WatchRoomActivity : BaseActivity() {
@@ -3383,6 +3385,82 @@ fun WatchRoomPanel(
                 }
             }
         }
+    }
+}
+
+// [59v27] 半屏播放中视频下方观影室面板：聊天/成员复用 WatchRoomPanel，退出/解散沿用大厅逻辑。
+@Composable
+fun WatchRoomHalfPanel(
+    state: WatchRoomState,
+    modifier: Modifier = Modifier,
+) {
+    var confirmLeave by remember { mutableStateOf(false) }
+    var confirmDissolve by remember { mutableStateOf(false) }
+    Column(modifier = modifier) {
+        WatchRoomPanel(
+            state = state,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            onClose = null,
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(
+                onClick = { confirmLeave = true },
+                modifier = Modifier.weight(1f),
+            ) { Text("退出房间") }
+            if (state.isOwner) {
+                Button(
+                    onClick = { confirmDissolve = true },
+                    modifier = Modifier.weight(1f),
+                ) { Text("解散房间") }
+            }
+        }
+    }
+    if (confirmLeave) {
+        AlertDialog(
+            onDismissRequest = { confirmLeave = false },
+            title = { Text("退出房间？") },
+            text = {
+                Text(
+                    if (state.isOwner) {
+                        "退出后房主会转给在线成员，房间不会解散。"
+                    } else {
+                        "退出后将不再跟随房主播放。"
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmLeave = false
+                        WatchRoomManager.leaveRoom()
+                    },
+                ) { Text("退出") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmLeave = false }) { Text("取消") }
+            },
+        )
+    }
+    if (confirmDissolve) {
+        AlertDialog(
+            onDismissRequest = { confirmDissolve = false },
+            title = { Text("解散房间？") },
+            text = { Text("所有成员都会被断开，聊天和播放状态不再保留。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDissolve = false
+                        WatchRoomManager.dissolveRoom()
+                    },
+                ) { Text("解散") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDissolve = false }) { Text("取消") }
+            },
+        )
     }
 }
 
@@ -4788,3 +4866,66 @@ for rel26, token26 in [
     if token26 not in t26 or "[59v26]" not in t26: die26("写入后缺 " + token26 + " in " + rel26)
 print("[59v26] OK")
 PYEOF26
+
+# [59v27] 一起看播放中半屏下方换观影室面板（DetailContent/DetailScreen 已有 [59v1] 时 v1 块会跳过，故单独补丁）
+python3 - <<'PYEOF27'
+import pathlib, sys
+def die27(m): print("[59v27] ERROR " + m); sys.exit(1)
+def patch27(rel, pairs):
+    f = pathlib.Path(rel)
+    if not f.exists(): die27("缺失文件 " + rel)
+    t = f.read_text(encoding="utf-8")
+    if "[59v27]" not in t:
+        for old, new in pairs:
+            n = t.count(old)
+            if n != 1: die27(rel + " 锚点异常（期望 1，实际 " + str(n) + "）: " + old[:80])
+            t = t.replace(old, new, 1)
+        f.write_text(t, encoding="utf-8")
+    return t
+content27 = patch27(
+    "avbox/app/src/main/java/com/github/avbox/osc/ui/DetailContent.kt",
+    [
+        (
+            "    val heroRollPaused by vm.fullScreen.collectAsState()\n",
+            "    val heroRollPaused by vm.fullScreen.collectAsState()\n"
+            "    val watchRoomState by WatchRoomManager.state.collectAsState() // [59v27]\n",
+        ),
+        (
+            "    LazyColumn(\n        state = listState,\n",
+            "    if (halfScreen && watchRoomState.inRoom && watchRoomState.playback != null) { // [59v27] 一起看播放中半屏：下方换观影室面板，不显示选集/线路/换源/演员\n"
+            "        Column(\n"
+            "            modifier = Modifier\n"
+            "                .fillMaxSize()\n"
+            "                .padding(top = halfPlayerHeight + 12.dp, start = 12.dp, end = 12.dp, bottom = 12.dp),\n"
+            "        ) {\n"
+            "            WatchRoomHalfPanel(\n"
+            "                state = watchRoomState,\n"
+            "                modifier = Modifier.fillMaxSize(),\n"
+            "            )\n"
+            "        }\n"
+            "        return\n"
+            "    }\n"
+            "\n"
+            "    LazyColumn(\n"
+            "        state = listState,\n",
+        ),
+    ],
+)
+screen27 = patch27(
+    "avbox/app/src/main/java/com/github/avbox/osc/ui/DetailScreen.kt",
+    [
+        (
+            "            if (watchRoomState.inRoom && roomPanelOpen) { // [59v1]\n",
+            "            if (watchRoomState.inRoom && roomPanelOpen && !(halfActive && watchRoomState.playback != null)) { // [59v1][59v27] 半屏播放中下方已是观影室面板，不再叠抽屉\n",
+        ),
+    ],
+)
+ui27 = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt").read_text(encoding="utf-8")
+for name27, text27, token27 in [
+    ("DetailContent", content27, "WatchRoomHalfPanel("),
+    ("DetailScreen", screen27, "[59v27]"),
+    ("WatchRoomUi", ui27, "fun WatchRoomHalfPanel("),
+]:
+    if token27 not in text27 or "[59v27]" not in text27: die27("写入后缺 " + token27 + " in " + name27)
+print("[59v27] OK")
+PYEOF27
