@@ -19,6 +19,7 @@
 # [59v18] 对照腾讯：控制栏显示时左右一起看淡出，只留正上方开关；气泡透明描边，字号调小能放五条；输入框更小更淡；一起看开关移右上图标下方不压标题。
 # [59v19] 半屏一起看小条缩小变淡，放视频内左下不盖剧名。
 # [59v20] 半屏小条与半屏播放器全屏钮同排同色同高，大小不突兀。
+# [59v21] 控制栏出现时左右一起看变淡不消失，控制栏隐藏恢复正常。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -2353,7 +2354,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -2404,6 +2408,7 @@ import kotlinx.coroutines.delay
 // [59v18] 对照腾讯：控制栏显示时左右一起看淡出，只留正上方开关；气泡透明描边，字号调小能放五条；输入框更小更淡；一起看开关移右上图标下方不压标题。
 // [59v19] 半屏一起看小条缩小变淡，不抢选集位置。
 // [59v20] 半屏小条与半屏播放器全屏钮同排同色同高，大小不突兀。
+// [59v21] 控制栏出现时左右一起看变淡不消失，控制栏隐藏恢复正常。
 // 颜色全部走 MaterialTheme.colorScheme，不写死颜色。
 
 class WatchRoomActivity : BaseActivity() {
@@ -3393,21 +3398,27 @@ fun WatchRoomOverlay(
     var membersCollapsed by rememberSaveable(state.roomCode) { mutableStateOf(false) }
     var chatCollapsed by rememberSaveable(state.roomCode) { mutableStateOf(false) }
     var sidesVisible by rememberSaveable(state.roomCode) { mutableStateOf(true) }
+    val sidesAlpha by animateFloatAsState(
+        targetValue = if (controlsVisible) 0.15f else 1f,
+        animationSpec = tween(300),
+        label = "watchSidesAlpha",
+    )
     DisposableEffect(state.roomCode, controlsVisible, sidesVisible, chatCollapsed) {
         WatchRoomManager.setChatVisible(!controlsVisible && sidesVisible && !chatCollapsed)
         onDispose { WatchRoomManager.setChatVisible(false) }
     }
     BoxWithConstraints(modifier = modifier.imePadding()) {
         // [59v8] 参考腾讯一起看：左下透明聊天，右下成员，成员面板从右侧展开。
-        if (!controlsVisible && sidesVisible && chatCollapsed) {
+        if (sidesVisible && chatCollapsed) {
             Surface(
                 color = Color.Black.copy(alpha = 0.48f),
                 contentColor = Color.White,
                 shape = MaterialTheme.shapes.large,
                 modifier = Modifier
+                    .alpha(sidesAlpha)
                     .align(Alignment.BottomStart)
                     .padding(start = 14.dp, bottom = 48.dp)
-                    .clickable { chatCollapsed = false },
+                    .clickable(enabled = !controlsVisible) { chatCollapsed = false },
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -3436,9 +3447,10 @@ fun WatchRoomOverlay(
                     }
                 }
             }
-        } else if (!controlsVisible && sidesVisible) {
+        } else if (sidesVisible) {
             Column(
                 modifier = Modifier
+                    .alpha(sidesAlpha)
                     .align(Alignment.BottomStart)
                     .padding(start = 14.dp, bottom = 42.dp)
                     .fillMaxWidth(0.58f)
@@ -3457,6 +3469,7 @@ fun WatchRoomOverlay(
                 WatchChatInput(
                     compact = true,
                     overlay = true,
+                    enabled = !controlsVisible,
                     onCollapse = { chatCollapsed = true },
                 )
             }
@@ -3483,7 +3496,7 @@ fun WatchRoomOverlay(
             }
         }
 
-        if (!controlsVisible && sidesVisible && showMembers) {
+        if (sidesVisible && showMembers) {
             Card(
                 colors = CardDefaults.cardColors(
                     containerColor = Color.Black.copy(alpha = 0.88f),
@@ -3491,6 +3504,7 @@ fun WatchRoomOverlay(
                 ),
                 shape = MaterialTheme.shapes.large,
                 modifier = Modifier
+                    .alpha(sidesAlpha)
                     .align(Alignment.CenterEnd)
                     .padding(end = 14.dp, top = 54.dp, bottom = 48.dp)
                     .width(300.dp)
@@ -3508,7 +3522,7 @@ fun WatchRoomOverlay(
                             color = Color.White,
                             modifier = Modifier.weight(1f),
                         )
-                        TextButton(onClick = { showMembers = false }) {
+                        TextButton(onClick = { showMembers = false }, enabled = !controlsVisible) {
                             Text("收起", color = Color.White)
                         }
                     }
@@ -3527,22 +3541,24 @@ fun WatchRoomOverlay(
                     )
                 }
             }
-        } else if (!controlsVisible && sidesVisible && membersCollapsed) {
+        } else if (sidesVisible && membersCollapsed) {
             // [59v13] 收起后只留房主在外面，点房主头像重新展开全部成员。
             val host = state.members.firstOrNull { it.isOwner } ?: state.members.firstOrNull()
             if (host != null) {
                 Box(
                     modifier = Modifier
+                        .alpha(sidesAlpha)
                         .align(Alignment.BottomEnd)
                         .padding(end = 14.dp, bottom = 48.dp)
-                        .clickable { membersCollapsed = false },
+                        .clickable(enabled = !controlsVisible) { membersCollapsed = false },
                 ) {
                     WatchAvatar(member = host, size = 44.dp)
                 }
             }
-        } else if (!controlsVisible && sidesVisible) {
+        } else if (sidesVisible) {
             Column(
                 modifier = Modifier
+                    .alpha(sidesAlpha)
                     .align(Alignment.BottomEnd)
                     .padding(end = 14.dp, bottom = 48.dp)
                     .pointerInput(Unit) {
@@ -3565,7 +3581,7 @@ fun WatchRoomOverlay(
                         .size(38.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.48f))
-                        .clickable { showMembers = true },
+                        .clickable(enabled = !controlsVisible) { showMembers = true },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -3585,7 +3601,7 @@ fun WatchRoomOverlay(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
-                                .clickable { showMembers = true },
+                                .clickable(enabled = !controlsVisible) { showMembers = true },
                         ) {
                             Text(
                                 text = member.nickname +
@@ -3945,6 +3961,7 @@ private fun WatchChatList(
 private fun WatchChatInput(
     compact: Boolean = false,
     overlay: Boolean = false,
+    enabled: Boolean = true,
     onCollapse: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -4177,6 +4194,7 @@ private fun WatchChatInput(
                                 }
                                 BasicTextField(
                                     value = text,
+                                    enabled = enabled,
                                     onValueChange = { text = it.take(500) },
                                     singleLine = true,
                                     textStyle = TextStyle(
@@ -4210,7 +4228,7 @@ private fun WatchChatInput(
                                         Color.Transparent
                                     },
                                 )
-                                .clickable { showEmoji = !showEmoji },
+                                .clickable(enabled = enabled) { showEmoji = !showEmoji },
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
@@ -4225,7 +4243,7 @@ private fun WatchChatInput(
                                 modifier = Modifier
                                     .size(34.dp)
                                     .clip(CircleShape)
-                                    .clickable(enabled = !recording) {
+                                    .clickable(enabled = enabled && !recording) {
                                         voiceMode = false
                                         showEmoji = false
                                     },
@@ -4243,7 +4261,7 @@ private fun WatchChatInput(
                                 modifier = Modifier
                                     .size(34.dp)
                                     .clip(CircleShape)
-                                    .clickable {
+                                    .clickable(enabled = enabled) {
                                         voiceMode = true
                                         showEmoji = false
                                     },
@@ -4262,7 +4280,7 @@ private fun WatchChatInput(
                                     .height(30.dp)
                                     .clip(RoundedCornerShape(15.dp))
                                     .background(MaterialTheme.colorScheme.primary)
-                                    .clickable {
+                                    .clickable(enabled = enabled) {
                                         WatchRoomManager.sendChat("text", text)
                                         text = ""
                                     }
@@ -4288,7 +4306,7 @@ private fun WatchChatInput(
                             .size(52.dp)
                             .clip(CircleShape)
                             .background(Color.Black.copy(alpha = 0.42f))
-                            .clickable(onClick = onCollapse),
+                            .clickable(enabled = enabled, onClick = onCollapse),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
