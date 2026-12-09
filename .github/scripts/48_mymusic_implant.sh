@@ -1,4 +1,7 @@
 #!/bin/bash
+# [48v24] v1.1.156 首构建红修：SubsonicCoverUris 的 BuildConfig 改主体包名、
+#   PhoneBottomBar 补 AnimatedVisibility/fadeIn/fadeOut import、SettingsSubScreens
+#   去重复 import、WallpaperLibrary 包名改 com.github.mytv.music.ui.settings。
 # [48v23] pin 升 v1.1.156（452edb80）：上游包名改 com.github.mytv.music、新增
 #   lib-separation/lib-decoder-ape/lib-decoder-ffmpeg 三模块、通知歌词改模式枚举
 #   （默认 ReplaceTitle + 歌手行显示歌名，保车载歌词原样）、新组件（播放岛/小组件/
@@ -3660,6 +3663,77 @@ else
   done
 fi
 info "原生库合并完成"
+
+# ============ 9b. [48v24] v1.1.156 首构建红修 ============
+info "== 9b. [48v24] 编译红修 =="
+python3 - <<'PYEOF48V24'
+import pathlib, sys
+def die(msg):
+    print("[48v24] ERROR " + msg, file=sys.stderr); sys.exit(1)
+def load(rel):
+    path = pathlib.Path(rel)
+    if not path.is_file(): die("缺文件 " + rel)
+    return path, path.read_text(encoding="utf-8")
+def save(path, text):
+    path.write_text(text, encoding="utf-8")
+
+# 1) SubsonicCoverUris：BuildConfig 在主体 namespace 下生成
+rel = "app/src/main/java/com/github/mytv/music/data/subsonic/SubsonicCoverUris.kt"
+path, text = load(rel)
+old = "import com.github.mytv.music.BuildConfig"
+new = "import com.github.avbox.osc.BuildConfig // [48v24]"
+if old in text:
+    if text.count(old) != 1: die("SubsonicCoverUris BuildConfig 锚点异常")
+    text = text.replace(old, new, 1); save(path, text)
+if text.count("import com.github.avbox.osc.BuildConfig") != 1: die("SubsonicCoverUris BuildConfig 未改好")
+if "com.github.mytv.music.BuildConfig" in text: die("SubsonicCoverUris 仍有旧 BuildConfig")
+
+# 2) PhoneBottomBar：黑胶控制台 AnimatedVisibility/fadeIn/fadeOut 补 import
+rel = "app/src/main/java/com/github/mytv/music/ui/adaptive/PhoneBottomBar.kt"
+path, text = load(rel)
+anchor = "import androidx.compose.animation.AnimatedContent\n"
+if text.count(anchor) != 1: die("PhoneBottomBar AnimatedContent 锚点异常")
+add = ""
+for imp in ("AnimatedVisibility", "fadeIn", "fadeOut"):
+    line = "import androidx.compose.animation." + imp + " // [48v24]\n"
+    if ("import androidx.compose.animation." + imp) not in text:
+        add += line
+if add:
+    text = text.replace(anchor, anchor + add, 1); save(path, text)
+for imp in ("AnimatedVisibility", "fadeIn", "fadeOut"):
+    if text.count("import androidx.compose.animation." + imp) != 1:
+        die("PhoneBottomBar 缺 import " + imp)
+
+# 3) SettingsSubScreens：去重复 import（上游已有 + 注入又加一份）
+rel = "app/src/main/java/com/github/mytv/music/ui/settings/SettingsSubScreens.kt"
+path, text = load(rel)
+lines = text.split("\n")
+seen = set(); out = []
+for line in lines:
+    if line.startswith("import ") and line.strip() in seen:
+        continue
+    if line.startswith("import "):
+        seen.add(line.strip())
+    out.append(line)
+text2 = "\n".join(out)
+if text2 != text:
+    save(path, text2); text = text2
+for imp in ("import androidx.activity.result.contract.ActivityResultContracts",
+            "import androidx.activity.compose.rememberLauncherForActivityResult"):
+    if text.count(imp) != 1: die("SettingsSubScreens import 未去重 " + imp)
+
+# 4) WallpaperLibrary：注入文件包名改新包，与 SettingsSubScreens 同包
+rel = "app/src/main/java/com/github/mytv/music/ui/settings/WallpaperLibrary.kt"
+path, text = load(rel)
+old = "package com.mytv.mymusic.ui.settings"
+new = "package com.github.mytv.music.ui.settings // [48v24]"
+if old in text:
+    if text.count(old) != 1: die("WallpaperLibrary 包名锚点异常")
+    text = text.replace(old, new, 1); save(path, text)
+if "package com.github.mytv.music.ui.settings" not in text: die("WallpaperLibrary 包名未改好")
+if "com.mytv.mymusic" in text: die("WallpaperLibrary 仍有旧包名")
+print("[48v24] 补丁完成")
+PYEOF48V24
 
 # ============ 10. 收尾断言与汇总 ============
 info "== 10. 收尾断言 =="

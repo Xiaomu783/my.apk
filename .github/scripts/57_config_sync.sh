@@ -1964,7 +1964,7 @@ patch(PG,
 patch(AC,
 "import com.github.avbox.osc.ui.theme.enableTransparentEdgeToEdge\n",
 "import com.github.avbox.osc.ui.theme.enableTransparentEdgeToEdge\n"
-"import com.mytv.mymusic.data.lx.LxSources // [57v3]\n"
+"import com.github.mytv.music.data.lx.LxSources // [57v3][57v21]\n"
 "import kotlinx.coroutines.CoroutineScope // [57v3]\n"
 "import kotlinx.coroutines.Dispatchers // [57v3]\n"
 "import kotlinx.coroutines.launch // [57v3]\n",
@@ -5549,3 +5549,27 @@ PYEOF
 grep -q "57v20" avbox/app/src/main/java/com/github/avbox/osc/util/ConfigSync.kt
 grep -q "57v20" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt
 echo "[57v20] 完成"
+
+# === 57 v21 myMusic 包名迁移（2026-12-09 构建红修）===
+# 上游 v1.1.156 包名 com.mytv.mymusic -> com.github.mytv.music，
+# ConfigSyncActivity 的 LxSources import 改新包（v3 注入行同步改，尾块修已生成文件）。
+python3 - <<'PYEOF57V21'
+import pathlib, sys
+rel = "avbox/app/src/main/java/com/github/avbox/osc/ui/ConfigSyncActivity.kt"
+path = pathlib.Path(rel)
+if not path.is_file():
+    print("[57v21] ERROR 缺文件 " + rel, file=sys.stderr); sys.exit(1)
+text = path.read_text(encoding="utf-8")
+old = "import com.mytv.mymusic.data.lx.LxSources"
+new = "import com.github.mytv.music.data.lx.LxSources"
+if old in text:
+    if text.count(old) != 1:
+        print("[57v21] ERROR LxSources 锚点异常", file=sys.stderr); sys.exit(1)
+    text = text.replace(old, new, 1)
+    path.write_text(text, encoding="utf-8")
+if text.count(new) != 1 or old in text:
+    print("[57v21] ERROR LxSources import 未改好", file=sys.stderr); sys.exit(1)
+print("[57v21] 补丁完成")
+PYEOF57V21
+grep -q "57v21" avbox/app/src/main/java/com/github/avbox/osc/ui/ConfigSyncActivity.kt || grep -q "com.github.mytv.music.data.lx.LxSources" avbox/app/src/main/java/com/github/avbox/osc/ui/ConfigSyncActivity.kt
+echo "[57v21] 完成"
