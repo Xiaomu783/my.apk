@@ -1,4 +1,6 @@
 #!/bin/bash
+# [48v26] myMusic 源码下载地址改指自有 Fork Xiaomu783/myMusic（同一 pin
+#   452edb80，上游 mytv-android/myMusic 删库不影响构建）。
 # [48v25] v1.1.156 二轮构建红修：Manifest merger 红——SuperLyricApi 4.0 AAR
 #   minSdk 26 > 主体 24，上游清单的 uses-sdk overrideLibrary 漏合并，补上
 #   （运行时低版本不加载发布器，上游同款放行）。
@@ -50,7 +52,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 AVBOX_DIR="${REPO_ROOT}/avbox"
 MYMUSIC_SRC="${REPO_ROOT}/mymusic-src"
 MYMUSIC_SHA="452edb8023cd389abddef5fbed03371b88961d6f"
-MYMUSIC_TARBALL="https://github.com/mytv-android/myMusic/archive/${MYMUSIC_SHA}.tar.gz"
+MYMUSIC_TARBALL="https://github.com/Xiaomu783/myMusic/archive/${MYMUSIC_SHA}.tar.gz" # [48v26] 自有 Fork，上游删库不影响构建
 
 die() { echo "[48] ERROR: $*" >&2; exit 1; }
 info() { echo "[48] $*"; }
