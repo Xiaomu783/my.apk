@@ -39,6 +39,7 @@
 # [59v37] 大厅消息字体收小一档、气泡内边距同步收，整页字号层级与间距协调；半屏/抽屉/全屏不变。
 # [59v39] 半屏编辑区合一条胶囊输入框（表情/麦克风框内、发送右侧）+消息字号同大厅；键盘弹起隐藏房间卡与退出行、去双重 imePadding，胶囊贴键盘上方。
 # [59v40] 半屏键盘态胶囊输入被键盘盖住修复：DetailActivity 是 edge-to-edge，adjustResize 不缩 Compose 高度，半屏面板加回 imePadding（外层无 imePadding，非双重），消息区 weight 压缩、胶囊贴键盘上方；大厅不动。
+# [59v41] 一起看审计客户端整改（终端态/代次/可见性确认/聊天保留/真禁用等），排版不动。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -5939,3 +5940,1612 @@ for token40 in ["[59v40]", ".imePadding() // [59v39][59v40]", "WatchChatInput(co
     if token40 not in s40: die40("写入后缺 " + token40)
 print("[59v40] OK")
 PYEOF40
+
+# [59v41] 一起看审计客户端整改：转房主清旧 token、私密房快照确认前不 POST 且持久化、
+# 重连终端态停重连解锁、简介/可见性代次、成员集尾不抢跑且能拉回、暂停 seek 冷却、
+# 房主清空停成员、准备中不发位置 0、同名回落验年份、创建/加入/公开列表代次、
+# 聊天失败保留输入且半屏/横屏可见、未读多表面、抽屉单表面与唯一语音缓存名、
+# 横屏变淡真禁用、录音/播放失败释放、聊天满 100 滚底、抽屉键盘外层 imePadding、
+# Socket 只持 applicationContext、恢复失败不假重连。排版数值不动。
+python3 - <<'PYEOF41'
+import pathlib, re, sys
+
+def die41(message):
+    print("[59v41] ERROR " + message, file=sys.stderr)
+    sys.exit(1)
+
+# 每项: (标签, 旧锚点, 新文本, 期望出现次数)。锚点未命中或次数异常 exit 1。
+PATCHES41 = {}
+
+PATCHES41["avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt"] = [
+    ("标记",
+     "// resume/owner token 只存本机私有 SharedPreferences，绝不进日志/UI/邀请链接。",
+     "// resume/owner token 只存本机私有 SharedPreferences，绝不进日志/UI/邀请链接。\n// [59v41] 审计客户端整改，排版不动。",
+     1),
+    ("状态字段",
+     "    val panelRequested: Boolean = false,\n)",
+     "    val panelRequested: Boolean = false,\n"
+     "    val visibilityConfirmed: Boolean = false, // [59v41] 快照确认前不 POST 可见性\n"
+     "    val chatError: String? = null, // [59v41] 聊天失败在各表面可见\n"
+     "    val chatDraftRestore: String = \"\", // [59v41] 限流被拒的文字恢复到输入框\n"
+     "    val chatDraftRestoreSeq: Long = 0L, // [59v41]\n)",
+     1),
+    ("年份 extra",
+     "    const val EXTRA_WATCH_EPISODE_NAME = \"watchEpisodeName\"",
+     "    const val EXTRA_WATCH_EPISODE_NAME = \"watchEpisodeName\"\n    const val EXTRA_WATCH_YEAR = \"watchYear\" // [59v41]",
+     1),
+    ("可见性持久化键",
+     "    private const val KEY_IS_OWNER = \"is_owner\"",
+     "    private const val KEY_IS_OWNER = \"is_owner\"\n"
+     "    private const val KEY_IS_PUBLIC = \"is_public\" // [59v41]\n"
+     "    private const val KEY_SHOW_TITLE = \"show_title\" // [59v41]\n"
+     "    private const val KEY_DESCRIPTION = \"description\" // [59v41]",
+     1),
+    ("多表面与代次变量",
+     "    @Volatile private var chatVisible = false",
+     "    private val chatVisibleSurfaces = mutableSetOf<String>() // [59v41] 未读按表面集合，不用单布尔\n"
+     "    @Volatile private var createJoinGeneration = 0 // [59v41]\n"
+     "    @Volatile private var publicRoomsGeneration = 0 // [59v41]\n"
+     "    @Volatile private var visibilityGeneration = 0 // [59v41]\n"
+     "    @Volatile private var forbiddenJoinRetried = false // [59v41]\n"
+     "    @Volatile private var lastChatSentAtMs = 0L // [59v41]\n"
+     "    @Volatile private var lastSentChatText = \"\" // [59v41]\n"
+     "    @Volatile private var preparingIdentity = \"\" // [59v41]\n"
+     "    @Volatile private var preparingSinceMs = 0L // [59v41]",
+     1),
+    ("恢复读可见性",
+     "                    isOwner = prefs.getBoolean(KEY_IS_OWNER, false),",
+     "                    isOwner = prefs.getBoolean(KEY_IS_OWNER, false),\n"
+     "                    isPublic = prefs.getBoolean(KEY_IS_PUBLIC, true), // [59v41] 私密房恢复不被默认公开覆盖\n"
+     "                    showTitle = prefs.getBoolean(KEY_SHOW_TITLE, false), // [59v41]\n"
+     "                    description = prefs.getString(KEY_DESCRIPTION, \"\").orEmpty(), // [59v41]\n"
+     "                    visibilityConfirmed = false, // [59v41] 等快照确认",
+     1),
+    ("恢复不假重连",
+     "        val current = _state.value\n"
+     "        if (current.roomCode.isNotEmpty() && resumeToken.isNotEmpty() &&\n"
+     "            socket == null && !current.connecting && !current.connected\n"
+     "        ) {\n"
+     "            connect(ctx, current.roomCode, joinPayload(resume = true))\n"
+     "        }",
+     "        val current = _state.value\n"
+     "        // [59v41] connecting 残留但无 socket/无重连任务时是假重连，必须真连。\n"
+     "        if (current.roomCode.isNotEmpty() && resumeToken.isNotEmpty() &&\n"
+     "            socket == null && !current.connected && reconnectJob?.isActive != true\n"
+     "        ) {\n"
+     "            connect(ctx, current.roomCode, joinPayload(resume = true))\n"
+     "        }",
+     1),
+    ("创建代次与 appContext",
+     "    ) {\n"
+     "        ensureInit(context)\n"
+     "        val cleanNickname = nickname.trim().take(24)",
+     "    ) {\n"
+     "        val appContext = context.applicationContext // [59v41] 异步只持 applicationContext\n"
+     "        ensureInit(appContext)\n"
+     "        if (_state.value.connecting) return // [59v41] 防重复创建竞态\n"
+     "        val generation = ++createJoinGeneration // [59v41]\n"
+     "        forbiddenJoinRetried = false // [59v41]\n"
+     "        val cleanNickname = nickname.trim().take(24)",
+     1),
+    ("创建昵称保存 appContext",
+     "        saveNickname(context, cleanNickname)\n"
+     "        _state.update { it.copy(connecting = true, error = null, syncError = null) }",
+     "        saveNickname(appContext, cleanNickname) // [59v41]\n"
+     "        _state.update { it.copy(connecting = true, error = null, syncError = null, chatError = null) }",
+     1),
+    ("创建结果代次",
+     "            result.onSuccess { json ->\n"
+     "                val code = json.optStringClean(\"roomCode\").uppercase()",
+     "            result.onSuccess { json ->\n"
+     "                if (generation != createJoinGeneration) return@onSuccess // [59v41] 旧创建结果不覆盖新操作\n"
+     "                val code = json.optStringClean(\"roomCode\").uppercase()",
+     1),
+    ("创建状态未确认",
+     "                        description = json.optStringClean(\"description\"),\n"
+     "                        connected = false,",
+     "                        description = json.optStringClean(\"description\"),\n"
+     "                        visibilityConfirmed = false, // [59v41] 等快照确认再允许改可见性\n"
+     "                        connected = false,",
+     1),
+    ("创建保存与连接 appContext",
+     "                saveSession(context)\n"
+     "                json.optJSONObject(\"snapshot\")?.let { applySnapshot(it) }\n"
+     "                connect(context, code, joinPayload(resume = true))",
+     "                saveSession(appContext) // [59v41]\n"
+     "                json.optJSONObject(\"snapshot\")?.let { applySnapshot(it) }\n"
+     "                connect(appContext, code, joinPayload(resume = true)) // [59v41]",
+     1),
+    ("创建失败代次",
+     "            }.onFailure { error ->\n"
+     "                _state.update {\n"
+     "                    it.copy(connecting = false, error = error.message ?: \"创建房间失败\")\n"
+     "                }\n"
+     "            }",
+     "            }.onFailure { error ->\n"
+     "                if (generation != createJoinGeneration) return@onFailure // [59v41]\n"
+     "                _state.update {\n"
+     "                    it.copy(connecting = false, error = error.message ?: \"创建房间失败\")\n"
+     "                }\n"
+     "            }",
+     1),
+    ("加入代次与 appContext",
+     "    fun joinRoom(context: Context, roomCode: String, nickname: String, password: String) {\n"
+     "        ensureInit(context)",
+     "    fun joinRoom(context: Context, roomCode: String, nickname: String, password: String) {\n"
+     "        val appContext = context.applicationContext // [59v41]\n"
+     "        ensureInit(appContext)\n"
+     "        if (_state.value.connecting) return // [59v41] 防重复加入竞态\n"
+     "        ++createJoinGeneration // [59v41] 加入使未完成的创建结果失效\n"
+     "        forbiddenJoinRetried = false // [59v41]",
+     1),
+    ("加入昵称保存 appContext",
+     "        usableServer() ?: return\n"
+     "        saveNickname(context, cleanNickname)",
+     "        usableServer() ?: return\n"
+     "        saveNickname(appContext, cleanNickname) // [59v41]",
+     1),
+    ("加入状态未确认",
+     "                roomCode = code,\n"
+     "                selfId = \"\",\n"
+     "                isOwner = false,\n"
+     "                description = \"\",\n"
+     "                connected = false,",
+     "                roomCode = code,\n"
+     "                selfId = \"\",\n"
+     "                isOwner = false,\n"
+     "                description = \"\",\n"
+     "                visibilityConfirmed = false, // [59v41]\n"
+     "                chatError = null, // [59v41]\n"
+     "                connected = false,",
+     1),
+    ("加入连接 appContext",
+     "        connect(context, code, payload)",
+     "        connect(appContext, code, payload) // [59v41]",
+     1),
+    ("公开列表代次",
+     "    fun fetchPublicRooms(onResult: (List<WatchPublicRoom>, String?) -> Unit) {",
+     "    fun cancelPublicRooms() { // [59v41] 离开公开页取消轮询结果\n"
+     "        ++publicRoomsGeneration\n"
+     "    }\n"
+     "\n"
+     "    fun fetchPublicRooms(onResult: (List<WatchPublicRoom>, String?) -> Unit) {\n"
+     "        val generation = ++publicRoomsGeneration // [59v41] 只认最新一次",
+     1),
+    ("公开列表结果代次",
+     "            result.onSuccess { onResult(it, null) }\n"
+     "                .onFailure { onResult(emptyList(), it.message ?: \"公开房间加载失败\") }",
+     "            result.onSuccess {\n"
+     "                if (generation == publicRoomsGeneration) onResult(it, null) // [59v41]\n"
+     "            }.onFailure {\n"
+     "                if (generation == publicRoomsGeneration) { // [59v41]\n"
+     "                    onResult(emptyList(), it.message ?: \"公开房间加载失败\")\n"
+     "                }\n"
+     "            }",
+     1),
+]
+PATCHES41["avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt"] += [
+    ("可见性快照确认与代次",
+     "    fun setVisibility(context: Context, isPublic: Boolean? = null, showTitle: Boolean? = null, description: String? = null) { // [59v5]\n"
+     "        ensureInit(context)\n"
+     "        val current = _state.value\n"
+     "        if (!current.isOwner || current.roomCode.isEmpty() || ownerToken.isEmpty()) return",
+     "    fun setVisibility(context: Context, isPublic: Boolean? = null, showTitle: Boolean? = null, description: String? = null) { // [59v5]\n"
+     "        val appContext = context.applicationContext // [59v41]\n"
+     "        ensureInit(appContext)\n"
+     "        val current = _state.value\n"
+     "        // [59v41] 快照确认前绝不 POST，免得私密房恢复被默认值改公开。\n"
+     "        if (!current.isOwner || current.roomCode.isEmpty() || ownerToken.isEmpty()) return\n"
+     "        if (!current.visibilityConfirmed) return // [59v41]\n"
+     "        val generation = ++visibilityGeneration // [59v41]\n"
+     "        val capturedRoomCode = current.roomCode // [59v41]\n"
+     "        val capturedOwnerToken = ownerToken // [59v41]",
+     1),
+    ("可见性请求捕获",
+     "                    val body = JSONObject().put(\"ownerToken\", ownerToken)",
+     "                    val body = JSONObject().put(\"ownerToken\", capturedOwnerToken) // [59v41]",
+     1),
+    ("可见性房间捕获",
+     "                        .url(server + \"/api/rooms/\" + current.roomCode + \"/visibility\")",
+     "                        .url(server + \"/api/rooms/\" + capturedRoomCode + \"/visibility\") // [59v41]",
+     1),
+    ("可见性结果代次与简介不误清",
+     "            result.onSuccess { room ->\n"
+     "                _state.update {\n"
+     "                    it.copy(\n"
+     "                        isPublic = room?.optBoolean(\"isPublic\", isPublic ?: it.isPublic) ?: (isPublic ?: it.isPublic),\n"
+     "                        showTitle = room?.optBoolean(\"showTitle\", showTitle ?: it.showTitle) ?: (showTitle ?: it.showTitle),\n"
+     "                        description = room?.optStringClean(\"description\") ?: (description?.trim()?.take(80) ?: it.description),\n"
+     "                        error = null,\n"
+     "                    )\n"
+     "                }\n"
+     "            }.onFailure { error ->\n"
+     "                _state.update { it.copy(error = error.message ?: \"公开状态修改失败\") }\n"
+     "            }",
+     "            result.onSuccess { room ->\n"
+     "                if (generation != visibilityGeneration) return@onSuccess // [59v41] 旧响应不覆盖新切换\n"
+     "                if (_state.value.roomCode != capturedRoomCode) return@onSuccess // [59v41]\n"
+     "                _state.update {\n"
+     "                    it.copy(\n"
+     "                        isPublic = room?.optBoolean(\"isPublic\", isPublic ?: it.isPublic) ?: (isPublic ?: it.isPublic),\n"
+     "                        showTitle = room?.optBoolean(\"showTitle\", showTitle ?: it.showTitle) ?: (showTitle ?: it.showTitle),\n"
+     "                        // [59v41] 响应没带简介字段时保留原简介，不误清。\n"
+     "                        description = if (room != null && room.has(\"description\") && !room.isNull(\"description\")) {\n"
+     "                            room.optStringClean(\"description\")\n"
+     "                        } else {\n"
+     "                            description?.trim()?.take(80) ?: it.description\n"
+     "                        },\n"
+     "                        visibilityConfirmed = true, // [59v41]\n"
+     "                        error = null,\n"
+     "                    )\n"
+     "                }\n"
+     "                saveSession(appContext) // [59v41] 持久化可见性\n"
+     "            }.onFailure { error ->\n"
+     "                if (generation != visibilityGeneration) return@onFailure // [59v41]\n"
+     "                if (_state.value.roomCode != capturedRoomCode) return@onFailure // [59v41]\n"
+     "                _state.update { it.copy(error = error.message ?: \"公开状态修改失败\") }\n"
+     "            }",
+     1),
+    ("聊天发送返回与限流",
+     "    fun sendChat(kind: String, content: String) {\n"
+     "        val clean = content.trim()\n"
+     "        if (clean.isEmpty() || !_state.value.connected) return\n"
+     "        val safeKind = if (kind == \"emoji\") \"emoji\" else \"text\"\n"
+     "        send(\n"
+     "            JSONObject()\n"
+     "                .put(\"type\", \"chat.send\")\n"
+     "                .put(\"kind\", safeKind)\n"
+     "                .put(\"content\", clean.take(if (safeKind == \"emoji\") 32 else 500)),\n"
+     "        )\n"
+     "    }",
+     "    fun sendChat(kind: String, content: String): Boolean { // [59v41] 失败返回 false，输入框保留\n"
+     "        val clean = content.trim()\n"
+     "        if (clean.isEmpty()) return false\n"
+     "        if (!_state.value.connected) {\n"
+     "            _state.update { it.copy(chatError = \"未连接，消息未发送\") } // [59v41]\n"
+     "            return false\n"
+     "        }\n"
+     "        val nowMs = System.currentTimeMillis()\n"
+     "        if (nowMs - lastChatSentAtMs < 700L) { // [59v41] 本地限流先拦，免得服务端拒了输入已清\n"
+     "            _state.update { it.copy(chatError = \"发送太频繁，请稍后再试\") }\n"
+     "            return false\n"
+     "        }\n"
+     "        val safeKind = if (kind == \"emoji\") \"emoji\" else \"text\"\n"
+     "        lastChatSentAtMs = nowMs // [59v41]\n"
+     "        lastSentChatText = if (safeKind == \"text\") clean.take(500) else \"\" // [59v41]\n"
+     "        _state.update { it.copy(chatError = null) } // [59v41]\n"
+     "        send(\n"
+     "            JSONObject()\n"
+     "                .put(\"type\", \"chat.send\")\n"
+     "                .put(\"kind\", safeKind)\n"
+     "                .put(\"content\", clean.take(if (safeKind == \"emoji\") 32 else 500)),\n"
+     "        )\n"
+     "        return true // [59v41]\n"
+     "    }",
+     1),
+    ("语音发送失败可见",
+     "    fun sendVoice(durationMs: Long, audioBase64: String): Boolean { // [59v5] 按住说话\n"
+     "        if (!_state.value.connected) return false\n"
+     "        if (durationMs !in 500L..30_000L) return false\n"
+     "        if (audioBase64.length !in 100..90_000) return false",
+     "    fun sendVoice(durationMs: Long, audioBase64: String): Boolean { // [59v5] 按住说话\n"
+     "        if (!_state.value.connected) {\n"
+     "            _state.update { it.copy(chatError = \"未连接，语音未发送\") } // [59v41]\n"
+     "            return false\n"
+     "        }\n"
+     "        if (durationMs !in 500L..30_000L) return false\n"
+     "        if (audioBase64.length !in 100..90_000) {\n"
+     "            _state.update { it.copy(chatError = \"语音发送失败，请重试\") } // [59v41]\n"
+     "            return false\n"
+     "        }",
+     1),
+    ("语音发送清错误",
+     "                .put(\"audioBase64\", audioBase64),\n"
+     "        )\n"
+     "        return true\n"
+     "    }",
+     "                .put(\"audioBase64\", audioBase64),\n"
+     "        )\n"
+     "        lastChatSentAtMs = System.currentTimeMillis() // [59v41]\n"
+     "        _state.update { it.copy(chatError = null) } // [59v41]\n"
+     "        return true\n"
+     "    }",
+     1),
+    ("清错误含聊天",
+     "    fun clearError() { // [59v6] 切页签时清残留错误\n"
+     "        if (_state.value.error != null) _state.update { it.copy(error = null) }\n"
+     "    }",
+     "    fun clearError() { // [59v6] 切页签时清残留错误\n"
+     "        if (_state.value.error != null || _state.value.chatError != null) { // [59v41]\n"
+     "            _state.update { it.copy(error = null, chatError = null) }\n"
+     "        }\n"
+     "    }",
+     1),
+    ("未读多表面",
+     "    fun setChatVisible(visible: Boolean) {\n"
+     "        chatVisible = visible\n"
+     "        if (visible) _state.update { it.copy(unread = 0) }\n"
+     "    }",
+     "    fun setChatVisible(visible: Boolean, surface: String = \"default\") { // [59v41]\n"
+     "        synchronized(chatVisibleSurfaces) {\n"
+     "            if (visible) chatVisibleSurfaces.add(surface) else chatVisibleSurfaces.remove(surface)\n"
+     "        }\n"
+     "        if (visible) _state.update { it.copy(unread = 0) }\n"
+     "    }\n"
+     "\n"
+     "    private fun isChatVisible(): Boolean = // [59v41]\n"
+     "        synchronized(chatVisibleSurfaces) { chatVisibleSurfaces.isNotEmpty() }",
+     1),
+    ("房主准备中不发零",
+     "        if (authoritative == null || !sameIdentity(local, authoritative)) {\n"
+     "            if (action == \"episode\" || action == \"line\" || action == \"change\") {\n"
+     "                scheduleOwnerPublish(700L)\n"
+     "            } else {\n"
+     "                publishOwnerPlayback(local, forceSet = true)\n"
+     "            }\n"
+     "            return\n"
+     "        }",
+     "        if (authoritative == null || !sameIdentity(local, authoritative)) {\n"
+     "            // [59v41] 新集准备中位置/时长为 0 时延迟发布，不把成员拉到片头。\n"
+     "            if (shouldDelayPreparingPublish(local) ||\n"
+     "                action == \"episode\" || action == \"line\" || action == \"change\"\n"
+     "            ) {\n"
+     "                scheduleOwnerPublish(700L)\n"
+     "            } else {\n"
+     "                publishOwnerPlayback(local, forceSet = true)\n"
+     "            }\n"
+     "            return\n"
+     "        }",
+     1),
+    ("Socket 只持 appContext",
+     "    private fun connect(context: Context, roomCode: String, joinPayload: JSONObject) {\n"
+     "        val server = usableServer() ?: return",
+     "    private fun connect(context: Context, roomCode: String, joinPayload: JSONObject) {\n"
+     "        val appContext = context.applicationContext // [59v41] 监听器不持有 Activity\n"
+     "        val server = usableServer() ?: return",
+     1),
+    ("Socket 消息 appContext",
+     "                scope.launch { handleMessage(context, text) }",
+     "                scope.launch { handleMessage(appContext, text) } // [59v41]",
+     1),
+    ("Socket 失败 appContext",
+     "                scope.launch { handleSocketClosed(context, t.message ?: \"连接失败\") }",
+     "                scope.launch { handleSocketClosed(appContext, t.message ?: \"连接失败\") } // [59v41]",
+     1),
+    ("Socket 关闭 appContext",
+     "                scope.launch { handleSocketClosed(context, reason.ifEmpty { \"连接已关闭\" }) }",
+     "                scope.launch { handleSocketClosed(appContext, reason.ifEmpty { \"连接已关闭\" }) } // [59v41]",
+     1),
+]
+PATCHES41["avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt"] += [
+    ("断连终端态",
+     "    private fun handleSocketClosed(context: Context, reason: String) {\n"
+     "        socket = null\n"
+     "        if (intentionalClose || !_state.value.inRoom) return\n"
+     "        _state.update { it.copy(connected = false, connecting = false) }\n"
+     "        if (resumeToken.isNotEmpty() && (joinedOnce || _state.value.selfId.isNotEmpty())) {\n"
+     "            reconnectAttempt += 1\n"
+     "            val wait = minOf(15_000L, 2_000L shl minOf(reconnectAttempt - 1, 3))\n"
+     "            _state.update {\n"
+     "                it.copy(connecting = true, error = \"连接已断开，正在重连\")\n"
+     "            }\n"
+     "            reconnectJob?.cancel()\n"
+     "            reconnectJob = scope.launch {\n"
+     "                delay(wait)\n"
+     "                if (_state.value.inRoom && resumeToken.isNotEmpty() && socket == null) {\n"
+     "                    connect(context, _state.value.roomCode, joinPayload(resume = true))\n"
+     "                }\n"
+     "            }\n"
+     "        } else {\n"
+     "            _state.update {\n"
+     "                it.copy(error = if (it.error.isNullOrEmpty()) reason else it.error)\n"
+     "            }\n"
+     "        }\n"
+     "    }",
+     "    private fun handleSocketClosed(context: Context, reason: String) {\n"
+     "        val appContext = context.applicationContext // [59v41]\n"
+     "        socket = null\n"
+     "        if (intentionalClose || !_state.value.inRoom) return\n"
+     "        _state.update { it.copy(connected = false, connecting = false) }\n"
+     "        if (resumeToken.isNotEmpty() && (joinedOnce || _state.value.selfId.isNotEmpty())) {\n"
+     "            reconnectAttempt += 1\n"
+     "            val wait = minOf(15_000L, 2_000L shl minOf(reconnectAttempt - 1, 3))\n"
+     "            _state.update {\n"
+     "                it.copy(connecting = true, error = \"连接已断开，正在重连\")\n"
+     "            }\n"
+     "            reconnectJob?.cancel()\n"
+     "            reconnectJob = scope.launch {\n"
+     "                delay(wait)\n"
+     "                if (_state.value.inRoom && resumeToken.isNotEmpty() && socket == null) {\n"
+     "                    connect(appContext, _state.value.roomCode, joinPayload(resume = true)) // [59v41]\n"
+     "                }\n"
+     "            }\n"
+     "        } else {\n"
+     "            // [59v41] 首次加入断网是终端态：停在大厅会永久锁成员控制，必须退出房间解锁并可见报错。\n"
+     "            clearLocalRoom(\"连接失败，请检查网络后重新加入\")\n"
+     "        }\n"
+     "    }",
+     1),
+    ("转房主清旧 token",
+     "                applyRoomAndMembers(json)\n"
+     "                if (type == \"room.owner_transferred\") {\n"
+     "                    val ownerId = json.optStringClean(\"ownerId\")\n"
+     "                    val selfId = _state.value.selfId\n"
+     "                    _state.update { it.copy(isOwner = ownerId.isNotEmpty() && ownerId == selfId) }\n"
+     "                    saveSession(context)\n"
+     "                }",
+     "                applyRoomAndMembers(json)\n"
+     "                if (type == \"room.owner_transferred\") {\n"
+     "                    val ownerId = json.optStringClean(\"ownerId\")\n"
+     "                    val selfId = _state.value.selfId\n"
+     "                    val nowOwner = ownerId.isNotEmpty() && ownerId == selfId\n"
+     "                    if (!nowOwner) { // [59v41] 转出房主后旧 token 必须清除，免得重连 FORBIDDEN 死循环\n"
+     "                        ownerToken = \"\"\n"
+     "                        ownerPublishArmed = false\n"
+     "                    }\n"
+     "                    _state.update { it.copy(isOwner = nowOwner) }\n"
+     "                    saveSession(context.applicationContext) // [59v41]\n"
+     "                }",
+     1),
+    ("房主 token 空不冒充",
+     "            \"room.owner_token\" -> {\n"
+     "                val token = json.optStringClean(\"ownerToken\")\n"
+     "                if (token.isNotEmpty()) ownerToken = token\n"
+     "                _state.update { it.copy(isOwner = true) }\n"
+     "                saveSession(context)\n"
+     "            }",
+     "            \"room.owner_token\" -> {\n"
+     "                val token = json.optStringClean(\"ownerToken\")\n"
+     "                if (token.isNotEmpty()) { // [59v41] 空 token 不冒充房主\n"
+     "                    ownerToken = token\n"
+     "                    _state.update { it.copy(isOwner = true) }\n"
+     "                    saveSession(context.applicationContext) // [59v41]\n"
+     "                }\n"
+     "            }",
+     1),
+    ("房主清空停成员",
+     "                    if (clearSeq >= lastSeq) {\n"
+     "                        lastSeq = clearSeq\n"
+     "                        lastNavigationIdentity = \"\"\n"
+     "                        _state.update { it.copy(playback = null) }\n"
+     "                    }",
+     "                    if (clearSeq >= lastSeq) {\n"
+     "                        lastSeq = clearSeq\n"
+     "                        lastNavigationIdentity = \"\"\n"
+     "                        navigationMatchedIdentity = \"\" // [59v41]\n"
+     "                        _state.update { it.copy(playback = null) }\n"
+     "                        if (!_state.value.isOwner) pauseLocalForClearedPlayback() // [59v41] 房主清空，成员本地也停\n"
+     "                    }",
+     1),
+    ("未读按表面集合",
+     "                            unread = if (!chatVisible && chat.memberId != current.selfId) {",
+     "                            unread = if (!isChatVisible() && chat.memberId != current.selfId) { // [59v41]",
+     1),
+]
+PATCHES41["avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt"] += [
+    ("错误终端与限流恢复",
+     "            else -> json.optStringClean(\"message\").ifEmpty { \"观影室请求失败\" }\n"
+     "        }\n"
+     "        if (code == \"SESSION_INVALID\") {",
+     "            else -> json.optStringClean(\"message\").ifEmpty { \"观影室请求失败\" }\n"
+     "        }\n"
+     "        val appContext = context.applicationContext // [59v41]\n"
+     "        val joiningNow = !joinedOnce && _state.value.connecting // [59v41]\n"
+     "        if (code == \"RATE_LIMITED\") { // [59v41] 限流可见，被拒文字恢复输入框\n"
+     "            _state.update {\n"
+     "                it.copy(\n"
+     "                    error = message,\n"
+     "                    chatError = message,\n"
+     "                    chatDraftRestore = lastSentChatText,\n"
+     "                    chatDraftRestoreSeq = it.chatDraftRestoreSeq + 1L,\n"
+     "                )\n"
+     "            }\n"
+     "            lastSentChatText = \"\" // [59v41]\n"
+     "            return\n"
+     "        }\n"
+     "        if (code == \"FORBIDDEN\" && joiningNow && ownerToken.isNotEmpty() &&\n"
+     "            !forbiddenJoinRetried && resumeToken.isNotEmpty()\n"
+     "        ) { // [59v41] 旧 ownerToken 被拒：清掉不带它重连一次，不死循环\n"
+     "            ownerToken = \"\"\n"
+     "            forbiddenJoinRetried = true\n"
+     "            saveSession(appContext)\n"
+     "            connect(appContext, _state.value.roomCode, joinPayload(resume = true))\n"
+     "            return\n"
+     "        }\n"
+     "        if (code == \"ROOM_NOT_FOUND\" || code == \"ROOM_FULL\" || code == \"PASSWORD_WRONG\" ||\n"
+     "            code == \"SESSION_INVALID\" || code.contains(\"DISSOLVED\") || code.contains(\"EXPIRED\")\n"
+     "        ) { // [59v41] 终端错误停重连、退出房间解锁成员控制、错误可见\n"
+     "            clearLocalRoom(message)\n"
+     "            return\n"
+     "        }\n"
+     "        if (code == \"SESSION_INVALID\") {",
+     1),
+    ("加入失败终端",
+     "        val joining = !joinedOnce && _state.value.connecting\n"
+     "        _state.update {\n"
+     "            it.copy(\n"
+     "                connecting = if (joining) false else it.connecting,\n"
+     "                error = message,\n"
+     "            )\n"
+     "        }\n"
+     "        if (joining && resumeToken.isEmpty()) {\n"
+     "            intentionalClose = true\n"
+     "            socket?.close(1000, \"join failed\")\n"
+     "            socket = null\n"
+     "            _state.update { it.copy(roomCode = \"\", connected = false) }\n"
+     "        }",
+     "        val joining = !joinedOnce && _state.value.connecting\n"
+     "        if (joining && (resumeToken.isEmpty() || code == \"FORBIDDEN\")) { // [59v41] 首次加入失败终端态\n"
+     "            clearLocalRoom(message)\n"
+     "            return\n"
+     "        }\n"
+     "        _state.update {\n"
+     "            it.copy(\n"
+     "                connecting = if (joining) false else it.connecting,\n"
+     "                error = message,\n"
+     "            )\n"
+     "        }",
+     1),
+    ("快照清旧 token",
+     "        if (sessionResume.isNotEmpty()) resumeToken = sessionResume\n"
+     "        if (sessionOwner.isNotEmpty()) ownerToken = sessionOwner",
+     "        if (sessionResume.isNotEmpty()) resumeToken = sessionResume\n"
+     "        if (sessionOwner.isNotEmpty()) ownerToken = sessionOwner\n"
+     "        if (self != null && !self.optBoolean(\"isOwner\", false)) { // [59v41] 快照说不是房主就清旧 token\n"
+     "            ownerToken = \"\"\n"
+     "            ownerPublishArmed = false\n"
+     "        }",
+     1),
+    ("快照聊天合并防旧覆盖",
+     "        val chats = trimVoiceAudio(parseChats(json.optJSONArray(\"chats\")).map { chat ->\n"
+     "            if (chat.audioBase64.isEmpty() && oldAudio.containsKey(chat.id)) {\n"
+     "                chat.copy(audioBase64 = oldAudio.getValue(chat.id))\n"
+     "            } else {\n"
+     "                chat\n"
+     "            }\n"
+     "        })",
+     "        val snapshotChats = parseChats(json.optJSONArray(\"chats\")).map { chat ->\n"
+     "            if (chat.audioBase64.isEmpty() && oldAudio.containsKey(chat.id)) {\n"
+     "                chat.copy(audioBase64 = oldAudio.getValue(chat.id))\n"
+     "            } else {\n"
+     "                chat\n"
+     "            }\n"
+     "        }\n"
+     "        // [59v41] 快照聊天与本地按 id 合并按 seq 排序，旧快照不吞新消息。\n"
+     "        val chats = trimVoiceAudio(\n"
+     "            (_state.value.chats + snapshotChats)\n"
+     "                .distinctBy { it.id.ifEmpty { it.seq.toString() } }\n"
+     "                .sortedBy { it.seq }\n"
+     "                .takeLast(100),\n"
+     "        )",
+     1),
+    ("快照可见性确认与简介守卫",
+     "                isPublic = room?.optBoolean(\"isPublic\", current.isPublic) ?: current.isPublic,\n"
+     "                showTitle = room?.optBoolean(\"showTitle\", current.showTitle) ?: current.showTitle,\n"
+     "                description = room?.optStringClean(\"description\") ?: current.description,\n"
+     "                connected = true,",
+     "                isPublic = room?.optBoolean(\"isPublic\", current.isPublic) ?: current.isPublic,\n"
+     "                showTitle = room?.optBoolean(\"showTitle\", current.showTitle) ?: current.showTitle,\n"
+     "                description = if (room != null && room.has(\"description\") && !room.isNull(\"description\")) {\n"
+     "                    room.optStringClean(\"description\") // [59v41] 没带简介字段不误清\n"
+     "                } else {\n"
+     "                    current.description\n"
+     "                },\n"
+     "                visibilityConfirmed = room != null || current.visibilityConfirmed, // [59v41] 以快照为准\n"
+     "                connected = true,",
+     1),
+    ("快照清空停成员",
+     "        if (acceptSnapshotPlayback && playback != null && !_state.value.isOwner) { // [59v31]\n"
+     "            navigateOrCorrect(playback, force = false)\n"
+     "        }",
+     "        if (acceptSnapshotPlayback && playback != null && !_state.value.isOwner) { // [59v31]\n"
+     "            navigateOrCorrect(playback, force = false)\n"
+     "        }\n"
+     "        if (acceptSnapshotPlayback && playback == null && !_state.value.isOwner) { // [59v41]\n"
+     "            pauseLocalForClearedPlayback()\n"
+     "        }",
+     1),
+    ("房间更新简介守卫",
+     "                isPublic = room?.optBoolean(\"isPublic\", current.isPublic) ?: current.isPublic,\n"
+     "                showTitle = room?.optBoolean(\"showTitle\", current.showTitle) ?: current.showTitle,\n"
+     "                description = room?.optStringClean(\"description\") ?: current.description,\n"
+     "                members = if (members.isEmpty()) current.members else members,",
+     "                isPublic = room?.optBoolean(\"isPublic\", current.isPublic) ?: current.isPublic,\n"
+     "                showTitle = room?.optBoolean(\"showTitle\", current.showTitle) ?: current.showTitle,\n"
+     "                description = if (room != null && room.has(\"description\") && !room.isNull(\"description\")) {\n"
+     "                    room.optStringClean(\"description\") // [59v41]\n"
+     "                } else {\n"
+     "                    current.description\n"
+     "                },\n"
+     "                visibilityConfirmed = room != null || current.visibilityConfirmed, // [59v41]\n"
+     "                members = if (members.isEmpty()) current.members else members,",
+     1),
+    ("成员抢跑拉回",
+     "        if (!force && lastNavigationIdentity == playback.identityKey) {",
+     "        // [59v41] 曾跟上同一集、本地却已变到别的集（集尾自动下一集抢跑）时重置导航拉回。\n"
+     "        if (!force && local != null && !sameIdentity(local, playback) &&\n"
+     "            navigationMatchedIdentity == playback.identityKey\n"
+     "        ) {\n"
+     "            navigationMatchedIdentity = \"\"\n"
+     "            lastNavigationIdentity = \"\"\n"
+     "            navigationAttempts = 0\n"
+     "        }\n"
+     "        if (!force && lastNavigationIdentity == playback.identityKey) {",
+     1),
+    ("导航带年份",
+     "            .putExtra(EXTRA_WATCH_EPISODE_NAME, playback.episodeName)",
+     "            .putExtra(EXTRA_WATCH_EPISODE_NAME, playback.episodeName)\n"
+     "            .putExtra(EXTRA_WATCH_YEAR, playback.year) // [59v41] 同名回落验年份",
+     1),
+]
+PATCHES41["avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt"] += [
+    ("暂停 seek 冷却",
+     "        if (!playback.playing) {\n"
+     "            player.setSpeed(playback.speed.toFloat())\n"
+     "            if (abs(diff) > 800L) player.seekTo(target)\n"
+     "            if (player.isPlaying) player.pause()\n"
+     "            return\n"
+     "        }",
+     "        if (!playback.playing) {\n"
+     "            player.setSpeed(safeSpeed(playback.speed).toFloat()) // [59v41] speed 钳制\n"
+     "            // [59v41] 房主暂停时 seek 加冷却，免得成员 1 秒一跳。\n"
+     "            if (abs(diff) > 800L &&\n"
+     "                (System.currentTimeMillis() - lastSeekAtMs > 4000L || abs(diff) > 6000L)\n"
+     "            ) {\n"
+     "                lastSeekAtMs = System.currentTimeMillis()\n"
+     "                player.seekTo(target)\n"
+     "            }\n"
+     "            if (player.isPlaying) player.pause()\n"
+     "            return\n"
+     "        }",
+     1),
+    ("speed 钳制其余",
+     "player.setSpeed(playback.speed.toFloat())",
+     "player.setSpeed(safeSpeed(playback.speed).toFloat()) // [59v41]",
+     4),
+    ("追赶 speed 钳制",
+     "                player.setSpeed((playback.speed * factor).toFloat())",
+     "                player.setSpeed((safeSpeed(playback.speed) * factor).coerceIn(0.25, 4.0).toFloat()) // [59v41]",
+     1),
+    ("发布辅助函数",
+     "    private fun publishOwnerIfNeeded(forceIdentity: Boolean) {",
+     "    private fun pauseLocalForClearedPlayback() { // [59v41] 房主清空播放，成员本地停住\n"
+     "        val player = PlaybackService.peek()?.player() ?: return\n"
+     "        if (player.isPlaying) player.pause()\n"
+     "    }\n"
+     "\n"
+     "    private fun shouldDelayPreparingPublish(local: WatchPlaybackInput): Boolean { // [59v41]\n"
+     "        if (local.positionMs > 0L || local.durationMs > 0L) {\n"
+     "            preparingIdentity = \"\"\n"
+     "            return false\n"
+     "        }\n"
+     "        val identity = listOf(\n"
+     "            local.sourceKey, local.vodId, local.lineFlag,\n"
+     "            local.episodeIndex.toString(), local.episodeName,\n"
+     "        ).joinToString(\"|\")\n"
+     "        val nowMs = System.currentTimeMillis()\n"
+     "        if (identity != preparingIdentity) {\n"
+     "            preparingIdentity = identity\n"
+     "            preparingSinceMs = nowMs\n"
+     "            return true\n"
+     "        }\n"
+     "        return nowMs - preparingSinceMs < 8_000L // [59v41] 最多等准备 8 秒，超时按片头发布\n"
+     "    }\n"
+     "\n"
+     "    private fun publishOwnerIfNeeded(forceIdentity: Boolean) {",
+     1),
+    ("换集换源即时发布与准备守卫",
+     "        if (authoritative == null || !sameIdentity(local, authoritative)) {\n"
+     "            val shouldPublish = forceIdentity || ownerPublishArmed ||\n"
+     "                (local.playing && (authoritative == null || authoritative.playing))\n"
+     "            if (shouldPublish) publishOwnerPlayback(local, forceSet = true)\n"
+     "            return\n"
+     "        }",
+     "        if (authoritative == null || !sameIdentity(local, authoritative)) {\n"
+     "            // [59v41] 房主已在播新集/新源即时发布，不等 armed；准备中先延迟。\n"
+     "            val shouldPublish = forceIdentity || ownerPublishArmed || local.playing\n"
+     "            if (shouldPublish && shouldDelayPreparingPublish(local)) {\n"
+     "                scheduleOwnerPublish(700L)\n"
+     "            } else if (shouldPublish) {\n"
+     "                publishOwnerPlayback(local, forceSet = true)\n"
+     "            }\n"
+     "            return\n"
+     "        }",
+     1),
+    ("换线即时发布",
+     "        if (!exactIdentity && (forceIdentity || ownerPublishArmed)) {\n"
+     "            publishOwnerPlayback(local, forceSet = true)\n"
+     "            return\n"
+     "        }",
+     "        if (!exactIdentity && (forceIdentity || ownerPublishArmed || local.playing)) { // [59v41] 换线即时发布\n"
+     "            if (shouldDelayPreparingPublish(local)) { // [59v41]\n"
+     "                scheduleOwnerPublish(700L)\n"
+     "            } else {\n"
+     "                publishOwnerPlayback(local, forceSet = true)\n"
+     "            }\n"
+     "            return\n"
+     "        }",
+     1),
+    ("同集准备中不上报零",
+     "        if (local.positionMs <= 0L && local.durationMs <= 0L &&\n"
+     "            authoritative.positionMs > 5000L\n"
+     "        ) {\n"
+     "            return\n"
+     "        }",
+     "        if (local.positionMs <= 0L && local.durationMs <= 0L) { // [59v41] 准备中不上报 0\n"
+     "            return\n"
+     "        }",
+     1),
+    ("发布后清理 armed",
+     "    private fun publishOwnerPlayback(local: WatchPlaybackInput, forceSet: Boolean) {\n"
+     "        if (forceSet) {",
+     "    private fun publishOwnerPlayback(local: WatchPlaybackInput, forceSet: Boolean) {\n"
+     "        ownerPublishArmed = false // [59v41] 发布后清理，避免旧 armed 误发浏览中的剧\n"
+     "        preparingIdentity = \"\" // [59v41]\n"
+     "        if (forceSet) {",
+     1),
+    ("加入不带无效 token",
+     "        if (resume && resumeToken.isNotEmpty()) {\n"
+     "            payload.put(\"resumeToken\", resumeToken)\n"
+     "            if (ownerToken.isNotEmpty()) payload.put(\"ownerToken\", ownerToken)\n"
+     "        }",
+     "        if (resume && resumeToken.isNotEmpty()) {\n"
+     "            payload.put(\"resumeToken\", resumeToken)\n"
+     "            // [59v41] 不是房主时绝不带旧 ownerToken。\n"
+     "            if (_state.value.isOwner && ownerToken.isNotEmpty()) {\n"
+     "                payload.put(\"ownerToken\", ownerToken)\n"
+     "            }\n"
+     "        }",
+     1),
+    ("退房清理代次",
+     "        socketGeneration += 1\n"
+     "        resumeToken = \"\"\n"
+     "        ownerToken = \"\"\n"
+     "        joinedOnce = false\n"
+     "        lastSeq = Long.MIN_VALUE\n"
+     "        lastNavigationIdentity = \"\"\n"
+     "        ownerPublishArmed = false",
+     "        socketGeneration += 1\n"
+     "        resumeToken = \"\"\n"
+     "        ownerToken = \"\"\n"
+     "        joinedOnce = false\n"
+     "        lastSeq = Long.MIN_VALUE\n"
+     "        lastNavigationIdentity = \"\"\n"
+     "        navigationMatchedIdentity = \"\" // [59v41]\n"
+     "        ownerPublishArmed = false\n"
+     "        ++createJoinGeneration // [59v41] 旧异步结果失效\n"
+     "        ++visibilityGeneration // [59v41]\n"
+     "        ++publicRoomsGeneration // [59v41]\n"
+     "        forbiddenJoinRetried = false // [59v41]\n"
+     "        preparingIdentity = \"\" // [59v41]\n"
+     "        lastSentChatText = \"\" // [59v41]",
+     1),
+    ("退房清持久化可见性",
+     "                .remove(KEY_OWNER)\n"
+     "                .remove(KEY_IS_OWNER)\n"
+     "                .apply()\n"
+     "        }\n"
+     "        _state.update {\n"
+     "            it.copy(\n"
+     "                roomCode = \"\",",
+     "                .remove(KEY_OWNER)\n"
+     "                .remove(KEY_IS_OWNER)\n"
+     "                .remove(KEY_IS_PUBLIC) // [59v41]\n"
+     "                .remove(KEY_SHOW_TITLE) // [59v41]\n"
+     "                .remove(KEY_DESCRIPTION) // [59v41]\n"
+     "                .apply()\n"
+     "        }\n"
+     "        _state.update {\n"
+     "            it.copy(\n"
+     "                roomCode = \"\",",
+     1),
+    ("退房状态清理",
+     "                roomCode = \"\",\n"
+     "                selfId = \"\",\n"
+     "                isOwner = false,\n"
+     "                description = \"\",\n"
+     "                connected = false,",
+     "                roomCode = \"\",\n"
+     "                selfId = \"\",\n"
+     "                isOwner = false,\n"
+     "                description = \"\",\n"
+     "                visibilityConfirmed = false, // [59v41]\n"
+     "                chatError = null, // [59v41]\n"
+     "                chatDraftRestore = \"\", // [59v41]\n"
+     "                connected = false,",
+     1),
+    ("保存可见性",
+     "            .putBoolean(KEY_IS_OWNER, current.isOwner)\n"
+     "            .apply()",
+     "            .putBoolean(KEY_IS_OWNER, current.isOwner)\n"
+     "            .putBoolean(KEY_IS_PUBLIC, current.isPublic) // [59v41]\n"
+     "            .putBoolean(KEY_SHOW_TITLE, current.showTitle) // [59v41]\n"
+     "            .putString(KEY_DESCRIPTION, current.description) // [59v41]\n"
+     "            .apply()",
+     1),
+    ("解析 speed 钳制",
+     "            speed = json.optDouble(\"speed\", 1.0),",
+     "            speed = safeSpeed(json.optDouble(\"speed\", 1.0)), // [59v41]",
+     1),
+]
+
+PATCHES41["avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"] = [
+    ("标记",
+     "// 颜色全部走 MaterialTheme.colorScheme，不写死颜色。",
+     "// 颜色全部走 MaterialTheme.colorScheme，不写死颜色。\n// [59v41] 审计客户端整改，排版数值不动。",
+     1),
+    ("公开轮询取消",
+     "            delay(10_000L)\n"
+     "        }\n"
+     "    }",
+     "            delay(10_000L)\n"
+     "        }\n"
+     "    }\n"
+     "    DisposableEffect(mode) { // [59v41] 离开公开页取消轮询结果\n"
+     "        val capturedMode = mode // [59v41]\n"
+     "        onDispose { if (capturedMode == 2) WatchRoomManager.cancelPublicRooms() }\n"
+     "    }",
+     1),
+    ("大厅不自动改公开",
+     "    val context = LocalContext.current\n"
+     "    LaunchedEffect(state.roomCode, state.isOwner) {\n"
+     "        if (state.isOwner) {\n"
+     "            WatchRoomManager.setVisibility(context, isPublic = state.isPublic)\n"
+     "        }\n"
+     "    }\n"
+     "    var confirmLeave by remember { mutableStateOf(false) }",
+     "    val context = LocalContext.current\n"
+     "    // [59v41] 大厅组合绝不自动 POST 可见性，私密房恢复以快照为准。\n"
+     "    var confirmLeave by remember { mutableStateOf(false) }",
+     1),
+    ("简介草稿不被快照重置",
+     "    var descriptionDraft by rememberSaveable(state.roomCode, state.description) {",
+     "    var descriptionDraft by rememberSaveable(state.roomCode) { // [59v41] 编辑中不被可见性响应重置",
+     1),
+    ("大厅连接文案真实",
+     "                    text = if (state.connected) {\n"
+     "                        \"已连接 · ${state.onlineCount}/${state.capacity} 人在线\"\n"
+     "                    } else {\n"
+     "                        \"正在重连 · ${state.onlineCount}/${state.capacity} 人在线\"\n"
+     "                    },",
+     "                    text = when { // [59v41] 状态文案真实，不假重连\n"
+     "                        state.connected -> \"已连接 · ${state.onlineCount}/${state.capacity} 人在线\"\n"
+     "                        state.connecting -> \"正在重连 · ${state.onlineCount}/${state.capacity} 人在线\"\n"
+     "                        else -> \"未连接 · ${state.onlineCount}/${state.capacity} 人在线\"\n"
+     "                    },",
+     1),
+    ("公开开关快照前禁用",
+     "                            Switch(\n"
+     "                                checked = state.isPublic,\n"
+     "                                onCheckedChange = {\n"
+     "                                    WatchRoomManager.setVisibility(context, isPublic = it)\n"
+     "                                },\n"
+     "                            )",
+     "                            Switch(\n"
+     "                                checked = state.isPublic,\n"
+     "                                onCheckedChange = {\n"
+     "                                    WatchRoomManager.setVisibility(context, isPublic = it)\n"
+     "                                },\n"
+     "                                enabled = state.visibilityConfirmed, // [59v41]\n"
+     "                            )",
+     1),
+    ("显示剧名开关快照前禁用",
+     "                                enabled = state.isPublic,\n"
+     "                            )",
+     "                                enabled = state.isPublic && state.visibilityConfirmed, // [59v41]\n"
+     "                            )",
+     1),
+    ("面板未读表面",
+     "    var showMembers by rememberSaveable(state.roomCode) { mutableStateOf(false) }\n"
+     "    DisposableEffect(state.roomCode) {\n"
+     "        WatchRoomManager.setChatVisible(true)\n"
+     "        onDispose { WatchRoomManager.setChatVisible(false) }\n"
+     "    }\n"
+     "    Card(",
+     "    var showMembers by rememberSaveable(state.roomCode) { mutableStateOf(false) }\n"
+     "    val chatSurfaceId = remember { \"panel-\" + System.nanoTime() } // [59v41]\n"
+     "    DisposableEffect(chatSurfaceId) {\n"
+     "        WatchRoomManager.setChatVisible(true, chatSurfaceId)\n"
+     "        onDispose { WatchRoomManager.setChatVisible(false, chatSurfaceId) }\n"
+     "    }\n"
+     "    Card(",
+     1),
+    ("抽屉键盘外层处理",
+     "        modifier = if (lobbyStyle) modifier else modifier.imePadding(), // [59v38] 大厅外层已 imePadding，面板再加会双倍顶没聊天",
+     "        modifier = modifier, // [59v41] imePadding 上移到抽屉外层，面板内不再压扁聊天区",
+     1),
+    ("半屏未读表面",
+     "    var confirmDissolve by remember { mutableStateOf(false) }\n"
+     "    DisposableEffect(state.roomCode) {\n"
+     "        WatchRoomManager.setChatVisible(true)\n"
+     "        onDispose { WatchRoomManager.setChatVisible(false) }\n"
+     "    }",
+     "    var confirmDissolve by remember { mutableStateOf(false) }\n"
+     "    val chatSurfaceId = remember { \"half-\" + System.nanoTime() } // [59v41]\n"
+     "    DisposableEffect(chatSurfaceId) {\n"
+     "        WatchRoomManager.setChatVisible(true, chatSurfaceId)\n"
+     "        onDispose { WatchRoomManager.setChatVisible(false, chatSurfaceId) }\n"
+     "    }",
+     1),
+    ("横屏未读表面",
+     "    DisposableEffect(state.roomCode, controlsVisible, sidesVisible, chatCollapsed) {\n"
+     "        WatchRoomManager.setChatVisible(!controlsVisible && sidesVisible && !chatCollapsed)\n"
+     "        onDispose { WatchRoomManager.setChatVisible(false) }\n"
+     "    }",
+     "    val chatSurfaceId = remember { \"overlay-\" + System.nanoTime() } // [59v41]\n"
+     "    LaunchedEffect(chatSurfaceId, controlsVisible, sidesVisible, chatCollapsed) {\n"
+     "        WatchRoomManager.setChatVisible(\n"
+     "            !controlsVisible && sidesVisible && !chatCollapsed,\n"
+     "            chatSurfaceId,\n"
+     "        )\n"
+     "    }\n"
+     "    DisposableEffect(chatSurfaceId) {\n"
+     "        onDispose { WatchRoomManager.setChatVisible(false, chatSurfaceId) } // [59v41]\n"
+     "    }",
+     1),
+    ("横屏聊天变淡禁用",
+     "                WatchChatList(\n"
+     "                    state = state,\n"
+     "                    compact = true,\n"
+     "                    overlay = true,\n"
+     "                    modifier = Modifier\n"
+     "                        .weight(1f)\n"
+     "                        .fillMaxWidth(),\n"
+     "                )",
+     "                WatchChatList(\n"
+     "                    state = state,\n"
+     "                    compact = true,\n"
+     "                    overlay = true,\n"
+     "                    enabled = !controlsVisible, // [59v41] 变淡时真禁用语音点按与滚动\n"
+     "                    modifier = Modifier\n"
+     "                        .weight(1f)\n"
+     "                        .fillMaxWidth(),\n"
+     "                )",
+     1),
+    ("横屏成员变淡禁用",
+     "                    Spacer(Modifier.height(8.dp))\n"
+     "                    WatchMemberList(\n"
+     "                        state = state,\n"
+     "                        modifier = Modifier\n"
+     "                            .weight(1f)\n"
+     "                            .fillMaxWidth(),\n"
+     "                    )",
+     "                    Spacer(Modifier.height(8.dp))\n"
+     "                    WatchMemberList(\n"
+     "                        state = state,\n"
+     "                        enabled = !controlsVisible, // [59v41] 变淡时转房主真禁用\n"
+     "                        modifier = Modifier\n"
+     "                            .weight(1f)\n"
+     "                            .fillMaxWidth(),\n"
+     "                    )",
+     1),
+    ("横屏成员拖动变淡禁用",
+     "                    .pointerInput(Unit) {\n"
+     "                        // [59v17] 整个成员区右划 28dp 就收起，避免贴右边缘划不出 56dp。\n"
+     "                        var totalX = 0f\n"
+     "                        detectHorizontalDragGestures(\n"
+     "                            onDragStart = { totalX = 0f },\n"
+     "                            onHorizontalDrag = { change, dragAmount ->\n"
+     "                                change.consume()\n"
+     "                                totalX += dragAmount\n"
+     "                                if (totalX > 28.dp.toPx()) membersCollapsed = true\n"
+     "                            },\n"
+     "                        )\n"
+     "                    },",
+     "                    .pointerInput(controlsVisible) { // [59v41] 变淡时拖动真禁用\n"
+     "                        // [59v17] 整个成员区右划 28dp 就收起，避免贴右边缘划不出 56dp。\n"
+     "                        var totalX = 0f\n"
+     "                        detectHorizontalDragGestures(\n"
+     "                            onDragStart = { totalX = 0f },\n"
+     "                            onHorizontalDrag = { change, dragAmount ->\n"
+     "                                if (!controlsVisible) { // [59v41]\n"
+     "                                    change.consume()\n"
+     "                                    totalX += dragAmount\n"
+     "                                    if (totalX > 28.dp.toPx()) membersCollapsed = true\n"
+     "                                }\n"
+     "                            },\n"
+     "                        )\n"
+     "                    },",
+     1),
+]
+PATCHES41["avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"] += [
+    ("成员列表禁用参数",
+     "private fun WatchMemberList(state: WatchRoomState, modifier: Modifier = Modifier) {\n"
+     "    LazyColumn(\n"
+     "        modifier = modifier,",
+     "private fun WatchMemberList(\n"
+     "    state: WatchRoomState,\n"
+     "    modifier: Modifier = Modifier,\n"
+     "    enabled: Boolean = true, // [59v41]\n"
+     ") {\n"
+     "    LazyColumn(\n"
+     "        modifier = modifier,\n"
+     "        userScrollEnabled = enabled, // [59v41]",
+     1),
+    ("成员行传禁用",
+     "            WatchMemberRow(state = state, member = member)",
+     "            WatchMemberRow(state = state, member = member, enabled = enabled) // [59v41]",
+     1),
+    ("成员行签名",
+     "private fun WatchMemberRow(state: WatchRoomState, member: WatchMember) {",
+     "private fun WatchMemberRow(\n"
+     "    state: WatchRoomState,\n"
+     "    member: WatchMember,\n"
+     "    enabled: Boolean = true, // [59v41]\n"
+     ") {",
+     1),
+    ("成员状态真实",
+     "                text = memberStatusText(member),",
+     "                text = memberStatusText(state, member), // [59v41]",
+     1),
+    ("转房主禁用",
+     "            TextButton(onClick = { WatchRoomManager.transferOwner(member.memberId) }) {",
+     "            TextButton(\n"
+     "                onClick = { WatchRoomManager.transferOwner(member.memberId) },\n"
+     "                enabled = enabled, // [59v41]\n"
+     "            ) {",
+     1),
+    ("房主状态文案真实",
+     "private fun memberStatusText(member: WatchMember): String {\n"
+     "    if (member.isOwner) return \"房主 · 播放中\" // [59v25]",
+     "private fun memberStatusText(state: WatchRoomState, member: WatchMember): String { // [59v41]\n"
+     "    if (member.isOwner) { // [59v41] 按真实连接/播放状态显示\n"
+     "        return when {\n"
+     "            !member.online -> \"房主 · 已离线\"\n"
+     "            state.playback == null -> \"房主 · 等待选剧\"\n"
+     "            state.playback.playing -> \"房主 · 播放中\"\n"
+     "            else -> \"房主 · 已暂停\"\n"
+     "        }\n"
+     "    }",
+     1),
+    ("聊天列表禁用与暂停状态",
+     "    lobbyStyle: Boolean = false, // [59v37] 仅大厅消息字号收小，半屏/抽屉/全屏不变\n"
+     "    modifier: Modifier = Modifier,\n"
+     ") {\n"
+     "    val context = LocalContext.current\n"
+     "    val listState = rememberLazyListState()\n"
+     "    var playingVoiceId by remember { mutableStateOf(\"\") }\n"
+     "    var voicePlayer by remember { mutableStateOf<MediaPlayer?>(null) }",
+     "    lobbyStyle: Boolean = false, // [59v37] 仅大厅消息字号收小，半屏/抽屉/全屏不变\n"
+     "    modifier: Modifier = Modifier,\n"
+     "    enabled: Boolean = true, // [59v41] 横屏变淡时真禁用\n"
+     ") {\n"
+     "    val context = LocalContext.current\n"
+     "    val listState = rememberLazyListState()\n"
+     "    var playingVoiceId by remember { mutableStateOf(\"\") }\n"
+     "    var pausedVoiceId by remember { mutableStateOf(\"\") } // [59v41] 语音真暂停可续播\n"
+     "    var voicePlayer by remember { mutableStateOf<MediaPlayer?>(null) }\n"
+     "    var voicePlayFile by remember { mutableStateOf<File?>(null) } // [59v41] 唯一缓存名且播完清理\n"
+     "    val voiceCacheSuffix = remember { System.nanoTime().toString() } // [59v41]",
+     1),
+    ("语音播放释放清理",
+     "    DisposableEffect(Unit) {\n"
+     "        onDispose {\n"
+     "            runCatching { voicePlayer?.release() }\n"
+     "            voicePlayer = null\n"
+     "            abandonDuck()\n"
+     "        }\n"
+     "    }\n"
+     "    fun stopVoice() {\n"
+     "        runCatching { voicePlayer?.stop() }\n"
+     "        runCatching { voicePlayer?.release() }\n"
+     "        voicePlayer = null\n"
+     "        playingVoiceId = \"\"\n"
+     "        abandonDuck()\n"
+     "    }",
+     "    DisposableEffect(Unit) {\n"
+     "        onDispose {\n"
+     "            runCatching { voicePlayer?.release() }\n"
+     "            voicePlayer = null\n"
+     "            runCatching { voicePlayFile?.delete() } // [59v41]\n"
+     "            voicePlayFile = null\n"
+     "            abandonDuck()\n"
+     "        }\n"
+     "    }\n"
+     "    fun stopVoice() {\n"
+     "        runCatching { voicePlayer?.stop() }\n"
+     "        runCatching { voicePlayer?.release() }\n"
+     "        voicePlayer = null\n"
+     "        playingVoiceId = \"\"\n"
+     "        pausedVoiceId = \"\" // [59v41]\n"
+     "        runCatching { voicePlayFile?.delete() } // [59v41]\n"
+     "        voicePlayFile = null\n"
+     "        abandonDuck()\n"
+     "    }",
+     1),
+    ("语音真暂停与启动失败释放",
+     "    fun toggleVoice(chat: WatchChat) {\n"
+     "        if (chat.audioBase64.isEmpty()) return\n"
+     "        if (playingVoiceId == chat.id) {\n"
+     "            stopVoice()\n"
+     "            return\n"
+     "        }\n"
+     "        stopVoice()\n"
+     "        runCatching {\n"
+     "            val file = File(context.cacheDir, \"watch_voice_play.amr\")",
+     "    fun toggleVoice(chat: WatchChat) {\n"
+     "        if (!enabled || chat.audioBase64.isEmpty()) return // [59v41]\n"
+     "        if (playingVoiceId == chat.id && voicePlayer != null) { // [59v41] 真暂停/续播，不从头\n"
+     "            if (pausedVoiceId == chat.id) {\n"
+     "                requestDuck()\n"
+     "                runCatching { voicePlayer?.start() }.onFailure { stopVoice() }\n"
+     "                if (voicePlayer != null) pausedVoiceId = \"\"\n"
+     "            } else {\n"
+     "                runCatching { voicePlayer?.pause() }\n"
+     "                pausedVoiceId = chat.id\n"
+     "                abandonDuck()\n"
+     "            }\n"
+     "            return\n"
+     "        }\n"
+     "        stopVoice()\n"
+     "        var createdPlayer: MediaPlayer? = null // [59v41] 启动失败也要释放未赋值实例\n"
+     "        runCatching {\n"
+     "            val file = File(context.cacheDir, \"watch_voice_play_\" + voiceCacheSuffix + \".amr\") // [59v41]",
+     1),
+    ("语音文件记录",
+     "            file.writeBytes(Base64.decode(chat.audioBase64, Base64.DEFAULT))\n"
+     "            val player = MediaPlayer()",
+     "            file.writeBytes(Base64.decode(chat.audioBase64, Base64.DEFAULT))\n"
+     "            voicePlayFile = file // [59v41]\n"
+     "            val player = MediaPlayer()\n"
+     "            createdPlayer = player // [59v41]",
+     1),
+    ("语音完成清理",
+     "            player.setOnCompletionListener {\n"
+     "                runCatching { it.release() }\n"
+     "                if (voicePlayer === it) voicePlayer = null\n"
+     "                if (playingVoiceId == chat.id) playingVoiceId = \"\"\n"
+     "                abandonDuck()\n"
+     "            }\n"
+     "            player.setOnErrorListener { mp, _, _ ->\n"
+     "                runCatching { mp.release() }\n"
+     "                if (voicePlayer === mp) voicePlayer = null\n"
+     "                if (playingVoiceId == chat.id) playingVoiceId = \"\"\n"
+     "                abandonDuck()\n"
+     "                true\n"
+     "            }",
+     "            player.setOnCompletionListener {\n"
+     "                runCatching { it.release() }\n"
+     "                if (voicePlayer === it) voicePlayer = null\n"
+     "                if (playingVoiceId == chat.id) playingVoiceId = \"\"\n"
+     "                if (pausedVoiceId == chat.id) pausedVoiceId = \"\" // [59v41]\n"
+     "                runCatching { voicePlayFile?.delete() } // [59v41]\n"
+     "                voicePlayFile = null\n"
+     "                abandonDuck()\n"
+     "            }\n"
+     "            player.setOnErrorListener { mp, _, _ ->\n"
+     "                runCatching { mp.release() }\n"
+     "                if (voicePlayer === mp) voicePlayer = null\n"
+     "                if (playingVoiceId == chat.id) playingVoiceId = \"\"\n"
+     "                if (pausedVoiceId == chat.id) pausedVoiceId = \"\" // [59v41]\n"
+     "                runCatching { voicePlayFile?.delete() } // [59v41]\n"
+     "                voicePlayFile = null\n"
+     "                abandonDuck()\n"
+     "                true\n"
+     "            }",
+     1),
+    ("语音启动失败释放实例",
+     "            player.prepare()\n"
+     "            voicePlayer = player\n"
+     "            playingVoiceId = chat.id\n"
+     "            requestDuck()\n"
+     "            player.start()\n"
+     "        }.onFailure {\n"
+     "            stopVoice()\n"
+     "        }",
+     "            player.prepare()\n"
+     "            voicePlayer = player\n"
+     "            playingVoiceId = chat.id\n"
+     "            pausedVoiceId = \"\" // [59v41]\n"
+     "            requestDuck()\n"
+     "            player.start()\n"
+     "        }.onFailure {\n"
+     "            runCatching { createdPlayer?.release() } // [59v41] 未赋值实例不泄漏\n"
+     "            if (voicePlayer === createdPlayer) voicePlayer = null\n"
+     "            playingVoiceId = \"\"\n"
+     "            pausedVoiceId = \"\"\n"
+     "            runCatching { voicePlayFile?.delete() }\n"
+     "            voicePlayFile = null\n"
+     "            abandonDuck()\n"
+     "        }",
+     1),
+    ("聊天满百滚底",
+     "    LaunchedEffect(state.chats.size) {\n"
+     "        if (state.chats.isNotEmpty()) {\n"
+     "            listState.animateScrollToItem(state.chats.lastIndex)\n"
+     "        }\n"
+     "    }",
+     "    // [59v41] 满 100 条时 size 不变，按最后一条 id/seq 触发滚底。\n"
+     "    LaunchedEffect(state.chats.lastOrNull()?.id, state.chats.lastOrNull()?.seq) {\n"
+     "        if (state.chats.isNotEmpty()) {\n"
+     "            listState.animateScrollToItem(state.chats.lastIndex)\n"
+     "        }\n"
+     "    }",
+     1),
+    ("聊天列表滚动禁用",
+     "    LazyColumn(\n"
+     "        state = listState,\n"
+     "        modifier = modifier,",
+     "    LazyColumn(\n"
+     "        state = listState,\n"
+     "        modifier = modifier,\n"
+     "        userScrollEnabled = enabled, // [59v41]",
+     1),
+    ("语音气泡禁用",
+     "                    modifier = if (chat.kind == \"voice\" && chat.audioBase64.isNotEmpty()) {\n"
+     "                        Modifier.clickable { toggleVoice(chat) }\n"
+     "                    } else {",
+     "                    modifier = if (chat.kind == \"voice\" && chat.audioBase64.isNotEmpty()) {\n"
+     "                        Modifier.clickable(enabled = enabled) { toggleVoice(chat) } // [59v41]\n"
+     "                    } else {",
+     1),
+    ("语音暂停文案",
+     "                        val playing = playingVoiceId == chat.id",
+     "                        val playing = playingVoiceId == chat.id && pausedVoiceId != chat.id // [59v41]",
+     1),
+    ("语音暂停状态文案",
+     "                                } else if (playing) {\n"
+     "                                    \"正在播放，点按暂停\"\n"
+     "                                } else {",
+     "                                } else if (playing) {\n"
+     "                                    \"正在播放，点按暂停\"\n"
+     "                                } else if (pausedVoiceId == chat.id) { // [59v41]\n"
+     "                                    \"已暂停，点按继续\"\n"
+     "                                } else {",
+     1),
+]
+PATCHES41["avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"] += [
+    ("草稿跨房与聊天错误",
+     "    val context = LocalContext.current\n"
+     "    var text by rememberSaveable { mutableStateOf(\"\") }",
+     "    val context = LocalContext.current\n"
+     "    val roomState by WatchRoomManager.state.collectAsState() // [59v41]\n"
+     "    var text by rememberSaveable(roomState.roomCode) { mutableStateOf(\"\") } // [59v41] 草稿不跨房",
+     1),
+]
+PATCHES41["avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"] += [
+    ("聊天错误显示状态",
+     "    var voiceStatus by remember { mutableStateOf(\"\") }",
+     "    var voiceStatus by remember { mutableStateOf(\"\") }\n"
+     "    val displayStatus = voiceStatus.ifEmpty { roomState.chatError.orEmpty() } // [59v41] 半屏/横屏可见\n"
+     "    LaunchedEffect(roomState.chatDraftRestoreSeq) { // [59v41] 限流被拒文字恢复\n"
+     "        if (roomState.chatDraftRestoreSeq > 0L && text.isEmpty() &&\n"
+     "            roomState.chatDraftRestore.isNotEmpty()\n"
+     "        ) {\n"
+     "            text = roomState.chatDraftRestore\n"
+     "        }\n"
+     "    }",
+     1),
+    ("录音唯一缓存与上限标记",
+     "    var recorder by remember { mutableStateOf<MediaRecorder?>(null) }\n"
+     "    var voiceFile by remember { mutableStateOf<File?>(null) }",
+     "    var recorder by remember { mutableStateOf<MediaRecorder?>(null) }\n"
+     "    var maxDurationReached by remember { mutableStateOf(false) } // [59v41] 30 秒竞态\n"
+     "    val voiceCacheSuffix = remember { System.nanoTime().toString() } // [59v41]\n"
+     "    var voiceFile by remember { mutableStateOf<File?>(null) }",
+     1),
+    ("录音停止上限竞态",
+     "        val stopped = runCatching { currentRecorder?.stop() }.isSuccess",
+     "        // [59v41] 到达上限时录音器已自停，stop 会抛错但音频有效。\n"
+     "        val stopped = maxDurationReached || runCatching { currentRecorder?.stop() }.isSuccess\n"
+     "        maxDurationReached = false // [59v41]",
+     1),
+    ("录音启动禁用与失败释放",
+     "    fun startRecording() {\n"
+     "        if (recording) return",
+     "    fun startRecording() {\n"
+     "        if (!enabled || recording) return // [59v41] 横屏变淡时录音真禁用",
+     1),
+    ("录音实例不泄漏",
+     "        runCatching {\n"
+     "            val file = File(context.cacheDir, \"watch_voice_record.amr\")\n"
+     "            if (file.exists()) file.delete()\n"
+     "            @Suppress(\"DEPRECATION\")\n"
+     "            val nextRecorder = MediaRecorder()",
+     "        var createdRecorder: MediaRecorder? = null // [59v41] 启动失败释放未赋值实例\n"
+     "        var createdFile: File? = null // [59v41]\n"
+     "        runCatching {\n"
+     "            val file = File(context.cacheDir, \"watch_voice_record_\" + voiceCacheSuffix + \".amr\") // [59v41]\n"
+     "            createdFile = file // [59v41]\n"
+     "            if (file.exists()) file.delete()\n"
+     "            @Suppress(\"DEPRECATION\")\n"
+     "            val nextRecorder = MediaRecorder()\n"
+     "            createdRecorder = nextRecorder // [59v41]",
+     1),
+    ("录音上限监听",
+     "            nextRecorder.setMaxDuration(30_000)",
+     "            nextRecorder.setMaxDuration(30_000)\n"
+     "            nextRecorder.setOnInfoListener { _, what, _ -> // [59v41]\n"
+     "                if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) {\n"
+     "                    maxDurationReached = true\n"
+     "                    stopRecording()\n"
+     "                }\n"
+     "            }",
+     1),
+    ("录音启动成功清上限标记",
+     "            recordStartedAt = System.currentTimeMillis()\n"
+     "            recordSeconds = 0\n"
+     "            recording = true",
+     "            recordStartedAt = System.currentTimeMillis()\n"
+     "            recordSeconds = 0\n"
+     "            maxDurationReached = false // [59v41]\n"
+     "            recording = true",
+     1),
+    ("录音启动失败清理",
+     "        }.onFailure {\n"
+     "            releaseRecorder()\n"
+     "            recording = false\n"
+     "            duckFocus.abandon()\n"
+     "            voiceStatus = \"录音启动失败，请检查麦克风\"\n"
+     "        }",
+     "        }.onFailure {\n"
+     "            runCatching { createdRecorder?.release() } // [59v41] 麦克风不被占\n"
+     "            if (recorder === createdRecorder) recorder = null\n"
+     "            runCatching { createdFile?.delete() } // [59v41]\n"
+     "            recording = false\n"
+     "            maxDurationReached = false // [59v41]\n"
+     "            duckFocus.abandon()\n"
+     "            voiceStatus = \"录音启动失败，请检查麦克风\"\n"
+     "        }",
+     1),
+    ("横屏表情禁用",
+     "                                    .size(44.dp)\n"
+     "                                    .clip(CircleShape)\n"
+     "                                    .clickable {\n"
+     "                                        WatchRoomManager.sendChat(\"emoji\", emoji)\n"
+     "                                        showEmoji = false\n"
+     "                                    },",
+     "                                    .size(44.dp)\n"
+     "                                    .clip(CircleShape)\n"
+     "                                    .clickable(enabled = enabled) { // [59v41]\n"
+     "                                        if (WatchRoomManager.sendChat(\"emoji\", emoji)) {\n"
+     "                                            showEmoji = false // [59v41] 失败保留表情面板\n"
+     "                                        }\n"
+     "                                    },",
+     1),
+    ("胶囊表情禁用",
+     "                                    .size(40.dp)\n"
+     "                                    .clip(CircleShape)\n"
+     "                                    .clickable {\n"
+     "                                        WatchRoomManager.sendChat(\"emoji\", emoji)\n"
+     "                                        showEmoji = false\n"
+     "                                    },",
+     "                                    .size(40.dp)\n"
+     "                                    .clip(CircleShape)\n"
+     "                                    .clickable(enabled = enabled) { // [59v41]\n"
+     "                                        if (WatchRoomManager.sendChat(\"emoji\", emoji)) {\n"
+     "                                            showEmoji = false // [59v41]\n"
+     "                                        }\n"
+     "                                    },",
+     1),
+    ("非紧凑表情禁用",
+     "                    TextButton(\n"
+     "                        onClick = { WatchRoomManager.sendChat(\"emoji\", emoji) },\n"
+     "                        contentPadding = androidx.compose.foundation.layout.PaddingValues(",
+     "                    TextButton(\n"
+     "                        onClick = { WatchRoomManager.sendChat(\"emoji\", emoji) },\n"
+     "                        enabled = enabled, // [59v41]\n"
+     "                        contentPadding = androidx.compose.foundation.layout.PaddingValues(",
+     1),
+    ("紧凑表情禁用",
+     "                    TextButton(\n"
+     "                        onClick = { WatchRoomManager.sendChat(\"emoji\", emoji) },\n"
+     "                        modifier = Modifier.size(38.dp),",
+     "                    TextButton(\n"
+     "                        onClick = { WatchRoomManager.sendChat(\"emoji\", emoji) },\n"
+     "                        enabled = enabled, // [59v41]\n"
+     "                        modifier = Modifier.size(38.dp),",
+     1),
+    ("非胶囊发送禁用",
+     "                enabled = text.isNotBlank(),\n"
+     "                modifier = Modifier.height(if (compact) 42.dp else 48.dp),",
+     "                enabled = enabled && text.isNotBlank(), // [59v41]\n"
+     "                modifier = Modifier.height(if (compact) 42.dp else 48.dp),",
+     1),
+    ("横屏错误显示",
+     "            if (voiceStatus.isNotEmpty() && !recording) {",
+     "            if (displayStatus.isNotEmpty() && !recording) { // [59v41]",
+     1),
+    ("错误文本显示",
+     "                        text = voiceStatus,",
+     "                        text = displayStatus, // [59v41]",
+     1),
+    ("胶囊与抽屉错误显示",
+     "            if (voiceStatus.isNotEmpty()) {",
+     "            if (displayStatus.isNotEmpty()) { // [59v41]",
+     1),
+    ("抽屉错误显示",
+     "        if (voiceStatus.isNotEmpty()) {",
+     "        if (displayStatus.isNotEmpty()) { // [59v41]",
+     1),
+    ("胶囊与抽屉错误文本",
+     "                    text = voiceStatus,",
+     "                    text = displayStatus, // [59v41]",
+     1),
+    ("抽屉错误文本",
+     "                text = voiceStatus,",
+     "                text = displayStatus, // [59v41]",
+     1),
+]
+
+PATCHES41["avbox/app/src/main/java/com/github/avbox/osc/player/PlaybackController.kt"] = [
+    ("集尾完成不抢跑",
+     "    fun onPlaybackCompleted() {\n"
+     "        if (!st.skipEndPending) return",
+     "    fun onPlaybackCompleted() { // [59v41]\n"
+     "        if (WatchRoomManager.isMemberLocked()) return // [59v41] 成员集尾不自动下一集，等房主\n"
+     "        if (!st.skipEndPending) return",
+     1),
+    ("手动相邻集成员不抢",
+     "    fun playAdjacentEpisode(forward: Boolean) {\n"
+     "        st = st.consumeSkipEnd()",
+     "    fun playAdjacentEpisode(forward: Boolean) {\n"
+     "        if (WatchRoomManager.isMemberLocked()) return // [59v41]\n"
+     "        st = st.consumeSkipEnd()",
+     1),
+    ("近集尾不抢跑",
+     "    fun onNearEndProgress(positionMs: Long, durationMs: Long) {\n"
+     "        if (!st.skipEndPending) return",
+     "    fun onNearEndProgress(positionMs: Long, durationMs: Long) {\n"
+     "        if (WatchRoomManager.isMemberLocked()) return // [59v41] 成员近集尾不提前跳集\n"
+     "        if (!st.skipEndPending) return",
+     1),
+]
+
+PATCHES41["avbox/app/src/main/java/com/github/avbox/osc/ui/DetailViewModel.kt"] = [
+    ("待跟随带年份",
+     "        val episodeIndex: Int,\n"
+     "        val episodeName: String,\n"
+     "    )",
+     "        val episodeIndex: Int,\n"
+     "        val episodeName: String,\n"
+     "        val year: Int = 0, // [59v41] 同名回落验年份，年份不可得不误杀\n"
+     "    )",
+     1),
+    ("解析年份一",
+     "                episodeName = bundle.getString(WatchRoomManager.EXTRA_WATCH_EPISODE_NAME, \"\").orEmpty(),\n"
+     "            )\n"
+     "        } else {",
+     "                episodeName = bundle.getString(WatchRoomManager.EXTRA_WATCH_EPISODE_NAME, \"\").orEmpty(),\n"
+     "                year = bundle.getInt(WatchRoomManager.EXTRA_WATCH_YEAR, 0), // [59v41]\n"
+     "            )\n"
+     "        } else {",
+     1),
+    ("解析年份二",
+     "            episodeName = bundle.getString(WatchRoomManager.EXTRA_WATCH_EPISODE_NAME, \"\").orEmpty(),\n"
+     "        )\n"
+     "        watchFallbackTried = false // [59v31] 切集/换剧后回落标志不能残留",
+     "            episodeName = bundle.getString(WatchRoomManager.EXTRA_WATCH_EPISODE_NAME, \"\").orEmpty(),\n"
+     "            year = bundle.getInt(WatchRoomManager.EXTRA_WATCH_YEAR, 0), // [59v41]\n"
+     "        )\n"
+     "        watchFallbackTried = false // [59v31] 切集/换剧后回落标志不能残留",
+     1),
+    ("同名验年份",
+     "        // [59v23] 同名回落候选：剧名一致就接受，在候选线路里找同一集。\n"
+     "        val sameTitle = pending.title.isNotEmpty() && info.name?.trim() == pending.title.trim()",
+     "        // [59v23] 同名回落候选：剧名一致就接受，在候选线路里找同一集。\n"
+     "        // [59v41] 年份两边都可得时必须一致；任一不可得不误杀。\n"
+     "        val yearMatches = pending.year <= 0 || info.year <= 0 || pending.year == info.year\n"
+     "        val sameTitle = pending.title.isNotEmpty() && info.name?.trim() == pending.title.trim() && yearMatches",
+     1),
+    ("候选验年份",
+     "        val fresh = videos.filter {\n"
+     "            !it.id.isNullOrEmpty() && it.name?.trim() == searchTitle\n"
+     "                    && !usedSourceKeys.contains(it.sourceKey)\n"
+     "                    && it.sourceKey != sourceKey\n"
+     "        }.filter { candidateKeys.add(candidateKey(it)) }",
+     "        val fresh = videos.filter {\n"
+     "            !it.id.isNullOrEmpty() && it.name?.trim() == searchTitle\n"
+     "                    && !usedSourceKeys.contains(it.sourceKey)\n"
+     "                    && it.sourceKey != sourceKey\n"
+     "                    // [59v41] 一起看回落候选年份可得时校验，不可得不误杀。\n"
+     "                    && ((pendingWatchRoom?.year ?: 0) <= 0 || it.year <= 0 ||\n"
+     "                        it.year == pendingWatchRoom?.year)\n"
+     "        }.filter { candidateKeys.add(candidateKey(it)) }",
+     1),
+]
+
+PATCHES41["avbox/app/src/main/java/com/github/avbox/osc/ui/DetailScreen.kt"] = [
+    ("返回与键盘 import",
+     "import com.github.avbox.osc.player.WatchRoomManager // [59v1]",
+     "import androidx.activity.compose.BackHandler // [59v41]\n"
+     "import androidx.compose.foundation.layout.imePadding // [59v41]\n"
+     "import com.github.avbox.osc.player.WatchRoomManager // [59v1]",
+     1),
+    ("抽屉退房不自弹",
+     "    LaunchedEffect(watchRoomState.panelRequested) { // [59v1]\n"
+     "        if (watchRoomState.panelRequested) {\n"
+     "            roomPanelOpen = true\n"
+     "            WatchRoomManager.clearPanelRequest()\n"
+     "        }\n"
+     "    }",
+     "    LaunchedEffect(watchRoomState.panelRequested) { // [59v1]\n"
+     "        if (watchRoomState.panelRequested && watchRoomState.inRoom) { // [59v41]\n"
+     "            roomPanelOpen = true\n"
+     "            WatchRoomManager.clearPanelRequest()\n"
+     "        }\n"
+     "    }\n"
+     "    // [59v41] 退房或半屏面板接管时关抽屉，免得退房后自弹、过渡双表面。\n"
+     "    LaunchedEffect(watchRoomState.inRoom, halfActive, watchRoomState.playback != null) {\n"
+     "        if (!watchRoomState.inRoom || (halfActive && watchRoomState.playback != null)) {\n"
+     "            roomPanelOpen = false\n"
+     "        }\n"
+     "    }\n"
+     "    BackHandler(enabled = roomPanelOpen && !full) { roomPanelOpen = false } // [59v41] 返回先关抽屉",
+     1),
+    ("抽屉单表面",
+     "            if (watchRoomState.inRoom && roomPanelOpen && !(halfActive && watchRoomState.playback != null)) { // [59v1][59v27] 半屏播放中下方已是观影室面板，不再叠抽屉",
+     "            if (watchRoomState.inRoom && roomPanelOpen && !(halfScreen && watchRoomState.playback != null)) { // [59v1][59v27][59v41] 半屏及过渡期只留半屏面板，不叠抽屉双录音/双播放",
+     1),
+    ("抽屉键盘外层",
+     "                    Box(\n"
+     "                        modifier = Modifier\n"
+     "                            .align(Alignment.BottomCenter)\n"
+     "                            .fillMaxWidth()\n"
+     "                            .fillMaxHeight(0.62f)\n"
+     "                            .padding(horizontal = 12.dp, vertical = 12.dp),\n"
+     "                    ) {",
+     "                    Box(\n"
+     "                        modifier = Modifier\n"
+     "                            .align(Alignment.BottomCenter)\n"
+     "                            .fillMaxWidth()\n"
+     "                            .imePadding() // [59v41] 键盘在抽屉外层避让，面板不被压扁\n"
+     "                            .fillMaxHeight(0.62f)\n"
+     "                            .padding(horizontal = 12.dp, vertical = 12.dp),\n"
+     "                    ) {",
+     1),
+]
+
+REQUIRED41 = {
+    "avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt": [
+        "[59v41]", "visibilityConfirmed", "clearLocalRoom(message)",
+        "chatVisibleSurfaces", "shouldDelayPreparingPublish",
+    ],
+    "avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt": [
+        "[59v41]", "cancelPublicRooms", "displayStatus", "pausedVoiceId",
+        "userScrollEnabled = enabled",
+    ],
+    "avbox/app/src/main/java/com/github/avbox/osc/player/PlaybackController.kt": [
+        "[59v41]", "isMemberLocked",
+    ],
+    "avbox/app/src/main/java/com/github/avbox/osc/ui/DetailViewModel.kt": [
+        "[59v41]", "EXTRA_WATCH_YEAR", "yearMatches",
+    ],
+    "avbox/app/src/main/java/com/github/avbox/osc/ui/DetailScreen.kt": [
+        "[59v41]", "BackHandler", "imePadding",
+    ],
+}
+
+for rel41, patches41 in PATCHES41.items():
+    path41 = pathlib.Path(rel41)
+    if not path41.is_file():
+        die41("缺失文件 " + rel41)
+    text41 = path41.read_text(encoding="utf-8")
+    if "[59v41]" in text41:
+        for token41 in REQUIRED41[rel41]:
+            if token41 not in text41:
+                die41(rel41 + " 已有 [59v41] 但缺 " + token41)
+        print("[59v41] 已应用，跳过 " + rel41)
+        continue
+    for label41, old41, new41, expected41 in patches41:
+        count41 = text41.count(old41)
+        if count41 != expected41:
+            die41(rel41 + " " + label41 + " 锚点异常（期望 " + str(expected41) +
+                  "，实际 " + str(count41) + "）")
+        text41 = text41.replace(old41, new41)
+    if rel41.endswith("WatchRoomUi.kt"):
+        # [59v41] 五处文字发送：成功才清输入框，失败保留。
+        text41, replaced41 = re.subn(
+            r'([ ]*)WatchRoomManager\.sendChat\("text", text\)\n[ ]*text = ""',
+            r'\1if (WatchRoomManager.sendChat("text", text)) text = "" // [59v41] 失败保留输入',
+            text41,
+        )
+        if replaced41 != 5:
+            die41(rel41 + " 文字发送锚点异常（期望 5，实际 " + str(replaced41) + "）")
+    for token41 in REQUIRED41[rel41]:
+        if token41 not in text41:
+            die41(rel41 + " 写入后缺 " + token41)
+    path41.write_text(text41, encoding="utf-8")
+    print("[59v41] patched " + rel41)
+print("[59v41] OK")
+PYEOF41
