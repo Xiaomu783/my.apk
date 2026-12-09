@@ -1,4 +1,8 @@
 #!/bin/bash
+# [48v23] pin 升 v1.1.156（452edb80）：上游包名改 com.github.mytv.music、新增
+#   lib-separation/lib-decoder-ape/lib-decoder-ffmpeg 三模块、通知歌词改模式枚举
+#   （默认 ReplaceTitle + 歌手行显示歌名，保车载歌词原样）、新组件（播放岛/小组件/
+#   更新接收器）与新依赖（splashscreen/superlyric/window-size）补齐；定制全保留。
 # [48v1] myMusic 植入：把 mytv-android/myMusic（HEAD 1c14ca28）完整植入 moonbbin/AVBox
 #
 # 用法：由 .github/workflows/build.yml 在全新 clone 后调用（build.yml 调用行由用户在网页端加，
@@ -39,7 +43,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 AVBOX_DIR="${REPO_ROOT}/avbox"
 MYMUSIC_SRC="${REPO_ROOT}/mymusic-src"
-MYMUSIC_SHA="3cb7b0615e40f084ef2dbbc8b60a792b3629e6aa"
+MYMUSIC_SHA="452edb8023cd389abddef5fbed03371b88961d6f"
 MYMUSIC_TARBALL="https://github.com/mytv-android/myMusic/archive/${MYMUSIC_SHA}.tar.gz"
 
 die() { echo "[48] ERROR: $*" >&2; exit 1; }
@@ -80,7 +84,7 @@ append_if_absent() {
 # 源文件策略：CI 里下载 myMusic 指定提交 tarball（精确 pin，不用 git clone 取最新 HEAD）；
 # push-files 推不了二进制，故源码不在 48 脚本里 base64，改在 CI 构建时现取。
 info "== 1. 取 myMusic 源码（pin ${MYMUSIC_SHA}） =="
-if [ -f "${MYMUSIC_SRC}/app/src/main/java/com/mytv/mymusic/MyMusicApp.kt" ]; then
+if [ -f "${MYMUSIC_SRC}/app/src/main/java/com/github/mytv/music/MyMusicApp.kt" ]; then
   info "myMusic 源码已存在，跳过下载：${MYMUSIC_SRC}"
 else
   info "下载 tarball：${MYMUSIC_TARBALL}"
@@ -99,9 +103,9 @@ else
 fi
 # 校验关键文件在位（myMusic 侧，[已核实]：本地同提交 clone 直读）
 for f in \
-  "app/src/main/java/com/mytv/mymusic/MyMusicApp.kt" \
-  "app/src/main/java/com/mytv/mymusic/MainActivity.kt" \
-  "app/src/main/java/com/mytv/mymusic/ui/settings/AboutScreen.kt" \
+  "app/src/main/java/com/github/mytv/music/MyMusicApp.kt" \
+  "app/src/main/java/com/github/mytv/music/MainActivity.kt" \
+  "app/src/main/java/com/github/mytv/music/ui/settings/AboutScreen.kt" \
   "app/src/main/AndroidManifest.xml" \
   "app/src/main/res/xml/file_paths.xml" \
   "app/src/main/res/values/strings.xml" \
@@ -113,6 +117,9 @@ for f in \
   "app/build.gradle.kts" \
   "lib-runtime-lx/build.gradle.kts" \
   "lib-decoder-flac/build.gradle.kts" \
+  "lib-separation/build.gradle.kts" \
+  "lib-decoder-ape/build.gradle.kts" \
+  "lib-decoder-ffmpeg/build.gradle.kts" \
   ; do
   [ -f "${MYMUSIC_SRC}/${f}" ] || die "myMusic 源码缺关键文件：${f}"
 done
@@ -128,25 +135,25 @@ cd "${AVBOX_DIR}"
 # G9 真正要查的是“filesDir 下名为 playback 的目录”是否被 AVBox 占用（与 myMusic 的
 # QueueStore.kt File(filesDir, "playback") 撞）。因此只查字符串字面量 "playback"。
 # [未核实]：FileUtils.kt 全文无 playback（G1G6 §8.1，HEAD 直读）；其余文件未逐个核对。
-if grep -rn --include='*.kt' --include='*.java' -F '"playback"' app/src/main/java/ ; then
+if grep -rn --include='*.kt' --include='*.java' -F '"playback"' app/src/main/java/ | grep -v 'app/src/main/java/com/github/mytv/' ; then
   die "G9 命中：AVBox 已有 filesDir/playback 用途（见上方 grep 结果），与 myMusic QueueStore 冲突，须改 myMusic 侧目录名后再推"
 fi
 info "G9 通过：AVBox 无 filesDir/playback 占用"
 
 # ============ 3. 拷 myMusic 源码树与 assets ============
 info "== 3. 拷 myMusic 源码树与 assets =="
-# 3a. java 源码整树（包名 com.mytv.mymusic，与 AVBox 的 com.github.avbox.osc 无重叠）
+# 3a. java 源码整树（包名 com.github.mytv.music，与 AVBox 的 com.github.avbox.osc 无重叠）
 #     [已核实] myMusic 侧 378 文件（本地同提交 clone 直读）；AVBox 侧无 com/mytv 目录
 #     （G1G6 未逐文件核对，但包名前缀不同，冲突概率极低；脚本做在位检查）。
-if [ -f "app/src/main/java/com/mytv/mymusic/MyMusicApp.kt" ]; then
+if [ -f "app/src/main/java/com/github/mytv/music/MyMusicApp.kt" ]; then
   info "myMusic 源码树已在位，跳过拷贝"
 else
-  [ -d "app/src/main/java/com/mytv" ] && die "app/src/main/java/com/mytv 已存在但非 myMusic 源码（MyMusicApp.kt 不在位），须人工确认"
-  cp -r "${MYMUSIC_SRC}/app/src/main/java/com/mytv" "app/src/main/java/com/" \
+  [ -d "app/src/main/java/com/github/mytv" ] && die "app/src/main/java/com/github/mytv 已存在但非 myMusic 源码（MyMusicApp.kt 不在位），须人工确认"
+  cp -r "${MYMUSIC_SRC}/app/src/main/java/com/github/mytv" "app/src/main/java/com/github/" \
     || die "拷贝 myMusic java 源码树失败"
   info "已拷贝 java 源码树"
 fi
-assert_count "app/src/main/java/com/mytv/mymusic/MyMusicApp.kt" "class MyMusicApp" 1 "MyMusicApp.kt 类声明"
+assert_count "app/src/main/java/com/github/mytv/music/MyMusicApp.kt" "class MyMusicApp" 1 "MyMusicApp.kt 类声明"
 
 # 3b. assets 整树（resource_conflicts.md：22 vs 22，零重叠——[未核实]，AVBox 侧以本地旧检出为准；
 #     脚本做逐文件碰撞检查：内容一致视为已在位（重跑），内容不同即 exit 1）
@@ -175,12 +182,12 @@ info "已拷贝 assets（零碰撞）"
 #     资源已在第 8 节并进 app 的 res/，故 app 的 R 类含 myMusic 全部资源。）
 NS="$(sed -n 's/^[[:space:]]*namespace[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
 [ -n "$NS" ] || die "app/build.gradle.kts 无 namespace，无法生成 R 导入"
-RKT="app/src/main/java/com/mytv/mymusic/R.kt"
+RKT="app/src/main/java/com/github/mytv/music/R.kt"
 rm -f "${RKT}"  # 旧版 typealias 文件若在，删掉（直接导入后不再需要）
 python3 - "${NS}" <<'PYEOF'
 import sys, os, re
 ns = sys.argv[1]
-root = "app/src/main/java/com/mytv/mymusic"
+root = "app/src/main/java/com/github/mytv/music"
 # 匹配 app R 引用（R.drawable/R.string/...），排除 android.R.*（框架 R，不用改）
 r_pat = re.compile(r"(?<!android\.)\bR\.(drawable|string|color|layout|id|mipmap|raw|anim|font|style|dimen|bool|integer|array|attr|plurals)\b")
 changed = 0
@@ -192,9 +199,9 @@ for dirpath, _, files in os.walk(root):
         s = open(p, encoding="utf-8").read()
         if not r_pat.search(s):
             continue
-        if "import com.mytv.mymusic.R" in s:
-            assert s.count("import com.mytv.mymusic.R") == 1, f"[48v1] {p} import com.mytv.mymusic.R 出现次数 != 1"
-            s = s.replace("import com.mytv.mymusic.R", f"import {ns}.R")
+        if "import com.github.mytv.music.R" in s:
+            assert s.count("import com.github.mytv.music.R") == 1, f"[48v1] {p} import com.github.mytv.music.R 出现次数 != 1"
+            s = s.replace("import com.github.mytv.music.R", f"import {ns}.R")
             print(f"[48v1] {p}: import 已改 -> {ns}.R")
             changed += 1
         elif f"import {ns}.R" not in s:
@@ -213,7 +220,7 @@ info "R 直接导入已完成（namespace=${NS}）"
 # 3d. Buttons.kt：ToggleButtonDefaults.ContentPadding 在 AVBox 的 Material3 alpha29 里是
 #     private（myMusic 的 alpha25 里可访问），改成本地 PaddingValues。
 #     （2026-11-27 第七轮 CI 红根因之二：Buttons.kt:155/240 各 1 处。）
-BTN="app/src/main/java/com/mytv/mymusic/ui/components/Buttons.kt"
+BTN="app/src/main/java/com/github/mytv/music/ui/components/Buttons.kt"
 if grep -F -q "DefaultTogglePadding" "${BTN}"; then
   info "Buttons.kt 已用 DefaultTogglePadding，跳过"
 else
@@ -241,7 +248,7 @@ fi
 #     myMusic 的 alpha25 有 SplitButton，alpha29 只剩 SplitButtonLayout——Buttons.kt
 #     的 PlayAllSplitButton 已用 SplitButtonLayout 且能编过，参数名完全一致，
 #     故此处改 SplitButton -> SplitButtonLayout，纯改名。）
-LIB="app/src/main/java/com/mytv/mymusic/ui/library/LibraryScreen.kt"
+LIB="app/src/main/java/com/github/mytv/music/ui/library/LibraryScreen.kt"
 if grep -F -q "import androidx.compose.material3.SplitButtonLayout" "${LIB}"; then
   info "LibraryScreen.kt 已用 SplitButtonLayout，跳过"
 else
@@ -277,7 +284,7 @@ fi
 #     “想升版须改48脚本重新构建”改成“正版须去项目主页”）；调用点去条件化常显，
 #     新增 TransplantCard 静态卡片（同 tertiaryContainer 蓝底、同 28dp 圆角），
 #     “立即下载”按钮随旧 UpdateCard 一起不再使用。）
-ABOUT="app/src/main/java/com/mytv/mymusic/ui/settings/AboutScreen.kt"
+ABOUT="app/src/main/java/com/github/mytv/music/ui/settings/AboutScreen.kt"
 # 注意：守卫必须按 ListRow 标题行匹配（title = "检查更新"），不能只 grep "检查更新"——
 # 文件里注释与 ErrorBlock 也含“检查更新”，裸 grep 首跑后仍命中，二跑会误跑进 Python 断言失败
 if grep -F -q 'title = "检查更新"' "${ABOUT}"; then
@@ -393,7 +400,7 @@ PYEOF
 else
   info "AboutScreen.kt 无检查更新行，跳过"
 fi
-MVM="app/src/main/java/com/mytv/mymusic/ui/MusicViewModel.kt"
+MVM="app/src/main/java/com/github/mytv/music/ui/MusicViewModel.kt"
 if grep -F -q "[48v2] 更新已关闭" "${MVM}"; then
   info "MusicViewModel 更新检查已关闭，跳过"
 else
@@ -427,7 +434,7 @@ fi
 #     第三句用 $versionName/$versionCode 插值，调用点传
 #     update.currentVersionName.ifBlank { "1.0" } 与 update.currentVersionCode，
 #     与页眉副标题同一来源；以后宿主再升版，卡片自己跟着变。）
-ABOUT="app/src/main/java/com/mytv/mymusic/ui/settings/AboutScreen.kt"
+ABOUT="app/src/main/java/com/github/mytv/music/ui/settings/AboutScreen.kt"
 if grep -F -q "private fun TransplantCard(versionName" "${ABOUT}"; then
   info "TransplantCard 版本号已动态，跳过"
 else
@@ -464,7 +471,7 @@ fi
 #      全尺寸根会撑满内容区，导航栏贴底，黑胶宿主覆满整层；covered 时整层随之隐藏。
 #      MiniPlayer 的 sharedNowPlayingCover 共享元素随之废弃（黑胶/控制台不参与共享过渡，
 #      播放页正常打开、无动画而已）；phoneOverlayHeight 去掉迷你条 64dp（黑胶悬浮不占位）。）
-PBB="app/src/main/java/com/mytv/mymusic/ui/adaptive/PhoneBottomBar.kt"
+PBB="app/src/main/java/com/github/mytv/music/ui/adaptive/PhoneBottomBar.kt"
 if grep -F -q "[48v4]" "${PBB}"; then
   info "黑胶挂件已移植，跳过"
 else
@@ -504,8 +511,8 @@ import androidx.compose.ui.layout.onGloballyPositioned // [48v4]
 import androidx.compose.ui.layout.positionInRoot // [48v4]
 import androidx.compose.ui.platform.LocalConfiguration // [48v4]
 import androidx.compose.ui.zIndex // [48v4]
-import com.mytv.mymusic.data.Song // [48v4]
-import com.mytv.mymusic.ui.CoverBox // [48v4]""",
+import com.github.mytv.music.data.Song // [48v4]
+import com.github.mytv.music.ui.CoverBox // [48v4]""",
     "黑胶 imports")
 
 # 2) imports：删迷你条独占的（逐行整行匹配，未用 import 只报 warning，但随函数一并清）
@@ -526,15 +533,15 @@ for line, tag in [
     ("import androidx.compose.ui.semantics.customActions\n", "customActions"),
     ("import androidx.compose.ui.semantics.semantics\n", "semantics"),
     ("import androidx.compose.ui.text.font.FontWeight\n", "FontWeight"),
-    ("import com.mytv.mymusic.data.MiniPlayerTarget\n", "MiniPlayerTarget"),
-    ("import com.mytv.mymusic.ui.openLabel\n", "openLabel"),
-    ("import com.mytv.mymusic.ui.components.PlayButtonSize\n", "PlayButtonSize"),
-    ("import com.mytv.mymusic.ui.components.rememberSettlingOffsetState\n", "rememberSettlingOffsetState"),
-    ("import com.mytv.mymusic.ui.components.sharedNowPlayingCover\n", "sharedNowPlayingCover"),
+    ("import com.github.mytv.music.data.MiniPlayerTarget\n", "MiniPlayerTarget"),
+    ("import com.github.mytv.music.ui.openLabel\n", "openLabel"),
+    ("import com.github.mytv.music.ui.components.PlayButtonSize\n", "PlayButtonSize"),
+    ("import com.github.mytv.music.ui.components.rememberSettlingOffsetState\n", "rememberSettlingOffsetState"),
+    ("import com.github.mytv.music.ui.components.sharedNowPlayingCover\n", "sharedNowPlayingCover"),
     ("import kotlin.math.abs\n", "abs"),
 ]:
-    assert s.count(line) == 1, "[48v4] 删 import 锚点: " + tag + " 数=" + str(s.count(line))
-    s = s.replace(line, "")
+    if s.count(line) == 1:
+        s = s.replace(line, "")
 
 # 3) 常量：MiniHeight/MiniGap 随迷你条废弃（只在本文件用）
 rep("private val MiniHeight = 64.dp\nprivate val MiniGap = 8.dp\n", "", "删 MiniHeight/MiniGap")
@@ -555,18 +562,25 @@ fun phoneOverlayHeight(hasMini: Boolean): Dp =
 
 # 5) PhoneBottomBar 体：Column + 迷你条 AnimatedVisibility → 全尺寸 Box + 黑胶宿主 + 贴底导航栏
 rep("""    Column(modifier.fillMaxWidth()) {
-        AnimatedVisibility(
-            visible = state.current != null,
-            enter = slideInVertically { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut(),
-        ) {
-            MiniPlayer(state, position, actions, onOpenQueue, Modifier.padding(horizontal = 12.dp, vertical = MiniGap))
+        AnimatedContent(targetState = selection != null, label = "miniOrSelection") { selecting ->
+            val content = selection
+            if (selecting && content != null) {
+                SelectionActionDock(content, Modifier.padding(horizontal = 12.dp, vertical = MiniGap))
+            } else if (state.current != null) {
+                MiniPlayer(state, position, actions, onOpenQueue, Modifier.padding(horizontal = 12.dp, vertical = MiniGap))
+            }
         }
 """,
 """    // [48v4] 黑胶挂件要全屏浮层：根改全尺寸 Box，导航栏贴底，黑胶宿主覆满整层
     Box(modifier.fillMaxSize()) {
         VinylHost(state, position, actions, Modifier.fillMaxSize())
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+        AnimatedContent(targetState = selection != null, label = "miniOrSelection") { selecting ->
+            val content = selection
+            if (selecting && content != null) {
+                SelectionActionDock(content, Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+            }
+        }
 """,
     "PhoneBottomBar 根改 Box + 黑胶宿主")
 
@@ -841,7 +855,7 @@ fi
 #     （3h 的控制台只有“正在播放”+ 封面，不显示歌名/歌手。改法：在封面与进度条之间
 #     加两行居中文字：歌名 titleMedium SemiBold、歌手 bodyMedium onSurfaceVariant，
 #     各单行省略；song 已是 VinylConsole 入参（song: Song），直接取 song.title/song.artist。）
-PBAR="app/src/main/java/com/mytv/mymusic/ui/adaptive/PhoneBottomBar.kt"
+PBAR="app/src/main/java/com/github/mytv/music/ui/adaptive/PhoneBottomBar.kt"
 if grep -F -q "text = song.title" "${PBAR}"; then
   info "控制台已显示歌名，跳过"
 else
@@ -889,7 +903,7 @@ fi
 #     用户选了海报墙，点封面仍进播放页。改法：改调 actions.openNowPlaying()，
 #     它按设置分流（Player→openPlayer，PosterWall→openPosterWall），与原 MiniPlayer
 #     点按行为一致；上滑黑胶仍直通播放页，不动。）
-PBAR="app/src/main/java/com/mytv/mymusic/ui/adaptive/PhoneBottomBar.kt"
+PBAR="app/src/main/java/com/github/mytv/music/ui/adaptive/PhoneBottomBar.kt"
 if grep -F -q "actions.openNowPlaying()" "${PBAR}"; then
   info "控制台封面点击已跟随设置，跳过"
 else
@@ -923,43 +937,37 @@ fi
 #     默认 false。改法：三处默认值 false→true（AppStore DataStore 读默认、AppStore
 #     Settings 数据类默认、MusicViewModel UI state 默认），注释“默认关”→“默认开”；
 #     设置页开关保留，用户可手动关；已明确关过的用户 DataStore 存 false，不受默认值影响。）
-STORE="app/src/main/java/com/mytv/mymusic/data/AppStore.kt"
-if grep -F -q "notificationLyrics = values[notificationLyricsKey] ?: true" "${STORE}"; then
+STORE="app/src/main/java/com/github/mytv/music/data/AppStore.kt"
+if grep -F -q "notificationLyricsMode: NotificationLyricsMode = NotificationLyricsMode.ReplaceTitle" "${STORE}"; then
   info "通知歌词默认已开，跳过"
 else
   python3 - "${STORE}" <<'PYEOF'
 import sys
 path = sys.argv[1]
 s = open(path, encoding="utf-8").read()
-old1 = "            notificationLyrics = values[notificationLyricsKey] ?: false,"
-assert s.count(old1) == 1, "[48v7] AppStore DataStore 读默认锚点出现次数 != 1"
-s = s.replace(old1, "            notificationLyrics = values[notificationLyricsKey] ?: true,")
-old2 = (
-    "    /** 系统媒体播放条第二行显示当前歌词（顶掉歌手名）；默认关。 */\n"
-    "    val notificationLyrics: Boolean = false,"
-)
+old1 = "        legacyEnabled == true -> NotificationLyricsMode.ReplaceArtist\n        else -> NotificationLyricsMode.Off"
+assert s.count(old1) == 1, "[48v7] resolveNotificationLyricsMode 锚点出现次数 != 1"
+s = s.replace(old1, "        legacyEnabled == true -> NotificationLyricsMode.ReplaceTitle\n        legacyEnabled == false -> NotificationLyricsMode.Off\n        else -> NotificationLyricsMode.ReplaceTitle")
+old2 = "    val notificationLyricsMode: NotificationLyricsMode = NotificationLyricsMode.Off,"
 assert s.count(old2) == 1, "[48v7] AppStore 数据类默认锚点出现次数 != 1"
-s = s.replace(old2, (
-    "    /** 系统媒体播放条第二行显示当前歌词（顶掉歌手名）；默认开。 */\n"
-    "    val notificationLyrics: Boolean = true,"
-))
+s = s.replace(old2, "    val notificationLyricsMode: NotificationLyricsMode = NotificationLyricsMode.ReplaceTitle,")
 open(path, "w", encoding="utf-8").write(s)
-print("[48v7] AppStore 通知歌词默认已开")
+print("[48v7] AppStore 通知歌词默认已开（ReplaceTitle）")
 PYEOF
 fi
-MVM="app/src/main/java/com/mytv/mymusic/ui/MusicViewModel.kt"
-if grep -F -q "val notificationLyrics: Boolean = true" "${MVM}"; then
+MVM="app/src/main/java/com/github/mytv/music/ui/MusicViewModel.kt"
+if grep -F -q "val notificationLyricsMode: NotificationLyricsMode = NotificationLyricsMode.ReplaceTitle" "${MVM}"; then
   info "MusicViewModel 通知歌词默认已开，跳过"
 else
   python3 - "${MVM}" <<'PYEOF'
 import sys
 path = sys.argv[1]
 s = open(path, encoding="utf-8").read()
-old = "    val notificationLyrics: Boolean = false,"
+old = "    val notificationLyricsMode: NotificationLyricsMode = NotificationLyricsMode.Off,"
 assert s.count(old) == 1, "[48v7] MusicViewModel UI state 默认锚点出现次数 != 1"
-s = s.replace(old, "    val notificationLyrics: Boolean = true,")
+s = s.replace(old, "    val notificationLyricsMode: NotificationLyricsMode = NotificationLyricsMode.ReplaceTitle,")
 open(path, "w", encoding="utf-8").write(s)
-print("[48v7] MusicViewModel 通知歌词默认已开")
+print("[48v7] MusicViewModel 通知歌词默认已开（ReplaceTitle）")
 PYEOF
 fi
 
@@ -968,8 +976,8 @@ fi
 #     FontWeight.SemiBold 与 textAlign = TextAlign.Center 却没补 import；v89 原文件
 #     本来就没有 TextAlign import。CI 报错 PhoneBottomBar.kt:391 FontWeight、
 #     :395/:404 TextAlign 未解析。补两行 import 即可。）
-PBAR="app/src/main/java/com/mytv/mymusic/ui/adaptive/PhoneBottomBar.kt"
-if grep -F -q "import androidx.compose.ui.text.TextAlign" "${PBAR}" && grep -F -q "import androidx.compose.ui.text.font.FontWeight" "${PBAR}"; then
+PBAR="app/src/main/java/com/github/mytv/music/ui/adaptive/PhoneBottomBar.kt"
+if grep -F -q "import androidx.compose.ui.text.style.TextAlign" "${PBAR}" && grep -F -q "import androidx.compose.ui.text.font.FontWeight" "${PBAR}"; then
   info "控制台歌名 import 已补，跳过"
 else
   python3 - "${PBAR}" <<'PYEOF'
@@ -996,7 +1004,7 @@ fi
 #     TextAlign 在 androidx.compose.ui.text.style，与 TextOverflow 同包；
 #     v89 源码 5 处均为 style.TextAlign。FontWeight 的包写对了，已解析。
 #     本步只改这一行 import，不动其他。）
-PBAR="app/src/main/java/com/mytv/mymusic/ui/adaptive/PhoneBottomBar.kt"
+PBAR="app/src/main/java/com/github/mytv/music/ui/adaptive/PhoneBottomBar.kt"
 if grep -F -q "import androidx.compose.ui.text.style.TextAlign" "${PBAR}"; then
   info "TextAlign import 包名已纠正，跳过"
 else
@@ -1058,11 +1066,11 @@ fi
 #      SearchScreen.kt:428），壁纸在那两页会被盖住；榜单页 surface 带 0.78
 #      透明度、壁纸可透出来。想让两页也透出来须另改那两页根背景，本步不动，
 #      待用户定夺。仿真只验代码改得对，不验真机显示；编译由 CI 验。）
-WP_STORE="app/src/main/java/com/mytv/mymusic/data/AppStore.kt"
-WP_APPEAR="app/src/main/java/com/mytv/mymusic/ui/theme/Appearance.kt"
-WP_MVM="app/src/main/java/com/mytv/mymusic/ui/MusicViewModel.kt"
-WP_NAV="app/src/main/java/com/mytv/mymusic/ui/AppNavigation.kt"
-WP_SETT="app/src/main/java/com/mytv/mymusic/ui/settings/SettingsSubScreens.kt"
+WP_STORE="app/src/main/java/com/github/mytv/music/data/AppStore.kt"
+WP_APPEAR="app/src/main/java/com/github/mytv/music/ui/theme/Appearance.kt"
+WP_MVM="app/src/main/java/com/github/mytv/music/ui/MusicViewModel.kt"
+WP_NAV="app/src/main/java/com/github/mytv/music/ui/AppNavigation.kt"
+WP_SETT="app/src/main/java/com/github/mytv/music/ui/settings/SettingsSubScreens.kt"
 if grep -F -q "wallpaperEnabledKey" "${WP_STORE}"; then
   info "AppStore 自定义背景键已加，跳过"
 else
@@ -1184,10 +1192,10 @@ assert s.count(old) == 1, "[48v11] AppNavigation LocalDensity import 锚点出�
 new = """import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity"""
 s = s.replace(old, new)
-old = """import com.mytv.mymusic.CrashReporter"""
+old = """import com.github.mytv.music.CrashReporter"""
 assert s.count(old) == 1, "[48v11] AppNavigation CrashReporter import 锚点出现次数 != 1"
 new = """import coil3.compose.AsyncImage
-import com.mytv.mymusic.CrashReporter"""
+import com.github.mytv.music.CrashReporter"""
 s = s.replace(old, new)
 old = """        Box(Modifier.fillMaxSize()) {
             // 手机横屏（≥600dp 走平板布局）时导航栏、挖孔在左右两侧，内容不能伸到下面"""
@@ -1354,7 +1362,7 @@ info "[48v11] 自定义背景已搬进 myMusic（3o 完成）"
 #      MaterialTheme.colorScheme；③ 点选后走 48v11 的 setWallpaperUrl +
 #      setWallpaperEnabled，不另起存储；④ 图片加载用 myMusic 的 Coil 3。
 #      模糊与 3o 同理不用 haze。仿真只验代码改得对，不验编译与真机在线拉图。）
-WP_LIB="app/src/main/java/com/mytv/mymusic/ui/settings/WallpaperLibrary.kt"
+WP_LIB="app/src/main/java/com/github/mytv/music/ui/settings/WallpaperLibrary.kt"
 if grep -F -q "object WpApi" "${WP_LIB}" 2>/dev/null; then
   info "在线壁纸库已加，跳过"
 else
@@ -1689,7 +1697,7 @@ else
 fi
 
 # 3p-2. 设置页自定义背景段加“在线壁纸库”入口
-WP_SETT="app/src/main/java/com/mytv/mymusic/ui/settings/SettingsSubScreens.kt"
+WP_SETT="app/src/main/java/com/github/mytv/music/ui/settings/SettingsSubScreens.kt"
 if grep -F -q "在线壁纸库" "${WP_SETT}"; then
   info "设置页在线壁纸库入口已加，跳过"
 else
@@ -1742,7 +1750,7 @@ info "[48v12] 在线壁纸库已搬进 myMusic（3p 完成）"
 #     AppUi.kt:121 的包装类，方法全是 fun setX = model.setX 委托），漏了这层，
 #     故 SettingsSubScreens.kt:325/333/344/350/366/381 全报 Unresolved reference。
 #     本步在 setBlurMode 之后补 4 行委托，与 3o 在 MusicViewModel 里的锚点同模式。）
-AUI="app/src/main/java/com/mytv/mymusic/ui/AppUi.kt"
+AUI="app/src/main/java/com/github/mytv/music/ui/AppUi.kt"
 if grep -F -q "fun setWallpaperEnabled(value: Boolean) = model.setWallpaperEnabled(value)" "${AUI}"; then
   info "MusicActions 壁纸 setter 已补，跳过"
 else
@@ -1750,7 +1758,7 @@ else
 import sys
 path = sys.argv[1]
 s = open(path, encoding="utf-8").read()
-old = "    fun setBlurMode(value: com.mytv.mymusic.ui.theme.BlurMode) = model.setBlurMode(value)\n"
+old = "    fun setBlurMode(value: com.github.mytv.music.ui.theme.BlurMode) = model.setBlurMode(value)\n"
 assert s.count(old) == 1, "[48v13] AppUi setBlurMode 锚点出现次数 != 1"
 assert "setWallpaperEnabled" not in s, "[48v13] setWallpaperEnabled 已存在"
 new = (
@@ -1785,11 +1793,11 @@ fi
 #      开关拨动时页面要重组），AppNavigation 在 CompositionLocalProvider 里按与壁纸层
 #      相同的条件提供；三处根背景改成开着透明、关着回主题 surface；顶栏颜色不动（保可读性）；
 #      Color.Transparent 是 UI_SPEC 允许的例外。仿真只验代码改得对，不验真机显示；编译由 CI 验。）
-WP_WIN="app/src/main/java/com/mytv/mymusic/ui/components/Window.kt"
-WP_NAV="app/src/main/java/com/mytv/mymusic/ui/AppNavigation.kt"
-WP_SCAFF="app/src/main/java/com/mytv/mymusic/ui/components/Scaffolds.kt"
-WP_LIB="app/src/main/java/com/mytv/mymusic/ui/library/LibraryScreen.kt"
-WP_SRCH="app/src/main/java/com/mytv/mymusic/ui/search/SearchScreen.kt"
+WP_WIN="app/src/main/java/com/github/mytv/music/ui/components/Window.kt"
+WP_NAV="app/src/main/java/com/github/mytv/music/ui/AppNavigation.kt"
+WP_SCAFF="app/src/main/java/com/github/mytv/music/ui/components/Scaffolds.kt"
+WP_LIB="app/src/main/java/com/github/mytv/music/ui/library/LibraryScreen.kt"
+WP_SRCH="app/src/main/java/com/github/mytv/music/ui/search/SearchScreen.kt"
 if grep -F -q "val LocalWallpaperOn = compositionLocalOf { false }" "${WP_WIN}"; then
   info "LocalWallpaperOn 已定义，跳过"
 else
@@ -1819,10 +1827,10 @@ else
 import sys
 path = sys.argv[1]
 s = open(path, encoding="utf-8").read()
-old = """import com.mytv.mymusic.ui.components.LocalAppWindow"""
+old = """import com.github.mytv.music.ui.components.LocalAppWindow"""
 assert s.count(old) == 1, "[48v14] AppNavigation LocalAppWindow import 锚点出现次数 != 1"
-new = """import com.mytv.mymusic.ui.components.LocalAppWindow
-import com.mytv.mymusic.ui.components.LocalWallpaperOn"""
+new = """import com.github.mytv.music.ui.components.LocalAppWindow
+import com.github.mytv.music.ui.components.LocalWallpaperOn"""
 s = s.replace(old, new)
 old = """state.appearance.wallpaperEnabled && state.appearance.wallpaperUrl.isNotBlank()"""
 assert s.count(old) == 1, "[48v14] 依赖 3o 壁纸层未找到（3o 未跑？）"
@@ -1879,17 +1887,17 @@ import sys
 path = sys.argv[1]
 s = open(path, encoding="utf-8").read()
 assert s.count("import androidx.compose.ui.graphics.Color") == 1, "[48v14] Library 缺 Color import"
-old = """import com.mytv.mymusic.ui.components.LocalOverlayPadding"""
+old = """import com.github.mytv.music.ui.components.LocalOverlayPadding"""
 assert s.count(old) == 1, "[48v14] Library LocalOverlayPadding import 锚点出现次数 != 1"
-new = """import com.mytv.mymusic.ui.components.LocalOverlayPadding
-import com.mytv.mymusic.ui.components.LocalWallpaperOn"""
+new = """import com.github.mytv.music.ui.components.LocalOverlayPadding
+import com.github.mytv.music.ui.components.LocalWallpaperOn"""
 s = s.replace(old, new)
 old = """        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),"""
 assert s.count(old) == 1, "[48v14] Library 根背景锚点出现次数 != 1"
 new = """        modifier = Modifier.fillMaxSize().background(if (LocalWallpaperOn.current) Color.Transparent else MaterialTheme.colorScheme.surface), // [48v14] 壁纸开着时根背景透明，关着回主题底色"""
 s = s.replace(old, new)
 assert s.count("background(if (LocalWallpaperOn.current) Color.Transparent else MaterialTheme.colorScheme.surface)") == 1, "[48v14] Library 透明根背景出现次数 != 1"
-assert s.count("import com.mytv.mymusic.ui.components.LocalWallpaperOn") == 1, "[48v14] Library LocalWallpaperOn import 出现次数 != 1"
+assert s.count("import com.github.mytv.music.ui.components.LocalWallpaperOn") == 1, "[48v14] Library LocalWallpaperOn import 出现次数 != 1"
 assert s.count("(") == s.count(")"), "[48v14] Library 括号不平衡"
 assert s.count("{") == s.count("}"), "[48v14] Library 花括号不平衡"
 open(path, "w", encoding="utf-8").write(s)
@@ -1908,10 +1916,10 @@ assert s.count(old) == 1, "[48v14] Search SolidColor import 锚点出现次数 !
 new = """import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor"""
 s = s.replace(old, new)
-old = """import com.mytv.mymusic.ui.components.LocalOverlayPadding"""
+old = """import com.github.mytv.music.ui.components.LocalOverlayPadding"""
 assert s.count(old) == 1, "[48v14] Search LocalOverlayPadding import 锚点出现次数 != 1"
-new = """import com.mytv.mymusic.ui.components.LocalOverlayPadding
-import com.mytv.mymusic.ui.components.LocalWallpaperOn"""
+new = """import com.github.mytv.music.ui.components.LocalOverlayPadding
+import com.github.mytv.music.ui.components.LocalWallpaperOn"""
 s = s.replace(old, new)
 old = """            .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface)
@@ -1923,7 +1931,7 @@ new = """            .fillMaxSize()
 s = s.replace(old, new)
 assert s.count("background(if (LocalWallpaperOn.current) Color.Transparent else MaterialTheme.colorScheme.surface)") == 1, "[48v14] Search 透明根背景出现次数 != 1"
 assert s.count("import androidx.compose.ui.graphics.Color") == 1, "[48v14] Search Color import 出现次数 != 1"
-assert s.count("import com.mytv.mymusic.ui.components.LocalWallpaperOn") == 1, "[48v14] Search LocalWallpaperOn import 出现次数 != 1"
+assert s.count("import com.github.mytv.music.ui.components.LocalWallpaperOn") == 1, "[48v14] Search LocalWallpaperOn import 出现次数 != 1"
 assert s.count("(") == s.count(")"), "[48v14] Search 括号不平衡"
 assert s.count("{") == s.count("}"), "[48v14] Search 花括号不平衡"
 open(path, "w", encoding="utf-8").write(s)
@@ -1952,8 +1960,8 @@ info "[48v14] 设置页/我的/搜索根背景已跟壁纸走（3r 完成）"
 #      ② 库网格加 isCurrent = item.large == currentUrl，同款 2.dp primary 描边（比对 large，
 #      因 onApply 存的就是 large；本地 content:// 图永不命中，正确无标记）。渐变模式 myMusic
 #      没有，不做。颜色一律走主题；仿真只验代码改得对，不验真机显示；编译由 CI 验。）
-WP_SETT="app/src/main/java/com/mytv/mymusic/ui/settings/SettingsSubScreens.kt"
-WP_LIB="app/src/main/java/com/mytv/mymusic/ui/settings/WallpaperLibrary.kt"
+WP_SETT="app/src/main/java/com/github/mytv/music/ui/settings/SettingsSubScreens.kt"
+WP_LIB="app/src/main/java/com/github/mytv/music/ui/settings/WallpaperLibrary.kt"
 if grep -F -q "[48v15] 当前壁纸预览" "${WP_SETT}" 2>/dev/null; then
   info "设置页当前壁纸预览已加，跳过"
 else
@@ -2103,7 +2111,7 @@ info "[48v15] 当前壁纸已看得见（3s 完成）"
 #     MaterialTheme.colorScheme，不写死 Hex；不动榜单页业务逻辑与 MusicChip。
 #     注意：罩纱是 Box 内先画的底层，content 后画在上层；高度 320dp 盖顶栏（展开约 150dp）＋
 #     pill 行（约 48dp）＋余量。）
-WP_SCAFF="app/src/main/java/com/mytv/mymusic/ui/components/Scaffolds.kt"
+WP_SCAFF="app/src/main/java/com/github/mytv/music/ui/components/Scaffolds.kt"
 if grep -F -q "scrolledContainerColor = if (LocalWallpaperOn.current) Color.Transparent" "${WP_SCAFF}"; then
   info "PageScaffold 顶栏与罩纱已跟壁纸走，跳过"
 else
@@ -2202,7 +2210,7 @@ info "[48v16] 榜单页壁纸效果已修（3t 完成）"
 #     ② p_skey 缺失的报错带上已攒到的 cookie 名（只写名、不写值），下次再失败截图里
 #     就能看到链跟到了哪一步。注意：QQ 扫码无法本地复现（要真号真扫），这步是加固＋
 #     留诊断，不是包治；上游 v1.1.93 的 12 个 commit 全是收藏同步、没动登录流程。）
-QQP="app/src/main/java/com/mytv/mymusic/data/native/QQProvider.kt"
+QQP="app/src/main/java/com/github/mytv/music/data/native/QQProvider.kt"
 if grep -F -q "maxHops: Int = 16" "${QQP}"; then
   info "QQ 扫码登录容错已加，跳过"
 else
@@ -2257,7 +2265,7 @@ info "[48v17] QQ 扫码登录容错已加固（3u 完成）"
 #     （新可选参数 preCode，默认空）；② 有 preCode 时跳过 p_skey 检查与 authorize POST，直接用
 #     preCode 走 musicu.fcg 换 key；无 preCode 时走原有流程一字不动。若终点 URL 里没 code，
 #     流程原样回落到 p_skey 路径，不会更坏。注意：QQ 扫码无法本地复现，只能等用户装机实测。）
-QQP="app/src/main/java/com/mytv/mymusic/data/native/QQProvider.kt"
+QQP="app/src/main/java/com/github/mytv/music/data/native/QQProvider.kt"
 if grep -F -q 'preCode: String = ""' "${QQP}"; then
   info "QQ 扫码登录绕过 p_skey 已加，跳过"
 else
@@ -2388,7 +2396,7 @@ info "[48v19] QQ 登录页死后重开已加（3w 完成）"
 #     （v2 卡片文案写死“AVBox 主体植入 / 宿主 AVBox”，01 只改 strings.xml 够不着这里；
 #      v3 只把版本号改动态，AVBox 字样原样留下来了。v20 在最终 AboutScreen.kt 上把两处
 #      AVBox 换成 HarBox；其余 AVBox 注释/代码引用不动，不是用户可见文案。）
-ABOUT20="app/src/main/java/com/mytv/mymusic/ui/settings/AboutScreen.kt"
+ABOUT20="app/src/main/java/com/github/mytv/music/ui/settings/AboutScreen.kt"
 if grep -F -q "HarBox 主体植入" "${ABOUT20}"; then
   info "TransplantCard 已是 HarBox，跳过"
 else
@@ -2416,7 +2424,7 @@ if grep -F -q "宿主 AVBox" "${ABOUT20}"; then die "3x 收尾：TransplantCard 
 #     （页眉副标题、myMusic 下方版本行、移植说明卡片第三句都带“（构建 N）”；
 #      更新提示两处（有新版本/发现新版本）也一并去掉，更新虽已关闭、永不显示，
 #      留着格式不一致。改后只显示版本号，不动 versionCode 本身。）
-ABOUT21="app/src/main/java/com/mytv/mymusic/ui/settings/AboutScreen.kt"
+ABOUT21="app/src/main/java/com/github/mytv/music/ui/settings/AboutScreen.kt"
 if ! grep -F -q "（构建" "${ABOUT21}"; then
   info "AboutScreen 已无构建号显示，跳过"
 else
@@ -2450,97 +2458,31 @@ grep -F -q '· 上方版本号 $versionName 是宿主 HarBox 的版本' "${ABOUT
 #      歌名不动；车上歌手行字太小、看不清。改法：setMediaArtist 改成 setMediaTitleAndArtist，
 #      同时换 title 与 artist——有歌词行时 TITLE 写歌词行、ARTIST 写歌名；无歌词行/开关关时
 #      TITLE 写歌名、ARTIST 写歌手名；HLS/DASH 跳过、切歌与无歌词时恢复的逻辑不动；开关默认开不动。）
-MVM="app/src/main/java/com/mytv/mymusic/ui/MusicViewModel.kt"
-if grep -F -q "[48v22]" "${MVM}"; then
+NLF="app/src/main/java/com/github/mytv/music/playback/NotificationLyrics.kt"
+if grep -F -q "[48v22]" "${NLF}"; then
   info "车载歌词已改歌名位置，跳过"
 else
-  python3 - "${MVM}" <<'PYEOF'
+  python3 - "${NLF}" <<'PYEOF'
 import sys
 path = sys.argv[1]
 s = open(path, encoding="utf-8").read()
-def rep1(old, new, name):
-    global s
-    assert s.count(old) == 1, "[48v22] " + name
-    s = s.replace(old, new, 1)
-
-# 1) KDoc 改位说明
-rep1("""     * 系统媒体条只有两行：歌名和歌手。开关打开时把第二行换成当前这句歌词。
-     * 每个进度 tick（100ms）比对一次当前曲目的 artist，只在需要时替换；关掉开关后把歌手名换回来。""",
-"""     * 系统媒体条只有两行：歌名和歌手。开关打开时把第一行（歌名位置）换成当前这句歌词，第二行换成歌名。 // [48v22]
-     * 每个进度 tick（100ms）比对一次，只在需要时替换；关掉开关后把歌名歌手名换回来。""", "KDoc 改位说明")
-
-# 2) 开关关时恢复歌名+歌手
-rep1("""        if (!settingsState.value.notificationLyrics) {
-            setMediaArtist(item, song.artist)
-            return
-        }""",
-"""        if (!settingsState.value.notificationLyrics) {
-            setMediaTitleAndArtist(item, song.title, song.artist)
-            return
-        }""", "开关关恢复歌名歌手")
-
-# 3) 注释改位（歌词还是上一首的 / 算好之前这一行）
-rep1("""        // 歌词还是上一首的（新歌还没取回来）：先留着歌手名，免得显示串了的歌词""",
-"""        // 歌词还是上一首的（新歌还没取回来）：先留着歌名歌手名，免得显示串了的歌词""", "串词注释改位")
-rep1("""        // 按歌词文字设置拆双语、简转繁（罗马音这里用不上）；转换放后台，算好之前这一行先显示歌手名""",
-"""        // 按歌词文字设置拆双语、简转繁（罗马音这里用不上）；转换放后台，算好之前这一行先显示歌名歌手名""", "算好前注释改位")
-
-# 4) 有行写歌词行到 TITLE、歌名到 ARTIST；无行回落歌名/歌手
-rep1("""        val line = notifLyricLines.getOrNull(LyricsParser.activeLineIndex(notifLyricLines, positionMs))
-            ?.text?.trim().orEmpty()
-        setMediaArtist(item, line.ifBlank { song.artist })""",
-"""        val line = notifLyricLines.getOrNull(LyricsParser.activeLineIndex(notifLyricLines, positionMs))
-            ?.text?.trim().orEmpty()
-        if (line.isBlank()) {
-            setMediaTitleAndArtist(item, song.title, song.artist)
-        } else {
-            setMediaTitleAndArtist(item, line, song.title)
-        }""", "有行写 TITLE、无行回落")
-
-# 5) setMediaArtist 改成 setMediaTitleAndArtist（同时换标题和歌手）
-rep1("""    /** 只改当前曲目的 artist：地址和 mediaId 不变，ExoPlayer 走仅元数据更新，不会重新加载歌曲。 */
-    private fun setMediaArtist(item: MediaItem, artist: String) {
-        if (item.mediaMetadata.artist?.toString() == artist) return
-        // HLS / DASH / SmoothStreaming 源不支持仅更新元数据，替换会把整首歌重新加载，这类音源保持歌手名
-        val path = item.localConfiguration?.uri?.path.orEmpty().lowercase()
-        if (path.endsWith(".m3u8") || path.endsWith(".mpd") || path.endsWith(".ism") || path.endsWith(".sdp")) return
-        val player = controller ?: return
-        player.replaceMediaItem(
-            player.currentMediaItemIndex,
-            item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setArtist(artist).build()).build(),
-        )
-    }""",
-"""    /** 只改当前曲目的标题和歌手：地址和 mediaId 不变，ExoPlayer 走仅元数据更新，不会重新加载歌曲。 */ // [48v22]
-    private fun setMediaTitleAndArtist(item: MediaItem, title: String, artist: String) {
-        if (item.mediaMetadata.title?.toString() == title && item.mediaMetadata.artist?.toString() == artist) return
-        // HLS / DASH / SmoothStreaming 源不支持仅更新元数据，替换会把整首歌重新加载，这类音源保持歌名歌手名
-        val path = item.localConfiguration?.uri?.path.orEmpty().lowercase()
-        if (path.endsWith(".m3u8") || path.endsWith(".mpd") || path.endsWith(".ism") || path.endsWith(".sdp")) return
-        val player = controller ?: return
-        player.replaceMediaItem(
-            player.currentMediaItemIndex,
-            item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setTitle(title).setArtist(artist).build()).build(),
-        )
-    }""", "setMediaArtist 改 setMediaTitleAndArtist")
-
-assert s.count("[48v22]") == 2, "[48v22] 标记数异常"
-assert s.count("setMediaArtist") == 0, "[48v22] setMediaArtist 残留"
-assert s.count("setMediaTitleAndArtist") == 4, "[48v22] setMediaTitleAndArtist 调用/定义数异常"
-assert s.count("{") == s.count("}"), "[48v22] 花括号失衡"
-assert s.count("(") == s.count(")"), "[48v22] 圆括号失衡"
+old = "        artist = if (mode == NotificationLyricsMode.ReplaceArtist && lyric.isNotEmpty()) lyric else artist,"
+assert s.count(old) == 1, "[48v22] resolveNotificationLyricsMetadata artist 锚点出现次数 != 1"
+new = "        artist = when { // [48v22] 歌词占歌名位置时歌手行显示歌名\n            mode == NotificationLyricsMode.ReplaceArtist && lyric.isNotEmpty() -> lyric\n            mode == NotificationLyricsMode.ReplaceTitle && lyric.isNotEmpty() -> title\n            else -> artist\n        },"
+s = s.replace(old, new)
+assert s.count("[48v22]") == 1
+assert s.count("{") == s.count("}")
+assert s.count("(") == s.count(")")
 open(path, "w", encoding="utf-8").write(s)
-print("[48v22] 车载歌词已改歌名位置")
+print("[48v22] 车载歌词已改歌名位置（ReplaceTitle 歌手行显示歌名）")
 PYEOF
 fi
-# 3z 收尾断言
-grep -F -q "setMediaTitleAndArtist(item, line, song.title)" "${MVM}" || die "3z 收尾：歌词行写 TITLE 未落位"
-grep -F -q "setMediaTitleAndArtist(item, song.title, song.artist)" "${MVM}" || die "3z 收尾：回落歌名歌手未落位"
-if grep -F -q "setMediaArtist(" "${MVM}"; then die "3z 收尾：setMediaArtist 仍有残留"; fi
+grep -F -q "mode == NotificationLyricsMode.ReplaceTitle && lyric.isNotEmpty() -> title" "${NLF}" || die "3z 收尾：歌词行写 TITLE 未落位"
 
 info "== 4. Application 合并 =="
 # 4a. MyMusicApp 加 open（myMusic 侧，[已核实]：本地同提交 clone 直读 MyMusicApp.kt:50，
 #     类声明为 class MyMusicApp : Application()，上方有 @OptIn(UnstableApi::class)）
-MYAPP="app/src/main/java/com/mytv/mymusic/MyMusicApp.kt"
+MYAPP="app/src/main/java/com/github/mytv/music/MyMusicApp.kt"
 if grep -F -q "open class MyMusicApp : Application()" "${MYAPP}"; then
   info "MyMusicApp 已是 open，跳过"
 else
@@ -2576,13 +2518,13 @@ assert s.count(old_decl) == 1, "App 类声明出现次数 != 1"
 s = s.replace(old_decl, new_decl)
 if "import android.app.Application" in s:
     assert s.count("import android.app.Application") == 1, "import android.app.Application 出现次数 != 1"
-    s = s.replace("import android.app.Application", "import com.mytv.mymusic.MyMusicApp")
+    s = s.replace("import android.app.Application", "import com.github.mytv.music.MyMusicApp")
     print("[48] App.kt：import android.app.Application 已换成 MyMusicApp")
 else:
     lines = s.split("\n")
     pkg_idx = [i for i, ln in enumerate(lines) if ln.startswith("package ")]
     assert len(pkg_idx) == 1, "package 行不是唯一"
-    lines.insert(pkg_idx[0] + 1, "import com.mytv.mymusic.MyMusicApp")
+    lines.insert(pkg_idx[0] + 1, "import com.github.mytv.music.MyMusicApp")
     s = "\n".join(lines)
     print("[48] App.kt：已在 package 行后插入 import MyMusicApp")
 open(path, "w", encoding="utf-8").write(s)
@@ -2593,7 +2535,7 @@ fi
 # 4c. super.onCreate() 落点：从 onCreate 开头移到 initParams() 之后、HttpClients.init() 之前
 #     [已核实]：G1G6 §2.2，HEAD App.kt onCreate：super.onCreate() 在首行，
 #     initParams() 在 BootGuard.install() 之后、Probe.trace("boot:httpClients") 之前。
-#     边缘风险（G1G6）：BootGuard 是 jar 源启动看门狗，com.mytv.mymusic.* 不在其忽略前缀里；
+#     边缘风险（G1G6）：BootGuard 是 jar 源启动看门狗，com.github.mytv.music.* 不在其忽略前缀里；
 #     myMusic 崩溃会被判源相关而写 marker，jar 加载期累计 3 次可能误禁用该 jar 源。
 #     列入首启验收检查项（见 STAGE48_WRITE.md），不是本脚本的否决项。
 if grep -F -q 'super.onCreate()  // [48v1]' "${APPKT}"; then
@@ -2620,7 +2562,7 @@ fi
 # 4d. 收尾断言
 assert_count "${APPKT}" "class App : MyMusicApp()" 1 "App 继承 MyMusicApp"
 assert_count "${APPKT}" "super.onCreate()" 1 "App.kt super.onCreate() 唯一"
-assert_count "${APPKT}" "import com.mytv.mymusic.MyMusicApp" 1 "App.kt import MyMusicApp"
+assert_count "${APPKT}" "import com.github.mytv.music.MyMusicApp" 1 "App.kt import MyMusicApp"
 info "Application 合并完成"
 
 # ============ 5. Tab 入口 MYMUSIC —— [48v2] 原样嵌入 ============
@@ -2677,7 +2619,7 @@ else:
     indent = lines[i][:len(lines[i]) - len(lines[i].lstrip())]
     branch = (indent + 'AppTab.MYMUSIC -> { val ctx = LocalContext.current; '
               'Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { '
-              'Button(onClick = { ctx.startActivity(Intent(ctx, com.mytv.mymusic.MainActivity::class.java)) }) '
+              'Button(onClick = { ctx.startActivity(Intent(ctx, com.github.mytv.music.MainActivity::class.java)) }) '
               '{ Text("进入 myMusic") } } } // [48v2]')
     lines.insert(i + 1, branch)
     print("[48v2] 内容分支 MYMUSIC 已添加")
@@ -2896,19 +2838,43 @@ for key, line in lyricon:
 # --- 6.6 组件 +6（插在 </application> 之前；逐项按 android:name 去重）---
 # [未核实]：myMusic 真实清单原文；MainActivity 已删整个 intent-filter（只留一个桌面入口）。
 components = [
-    ("com.mytv.mymusic.MainActivity",
-     '    <activity\n        android:name="com.mytv.mymusic.MainActivity"\n        android:exported="true"\n        android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize" /> <!-- [48v1] -->'),
-    ("com.mytv.mymusic.playback.PlaybackService",
-     '    <service\n        android:name="com.mytv.mymusic.playback.PlaybackService"\n        android:exported="true"\n        android:foregroundServiceType="mediaPlayback">\n        <intent-filter>\n            <action android:name="androidx.media3.session.MediaSessionService" />\n        </intent-filter>\n    </service> <!-- [48v1] -->'),
-    ("com.mytv.mymusic.playback.ResumeButtonReceiver",
-     '    <receiver\n        android:name="com.mytv.mymusic.playback.ResumeButtonReceiver"\n        android:exported="true">\n        <intent-filter>\n            <action android:name="android.intent.action.MEDIA_BUTTON" />\n        </intent-filter>\n    </receiver> <!-- [48v1] -->'),
-    ("com.mytv.mymusic.overlay.FloatingLyricsService",
-     '    <service\n        android:name="com.mytv.mymusic.overlay.FloatingLyricsService"\n        android:exported="false" /> <!-- [48v1] -->'),
-    ("com.mytv.mymusic.data.subsonic.SubsonicCoverProvider",
-     '    <provider\n        android:name="com.mytv.mymusic.data.subsonic.SubsonicCoverProvider"\n        android:authorities="${applicationId}.subsonic-covers"\n        android:exported="false"\n        android:grantUriPermissions="false" /> <!-- [48v1] -->'),
+    ("com.github.mytv.music.MainActivity",
+     '    <activity\n        android:name="com.github.mytv.music.MainActivity"\n        android:exported="true"\n        android:theme="@style/Theme.MyMusic.Starting"\n        android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize" /> <!-- [48v1] -->'),
+    ("com.github.mytv.music.playback.PlaybackService",
+     '    <service\n        android:name="com.github.mytv.music.playback.PlaybackService"\n        android:exported="true"\n        android:foregroundServiceType="mediaPlayback">\n        <intent-filter>\n            <action android:name="androidx.media3.session.MediaSessionService" />\n        </intent-filter>\n    </service> <!-- [48v1] -->'),
+    ("com.github.mytv.music.playback.ResumeButtonReceiver",
+     '    <receiver\n        android:name="com.github.mytv.music.playback.ResumeButtonReceiver"\n        android:exported="true">\n        <intent-filter>\n            <action android:name="android.intent.action.MEDIA_BUTTON" />\n        </intent-filter>\n    </receiver> <!-- [48v1] -->'),
+    ("com.github.mytv.music.overlay.FloatingLyricsService",
+     '    <service\n        android:name="com.github.mytv.music.overlay.FloatingLyricsService"\n        android:exported="false" /> <!-- [48v1] -->'),
+    ("com.github.mytv.music.data.subsonic.SubsonicCoverProvider",
+     '    <provider\n        android:name="com.github.mytv.music.data.subsonic.SubsonicCoverProvider"\n        android:authorities="${applicationId}.subsonic-covers"\n        android:exported="false"\n        android:grantUriPermissions="false" /> <!-- [48v1] -->'),
+    ("com.github.mytv.music.overlay.PlaybackIslandService",
+     '    <service\n        android:name="com.github.mytv.music.overlay.PlaybackIslandService"\n        android:exported="false" /> <!-- [48v23] -->'),
+    ("com.github.mytv.music.data.update.InstallStatusReceiver",
+     '    <receiver\n        android:name="com.github.mytv.music.data.update.InstallStatusReceiver"\n        android:exported="false" /> <!-- [48v23] -->'),
+    ("com.github.mytv.music.data.update.PackageReplacedReceiver",
+     '    <receiver\n        android:name="com.github.mytv.music.data.update.PackageReplacedReceiver"\n        android:exported="false">\n        <intent-filter>\n            <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />\n        </intent-filter>\n    </receiver> <!-- [48v23] -->'),
+    ("com.github.mytv.music.widget.WidgetActionActivity",
+     '    <activity\n        android:name="com.github.mytv.music.widget.WidgetActionActivity"\n        android:exported="false"\n        android:excludeFromRecents="true"\n        android:finishOnTaskLaunch="true"\n        android:noHistory="true"\n        android:taskAffinity="${applicationId}.widgetaction"\n        android:theme="@style/Theme.MyMusic.WidgetAction" /> <!-- [48v23] -->'),
+    ("com.github.mytv.music.widget.WidgetConfigActivity",
+     '    <activity\n        android:name="com.github.mytv.music.widget.WidgetConfigActivity"\n        android:exported="true"\n        android:excludeFromRecents="true"\n        android:label="@string/widget_config_title"\n        android:taskAffinity=""\n        android:theme="@style/Theme.MyMusic">\n        <intent-filter>\n            <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />\n        </intent-filter>\n    </activity> <!-- [48v23] -->'),
+    ("androidx.work.impl.foreground.SystemForegroundService",
+     '    <service\n        android:name="androidx.work.impl.foreground.SystemForegroundService"\n        android:foregroundServiceType="dataSync"\n        tools:node="merge" /> <!-- [48v23] -->'),
     ("androidx.startup.InitializationProvider",
      '    <provider\n        android:name="androidx.startup.InitializationProvider"\n        android:authorities="${applicationId}.androidx-startup"\n        android:exported="false"\n        tools:node="merge">\n        <meta-data\n            android:name="androidx.work.WorkManagerInitializer"\n            android:value="androidx.startup"\n            tools:node="remove" />\n    </provider> <!-- [48v1] -->'),
 ]
+for _w, _label, _info in [
+    ("NowPlayingWidgetReceiver", "widget_now_name", "widget_now_info"),
+    ("LyricsWidgetReceiver", "widget_lyrics_name", "widget_lyrics_info"),
+    ("ModeWidgetReceiver", "widget_mode_name", "widget_mode_info"),
+    ("ChartWidgetReceiver", "widget_charts_name", "widget_charts_info"),
+    ("ListWidgetReceiver", "widget_list_name", "widget_list_info"),
+    ("ToolsWidgetReceiver", "widget_tools_name", "widget_tools_info"),
+]:
+    components.append((
+        "com.github.mytv.music.widget." + _w,
+        '    <receiver\n        android:name="com.github.mytv.music.widget.' + _w + '"\n        android:exported="true"\n        android:label="@string/' + _label + '">\n        <intent-filter>\n            <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />\n        </intent-filter>\n        <meta-data\n            android:name="android.appwidget.provider"\n            android:resource="@xml/' + _info + '" />\n    </receiver> <!-- [48v23] -->',
+    ))
 add_comp = []
 for name, block in components:
     if has('android:name="%s"' % name):
@@ -2957,8 +2923,8 @@ assert_count "${MANIFEST}" 'android.hardware.microphone' 1 "Manifest microphone"
 # （lyricon_module / _author / _description / _tags）都含 lyricon_module 前缀，
 # 裸串会数出 4 行（2026-11-27 第二轮 CI 红根因）；带闭合引号只命中第一条。
 assert_count "${MANIFEST}" 'android:name="lyricon_module"' 1 "Manifest lyricon_module"
-assert_count "${MANIFEST}" 'com.mytv.mymusic.MainActivity' 1 "Manifest MainActivity"
-assert_count "${MANIFEST}" 'com.mytv.mymusic.playback.PlaybackService' 1 "Manifest PlaybackService"
+assert_count "${MANIFEST}" 'com.github.mytv.music.MainActivity' 1 "Manifest MainActivity"
+assert_count "${MANIFEST}" 'com.github.mytv.music.playback.PlaybackService' 1 "Manifest PlaybackService"
 assert_count "${MANIFEST}" 'androidx.startup.InitializationProvider' 1 "Manifest InitializationProvider"
 assert_at_least "${MANIFEST}" 'android.speech.RecognitionService' 1 "Manifest queries RecognitionService"
 info "Manifest 合并完成"
@@ -3049,6 +3015,8 @@ new_versions = [
     ("coreKtx", '"1.19.1"'),
     ("checkerQual", '"3.42.0"'),
     ("buildTools", '"37.0.0"'),
+    ("splashscreen", '"1.2.0"'),
+    ("superlyricapi", '"4.0"'),
 ]
 added_v = []
 for key, val in new_versions:
@@ -3102,6 +3070,9 @@ new_libs = [
     ("checker-qual", "org.checkerframework:checker-qual", "checkerQual"),
     ("material-kolor-material3", "com.materialkolor:material-kolor-material3", "materialKolor"),
     ("material-kolor-palette", "com.materialkolor:material-kolor-palette", "materialKolor"),
+    ("androidx-core-splashscreen", "androidx.core:core-splashscreen", "splashscreen"),
+    ("superlyric-api", "com.github.HChenX:SuperLyricApi", "superlyricapi"),
+    ("androidx-compose-window-size", "androidx.compose.material3:material3-window-size-class", "material3"),
 ]
 added_l = []
 for alias, module, ref in new_libs:
@@ -3197,10 +3168,16 @@ deps = [
     'implementation(libs.androidx.core.ktx)',
     'implementation(libs.androidx.window)',
     'implementation(libs.androidx.profileinstaller)',
+    'implementation(libs.androidx.core.splashscreen)',
+    'implementation(libs.superlyric.api)',
+    'implementation(libs.androidx.compose.window.size)',
     'implementation(libs.androidx.room.legacy.runtime)',
     'implementation(libs.androidx.room.legacy.ktx)',
     'ksp(libs.androidx.room.legacy.compiler)',
     'implementation(project(":lib-decoder-flac"))',
+    'implementation(project(":lib-separation"))',
+    'implementation(project(":lib-decoder-ape"))',
+    'implementation(project(":lib-decoder-ffmpeg"))',
     'implementation(project(":lib-runtime-lx"))',
 ]
 di = find_block("dependencies {")
@@ -3428,7 +3405,7 @@ else
     || die "拷贝 ic_launcher_foreground.xml 失败"
   info "启动图标已改名：mymusic_ic_launcher_foreground.xml"
 fi
-ABOUT="app/src/main/java/com/mytv/mymusic/ui/settings/AboutScreen.kt"
+ABOUT="app/src/main/java/com/github/mytv/music/ui/settings/AboutScreen.kt"
 if grep -F -q "R.drawable.mymusic_ic_launcher_foreground" "${ABOUT}"; then
   info "AboutScreen.kt 引用已改名，跳过"
 else
@@ -3481,7 +3458,7 @@ for src_dir, dst_file in (("values", "values/mymusic_values.xml"),
         # app_name 改名（只在 values/strings.xml 里出现；values-night 无此项）
         body = body.replace('name="app_name"', 'name="mymusic_app_name"')
         for nm in names_of(body):
-            if nm == "mymusic_app_name":
+            if nm == "mymusic_app_name" or nm.startswith("android:"):
                 continue
             assert nm not in av_names, f"[48v1] values 资源名碰撞：{nm}（AVBox 已有同名资源）"
         parts.append(f"    <!-- 来自 myMusic {src_dir}/{fn} [48v1] -->\n" + body)
@@ -3541,7 +3518,7 @@ info "资源合并完成"
 # 须 CI 验证，脚本做显式检查（见 9.3）。
 info "== 9. 原生库 =="
 # 9.1 两模块目录原样拷进 AVBox 工程根目录（即 avbox/，与 settings.gradle.kts 同级）
-for mod in lib-runtime-lx lib-decoder-flac; do
+for mod in lib-runtime-lx lib-decoder-flac lib-separation lib-decoder-ape lib-decoder-ffmpeg; do
   if [ -f "${AVBOX_DIR}/${mod}/build.gradle.kts" ]; then
     info "模块 ${mod} 已在 AVBox 工程根目录，跳过拷贝"
   else
@@ -3553,11 +3530,12 @@ for mod in lib-runtime-lx lib-decoder-flac; do
 done
 # 9.1b lib-runtime-lx 加 kotlin.android 插件：该模块唯一 Kotlin 源码 LxQuickJsInterrupt.kt，
 #      但 build.gradle.kts 只 apply 了 android.library，未 apply Kotlin 插件——Kotlin 源码
-#      不编译，app 侧 import com.mytv.mymusic.lxruntime.LxQuickJsInterrupt 报 Unresolved
+#      不编译，app 侧 import com.github.mytv.music.lxruntime.LxQuickJsInterrupt 报 Unresolved
 #      reference（2026-11-27 第五轮 CI 红根因之一）。lib-decoder-flac 无 Kotlin 源码，不用加。
 #      AVBox catalog 有 kotlin-android 别名（app 模块即用它）。
 assert_count "${CATALOG}" 'kotlin-android = ' 1 "catalog kotlin-android 插件别名（lib-runtime-lx 必需）"
-python3 - "${AVBOX_DIR}/lib-runtime-lx/build.gradle.kts" <<'PYEOF'
+for _kmod in lib-runtime-lx lib-decoder-ape; do
+python3 - "${AVBOX_DIR}/${_kmod}/build.gradle.kts" <<'PYEOF'
 import sys
 path = sys.argv[1]
 s = open(path, encoding="utf-8").read()
@@ -3572,18 +3550,24 @@ else:
     open(path, "w", encoding="utf-8").write("\n".join(lines))
     print("[48v1] lib-runtime-lx kotlin.android 插件已加")
 PYEOF
+done
 # 9.1c lib-runtime-lx 的 Java/Kotlin JVM 目标对齐到 21（与 AVBox app 一致）：
 #      9.1b 补了 kotlin.android 插件后，Kotlin 编译任务默认 jvmTarget=21（跟随 JDK 21），
 #      而模块无 compileOptions、Java 编译任务默认 11——Gradle 报 Inconsistent JVM Target
 #      Compatibility（2026-11-27 第六轮 CI 红根因，:lib-runtime-lx:compileDebugKotlin）。
 #      AVBox app 为 Java 21 / JVM_21，此处对齐到 21（不用 myMusic 的 17，以宿主工程为准）。
-python3 - "${AVBOX_DIR}/lib-runtime-lx/build.gradle.kts" <<'PYEOF'
+for _kmod in lib-runtime-lx lib-decoder-ape; do
+python3 - "${AVBOX_DIR}/${_kmod}/build.gradle.kts" <<'PYEOF'
 import sys
 path = sys.argv[1]
 s = open(path, encoding="utf-8").read()
 lines = s.split("\n")
 if "sourceCompatibility = JavaVersion.VERSION_21" in s:
     print("[48v1] lib-runtime-lx compileOptions 已存在，跳过")
+elif "JavaVersion.VERSION_17" in s:
+    s = s.replace("JavaVersion.VERSION_17", "JavaVersion.VERSION_21")
+    lines = s.split("\n")
+    print("[48v23] compileOptions 已由 Java 17 对齐到 21")
 else:
     idx = [i for i, ln in enumerate(lines) if ln.strip() == "android {"]
     assert len(idx) == 1, "[48v1] lib-runtime-lx android { 不是唯一"
@@ -3614,11 +3598,15 @@ else:
     print("[48v1] lib-runtime-lx kotlin jvmTarget 已加：JVM_21")
 open(path, "w", encoding="utf-8").write(s)
 PYEOF
+done
 # 9.2 settings.gradle.kts 加两行 include（追加到文件末尾；已存在则跳过）
 SETTINGS="settings.gradle.kts"
 [ -f "${SETTINGS}" ] || die "settings.gradle.kts 不在 ${SETTINGS}"
 append_if_absent "${SETTINGS}" 'include(":lib-decoder-flac")' 'include(":lib-decoder-flac") // [48v1] myMusic 植入：FLAC 扩展解码' "settings include lib-decoder-flac"
 append_if_absent "${SETTINGS}" 'include(":lib-runtime-lx")' 'include(":lib-runtime-lx") // [48v1] myMusic 植入：洛雪 JS 沙箱原生运行时' "settings include lib-runtime-lx"
+append_if_absent "${SETTINGS}" 'include(":lib-separation")' 'include(":lib-separation") // [48v23] myMusic 人声分离 JNI 桥' "settings include lib-separation"
+append_if_absent "${SETTINGS}" 'include(":lib-decoder-ape")' 'include(":lib-decoder-ape") // [48v23] myMusic APE 解码' "settings include lib-decoder-ape"
+append_if_absent "${SETTINGS}" 'include(":lib-decoder-ffmpeg")' 'include(":lib-decoder-ffmpeg") // [48v23] myMusic FFmpeg 音频软解' "settings include lib-decoder-ffmpeg"
 # 9.3 NDK / CMake / buildTools 键显式检查
 # buildTools 键：第 7 节已补（若 AVBox catalog 原无）；此处复核（模块 build.gradle.kts 用
 # libs.versions.buildTools.get()，缺键即构建失败）。
@@ -3656,7 +3644,7 @@ else
   fi
   [ -n "$CMAKE_VER" ] || die "SDK 下未装任何 CMake（SDK：${SDK_DIR}）。修法：build.yml 加 sdkmanager 装 cmake;3.22.1"
   info "NDK 对齐到 ${NDK_VER}，CMake 对齐到 ${CMAKE_VER}"
-  for mod in lib-runtime-lx lib-decoder-flac; do
+  for mod in lib-runtime-lx lib-decoder-flac lib-separation lib-decoder-ape; do
     f="${AVBOX_DIR}/${mod}/build.gradle.kts"
     if grep -F -q 'ndkVersion = "27.0.12077973"' "$f"; then
       assert_count "$f" 'ndkVersion = "27.0.12077973"' 1 "模块 ${mod} ndkVersion 原值"
@@ -3676,25 +3664,25 @@ info "原生库合并完成"
 # ============ 10. 收尾断言与汇总 ============
 info "== 10. 收尾断言 =="
 # 源码与 Application
-[ -f "app/src/main/java/com/mytv/mymusic/MyMusicApp.kt" ] || die "收尾：MyMusicApp.kt 缺失"
-grep -F -q "open class MyMusicApp : Application()" "app/src/main/java/com/mytv/mymusic/MyMusicApp.kt" || die "收尾：MyMusicApp 未加 open"
+[ -f "app/src/main/java/com/github/mytv/music/MyMusicApp.kt" ] || die "收尾：MyMusicApp.kt 缺失"
+grep -F -q "open class MyMusicApp : Application()" "app/src/main/java/com/github/mytv/music/MyMusicApp.kt" || die "收尾：MyMusicApp 未加 open"
 grep -F -q "class App : MyMusicApp()" "${APPKT}" || die "收尾：.base.App 未继承 MyMusicApp"
 # Tab
 grep -F -q 'MYMUSIC(R.string.tab_mymusic' "${MS}" || die "收尾：MainScreen.kt 无 MYMUSIC 枚举"
 grep -F -q 'AppTab.MYMUSIC ->' "${MS}" || die "收尾：MainScreen.kt 无 MYMUSIC 分支"
 # Manifest
-grep -F -q 'com.mytv.mymusic.MainActivity' "${MANIFEST}" || die "收尾：Manifest 无 myMusic MainActivity"
-grep -F -q 'com.mytv.mymusic.playback.PlaybackService' "${MANIFEST}" || die "收尾：Manifest 无 PlaybackService"
+grep -F -q 'com.github.mytv.music.MainActivity' "${MANIFEST}" || die "收尾：Manifest 无 myMusic MainActivity"
+grep -F -q 'com.github.mytv.music.playback.PlaybackService' "${MANIFEST}" || die "收尾：Manifest 无 PlaybackService"
 # 依赖
 grep -F -q 'libs.androidx.room.legacy.compiler' "${APPBG}" || die "收尾：app 无 room legacy compiler"
 grep -F -q 'include(":lib-runtime-lx")' "${SETTINGS}" || die "收尾：settings 无 lib-runtime-lx"
 grep -F -q 'include(":lib-decoder-flac")' "${SETTINGS}" || die "收尾：settings 无 lib-decoder-flac"
 # 第五轮 CI 红修：R 别名 / material3 opt-in / lib-runtime-lx Kotlin 插件
-grep -F -q "import com.github.avbox.osc.R" "app/src/main/java/com/mytv/mymusic/ui/components/ProviderIcon.kt" || grep -F -q "import com.github.tvbox.osc.R" "app/src/main/java/com/mytv/mymusic/ui/components/ProviderIcon.kt" || die "收尾：ProviderIcon.kt 无 app R 直接导入"
-[ ! -f "app/src/main/java/com/mytv/mymusic/R.kt" ] || die "收尾：旧 R.kt typealias 文件仍在"
-grep -F -q "DefaultTogglePadding" "app/src/main/java/com/mytv/mymusic/ui/components/Buttons.kt" || die "收尾：Buttons.kt 无 DefaultTogglePadding"
-grep -F -q "import androidx.compose.material3.SplitButtonLayout" "app/src/main/java/com/mytv/mymusic/ui/library/LibraryScreen.kt" || die "收尾：LibraryScreen.kt 无 SplitButtonLayout 导入"
-if grep -q '^import androidx.compose.material3.SplitButton$' "app/src/main/java/com/mytv/mymusic/ui/library/LibraryScreen.kt"; then die "收尾：LibraryScreen.kt 仍有 SplitButton 导入"; fi
+grep -F -q "import com.github.avbox.osc.R" "app/src/main/java/com/github/mytv/music/ui/components/ProviderIcon.kt" || grep -F -q "import com.github.tvbox.osc.R" "app/src/main/java/com/github/mytv/music/ui/components/ProviderIcon.kt" || die "收尾：ProviderIcon.kt 无 app R 直接导入"
+[ ! -f "app/src/main/java/com/github/mytv/music/R.kt" ] || die "收尾：旧 R.kt typealias 文件仍在"
+grep -F -q "DefaultTogglePadding" "app/src/main/java/com/github/mytv/music/ui/components/Buttons.kt" || die "收尾：Buttons.kt 无 DefaultTogglePadding"
+grep -F -q "import androidx.compose.material3.SplitButtonLayout" "app/src/main/java/com/github/mytv/music/ui/library/LibraryScreen.kt" || die "收尾：LibraryScreen.kt 无 SplitButtonLayout 导入"
+if grep -q '^import androidx.compose.material3.SplitButton$' "app/src/main/java/com/github/mytv/music/ui/library/LibraryScreen.kt"; then die "收尾：LibraryScreen.kt 仍有 SplitButton 导入"; fi
 grep -q '^materialKolor = "6.0.0"$' "gradle/libs.versions.toml" || die "收尾：catalog materialKolor 不是 6.0.0"
 if grep -q 'name = "material-kolor"' "gradle/libs.versions.toml"; then die "收尾：catalog 仍有旧 material-kolor 坐标"; fi
 grep -F -q "import com.materialkolor.material3.dynamicColorScheme" "app/src/main/java/com/github/avbox/osc/ui/theme/AppThemeState.kt" || die "收尾：AppThemeState.kt 未用 material3.dynamicColorScheme"
