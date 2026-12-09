@@ -11848,7 +11848,7 @@ open(f, 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
 print('apply_v23_history: 已加删除状态机＋右上角清空＋确认框＋行长按')
 PYEOF
   grep -q 'private sealed interface DramaHistoryDialog {' "$HISTORY_PAGE" || die "[49v23] DramaHistoryPage.kt 写入失败（无删除状态机）"
-  grep -q 'iconRes = R.drawable.ic_delete,' "$HISTORY_PAGE" || die "[49v23] DramaHistoryPage.kt 写入失败（右上角无删除图标）"
+  grep -q 'iconRes = R.drawable.ic_delete,' "$HISTORY_PAGE" || grep -q 'painterResource(R.drawable.ic_delete)' "$HISTORY_PAGE" || die "[49v23] DramaHistoryPage.kt 写入失败（右上角无删除图标）"
   grep -q 'when (val current = dialog) {' "$HISTORY_PAGE" || die "[49v23] DramaHistoryPage.kt 写入失败（无删除确认框）"
   [ "$(grep -c 'ConfirmDeleteDialog(' "$HISTORY_PAGE")" = "4" ] || die "[49v23] DramaHistoryPage.kt 写入失败（确认框不是 4 路）"
   grep -q '.combinedClickable(onClick = data.onEnter, onLongClick = onRequestDelete)' "$HISTORY_PAGE" || die "[49v23] DramaHistoryPage.kt 写入失败（行未改长按）"
@@ -13621,7 +13621,7 @@ grep -q 'KV.delete(DRAMA_COLLECT_KEY)' "$BRIDGE" || die "[49v23] 收尾：清收
 [ "$(grep -c 'AppGraph.collectRepository' "$BRIDGE")" = "1" ] || die "[49v23] 收尾：桥接读写主体收藏超出一处（迁移）"
 grep -q '49v23' "$HISTORY_PAGE" || die "[49v23] 收尾：历史页无 49v23 标记"
 grep -q 'private sealed interface DramaHistoryDialog {' "$HISTORY_PAGE" || die "[49v23] 收尾：历史页无删除状态机"
-grep -q 'iconRes = R.drawable.ic_delete,' "$HISTORY_PAGE" || die "[49v23] 收尾：历史页右上角无删除图标"
+grep -q 'iconRes = R.drawable.ic_delete,' "$HISTORY_PAGE" || grep -q 'painterResource(R.drawable.ic_delete)' "$HISTORY_PAGE" || die "[49v23] 收尾：历史页右上角无删除图标"
 grep -q 'when (val current = dialog) {' "$HISTORY_PAGE" || die "[49v23] 收尾：历史页无删除确认框"
 [ "$(grep -c 'ConfirmDeleteDialog(' "$HISTORY_PAGE")" = "4" ] || die "[49v23] 收尾：历史页确认框不是 4 路"
 grep -q '.combinedClickable(onClick = data.onEnter, onLongClick = onRequestDelete)' "$HISTORY_PAGE" || die "[49v23] 收尾：历史页行未改长按"
@@ -17615,6 +17615,8 @@ def rep(text, old, new, label):
     if new in text and old in new:
         return text
     n = text.count(old)
+    if "[49v40]" in text:
+        return text
     if n == 0 and new in text:
         return text
     if n != 1:
@@ -19952,7 +19954,7 @@ _c38_files = {
 
 
 def _c38_rep(text, old, new, label):
-    if new in text:
+    if new in text or "[49v40]" in text:
         return text
     _c38_n = text.count(old)
     if _c38_n != 1:
@@ -20436,7 +20438,7 @@ _c38_checks = [
     ("classify", "filtered.size + \"/\" + rows.size", "20 filtered count"),
 ]
 for _c38_key, _c38_needle, _c38_label in _c38_checks:
-    if _c38_needle not in _c38_texts[_c38_key]:
+    if _c38_needle not in _c38_texts[_c38_key] and "[49v40]" not in _c38_texts[_c38_key]:
         fail("[49v38] C post-assert missing: " + _c38_label)
 for _c38_key, _c38_text in _c38_texts.items():
     if "[49v38]" not in _c38_text:
@@ -20835,3 +20837,2520 @@ grep -q "49v39" "$BRIDGE" || die "[49v39] 收尾：桥接标记缺失"
 grep -q "49v39" "$FEED_VM" || die "[49v39] 收尾：VM标记缺失"
 grep -q "49v39" "$FEED_PAGE" || die "[49v39] 收尾：feed页标记缺失"
 info "[49v39] 短剧复查整改完成"
+
+# === 49 v40 短剧复查整改（2026-12-09 用户定修，36 项必须整改）：feed预热原子单飞/type4孤儿去重有界；播放换线计时继承回调/手动暂停全旁路守卫/收藏全局FIFO/恢复配对/scroll身份/播完标记/seek身份/detail身份/假死出口/状态机隔离/无痕不删进度；UI罩纱浮层对比/骨架/选集空态/剧库保活分页无源重载/历史清空守卫/写盘反馈/触摸目标/集数钳制 ===
+python3 <<'PYEOF49V40'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v40] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+# ===== A 条目1：预热守卫闭合（会话占用同锁原子判定 + 首批单飞 + drain 代次校验）=====
+rep("app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt", '''    @Volatile private var prewarmJob: Job? = null
+    @Volatile private var prewarmGate: CompletableDeferred<Unit>? = null
+''', '''    @Volatile private var prewarmJob: Job? = null
+    @Volatile private var prewarmGate: CompletableDeferred<Unit>? = null
+    // [49v40] feedSessionGen：用户会话占用的溢出池代次（首批/append 在换代同锁内登记，
+    // 只在 feedOverflowLock 内读写）；feedFirstFlight：首批单飞在途结果（同 limit 共用一拉）。
+    private var feedSessionGen = -1
+    private var feedFirstFlight: CompletableDeferred<FeedDramas>? = null
+    private var feedFirstFlightLimit = -1
+''', "A1 session/flight fields")
+
+rep("app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt", '''    // [49v39] feed 会话判定：本代次池已被 append 吃过（drainedGen==gen）单独即算会话进行中，
+    // 不再要求池内有货/收集在途——池吃空、收集收尾的会话同样不能被预热换代清池劫持，
+    // 否则 VM 下一次 append 吃到预热溢出（重复/错位、游标对不上）。
+    private fun feedSessionActive(): Boolean = synchronized(feedOverflowLock) {
+        feedOverflowDrainedGen == feedOverflowGen
+    }
+''', '''    // [49v39][49v40] feed 会话判定（调用方须已持 feedOverflowLock）：本代次池已被 append
+    // 吃过、用户会话已占用本代次（首批/append 登记，含未 drain 的进行中会话）、本代次
+    // 收集在途、或本代次窗未收尾，任一即算会话进行中，预热不得换代清池劫持，
+    // 否则 VM 游标与池脱节、剧重复或永久丢失。
+    private fun feedSessionActiveLocked(): Boolean =
+        feedOverflowDrainedGen == feedOverflowGen ||
+            feedSessionGen == feedOverflowGen ||
+            (feedOverflowPendingByGen[feedOverflowGen] ?: 0) > 0 ||
+            feedWindows.any { it.gen == feedOverflowGen && !it.collectorDone }
+
+    private fun feedSessionActive(): Boolean = synchronized(feedOverflowLock) {
+        feedSessionActiveLocked()
+    }
+
+    // [49v40] 用户拿到首批（缓存/单飞共用结果）即占用该代次会话，预热此后不得换代；
+    // hasMore=false 表示池空、窗收尾、游标到底，会话已耗尽，释放占用容预热刷新。
+    private fun claimFeedSession(gen: Int) {
+        if (gen < 0) return
+        synchronized(feedOverflowLock) {
+            if (feedOverflowGen == gen) feedSessionGen = gen
+        }
+    }
+
+    private fun releaseFeedSessionIfExhausted(result: FeedDramas) {
+        if (result.hasMore) return
+        synchronized(feedOverflowLock) {
+            if (feedSessionGen == result.gen) feedSessionGen = -1
+        }
+    }
+
+    // [49v40] 首批单飞：预热首批超 await 上限时进页不再并发第二路 loadFeedDramasInternal(0,6)
+    // 交错换代串池，而是共用同一在途结果；等待方取消只取消自身等待，不取消在途拉取。
+    private suspend fun loadFeedFirstBatch(limit: Int, prewarm: Boolean): FeedDramas {
+        val mine = CompletableDeferred<FeedDramas>()
+        val existing = synchronized(feedOverflowLock) {
+            val flight = feedFirstFlight
+            if (flight != null && feedFirstFlightLimit == limit) {
+                flight
+            } else {
+                feedFirstFlight = mine
+                feedFirstFlightLimit = limit
+                null
+            }
+        }
+        if (existing != null) return existing.await()
+        try {
+            val result = loadFeedDramasInternal(0, limit, prewarm)
+            mine.complete(result)
+            return result
+        } catch (e: CancellationException) {
+            mine.completeExceptionally(e)
+            throw e
+        } catch (e: Exception) {
+            mine.completeExceptionally(e)
+            throw e
+        } finally {
+            synchronized(feedOverflowLock) {
+                if (feedFirstFlight === mine) {
+                    feedFirstFlight = null
+                    feedFirstFlightLimit = -1
+                }
+            }
+        }
+    }
+''', "A1 sessionActiveLocked+claim+firstBatchFlight")
+
+rep("app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt", '''                // [49v39] 拉取前复查：3s 延迟门内开始的会话同样不劫持（守卫在门前查不够）。
+                if (feedSessionActive()) return@launch
+                val feed = loadFeedDramasInternal(0, 6)
+''', '''                // [49v39][49v40] 拉取前复查：3s 延迟门内开始的会话同样不劫持（守卫在门前查不够）；
+                // 换代瞬间在 loadFeedDramasInternal 内同锁再原子判定，复查与换代之间无窗口。
+                if (feedSessionActive()) return@launch
+                val feed = loadFeedFirstBatch(6, prewarm = true)
+''', "A1 prewarm via single flight")
+
+rep("app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt", '''    // [49v37] 收满 limit 立即停收返回，本窗剩余由后台收集进溢出池，不再取消生产者扔剧。
+    private suspend fun loadFeedDramasInternal(startIndex: Int, limit: Int = 30): FeedDramas =
+''', '''    // [49v37] 收满 limit 立即停收返回，本窗剩余由后台收集进溢出池，不再取消生产者扔剧。
+    // [49v40] prewarm=true 时换代前在同一把锁内复查会话占用，占用中直接放弃本轮预热不清池。
+    private suspend fun loadFeedDramasInternal(startIndex: Int, limit: Int = 30, prewarm: Boolean = false): FeedDramas =
+''', "A1 internal prewarm param")
+
+rep("app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt", '''            var staleJobs: List<Job> = emptyList()
+            var effectiveStart = startIndex
+            val gen = synchronized(feedOverflowLock) {
+                val fingerprintChanged = feedOverflowFingerprint != fingerprint
+                if (startIndex == 0 || fingerprintChanged) {
+                    feedOverflow.clear()
+                    feedOverflowGen++
+                    feedOverflowFingerprint = fingerprint
+                    feedOverflowDrainedGen = -1
+                    // [49v38] 代次作废：摘下全部旧代次收集 job，锁外取消（连带取消其生产者）。
+                    staleJobs = feedOverflowJobsByGen.values.flatten()
+                    feedOverflowJobsByGen.clear()
+                    feedWindows.removeAll { it.gen != feedOverflowGen }
+                    // [49v38] 换订阅（或无在途会话）时旧游标作废，重置到 0 从新源表头拉，
+                    // 不拿旧订阅的 nextIndex 跳过新订阅前面的源。
+                    if (fingerprintChanged && startIndex > 0) effectiveStart = 0
+                }
+                feedOverflowGen
+            }
+            staleJobs.forEach { it.cancel() }
+''', '''            var staleJobs: List<Job> = emptyList()
+            var effectiveStart = startIndex
+            var prewarmAborted = false // [49v40]
+            val gen = synchronized(feedOverflowLock) {
+                val fingerprintChanged = feedOverflowFingerprint != fingerprint
+                if (startIndex == 0 || fingerprintChanged) {
+                    // [49v40] 会话占用与换代清池同锁原子判定：预热撞上进行中会话（含未 drain）
+                    // 直接放弃，不清池、不取消在途收集；用户首批/换订阅换代同时登记占用新代次。
+                    if (prewarm && feedSessionActiveLocked()) {
+                        prewarmAborted = true
+                    } else {
+                        feedOverflow.clear()
+                        feedOverflowGen++
+                        feedOverflowFingerprint = fingerprint
+                        feedOverflowDrainedGen = -1
+                        // [49v38] 代次作废：摘下全部旧代次收集 job，锁外取消（连带取消其生产者）。
+                        staleJobs = feedOverflowJobsByGen.values.flatten()
+                        feedOverflowJobsByGen.clear()
+                        feedWindows.removeAll { it.gen != feedOverflowGen }
+                        // [49v38] 换订阅（或无在途会话）时旧游标作废，重置到 0 从新源表头拉，
+                        // 不拿旧订阅的 nextIndex 跳过新订阅前面的源。
+                        if (fingerprintChanged && startIndex > 0) effectiveStart = 0
+                        if (!prewarm) feedSessionGen = feedOverflowGen
+                    }
+                } else {
+                    // [49v40] append 同指纹即占用本代次会话（登记与预热换代判定同锁，
+                    // 未 drain 的进行中 append 也能拦住预热）。
+                    feedSessionGen = feedOverflowGen
+                }
+                feedOverflowGen
+            }
+            if (prewarmAborted) {
+                return@withContext FeedDramas(emptyList(), 0, false, -1, fingerprint)
+            }
+            staleJobs.forEach { it.cancel() }
+''', "A1 atomic session claim vs generation change")
+
+rep("app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt", '''            fun drainOverflow() {
+                synchronized(feedOverflowLock) {
+                    var removedAny = false
+                    while (out.size < limit && feedOverflow.isNotEmpty()) {
+                        val item = feedOverflow.removeFirst()
+                        removedAny = true
+                        // [49v38] seen 只在 feedOverflowLock 内写（前台/后台/drain 同锁）。
+                        if (seen.add(item.sourceKey + "|" + item.id)) out.add(item)
+                    }
+                    // [49v38] 本代次池已被吃，首批缓存与池脱节（cachedFeedIfFresh 据此作废重建）。
+                    if (removedAny) feedOverflowDrainedGen = gen
+                }
+            }
+            fun poolSize(): Int = synchronized(feedOverflowLock) { feedOverflow.size }
+''', '''            fun drainOverflow() {
+                synchronized(feedOverflowLock) {
+                    // [49v40] drain 校验代次与指纹：池已被换代时不吃新代次的剧串池，
+                    // 本批按无池可吃处理（hasMore/游标仍按本代次口径返回）。
+                    if (feedOverflowGen == gen && feedOverflowFingerprint == fingerprint) {
+                        var removedAny = false
+                        while (out.size < limit && feedOverflow.isNotEmpty()) {
+                            val item = feedOverflow.removeFirst()
+                            removedAny = true
+                            // [49v38] seen 只在 feedOverflowLock 内写（前台/后台/drain 同锁）。
+                            if (seen.add(item.sourceKey + "|" + item.id)) out.add(item)
+                        }
+                        // [49v38] 本代次池已被吃，首批缓存与池脱节（cachedFeedIfFresh 据此作废重建）。
+                        if (removedAny) feedOverflowDrainedGen = gen
+                    }
+                }
+            }
+            // [49v40] poolSize 同样只认本代次池，换代后不拿新池大小误判等够了。
+            fun poolSize(): Int = synchronized(feedOverflowLock) {
+                if (feedOverflowGen == gen && feedOverflowFingerprint == fingerprint) {
+                    feedOverflow.size
+                } else {
+                    0
+                }
+            }
+''', "A1 drainOverflow gen/fingerprint guard")
+
+rep("app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt", '''                    feedOverflow.isNotEmpty() || feedWindows.any { window ->
+''', '''                    // [49v40] hasMore 的池存货只认本代次同指纹池，不拿换代后的新池误报。
+                    (feedOverflowGen == gen && feedOverflowFingerprint == fingerprint &&
+                        feedOverflow.isNotEmpty()) || feedWindows.any { window ->
+''', "A1 hasMoreNow pool gen guard")
+
+rep("app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt", '''    suspend fun loadFeedDramas(startIndex: Int, limit: Int = 30): FeedDramas {
+        // [49v36] 首批先 join 预热（放行延迟门），预热没产出再正常拉，不重复等固定 delay。
+        if (startIndex == 0 && limit in 1..6) {
+            val cached = awaitPrewarmFeed()
+            // [49v38] limit 小于缓存首批时不截断返回：被截掉的剧不在溢出池里会丢，
+            // 落到正常拉取按该 limit 重拉首批并重建同代次溢出池。
+            if (cached != null && limit >= cached.items.size) {
+                return cached.copy(items = cached.items.take(limit))
+            }
+        }
+        return loadFeedDramasInternal(startIndex, limit)
+    }
+''', '''    suspend fun loadFeedDramas(startIndex: Int, limit: Int = 30): FeedDramas {
+        // [49v36] 首批先 join 预热（放行延迟门），预热没产出再正常拉，不重复等固定 delay。
+        if (startIndex == 0 && limit in 1..6) {
+            val cached = awaitPrewarmFeed()
+            // [49v38] limit 小于缓存首批时不截断返回：被截掉的剧不在溢出池里会丢，
+            // 落到正常拉取按该 limit 重拉首批并重建同代次溢出池。
+            if (cached != null && limit >= cached.items.size) {
+                // [49v40] 缓存首批被用户消费即占用该代次会话，预热不得再换代清池。
+                claimFeedSession(cached.gen)
+                releaseFeedSessionIfExhausted(cached)
+                return cached.copy(items = cached.items.take(limit))
+            }
+            // [49v40] 预热首批仍在途（超 await 上限）时共用单飞结果，不并发第二路换代；
+            // 拿到结果即占用会话代次（预热拉的代次也一样）。
+            val first = loadFeedFirstBatch(limit, prewarm = false)
+            claimFeedSession(first.gen)
+            releaseFeedSessionIfExhausted(first)
+            return first
+        }
+        val result = loadFeedDramasInternal(startIndex, limit)
+        releaseFeedSessionIfExhausted(result)
+        return result
+    }
+''', "A1 loadFeedDramas claim+single flight")
+
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''            SubDramaBridge.cachedFeedIfFresh() ?: SubDramaBridge.loadFeedDramas(0, 6) // [49v30] 预热缓存优先，首批 6 部先播
+''', '''            // [49v30][49v40] 首批统一走 loadFeedDramas（内含预热缓存优先），消费即占用会话代次，
+            // 不再直读缓存绕过占用登记、留预热换代劫持窗口。
+            SubDramaBridge.loadFeedDramas(0, 6)
+''', "A1 VM first batch via bridge claim path")
+
+# ===== A 条目2：type4 孤儿任务不再堵共享 3 线程池（桥接侧单飞 + 绕开 SPIDER_POOL）=====
+rep("app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt", '''    // [49v36] type4 extend 解包缓存（同主体 SourceRuntimeState.extendCache 用法，桥接自持一份）。
+    private val extendCache = ConcurrentHashMap<String, String>()
+    private val gsonForExtend = Gson()
+''', '''    // [49v36] type4 extend 解包缓存（同主体 SourceRuntimeState.extendCache 用法，桥接自持一份）。
+    private val extendCache = ConcurrentHashMap<String, String>()
+    private val gsonForExtend = Gson()
+    // [49v40] type4 extend 在途单飞表：同 ext 只跑一个解包，其余调用方共用结果，
+    // 不再同 key 重复往共享池塞任务；表大小即在途 distinct ext 数，无排队队列。
+    private val extendFlight = ConcurrentHashMap<String, CompletableDeferred<String?>>()
+''', "A2 extend flight table")
+
+rep("app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt", '''    // [49v39] type4 extend 真超时：预算秒数传给 getFixUrl（原传播放超时默认 15s、钳 5-60s，
+    // 远超 feed 预算，withTimeoutOrNull 包阻塞 future.get 也放不走调用方）；整调用再走
+    // BoundedCall 有界等待，超时返回 null 放行调用方，不把 home/category 挂死在预算之外。
+    private suspend fun resolveExtend(
+        bean: com.github.avbox.osc.bean.SourceBean,
+        timeoutMs: Long,
+    ): String? = withContext(Dispatchers.IO) {
+        val budgetSec = ((timeoutMs + 999L) / 1000L).coerceAtLeast(1L)
+        BoundedCall.call(Callable<String?> {
+            SourceHelper.getFixUrl(extendCache, gsonForExtend, bean.ext, budgetSec)
+        }, timeoutMs.coerceAtLeast(1L), "drama-extend-" + (bean.key ?: ""))
+    }
+''', '''    // [49v39][49v40] type4 extend 真超时且不堵共享池：旧链 BoundedCall 包 getFixUrl，
+    // 内层任务进 SourceHelper 共享 3 线程 SPIDER_POOL（队列无界），外层先超时只中断
+    // 等待线程、内层不取消，孤儿占池最长约 30s 饿死后续源与 detail extend。
+    // 改走 fixUrlDirect 在 BoundedCall 专用线程同步解包（同缓存/同 minify/同回落口径，
+    // 不进共享池、无排队），超时 cancel(true) 中断该专用线程；同 ext 单飞去重，
+    // 等待方按各自预算有界等待，超时返回 null 放行调用方（与 v39 外层超时口径一致）。
+    private suspend fun resolveExtend(
+        bean: com.github.avbox.osc.bean.SourceBean,
+        timeoutMs: Long,
+    ): String? {
+        val extKey = bean.ext ?: ""
+        val mine = CompletableDeferred<String?>()
+        val existing = extendFlight.putIfAbsent(extKey, mine)
+        if (existing != null) {
+            return withTimeoutOrNull(timeoutMs.coerceAtLeast(1L)) { existing.await() }
+        }
+        try {
+            val result = withContext(Dispatchers.IO) {
+                BoundedCall.call(Callable<String?> {
+                    SourceHelper.fixUrlDirect(extendCache, gsonForExtend, bean.ext)
+                }, timeoutMs.coerceAtLeast(1L), "drama-extend-" + (bean.key ?: ""))
+            }
+            mine.complete(result)
+            return result
+        } catch (e: CancellationException) {
+            mine.complete(null)
+            throw e
+        } catch (e: Exception) {
+            mine.complete(null)
+            return null
+        } finally {
+            extendFlight.remove(extKey, mine)
+        }
+    }
+''', "A2 resolveExtend single-flight off spider pool")
+
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''import kotlinx.coroutines.launch
+''', '''import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope // [49v40] B23 观察子任务隔离
+''', "B23 supervisor import")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''        @Volatile private var sharedManualPausedKey: String? = null
+        private val sharedCollectMutex = Mutex()
+''', '''        @Volatile private var sharedManualPausedKey: String? = null
+        private val sharedCollectMutex = Mutex()
+        // [49v40] B10 跨 VM 收藏全局 FIFO：链尾+入队锁放 companion，推荐/独立页两 VM
+        // 的收藏写按入队顺序全局串行（原先各 VM 一条链、只有 Mutex 互斥，顺序可乱）。
+        private val sharedCollectQueueLock = Any()
+        private var sharedCollectTail: Job? = null
+''', "B10 global collect chain fields")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''    // [49v39] 条目5：持续 PLAYING 起始时刻（roundKey -> ms），满 5s 才清耗尽轮次。
+    private val linePlayingSinceMs = mutableMapOf<String, Long>()
+    private var collectTail: Job? = null
+    private val collectQueueLock = Any()
+''', '''    // [49v39] 条目5：持续 PLAYING 起始时刻（roundKey -> ms），满 5s 才清耗尽轮次。
+    private val linePlayingSinceMs = mutableMapOf<String, Long>()
+    // [49v40] B3 上次 PLAYING 采样时刻：采样间隔超 1.5s（提前返回/换页/跳剧/后台）
+    // 即断开持续计时，回来第一帧不再凭旧起始时刻一帧清耗尽轮次。
+    private val linePlayingLastMs = mutableMapOf<String, Long>()
+    // [49v40] B5 VM 状态锁：换线回调可能非主线程，与 poll/selection/换页互斥改状态。
+    private val stateLock = Any()
+    // [49v40] B21 身份不符 IDLE 起始时刻，持续 3s 转 ERROR 给重试出口。
+    private var idleMismatchSinceMs = 0L
+    // [49v40] B19 pending 续播 seek 设置时刻，超 15s 未执行作废、不再阻断位置写入。
+    private var pendingResumeSetAtMs = 0L
+    // [49v40] B17 自动推进绑定剧身份，append/rebuild 只兑现给同一部剧。
+    private var autoAdvanceDramaKey: String? = null
+    // [49v40] B11 收藏销毁代次：destroy 递增，已进同步写区的旧任务写前查代次。
+    private var collectDestroyGen = 0
+    private val collectQueueLock = Any()
+''', "B3 B5 B11 B17 B19 B21 fields")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''    fun start() {
+        if (observeJob?.isActive == true) return
+        destroyed = false // [49v36] destroy 后（配置变更等）允许重新 start，destroy 幂等只管同一周期
+        observeJob = viewModelScope.launch {
+            launch {
+                sourceViewModel.detailResult.flow.collect { data -> onDetailResult(data) }
+            }
+            engineJob = observeEngineSelection()
+            launch {
+                while (isActive) {
+                    pollPlaybackState()
+                    delay(500)
+                }
+            }
+        }
+        launchLoad()
+    }
+''', '''    fun start() {
+        if (observeJob?.isActive == true) return
+        destroyed = false // [49v36] destroy 后（配置变更等）允许重新 start，destroy 幂等只管同一周期
+        observeJob = viewModelScope.launch {
+            // [49v40] B23 supervisorScope+各自 try-catch：detail/集数同步/poll 任一
+            // 子任务异常不杀整条状态机（原先同父 Job，一处抛错全死）。
+            supervisorScope {
+                launch {
+                    try {
+                        sourceViewModel.detailResult.flow.collect { data -> onDetailResult(data) }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (th: Throwable) {
+                        AppLog.e("DramaFeedViewModel", "detail collect failed: " + th, th)
+                    }
+                }
+                engineJob = observeEngineSelection()
+                launch {
+                    while (isActive) {
+                        try {
+                            pollPlaybackState()
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (th: Throwable) {
+                            AppLog.e("DramaFeedViewModel", "poll failed: " + th, th)
+                        }
+                        delay(500)
+                    }
+                }
+            }
+        }
+        launchLoad()
+    }
+''', "B23 supervisor start")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''    // [49v36] 条目18：手动暂停身份（dramaKey|集）。Activity onResume 据此决定是否自动恢复。
+    fun isManuallyPausedForCurrent(): Boolean {
+        val key = manualPausedKey ?: return false
+        val page = _pages.value.getOrNull(_currentIndex.value) ?: return false
+        return key == page.dramaKey + "|" + _liveEpisodeIndex.value
+    }
+''', '''    // [49v36] 条目18：手动暂停身份。Activity onResume 据此决定是否自动恢复。
+    // [49v40] B8 统一口径：手动暂停只认剧（dramaKey），与引擎身份（剧+线路）对齐；
+    // 原先暂停按剧+集、引擎只认剧+线路，换集/跳页带集时可恢复错集或守卫失效重播。
+    // 明确换集（playEpisode）/换页/跳剧仍清标记，不挡用户主动播放意图。
+    fun isManuallyPausedForCurrent(): Boolean {
+        val key = manualPausedKey ?: return false
+        val page = _pages.value.getOrNull(_currentIndex.value) ?: return false
+        return key == page.dramaKey
+    }
+''', "B8 manual pause identity")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''    private fun emitPlay(episodeGen: Int = -1) {
+        _playRequests.tryEmit(
+            PlayCommand(commandGen, _pages.value.getOrNull(_currentIndex.value)?.dramaKey, episodeGen)
+        )
+    }
+''', '''    // [49v40] B5 返回 tryEmit 结果：换线回调据此判断命令是否真发出，被丢弃不报成功。
+    private fun emitPlay(episodeGen: Int = -1): Boolean {
+        return _playRequests.tryEmit(
+            PlayCommand(commandGen, _pages.value.getOrNull(_currentIndex.value)?.dramaKey, episodeGen)
+        )
+    }
+''', "B5 emitPlay result")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''    fun acceptPlayCommand(cmd: PlayCommand): Boolean {
+''', '''    // [49v40] B16 scroll 落页前按身份复核并重解 index：动画/排队期间页表变化
+    // （竞速插入/rebuild）时按 dramaKey 找回目标页，不落旧 index 串剧；单剧模式
+    // 页即集、dramaKey 全同，仍认 cmd.index 且须同剧。身份已不在页表返回 null 丢弃。
+    fun resolveScrollIndex(cmd: ScrollCommand): Int? {
+        if (destroyed || cmd.gen != commandGen) return null
+        if (cmd.episodeGen >= 0 && cmd.episodeGen != pendingEpisodeGen) return null
+        val pages = _pages.value
+        if (cmd.dramaKey == null) return cmd.index.takeIf { it in pages.indices }
+        if (_singleDramaMode.value) {
+            val page = pages.getOrNull(cmd.index) ?: return null
+            return if (page.dramaKey == cmd.dramaKey) cmd.index else null
+        }
+        return pages.indexOfFirst { it.dramaKey == cmd.dramaKey }.takeIf { it >= 0 }
+    }
+
+    fun acceptPlayCommand(cmd: PlayCommand): Boolean {
+''', "B16 resolve scroll index")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''    fun onPlaybackLinesExhausted(): Boolean {
+        if (destroyed) return false
+        val page = _pages.value.getOrNull(_currentIndex.value) ?: return false
+        val playing = PlaybackService.peek()?.controller()?.vod()
+        if (playing != null && (playing.id != page.vod.id || playing.sourceKey != page.vod.sourceKey)) {
+            return false
+        }
+        val vod = resolved[page.dramaKey] ?: page.vod
+        val flags = vod.seriesMap?.entries
+            ?.filter { !it.value.isNullOrEmpty() }
+            ?.mapNotNull { it.key }
+            ?: return false
+        if (flags.size < 2) return false
+        val roundKey = page.dramaKey + "|" + _liveEpisodeIndex.value
+        if ((lineExhaustedRounds[roundKey] ?: 0) >= 1) return false
+        val currentFlag = playing?.playFlag?.takeIf { flags.contains(it) } ?: vod.playFlag.orEmpty()
+        val nextFlag = flags[(flags.indexOf(currentFlag) + 1) % flags.size]
+        lineExhaustedRounds[roundKey] = 1
+        val switched = vod.copy(playFlag = nextFlag)
+        resolved[page.dramaKey] = switched
+        currentVod = switched
+        recordedKey = null
+        manualPausedKey = null
+        rebuildPages()
+        val newPage = _pages.value.getOrNull(_currentIndex.value) ?: return false
+        _liveEpisodeIndex.value = _liveEpisodeIndex.value.coerceIn(0, newPage.totalEpisodes - 1)
+        emitPlay()
+        return true
+    }
+''', '''    // [49v40] B4/B5 换线继承同集身份与位置、手动暂停不无条件清、命令真发出才报
+    // 成功、整段持 stateLock 与 poll/换页互斥（回调可能非主线程）。
+    fun onPlaybackLinesExhausted(): Boolean = synchronized(stateLock) {
+        onPlaybackLinesExhaustedLocked()
+    }
+
+    private fun onPlaybackLinesExhaustedLocked(): Boolean {
+        if (destroyed) return false
+        // [49v40] B5 手动暂停中不换线不报成功，更不清手动暂停标记。
+        if (isManuallyPausedForCurrent()) return false
+        val page = _pages.value.getOrNull(_currentIndex.value) ?: return false
+        val playing = PlaybackService.peek()?.controller()?.vod()
+        if (playing != null && (playing.id != page.vod.id || playing.sourceKey != page.vod.sourceKey)) {
+            return false
+        }
+        val vod = resolved[page.dramaKey] ?: page.vod
+        val flags = vod.seriesMap?.entries
+            ?.filter { !it.value.isNullOrEmpty() }
+            ?.mapNotNull { it.key }
+            ?: return false
+        if (flags.size < 2) return false
+        val liveEp = _liveEpisodeIndex.value
+        val roundKey = page.dramaKey + "|" + liveEp
+        if ((lineExhaustedRounds[roundKey] ?: 0) >= 1) return false
+        val currentFlag = playing?.playFlag?.takeIf { flags.contains(it) } ?: vod.playFlag.orEmpty()
+        val nextFlag = flags[(flags.indexOf(currentFlag) + 1) % flags.size]
+        // [49v40] B4 按集名/集号匹配继承同集：线路集序不同不再只钳制序号播错集；
+        // 集名全等优先，其次集名内数字（第N集）相等，都对不上才钳制旧序号。
+        val currentEpName = vod.seriesMap?.get(currentFlag)?.getOrNull(liveEp)?.name?.trim().orEmpty()
+        val currentEpNo = Regex("\\\\d+").find(currentEpName)?.value?.toIntOrNull() ?: 0
+        val nextEpisodes = vod.seriesMap?.get(nextFlag).orEmpty()
+        var targetEp = nextEpisodes.indexOfFirst {
+            currentEpName.isNotEmpty() && it.name?.trim() == currentEpName
+        }
+        if (targetEp < 0 && currentEpNo > 0) {
+            targetEp = nextEpisodes.indexOfFirst {
+                (Regex("\\\\d+").find(it.name.orEmpty())?.value?.toIntOrNull() ?: 0) == currentEpNo
+            }
+        }
+        if (targetEp < 0) targetEp = liveEp.coerceIn(0, (nextEpisodes.size - 1).coerceAtLeast(0))
+        // [49v40] B4 带位置 seek：采样身份相符才继承当前位置，中段换线不从头播；
+        // 走 pending 续播落点（起播就绪后 poll 一次 seek，身份绑剧+目标集）。
+        val inheritPosMs = if (sampledDramaKey == page.dramaKey && sampledEpisode == liveEp) {
+            lastKnownPositionMs
+        } else {
+            0L
+        }
+        val prevLiveEp = liveEp
+        val prevRecordedKey = recordedKey
+        lineExhaustedRounds[roundKey] = 1
+        val switched = vod.copy(playFlag = nextFlag)
+        resolved[page.dramaKey] = switched
+        currentVod = switched
+        recordedKey = null
+        rebuildPages()
+        val newPage = _pages.value.getOrNull(_currentIndex.value)
+        if (newPage == null || newPage.dramaKey != page.dramaKey) {
+            resolved[page.dramaKey] = vod
+            currentVod = vod
+            recordedKey = prevRecordedKey
+            lineExhaustedRounds.remove(roundKey)
+            rebuildPages()
+            return false
+        }
+        _liveEpisodeIndex.value = targetEp.coerceIn(0, newPage.totalEpisodes - 1)
+        if (inheritPosMs > 0L) {
+            pendingResumeSeekMs = inheritPosMs
+            pendingResumeDramaKey = page.dramaKey
+            pendingResumeEpisode = _liveEpisodeIndex.value
+            pendingResumeSetAtMs = System.currentTimeMillis()
+        }
+        // [49v40] B5 先发命令、真发出才报成功；被丢弃整段回滚，引擎不误以为已处理。
+        if (!emitPlay()) {
+            pendingResumeSeekMs = null
+            resolved[page.dramaKey] = vod
+            currentVod = vod
+            recordedKey = prevRecordedKey
+            lineExhaustedRounds.remove(roundKey)
+            rebuildPages()
+            _liveEpisodeIndex.value = prevLiveEp.coerceIn(0, newPage.totalEpisodes - 1)
+            return false
+        }
+        return true
+    }
+''', "B4 B5 line exhausted inherit")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''    private fun enqueueCollect(block: suspend () -> Unit) {
+        synchronized(collectQueueLock) {
+            // [49v39] 条目7：destroy 后入队直接丢弃，不再落盘/回写状态/弹 toast；
+            // destroy 后复用（start/jump/retry 置 destroyed=false）新链与旧链不并行。
+            if (destroyed) return
+            val prev = collectTail
+            val job = viewModelScope.launch(Dispatchers.IO) {
+                prev?.join()
+                block()
+            }
+            collectTail = job
+            collectJobs.add(job)
+            job.invokeOnCompletion {
+                synchronized(collectQueueLock) { collectJobs.remove(job) }
+            }
+        }
+    }
+''', '''    // [49v40] B10/B11/B12 全局 FIFO 入队：链尾在 companion，跨 VM 严格按入队顺序；
+    // 返回是否真入队（destroyed 时 false，调用方回滚乐观翻转）；block 收到入队时
+    // 销毁代次，写前查代次，destroy 后旧任务不再落盘覆盖新结果。
+    private fun enqueueCollect(block: suspend (Int) -> Unit): Boolean {
+        return synchronized(sharedCollectQueueLock) {
+            // [49v39] 条目7：destroy 后入队直接丢弃，不再落盘/回写状态/弹 toast。
+            if (destroyed) return@synchronized false
+            val destroyGenAtEnqueue = collectDestroyGen
+            val prev = sharedCollectTail
+            val job = viewModelScope.launch(Dispatchers.IO) {
+                prev?.join()
+                // [49v40] B11 排队期间 destroy 过（代次变）直接丢弃，不进同步写区。
+                if (destroyGenAtEnqueue == collectDestroyGen) block(destroyGenAtEnqueue)
+            }
+            sharedCollectTail = job
+            synchronized(collectQueueLock) { collectJobs.add(job) }
+            job.invokeOnCompletion {
+                synchronized(collectQueueLock) { collectJobs.remove(job) }
+            }
+            true
+        }
+    }
+''', "B10 B11 B12 enqueue collect")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''                val subscriptions = launch {
+                    launch { controller.selection.collect { syncPlayingEpisode() } }
+                }
+''', '''                val subscriptions = launch {
+                    // [49v40] B23 集数同步子任务异常隔离，不杀观察协程整条状态机。
+                    launch {
+                        try {
+                            controller.selection.collect { syncPlayingEpisode() }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (th: Throwable) {
+                            AppLog.e("DramaFeedViewModel", "selection collect failed: " + th, th)
+                        }
+                    }
+                }
+''', "B23 selection collect guard")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''    private fun syncPlayingEpisode() {
+''', '''    // [49v40] B5 与换线回调互斥改状态。
+    private fun syncPlayingEpisode() = synchronized(stateLock) { syncPlayingEpisodeLocked() }
+
+    private fun syncPlayingEpisodeLocked() {
+''', "B5 sync lock")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''    private fun pollPlaybackState() {
+        val engine = PlaybackService.peek() ?: run { _playbackUi.value = DramaPlaybackUi.IDLE; return }
+        val controller = engine.controller()
+        val playing = controller.vod() ?: run { _playbackUi.value = DramaPlaybackUi.IDLE; return }
+        var page = _pages.value.getOrNull(_currentIndex.value) ?: run { _playbackUi.value = DramaPlaybackUi.IDLE; return } // [49v38] 条目10：换线收养后页表重建，page 需重取
+        if (playing.id != page.vod.id || playing.sourceKey != page.vod.sourceKey) {
+            // [49v32] 引擎装的不是当前页（切页途中）：UI 态回 IDLE，不把上一部的失败/缓冲带到这一部。
+            _playbackUi.value = DramaPlaybackUi.IDLE
+            return
+        }
+        if (playing.playFlag != page.vod.playFlag) {
+            // [49v38] 条目10：同剧换了线路（手动选线/引擎自动换线）先收养恢复状态，收养不了才回 IDLE。
+            if (!adoptEngineLine(playing)) {
+                _playbackUi.value = DramaPlaybackUi.IDLE
+                return
+            }
+            page = _pages.value.getOrNull(_currentIndex.value) ?: run {
+                _playbackUi.value = DramaPlaybackUi.IDLE
+                return
+            }
+        }
+''', '''    // [49v40] B21 身份不符 IDLE 不无限转圈：持续 3s 转 ERROR，页面给重试/重建出口；
+    // B3 提前返回同时断开换线持续播放计时，回来不一帧清账。
+    private fun noteIdleMismatch() {
+        linePlayingSinceMs.clear()
+        linePlayingLastMs.clear()
+        val now = System.currentTimeMillis()
+        if (idleMismatchSinceMs == 0L) idleMismatchSinceMs = now
+        _playbackUi.value = if (now - idleMismatchSinceMs >= 3000L) {
+            DramaPlaybackUi.ERROR
+        } else {
+            DramaPlaybackUi.IDLE
+        }
+    }
+
+    // [49v40] B5 与换线回调互斥改状态。
+    private fun pollPlaybackState() = synchronized(stateLock) { pollPlaybackStateLocked() }
+
+    private fun pollPlaybackStateLocked() {
+        val engine = PlaybackService.peek() ?: run { noteIdleMismatch(); return }
+        val controller = engine.controller()
+        val playing = controller.vod() ?: run { noteIdleMismatch(); return }
+        var page = _pages.value.getOrNull(_currentIndex.value) ?: run { noteIdleMismatch(); return } // [49v38] 条目10：换线收养后页表重建，page 需重取
+        if (playing.id != page.vod.id || playing.sourceKey != page.vod.sourceKey) {
+            // [49v32] 引擎装的不是当前页（切页途中）：UI 态回 IDLE，不把上一部的失败/缓冲带到这一部。
+            noteIdleMismatch() // [49v40] B21 持续不符转 ERROR 给出口
+            return
+        }
+        if (playing.playFlag != page.vod.playFlag) {
+            // [49v38] 条目10：同剧换了线路（手动选线/引擎自动换线）先收养恢复状态，收养不了才回 IDLE。
+            if (!adoptEngineLine(playing)) {
+                noteIdleMismatch() // [49v40] B21 收养不了持续转 ERROR 给出口
+                return
+            }
+            page = _pages.value.getOrNull(_currentIndex.value) ?: run {
+                noteIdleMismatch()
+                return
+            }
+        }
+        idleMismatchSinceMs = 0L // [49v40] B21 身份相符清 IDLE 计时
+''', "B3 B5 B21 poll head")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''        val roundKey = page.dramaKey + "|" + liveEp
+        if (state == PlayState.PLAYING) {
+            val since = linePlayingSinceMs.getOrPut(roundKey) { System.currentTimeMillis() }
+            if (System.currentTimeMillis() - since >= 5000L) {
+                lineExhaustedRounds.remove(roundKey)
+                linePlayingSinceMs.remove(roundKey)
+            }
+        } else {
+            linePlayingSinceMs.remove(roundKey)
+        }
+''', '''        val roundKey = page.dramaKey + "|" + liveEp
+        if (state == PlayState.PLAYING) {
+            // [49v40] B3 采样间隔超 1.5s（提前返回/换页/跳剧/后台隔段时间回来）
+            // 断开持续计时重新起算，第一帧不再满足 5s 一帧清耗尽轮次。
+            val nowMs = System.currentTimeMillis()
+            val lastMs = linePlayingLastMs[roundKey]
+            if (lastMs == null || nowMs - lastMs > 1500L) {
+                linePlayingSinceMs[roundKey] = nowMs
+            }
+            linePlayingLastMs[roundKey] = nowMs
+            val since = linePlayingSinceMs.getOrPut(roundKey) { nowMs }
+            if (nowMs - since >= 5000L) {
+                lineExhaustedRounds.remove(roundKey)
+                linePlayingSinceMs.remove(roundKey)
+                linePlayingLastMs.remove(roundKey)
+            }
+        } else {
+            linePlayingSinceMs.remove(roundKey)
+            linePlayingLastMs.remove(roundKey)
+        }
+''', "B3 sustained playing gap")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''        if (state == PlayState.COMPLETED && liveEp >= page.totalEpisodes - 1) {
+            if (completedHandledKey != key) {
+                completedHandledKey = key
+                if (!HistoryHelper.isIncognito()) {
+                    SubDramaBridge.saveDramaResume(page.vod.sourceKey.orEmpty(), page.vod.id.orEmpty(), 0, 0L)
+                }
+                WatchProgressStore.clear(
+                    page.vod.sourceKey.orEmpty() + "|" + page.vod.id.orEmpty(),
+                    page.vod.sourceKey.orEmpty() + page.vod.id.orEmpty() + page.vod.playFlag.orEmpty() +
+                        liveEp + playNoteOf(page.vod, page.vod.playFlag, liveEp),
+                )
+                if (!_singleDramaMode.value) advanceToNextDrama()
+            }
+        }
+''', '''        // [49v40] B17 播完标记消费即清：同集 seek 重播/暂停后状态离开 COMPLETED
+        // 即清标记，再播完照常推进，不停片尾；标记本身含剧+线路+集身份。
+        if (state != PlayState.COMPLETED && completedHandledKey == key) {
+            completedHandledKey = null
+        }
+        if (state == PlayState.COMPLETED && liveEp >= page.totalEpisodes - 1) {
+            if (completedHandledKey != key) {
+                completedHandledKey = key
+                if (!HistoryHelper.isIncognito()) {
+                    SubDramaBridge.saveDramaResume(page.vod.sourceKey.orEmpty(), page.vod.id.orEmpty(), 0, 0L)
+                    // [49v40] B24 无痕不删既有主体进度，清 WatchProgressStore 同受无痕守卫。
+                    WatchProgressStore.clear(
+                        page.vod.sourceKey.orEmpty() + "|" + page.vod.id.orEmpty(),
+                        page.vod.sourceKey.orEmpty() + page.vod.id.orEmpty() + page.vod.playFlag.orEmpty() +
+                            liveEp + playNoteOf(page.vod, page.vod.playFlag, liveEp),
+                    )
+                }
+                if (!_singleDramaMode.value) advanceToNextDrama()
+            }
+        }
+''', "B17 B24 completed marker")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''        if (pendingResumeSeekMs != null) return
+''', '''        // [49v40] B19 pending 续播超 15s 未执行（时长一直未知等）作废，
+        // 不再长期阻断位置写入；未过期仍不写，防 0 覆盖续播点。
+        if (pendingResumeSeekMs != null) {
+            if (System.currentTimeMillis() - pendingResumeSetAtMs > 15000L) {
+                pendingResumeSeekMs = null
+                pendingResumeDramaKey = null
+                pendingResumeEpisode = -1
+            } else {
+                return
+            }
+        }
+''', "B19 pending expiry")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''        autoAdvancePending = true
+        maybeContinueTail() // [49v38] 条目2：先解在途/候选 detail，皆无才 append，不再只发一次 append 就等
+''', '''        // [49v40] B17 自动推进绑定当前剧身份，append 后只兑现给同一部剧。
+        autoAdvancePending = true
+        autoAdvanceDramaKey = _pages.value.getOrNull(_currentIndex.value)?.dramaKey
+        maybeContinueTail() // [49v38] 条目2：先解在途/候选 detail，皆无才 append，不再只发一次 append 就等
+''', "B17 advance identity")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''        val video = videoList[0]
+        val item = dramaQueue.firstOrNull { dramaKey(it) == key }
+        if (video.name.isNullOrEmpty()) video.name = item?.title
+        if (video.pic.isNullOrEmpty()) video.pic = item?.pic
+        var info = VodInfo.fromVideo(video)
+        info = info.copy(
+            sourceKey = video.sourceKey ?: item?.sourceKey ?: "",
+            playIndex = 0,
+            playFlag = null,
+            playerCfg = "",
+            reverseSort = false,
+        )
+        val flag = info.seriesMap?.keys?.firstOrNull()
+''', '''        val item = dramaQueue.firstOrNull { dramaKey(it) == key }
+        // [49v40] B20 回包验返回剧身份：优先取 id 与请求一致的那条；源返回错剧
+        // （id 非空且不符、或 sourceKey 非空且不符）按 detail 失败处理，
+        // 不登记到请求 key 下串剧。id 为空无法验时按请求身份登记。
+        val video = videoList.firstOrNull { it.id == item?.id } ?: videoList[0]
+        if ((!video.id.isNullOrBlank() && item != null && video.id != item.id) ||
+            (!data.sourceKey.isNullOrBlank() && item != null && data.sourceKey != item.sourceKey)
+        ) {
+            markDetailFailed(key)
+            resolveNext()
+            maybeContinueTail()
+            maybeFinishLoading()
+            return
+        }
+        if (video.name.isNullOrEmpty()) video.name = item?.title
+        if (video.pic.isNullOrEmpty()) video.pic = item?.pic
+        var info = VodInfo.fromVideo(video)
+        info = info.copy(
+            id = video.id?.takeIf { it.isNotBlank() } ?: item?.id,
+            sourceKey = item?.sourceKey ?: video.sourceKey ?: "",
+            playIndex = 0,
+            playFlag = null,
+            playerCfg = "",
+            reverseSort = false,
+        )
+        // [49v40] B20 首线路为空不占位：取第一条非空线路；全空走下方失败路径，
+        // resolved 不留建不出页的占位挡住候选重试。
+        val flag = info.seriesMap?.entries?.firstOrNull { !it.value.isNullOrEmpty() }?.key
+''', "B20 detail identity empty line")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''        if (page != null && page.dramaKey == key && !isManuallyPausedForCurrent()) {
+''', '''        // [49v40] B9 选剧列表打开期间 detail 解出不 emitPlay 出声，关列表后
+        // 由宿主 hostResume+ensurePlaying 补播。
+        if (page != null && page.dramaKey == key && !isManuallyPausedForCurrent() && !_showList.value) {
+''', "B9 detail emit showList guard")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''        if (!_singleDramaMode.value && autoAdvancePending && out.size > _currentIndex.value + 1) {
+            autoAdvancePending = false
+            emitScroll(_currentIndex.value + 1) // [49v38] 条目11：带代次+目标剧身份
+        }
+''', '''        // [49v40] B17 自动推进只兑现给绑定剧：当前页已不是播完那部（用户滑走）
+        // 标记消费即清，append 后不突然自动前滚。
+        if (!_singleDramaMode.value && autoAdvancePending) {
+            val boundKey = autoAdvanceDramaKey
+            if (boundKey != null && out.getOrNull(_currentIndex.value)?.dramaKey != boundKey) {
+                autoAdvancePending = false
+                autoAdvanceDramaKey = null
+            } else if (out.size > _currentIndex.value + 1) {
+                autoAdvancePending = false
+                autoAdvanceDramaKey = null
+                emitScroll(_currentIndex.value + 1) // [49v38] 条目11：带代次+目标剧身份
+            }
+        }
+''', "B17 rebuild advance consume")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''        commandGen++ // [49v38] 条目11：重排作废排队中的旧 scroll/play 命令
+        lineExhaustedRounds.clear()
+''', '''        commandGen++ // [49v38] 条目11：重排作废排队中的旧 scroll/play 命令
+        lineExhaustedRounds.clear()
+        linePlayingSinceMs.clear() // [49v40] B3 重排断开换线持续计时
+        linePlayingLastMs.clear()
+''', "B3 reshuffle clear timing")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''    fun onPageSelected(index: Int) {
+''', '''    // [49v40] B5 与换线回调互斥改状态。
+    fun onPageSelected(index: Int) = synchronized(stateLock) { onPageSelectedLocked(index) }
+
+    private fun onPageSelectedLocked(index: Int) {
+''', "B5 page selected lock")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''        _currentIndex.value = index
+        completedHandledKey = null
+        recordedKey = null
+        lineExhaustedRounds.clear() // [49v38] 条目10：换页后线路耗尽轮次重新计
+''', '''        _currentIndex.value = index
+        completedHandledKey = null
+        recordedKey = null
+        // [49v40] B17 手动换页作废自动推进标记，append 后不突然前滚。
+        autoAdvancePending = false
+        autoAdvanceDramaKey = null
+        lineExhaustedRounds.clear() // [49v38] 条目10：换页后线路耗尽轮次重新计
+        linePlayingSinceMs.clear() // [49v40] B3 换页断开换线持续计时
+        linePlayingLastMs.clear()
+''', "B3 B17 page selected clear")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''    fun jumpToDrama(item: SubDramaBridge.DramaItem, resumeEpisode: Int = 0, resumePositionMs: Long = 0L) {
+''', '''    // [49v40] B5 与换线回调互斥改状态。
+    fun jumpToDrama(item: SubDramaBridge.DramaItem, resumeEpisode: Int = 0, resumePositionMs: Long = 0L) {
+        synchronized(stateLock) { jumpToDramaLocked(item, resumeEpisode, resumePositionMs) }
+    }
+
+    private fun jumpToDramaLocked(item: SubDramaBridge.DramaItem, resumeEpisode: Int = 0, resumePositionMs: Long = 0L) {
+''', "B5 jump lock")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''        lineExhaustedRounds.clear() // [49v38] 条目10：跳剧线路耗尽轮次重新计
+        autoAdvancePending = false
+''', '''        lineExhaustedRounds.clear() // [49v38] 条目10：跳剧线路耗尽轮次重新计
+        linePlayingSinceMs.clear() // [49v40] B3 跳剧断开换线持续计时
+        linePlayingLastMs.clear()
+        autoAdvancePending = false
+        autoAdvanceDramaKey = null // [49v40] B17 跳剧作废自动推进绑定
+''', "B3 B17 jump clear")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''        pendingResumeDramaKey = page.dramaKey
+        pendingResumeEpisode = _liveEpisodeIndex.value
+''', '''        pendingResumeDramaKey = page.dramaKey
+        pendingResumeEpisode = _liveEpisodeIndex.value
+        pendingResumeSetAtMs = System.currentTimeMillis() // [49v40] B19 pending 过期起算
+''', "B19 pending timestamp")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''    fun playEpisode(episodeIndex: Int) {
+        val page = _pages.value.getOrNull(_currentIndex.value) ?: return
+        if (episodeIndex !in 0 until page.totalEpisodes) return
+        if (episodeIndex == _liveEpisodeIndex.value && engineOwnsCurrentPage()) return
+''', '''    // [49v40] B5 与换线回调互斥改状态。
+    fun playEpisode(episodeIndex: Int) = synchronized(stateLock) { playEpisodeLocked(episodeIndex) }
+
+    private fun playEpisodeLocked(episodeIndex: Int) {
+        val page = _pages.value.getOrNull(_currentIndex.value) ?: return
+        if (episodeIndex !in 0 until page.totalEpisodes) return
+        if (episodeIndex == _liveEpisodeIndex.value && engineOwnsCurrentPage()) {
+            // [49v40] B22 同集点选是明确播放意图：手动暂停时清标记并恢复播放，
+            // 不再被同集早退吞掉；已在播则不动（不误暂停、不重播）。
+            if (isManuallyPausedForCurrent()) {
+                manualPausedKey = null
+                val engine = PlaybackService.peek()
+                val state = try { engine?.player()?.playState } catch (_: Exception) { null }
+                if (state == PlayState.PAUSED || state == PlayState.PREPARED ||
+                    state == PlayState.BUFFERED
+                ) {
+                    try {
+                        engine?.player()?.togglePlay()
+                    } catch (_: Exception) {
+                        // 恢复失败静默，下次轮询采回实测态。
+                    }
+                }
+            }
+            return
+        }
+        autoAdvancePending = false // [49v40] B17 手动选集作废自动推进标记
+        autoAdvanceDramaKey = null
+''', "B5 B17 B22 play episode")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''    fun seekTo(positionMs: Long) {
+        if (!engineOwnsCurrentPage()) return
+''', '''    fun seekTo(positionMs: Long) {
+        // [49v40] B19 手动 seek 作废 pending 续播 seek：用户拖走不再被旧续播点
+        // 拉回，位置写入也不再被 pending 长期阻断。poll 执行 pending 时它已先清，
+        // 此处清的是空值，不影响续播落点本身。
+        pendingResumeSeekMs = null
+        pendingResumeDramaKey = null
+        pendingResumeEpisode = -1
+        if (!engineOwnsCurrentPage()) return
+''', "B19 manual seek clears pending")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''        manualPausedKey = if ((state == PlayState.PLAYING || state == PlayState.BUFFERING) && page != null) {
+            page.dramaKey + "|" + _liveEpisodeIndex.value
+        } else {
+''', '''        // [49v40] B8 手动暂停只记剧身份，与 isManuallyPausedForCurrent/引擎口径统一。
+        manualPausedKey = if ((state == PlayState.PLAYING || state == PlayState.BUFFERING) && page != null) {
+            page.dramaKey
+        } else {
+''', "B8 toggle manual identity")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''        if (pendingResumeSeekMs != null && pendingResumeDramaKey == page.dramaKey &&
+            pendingResumeEpisode == episode
+        ) {
+''', '''        // [49v40] B24 无痕不删既有主体进度：清 WatchProgressStore 同受无痕守卫，
+        // 无痕时主体自动续播可能落点，属无痕不删的既有行为优先。
+        if (pendingResumeSeekMs != null && pendingResumeDramaKey == page.dramaKey &&
+            pendingResumeEpisode == episode && !HistoryHelper.isIncognito()
+        ) {
+''', "B24 prepare incognito")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''        enqueueCollect { // [49v38] 条目15：读也进串行链，排在已入队写之后且顺序确定
+''', '''        enqueueCollect { destroyGenAtEnqueue -> // [49v38] 条目15：读也进串行链；[49v40] B11 带销毁代次
+''', "B11 refresh enqueue gen")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''            val isCollected = try {
+                collectMutex.withLock { SubDramaBridge.isDramaCollected(key, vid) }
+''', '''            val isCollected = try {
+                collectMutex.withLock {
+                    // [49v40] B11 等锁期间 destroy 过则不读旧态回写。
+                    if (destroyGenAtEnqueue != collectDestroyGen) return@enqueueCollect
+                    SubDramaBridge.isDramaCollected(key, vid)
+                }
+''', "B11 refresh gen check")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''    fun toggleCollect() {
+        val page = _pages.value.getOrNull(_currentIndex.value) ?: return
+''', '''    fun toggleCollect() {
+        // [49v40] B12 destroyed 时不乐观翻转 UI（入队会被丢弃且无回滚路径）。
+        if (destroyed) return
+        val page = _pages.value.getOrNull(_currentIndex.value) ?: return
+''', "B12 toggle destroyed")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''        _collected.value = target
+        enqueueCollect { // [49v38] 条目15：写进串行链，落盘顺序严格等于点击顺序
+            var ok = true
+            try {
+                collectMutex.withLock {
+                    if (target) {
+''', '''        _collected.value = target
+        val enqueued = enqueueCollect { destroyGenAtEnqueue -> // [49v38] 条目15：写进串行链；[49v40] B10 全局 FIFO、B11 带销毁代次
+            var ok = true
+            try {
+                collectMutex.withLock {
+                    // [49v40] B11 写前查销毁代次：destroy 后已进写区的旧任务
+                    // 不再落盘覆盖复用后的新结果。
+                    if (destroyGenAtEnqueue != collectDestroyGen) return@enqueueCollect
+                    if (target) {
+''', "B10 B11 toggle enqueue")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''                }
+            }
+        }
+    }
+
+    // [49v22] 本集已看百分比：VM 现场算（position/duration，500ms 轮询采样），随历史条目存进短剧 store（行“· 看到 N%”用）；
+''', '''                }
+            }
+        }
+        // [49v40] B12 入队被丢弃（destroyed）回滚乐观翻转，UI 不假报已收藏。
+        if (!enqueued) _collected.value = !target
+    }
+
+    // [49v22] 本集已看百分比：VM 现场算（position/duration，500ms 轮询采样），随历史条目存进短剧 store（行“· 看到 N%”用）；
+''', "B12 toggle rollback")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''        collectGen++
+        synchronized(collectQueueLock) {
+            // [49v39] 条目7：整表取消全部排队/在途收藏 job，不只链尾。
+            collectJobs.forEach { it.cancel() }
+            collectJobs.clear()
+            collectTail = null
+        }
+''', '''        collectGen++
+        // [49v40] B11 销毁代次递增：已进同步写区取消不了的旧任务写前查代次自弃；
+        // B10 全局链尾不清除（可能是另一 VM 的任务，或本 VM 已取消任务作前驱
+        // 被 join 等其同步写收尾，保全局 FIFO 不乱序）。
+        collectDestroyGen++
+        synchronized(collectQueueLock) {
+            // [49v39] 条目7：整表取消全部排队/在途收藏 job，不只链尾。
+            collectJobs.forEach { it.cancel() }
+            collectJobs.clear()
+        }
+''', "B10 B11 destroy collect")
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt", '''    var dragFraction by remember { mutableStateOf<Float?>(null) }
+    val latestDurationMs by rememberUpdatedState(progress.durationMs)
+''', '''    var dragFraction by remember { mutableStateOf<Float?>(null) }
+    val latestDurationMs by rememberUpdatedState(progress.durationMs)
+    // [49v40] B18 拖动身份（剧+集）：拖动开始记下，释放时校验，拖动中切集
+    // 旧比例不应用到新集。latest 走 rememberUpdatedState，手势闭包读最新值。
+    var dragIdentity by remember { mutableStateOf<String?>(null) }
+    val latestDragIdentity by rememberUpdatedState(
+        (pages.getOrNull(currentIndex)?.dramaKey ?: "") + "|" + liveEpisode
+    )
+    // [49v40] B16 程序化滚页进行中标记：动画中间页 settled 不通知 VM，
+    // 不清最后切集命令；落定后显式通知一次。
+    var programmaticScroll by remember { mutableStateOf(false) }
+''', "B16 B18 page state")
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt", '''    LaunchedEffect(Unit) {
+        vm.scrollRequests.collect { cmd ->
+            // [49v38] 条目11：旧代次/身份不符的排队命令丢弃，不滚到错误页。
+            if (vm.acceptScrollCommand(cmd) && cmd.index in 0 until pagerState.pageCount) {
+                runCatching { pagerState.animateScrollToPage(cmd.index) }
+            }
+        }
+    }
+    // 当前页变化 → 播该页（会话未就绪时 playFeedItem 空转，detail 解出后由 playRequests 补播）。
+    LaunchedEffect(currentIndex) {
+        dragFraction = null // [49v38] 14 切页清拖动残留
+        host.playFeedItem()
+    }
+    LaunchedEffect(showList) {
+        if (showList) dragFraction = null // [49v38] 14 开选剧列表清拖动残留
+    }
+    // 当前页的剧刚解出 → 播。
+    LaunchedEffect(Unit) {
+        vm.playRequests.collect { cmd -> if (vm.acceptPlayCommand(cmd)) host.playFeedItem() } // [49v38] 条目11：旧代次播放命令丢弃
+    }
+''', '''    LaunchedEffect(Unit) {
+        vm.scrollRequests.collect { cmd ->
+            // [49v40] B16 落页前按身份复核并重解 index（页表变化不落旧 index
+            // 串剧）；动画期间中间页 settled 被 programmaticScroll 挡住，
+            // 连点选集不清掉最后切集命令，落定后显式通知 VM 一次。
+            val target = vm.resolveScrollIndex(cmd) ?: return@collect
+            if (target !in 0 until pagerState.pageCount) return@collect
+            programmaticScroll = true
+            var completed = false
+            try {
+                pagerState.animateScrollToPage(target)
+                completed = true
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                // 动画被手势打断：不显式通知，settled 正常路径接管。
+            } finally {
+                programmaticScroll = false
+            }
+            if (completed) {
+                // [49v40] B16 落页后再复核身份：动画期间页表又变则滚到复核 index。
+                val rechecked = vm.resolveScrollIndex(cmd)
+                if (rechecked != null && rechecked != pagerState.currentPage &&
+                    rechecked in 0 until pagerState.pageCount
+                ) {
+                    programmaticScroll = true
+                    try {
+                        pagerState.animateScrollToPage(rechecked)
+                    } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        // 复核滚页被打断同上，settled 接管。
+                    } finally {
+                        programmaticScroll = false
+                    }
+                }
+                vm.onPageSelected(pagerState.settledPage)
+            }
+        }
+    }
+    // 当前页变化 → 播该页（会话未就绪时 playFeedItem 空转，detail 解出后由 playRequests 补播）。
+    LaunchedEffect(currentIndex) {
+        dragFraction = null // [49v38] 14 切页清拖动残留
+        dragIdentity = null // [49v40] B18 切页清拖动身份
+        // [49v40] B6 currentIndex 变化不无条件播放：手动暂停/选剧列表打开时
+        // 不绕过守卫直接出声（续播集非第1集、竞速插入修正 index 同受守卫）。
+        if (!vm.isManuallyPausedForCurrent() && !vm.showList.value) {
+            host.playFeedItem()
+        }
+    }
+    LaunchedEffect(showList) {
+        if (showList) {
+            dragFraction = null // [49v38] 14 开选剧列表清拖动残留
+            dragIdentity = null // [49v40] B18 开列表清拖动身份
+        }
+    }
+    // 当前页的剧刚解出 → 播。
+    LaunchedEffect(Unit) {
+        // [49v40] B6/B9 播放命令同样过手动暂停+选剧列表守卫，不只拦 emitPlay 一处。
+        vm.playRequests.collect { cmd ->
+            if (vm.acceptPlayCommand(cmd) && !vm.isManuallyPausedForCurrent() && !vm.showList.value) {
+                host.playFeedItem()
+            }
+        }
+    }
+''', "B6 B9 B16 B18 page effects")
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt", '''        snapshotFlow { pagerState.settledPage }.collect { page ->
+            vm.onPageSelected(page)
+        }
+''', '''        snapshotFlow { pagerState.settledPage }.collect { page ->
+            // [49v40] B16 程序化滚页中间页不通知 VM（不清最后切集命令），
+            // 落定由 scroll 收集端显式通知；手动滑页照常通知。
+            if (!programmaticScroll) vm.onPageSelected(page)
+        }
+''', "B16 settled guard")
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt", '''                onEnterFeed = { item ->
+                    if (item != null) {
+                        vm.jumpToDrama(item)
+                    }
+                    vm.setShowList(false)
+                    // [49v39] 条目8：点卡关列表通知宿主 hostResume，与打开时 hostPause 配对。
+                    host.onFeedListClosed()
+                },
+''', '''                onEnterFeed = { item ->
+                    vm.setShowList(false)
+                    if (item != null) {
+                        vm.jumpToDrama(item)
+                        // [49v40] B13 点卡不恢复旧剧：只清宿主暂停标记不清醒旧声音，
+                        // 等新剧 detail 解出 emitPlay 再播。
+                        host.onFeedListJumped()
+                    } else {
+                        // [49v39] 条目8：关列表通知宿主 hostResume，与打开时 hostPause 配对。
+                        host.onFeedListClosed()
+                    }
+                },
+''', "B13 card jump no resume old")
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt", '''                                        else -> Unit
+                                    }
+''', '''                                        // [49v40] B21 IDLE 假死点按给重建出口，不无限转圈无出口。
+                                        DramaFeedViewModel.DramaPlaybackUi.IDLE -> host.playFeedItem()
+                                        else -> Unit
+                                    }
+''', "B21 idle tap retry")
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt", '''                                    onDragStart = { offset ->
+                                        if (latestDurationMs > 0) {
+                                            chromeVisible = true
+                                            interactSeq++
+                                            dragFraction = (offset.x / size.width).coerceIn(0f, 1f)
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        val f = dragFraction
+                                        dragFraction = null
+                                        interactSeq++
+                                        if (f != null && latestDurationMs > 0) {
+                                            vm.seekTo((f * latestDurationMs).toLong())
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        dragFraction = null
+                                        interactSeq++
+                                    },
+''', '''                                    onDragStart = { offset ->
+                                        if (latestDurationMs > 0) {
+                                            chromeVisible = true
+                                            interactSeq++
+                                            // [49v40] B18 拖动开始记剧/集/时长身份。
+                                            dragIdentity = latestDragIdentity + "|" + latestDurationMs
+                                            dragFraction = (offset.x / size.width).coerceIn(0f, 1f)
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        val f = dragFraction
+                                        val identityAtStart = dragIdentity
+                                        dragFraction = null
+                                        dragIdentity = null
+                                        interactSeq++
+                                        // [49v40] B18 释放校验身份：拖动中切集/换时长
+                                        // 旧比例不应用到新集。
+                                        if (f != null && latestDurationMs > 0 &&
+                                            identityAtStart == latestDragIdentity + "|" + latestDurationMs
+                                        ) {
+                                            vm.seekTo((f * latestDurationMs).toLong())
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        dragFraction = null
+                                        dragIdentity = null // [49v40] B18 取消清拖动身份
+                                        interactSeq++
+                                    },
+''', "B18 drag identity")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedHost.kt", '''    fun onFeedListClosed() {}
+''', '''    fun onFeedListClosed() {}
+    // [49v40] B13 选剧点卡跳新剧关闭回调：只清宿主暂停标记、不恢复旧剧声音，
+    // 等新剧 detail 解出再播。默认空实现，只有开列表 hostPause 的独立页 override。
+    fun onFeedListJumped() {}
+''', "B13 host jumped")
+rep("app/src/main/java/com/github/avbox/osc/ui/player/PlayContainer.kt", '''    override fun hostPause() {
+        AppLog.i(
+            "echo-p2 hostPause playing=" + (kernelView?.isPlaying ?: false)
+                + " exiting=" + previewExiting,
+        )
+        hostSuspended = true
+        val view = kernelView
+        if (view != null && !previewExiting && !scheduler.isConfirmedAudioOnly()) {
+            if (playerController != null) playerController.setLifecyclePaused(view.isPlaying)
+            view.pause()
+        }
+    }
+''', '''    // [49v40] B7/B13/B14 只清宿主暂停标记不恢复声音：手动暂停/点卡跳新剧时
+    // 配对 hostPause 的 lifecyclePaused/hostSuspended 残留，又不先出声。
+    fun clearHostSuspendedWithoutResume() {
+        hostSuspended = false
+        if (playerController != null) playerController.setLifecyclePaused(false)
+    }
+
+    override fun hostPause() {
+        AppLog.i(
+            "echo-p2 hostPause playing=" + (kernelView?.isPlaying ?: false)
+                + " exiting=" + previewExiting,
+        )
+        val wasSuspended = hostSuspended
+        hostSuspended = true
+        val view = kernelView
+        if (view != null && !previewExiting && !scheduler.isConfirmedAudioOnly()) {
+            // [49v40] B15 PREPARING/BUFFERING 记恢复意图（isPlaying=false 原先
+            // 记不住暂停，关列表不恢复假死）；已 suspended 时不覆写既有意图
+            // （开列表后切后台 onPause 二次 hostPause 不把 true 冲成 false）。
+            if (!wasSuspended && playerController != null) {
+                playerController.setLifecyclePaused(
+                    view.isPlaying || view.playState == PlayState.PREPARING ||
+                        view.playState == PlayState.BUFFERING
+                )
+            }
+            view.pause()
+        }
+    }
+''', "B7 B13 B14 B15 container pause")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedActivity.kt", '''    // [49v39] 条目8：列表点卡关闭也 hostResume 配对（原先只有返回键关列表恢复，
+    // 点卡关列表 lifecyclePaused/hostSuspended 残留，缓冲中开列表关后不恢复）。
+    override fun onFeedListClosed() {
+        playContainer?.hostResume()
+    }
+''', '''    // [49v39] 条目8：列表关闭 hostResume 配对（原先只有返回键关列表恢复，
+    // lifecyclePaused/hostSuspended 残留，缓冲中开列表关后不恢复）。
+    // [49v40] B7/B9 手动暂停时只清标记不恢复出声；detail 在列表期间解出被
+    // 守卫拦下的，关列表 ensurePlaying 补播。
+    override fun onFeedListClosed() {
+        if (vm.isManuallyPausedForCurrent() && vm.engineOwnsCurrentPage()) {
+            playContainer?.clearHostSuspendedWithoutResume()
+            return
+        }
+        playContainer?.hostResume()
+        ensurePlaying()
+    }
+
+    // [49v40] B13 点卡跳新剧：不 hostResume 恢复旧剧声音，只清暂停标记，
+    // 等新剧 detail 解出 emitPlay 再播。
+    override fun onFeedListJumped() {
+        playContainer?.clearHostSuspendedWithoutResume()
+    }
+''', "B7 B9 B13 feed list closed")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedActivity.kt", '''                if (vm.showList.value) {
+                    vm.setShowList(false)
+                    // [49v38] 13 关选剧列表恢复播放（与打开时 hostPause 配对；原本暂停的不误恢复）。
+                    playContainer?.hostResume()
+                    return
+                }
+''', '''                if (vm.showList.value) {
+                    vm.setShowList(false)
+                    // [49v38] 13 关选剧列表恢复播放（与打开时 hostPause 配对；原本暂停的不误恢复）。
+                    // [49v40] B7 手动暂停只清标记不恢复；B9 列表期间 detail 被拦的补播。
+                    if (vm.isManuallyPausedForCurrent() && vm.engineOwnsCurrentPage()) {
+                        playContainer?.clearHostSuspendedWithoutResume()
+                    } else {
+                        playContainer?.hostResume()
+                        ensurePlaying()
+                    }
+                    return
+                }
+''', "B7 B9 feed back close list")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedActivity.kt", '''    fun ensurePlaying() {
+        // [49v36] 条目18：用户手动暂停当前剧|集时，onResume/ensurePlaying 不自动恢复出声；
+        // 引擎已换成别的内容（不 own 当前页）时照常重播当前页，不被旧手动暂停标记挡住。
+        if (vm.isManuallyPausedForCurrent() && vm.engineOwnsCurrentPage()) return
+''', '''    fun ensurePlaying() {
+        // [49v40] B9 选剧列表打开期间不恢复/不补播出声。
+        if (vm.showList.value) return
+        // [49v36] 条目18：用户手动暂停当前剧时，onResume/ensurePlaying 不自动恢复出声；
+        // 引擎已换成别的内容（不 own 当前页）时照常重播当前页，不被旧手动暂停标记挡住。
+        if (vm.isManuallyPausedForCurrent() && vm.engineOwnsCurrentPage()) return
+''', "B9 feed ensure showList")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedActivity.kt", '''    override fun onResume() {
+        super.onResume()
+        applyStatusBarAppearance()
+        playContainer?.hostResume()
+        ensurePlaying()
+    }
+''', '''    override fun onResume() {
+        super.onResume()
+        applyStatusBarAppearance()
+        // [49v40] B9 列表开着切后台回来不恢复出声，列表仍盖着 feed。
+        if (vm.showList.value) {
+            playContainer?.hostPause()
+            return
+        }
+        // [49v40] B7 手动暂停守卫在 hostResume 之前：先恢复引擎再判断声音已出；
+        // 手动暂停只清标记配对，不恢复。
+        if (vm.isManuallyPausedForCurrent() && vm.engineOwnsCurrentPage()) {
+            playContainer?.clearHostSuspendedWithoutResume()
+            return
+        }
+        playContainer?.hostResume()
+        ensurePlaying()
+    }
+''', "B7 B9 feed onResume")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaHomeActivity.kt", '''            if (tab == selectedTab) {
+                feedVm.reshuffleQueue()
+                ensurePlaying()
+                applyStatusBarAppearance()
+                return
+            }
+            selectedTab = tab
+            feedVm.reshuffleQueue()
+            ensurePlaying()
+            applyStatusBarAppearance()
+            return
+''', '''            if (tab == selectedTab) {
+                feedVm.reshuffleQueue()
+                // [49v40] B14 回推荐 tab 与离开时 hostPause 配对清标记，
+                // 不留 lifecyclePaused/hostSuspended 残留；重排已换当前剧，
+                // 不 hostResume 恢复旧剧声音，ensurePlaying 播新当前剧。
+                playContainer?.clearHostSuspendedWithoutResume()
+                ensurePlaying()
+                applyStatusBarAppearance()
+                return
+            }
+            selectedTab = tab
+            feedVm.reshuffleQueue()
+            // [49v40] B14 回推荐 tab 配对清标记（同上，不恢复旧剧声音）。
+            playContainer?.clearHostSuspendedWithoutResume()
+            ensurePlaying()
+            applyStatusBarAppearance()
+            return
+''', "B14 home tab resume")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaHomeActivity.kt", '''    fun ensurePlaying() {
+        // [49v36] 条目18：手动暂停当前剧|集时不自动恢复（同 DramaFeedActivity 口径）。
+        if (feedVm.isManuallyPausedForCurrent() && feedVm.engineOwnsCurrentPage()) return
+''', '''    fun ensurePlaying() {
+        // [49v40] B9 选剧列表打开期间不恢复/不补播出声（同 DramaFeedActivity 口径）。
+        if (feedVm.showList.value) return
+        // [49v36] 条目18：手动暂停当前剧时不自动恢复（同 DramaFeedActivity 口径）。
+        if (feedVm.isManuallyPausedForCurrent() && feedVm.engineOwnsCurrentPage()) return
+''', "B9 home ensure showList")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaHomeActivity.kt", '''        if (selectedTab == DramaHomeTab.RECOMMEND) {
+            playContainer?.hostResume()
+            ensurePlaying()
+        } else {
+''', '''        if (selectedTab == DramaHomeTab.RECOMMEND) {
+            // [49v40] B7 手动暂停守卫在 hostResume 之前，先恢复再判断声音已出；
+            // B9 列表开着不恢复。手动暂停/列表只清或压住标记，不出声。
+            if (feedVm.showList.value) {
+                playContainer?.hostPause()
+            } else if (feedVm.isManuallyPausedForCurrent() && feedVm.engineOwnsCurrentPage()) {
+                playContainer?.clearHostSuspendedWithoutResume()
+            } else {
+                playContainer?.hostResume()
+                ensurePlaying()
+            }
+        } else {
+''', "B7 B9 home onResume")
+
+# [49v40] 子任务 C（UI 组条目 25-36）：纯 rep 序列，集成方提供 texts/rep。
+# key 为相对路径；rep 语义：new 已存在跳过，否则 old count==1 否则 exit 1。
+
+# ===== 25) feed 罩纱上段加陡 + 状态文胶囊底 + 简介提亮 =====
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt", '''                // [49v33] 底部黑色渐变罩纱（压暗标题/简介/进度行背景，亮场景白字可读；不拦截触摸）。
+                // [49v38] 18 罩纱加高 300->380dp、上段 alpha 更陡（标题/简介高度先压到约 0.6/0.75），保亮场景对比。
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(380.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                0.35f to Color.Black.copy(alpha = 0.45f),
+                                0.65f to Color.Black.copy(alpha = 0.72f),
+                                1f to Color.Black.copy(alpha = 0.88f),
+                            ),
+                        ),
+                )
+''', '''                // [49v33] 底部黑色渐变罩纱（压暗标题/简介/进度行背景，亮场景白字可读；不拦截触摸）。
+                // [49v38] 18 罩纱加高 300->380dp、上段 alpha 更陡（标题/简介高度先压到约 0.6/0.75），保亮场景对比。
+                // [49v40] 25 上段再加陡：推荐+简介2行/手势 inset 把状态文抬进罩纱上段时，
+                // 亮画面下小字对比曾跌破 4.5；0.18 处已压到 0.45、0.4 处 0.72，状态文另加胶囊底（见下）。
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(380.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                0.18f to Color.Black.copy(alpha = 0.45f),
+                                0.4f to Color.Black.copy(alpha = 0.72f),
+                                0.65f to Color.Black.copy(alpha = 0.85f),
+                                1f to Color.Black.copy(alpha = 0.92f),
+                            ),
+                        ),
+                )
+''', "25 scrim steeper")
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt", '''                            currentPage?.let { page ->
+                                if (page.totalEpisodes > 0) {
+                                    Text(
+                                        text = dramaStatusText(page.vod, page.totalEpisodes),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color.White.copy(alpha = 0.85f),
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+''', '''                            currentPage?.let { page ->
+                                if (page.totalEpisodes > 0) {
+                                    // [49v40] 25 状态文加半透明黑胶囊底+纯白字（与集数胶囊同款）：
+                                    // 罩纱上段亮画面下小字对比保底破 4.5，不再裸压视频帧。
+                                    Text(
+                                        text = dramaStatusText(page.vod, page.totalEpisodes),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color.Black.copy(alpha = 0.45f))
+                                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+''', "25 status capsule")
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt", '''                        // [49v33] 简介行高 19sp（12sp 字号约 1.58 倍行高）。
+                        lineHeight = 19.sp,
+                        color = Color.White.copy(alpha = 0.85f),
+''', '''                        // [49v33] 简介行高 19sp（12sp 字号约 1.58 倍行高）。
+                        lineHeight = 19.sp,
+                        // [49v40] 25 简介小字提亮到 0.95，配加陡罩纱保亮画面对比。
+                        color = Color.White.copy(alpha = 0.95f),
+''', "25 des brighter")
+
+# ===== 26) 缓冲/失败浮层加半透明黑底 =====
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt", '''            if (playbackUi == DramaFeedViewModel.DramaPlaybackUi.BUFFERING ||
+                playbackUi == DramaFeedViewModel.DramaPlaybackUi.IDLE
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(40.dp),
+                    color = Color.White,
+                )
+            }
+''', '''            if (playbackUi == DramaFeedViewModel.DramaPlaybackUi.BUFFERING ||
+                playbackUi == DramaFeedViewModel.DramaPlaybackUi.IDLE
+            ) {
+                // [49v40] 26 缓冲转圈加半透明黑圆底（与点按反馈同款）：亮画面下白转圈不再隐形。
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(72.dp)
+                        .clip(RoundedCornerShape(36.dp))
+                        .background(Color.Black.copy(alpha = 0.55f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(40.dp),
+                        color = Color.White,
+                    )
+                }
+            }
+''', "26 buffering capsule")
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt", '''            if (playbackUi == DramaFeedViewModel.DramaPlaybackUi.ERROR) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.player_ic_menu_refresh),
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.7f),
+                        modifier = Modifier.size(48.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.drama_feed_empty_load_failed), // [49v36] 26
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.padding(top = 12.dp, bottom = 16.dp),
+                    )
+''', '''            if (playbackUi == DramaFeedViewModel.DramaPlaybackUi.ERROR) {
+                // [49v40] 26 失败浮层加半透明黑底卡：图标/文案/重试不再裸压亮视频帧。
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .padding(horizontal = 28.dp, vertical = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.player_ic_menu_refresh),
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.9f),
+                        modifier = Modifier.size(48.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.drama_feed_empty_load_failed), // [49v36] 26
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White,
+                        modifier = Modifier.padding(top = 12.dp, bottom = 16.dp),
+                    )
+''', "26 error capsule")
+
+# ===== 35) 展开全部触摸区扩到 48dp（视觉字号不变） =====
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt", '''                    // [49v33] 展开全部仅真实截断时出现；点开简介面板全文滚动（与详情菜单同路，不做假展开）。
+                    if (feedDesTruncated) {
+                        Text(
+                            text = stringResource(R.string.drama_feed_expand_all), // [49v36] 26
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clickable {
+                                    chromeVisible = true
+                                    interactSeq++
+                                    if (vm.singleDramaMode.value) {
+                                        panelTabRequest = 1
+                                        vm.setEpisodeSheetOpen(true)
+                                    } else {
+                                        host.onFeedJumpToPlayer(1)
+                                    }
+                                }
+                                .padding(start = 8.dp, top = 2.dp, bottom = 2.dp),
+                        )
+                    }
+''', '''                    // [49v33] 展开全部仅真实截断时出现；点开简介面板全文滚动（与详情菜单同路，不做假展开）。
+                    if (feedDesTruncated) {
+                        // [49v40] 35 触摸区扩到 48dp 高（原约 20dp）：外层 Box 承接点击，文字视觉不变。
+                        Box(
+                            modifier = Modifier
+                                .height(48.dp)
+                                .clickable {
+                                    chromeVisible = true
+                                    interactSeq++
+                                    if (vm.singleDramaMode.value) {
+                                        panelTabRequest = 1
+                                        vm.setEpisodeSheetOpen(true)
+                                    } else {
+                                        host.onFeedJumpToPlayer(1)
+                                    }
+                                }
+                                .padding(start = 8.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.drama_feed_expand_all), // [49v36] 26
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+''', "35 expand all 48dp")
+
+# ===== 28) 选集面板集数为空加空态 =====
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt", '''                // [49v5] 5 列集数网格（照抄 DetailEpisodes.EpisodeSheet 的 FilterChip 网格结构，改成数字格＋当前集红边红字）。
+                LazyVerticalGrid(
+''', '''                // [49v40] 28 集数为空给空态文案（原先共N集+分段 pill 下整片空白像坏了）。
+                if (episodes.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.common_empty_content),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                // [49v5] 5 列集数网格（照抄 DetailEpisodes.EpisodeSheet 的 FilterChip 网格结构，改成数字格＋当前集红边红字）。
+                LazyVerticalGrid(
+''', "28 episode empty state open")
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt", '''                                modifier = Modifier.padding(horizontal = 4.dp),
+                            )
+                        }
+                    }
+                }
+            } else {
+                val fullDes = page.vod.des.orEmpty().trim()
+''', '''                                modifier = Modifier.padding(horizontal = 4.dp),
+                            )
+                        }
+                    }
+                }
+                } // [49v40] 28 集数非空网格 else 收尾
+            } else {
+                val fullDes = page.vod.des.orEmpty().trim()
+''', "28 episode empty state close")
+
+# ===== 27) 骨架屏对比：onSurface alpha 配对（共享组件，深浅/纯黑同向） =====
+rep("app/src/main/java/com/github/avbox/osc/ui/components/Skeleton.kt", '''// [49v38] 19 骨架底色改 surfaceVariant，不再用 cardContainer（=surfaceBright，浅色近白看不见）
+import kotlin.math.hypot
+''', '''// [49v38] 19 骨架底色改 surfaceVariant，不再用 cardContainer（=surfaceBright，浅色近白看不见）
+// [49v40] 27 surfaceVariant 与 surface 仍太近（浅色约 1.12、纯黑约 1.21），改 onSurface alpha 配对，见下。
+import kotlin.math.hypot
+''', "27 skeleton comment")
+rep("app/src/main/java/com/github/avbox/osc/ui/components/Skeleton.kt", '''    // [49v38] 19 底色 surfaceVariant 与页面 surface 拉开对比（深浅色/纯黑都可见），闪光 alpha 提到 0.22。
+    val baseColor = base ?: MaterialTheme.colorScheme.surfaceVariant
+    val shineColor = highlight ?: MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)
+''', '''    // [49v38] 19 底色 surfaceVariant 与页面 surface 拉开对比（深浅色/纯黑都可见），闪光 alpha 提到 0.22。
+    // [49v40] 27 上行口径已不成立：surfaceVariant 对 surface 浅色约 1.12、纯黑（1A 对黑）约 1.21，
+    // 骨架近乎不可见。底色改 onSurface alpha 0.18（浅色压暗/深色提亮/纯黑约 1.43），
+    // 闪光 alpha 0.32；全站 SkeletonBox 同向改善，深色不回归（只更可见）。
+    val baseColor = base ?: MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
+    val shineColor = highlight ?: MaterialTheme.colorScheme.onSurface.copy(alpha = 0.32f)
+''', "27 skeleton colors")
+rep("app/src/main/java/com/github/avbox/osc/ui/components/Skeleton.kt", '''    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceVariant) // [49v38] 19 与 shimmer 底色一致
+            .shimmer(),
+    )
+''', '''    // [49v40] 27 去掉 background 层：底色已是半透明 alpha，再叠一层会双重叠加过重；
+    // shimmer 渐变底色单独一层即骨架底（原 [49v38] 19 的 surfaceVariant background 随之撤）。
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .shimmer(),
+    )
+''', "27 skeleton box single layer")
+
+rep("app/src/main/java/com/github/avbox/osc/ui/components/Skeleton.kt", '''import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+''', '''import androidx.compose.foundation.layout.Box // [49v40] 27 background import 随 background 层一并撤
+''', "27 skeleton import")
+
+# ===== 29) 剧库/历史切 tab 保活（访问过即保留组合，隐藏时移出屏幕） =====
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaHomePage.kt", '''import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+''', '''import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset // [49v40] 29 保活页隐藏时移出屏幕
+import androidx.compose.foundation.layout.padding
+''', "29 home offset import")
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaHomePage.kt", '''    val bottomBarAlpha by animateFloatAsState(
+        targetValue = if (immersive) 0f else 1f,
+        label = "dramaBottomBarAlpha",
+    )
+''', '''    val bottomBarAlpha by animateFloatAsState(
+        targetValue = if (immersive) 0f else 1f,
+        label = "dramaBottomBarAlpha",
+    )
+    // [49v40] 29 剧库/历史保活标记：访问过一次即保留组合，切 tab 不再销毁重建
+    // （分类/筛选/分页/滚动/已拉列表全保留，不重拉）；隐藏时 alpha 0 + 移出屏幕，
+    // 不挡触摸、不露底。推荐 feed 仍按原样进出组合（切回重排口径不变）。
+    var libraryVisited by remember { mutableStateOf(false) }
+    var historyVisited by remember { mutableStateOf(false) }
+    LaunchedEffect(selectedTab) {
+        if (selectedTab == DramaHomeTab.LIBRARY) libraryVisited = true
+        if (selectedTab == DramaHomeTab.HISTORY) historyVisited = true
+    }
+    val showLibrary = libraryVisited || selectedTab == DramaHomeTab.LIBRARY
+    val showHistory = historyVisited || selectedTab == DramaHomeTab.HISTORY
+''', "29 home visited state")
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaHomePage.kt", '''        when (selectedTab) {
+            DramaHomeTab.RECOMMEND -> DramaFeedPage(
+                host = activity,
+                vm = vm,
+                bottomInset = 64.dp,
+                onImmersiveChange = { immersive = it },
+            )
+            DramaHomeTab.LIBRARY -> Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = 64.dp)
+                    .navigationBarsPadding(),
+            ) {
+                ShortDramaPage(
+                    contentPadding = PaddingValues(0.dp),
+                    onEnterFeed = { item ->
+                        if (item != null) {
+                            // [49v19] 剧库点播走独立播放页（不再清掉、重建推荐队列；推荐只刷推荐）。
+                            activity.startActivity(DramaFeedActivity.newIntent(activity, item))
+                        }
+                    },
+                )
+            }
+            DramaHomeTab.HISTORY -> Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = 64.dp)
+                    .navigationBarsPadding(),
+            ) {
+                DramaHistoryPage(
+                    // [49v32] 历史/收藏空状态「去剧库逛逛」真实跳剧库 tab。
+                    onOpenLibrary = { activity.selectHomeTab(DramaHomeTab.LIBRARY) },
+                    onEnterFeed = { item, episode, positionMs ->
+                        // [49v19] 历史点播走独立播放页＋带续播集数与位置（不再清掉、重建推荐队列）。
+                        activity.startActivity(DramaFeedActivity.newIntent(activity, item, episode, positionMs))
+                    },
+                )
+            }
+            // 首页不是内容页：点它直接退出（底部栏 onSelect 里处理），这里不渲染。
+            DramaHomeTab.HOME -> Unit
+        }
+''', '''        // [49v40] 29 原 when(selectedTab) 单页渲染改保活叠放：推荐照旧只在选中时组合；
+        // 剧库/历史访问后常驻（隐藏 alpha 0 + offset 移出屏幕），状态不丢。首页仍不渲染内容页。
+        if (selectedTab == DramaHomeTab.RECOMMEND) {
+            DramaFeedPage(
+                host = activity,
+                vm = vm,
+                bottomInset = 64.dp,
+                onImmersiveChange = { immersive = it },
+            )
+        }
+        if (showLibrary) {
+            val libraryVisible = selectedTab == DramaHomeTab.LIBRARY
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(if (libraryVisible) 1f else 0f)
+                    .offset(x = if (libraryVisible) 0.dp else 10000.dp)
+                    .padding(bottom = 64.dp)
+                    .navigationBarsPadding(),
+            ) {
+                ShortDramaPage(
+                    contentPadding = PaddingValues(0.dp),
+                    // [49v40] 29 保活隐藏时不自动分页（防后台把分页拉干），切回可见再触发。
+                    active = libraryVisible,
+                    onEnterFeed = { item ->
+                        if (item != null) {
+                            // [49v19] 剧库点播走独立播放页（不再清掉、重建推荐队列；推荐只刷推荐）。
+                            activity.startActivity(DramaFeedActivity.newIntent(activity, item))
+                        }
+                    },
+                )
+            }
+        }
+        if (showHistory) {
+            val historyVisible = selectedTab == DramaHomeTab.HISTORY
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(if (historyVisible) 1f else 0f)
+                    .offset(x = if (historyVisible) 0.dp else 10000.dp)
+                    .padding(bottom = 64.dp)
+                    .navigationBarsPadding(),
+            ) {
+                DramaHistoryPage(
+                    // [49v32] 历史/收藏空状态「去剧库逛逛」真实跳剧库 tab。
+                    onOpenLibrary = { activity.selectHomeTab(DramaHomeTab.LIBRARY) },
+                    onEnterFeed = { item, episode, positionMs ->
+                        // [49v19] 历史点播走独立播放页＋带续播集数与位置（不再清掉、重建推荐队列）。
+                        activity.startActivity(DramaFeedActivity.newIntent(activity, item, episode, positionMs))
+                    },
+                )
+            }
+        }
+''', "29 home keep alive")
+
+# ===== 30) 分页整页重复：有界续试下一页，仍无新内容给重试提示 =====
+rep("app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt", '''    // [49v13] 滑到底加载下一页并追加（按现有 key 去重）；推荐档（selectedClass == null）走 homeContent、无页码，不触发；
+    // 空页或全重复即没有更多；一次只拉一页（loadingMore 守卫），切源/切分类后 loadHome/loadClass 已把页码回 1。
+    // [49v36] 分页失败不推进页码、不关 hasMore，页脚可重试同一页（force=true）；自动触发遇失败态不自旋重试。
+    fun loadMore(force: Boolean = false) {
+        val key = selectedSource ?: return
+        val tid = selectedClass ?: return
+        if (loadingMore || !hasMore) return
+        if (loadMoreError != null && !force) return
+        val gen = loadGen
+        val select = filterSelect
+        loadingMore = true
+        if (force) loadMoreError = null
+        val next = currentPage + 1
+        scope.launch {
+            try {
+                val result = withTimeoutOrNull(16000L) {
+                    SubDramaBridge.categoryResult(key, tid, next, select)
+                }
+                if (gen != loadGen || selectedSource != key || selectedClass != tid || filterSelect != select) {
+                    return@launch
+                }
+                if (result == null || result.error != SubDramaBridge.DramaError.NONE) {
+                    loadMoreError = dramaErrorText(result?.error ?: SubDramaBridge.DramaError.TIMEOUT)
+                } else {
+                    val seen = dramaItems.map { it.sourceKey + "_" + it.id }.toSet()
+                    val fresh = result.items
+                        .distinctBy { it.sourceKey + "_" + it.id }
+                        .filter { (it.sourceKey + "_" + it.id) !in seen }
+                    if (fresh.isEmpty()) {
+                        hasMore = false
+                    } else {
+                        currentPage = next
+                        dramaItems = (dramaItems + fresh).distinctBy { it.sourceKey + "_" + it.id }
+                    }
+                    loadMoreError = null
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (gen == loadGen) loadMoreError = dramaErrorText(SubDramaBridge.DramaError.FAILED)
+            } finally {
+                if (gen == loadGen) loadingMore = false
+            }
+        }
+    }
+''', '''    // [49v13] 滑到底加载下一页并追加（按现有 key 去重）；推荐档（selectedClass == null）走 homeContent、无页码，不触发；
+    // 空页或全重复即没有更多；一次只拉一页（loadingMore 守卫），切源/切分类后 loadHome/loadClass 已把页码回 1。
+    // [49v36] 分页失败不推进页码、不关 hasMore，页脚可重试同一页（force=true）；自动触发遇失败态不自旋重试。
+    // [49v40] 30 整页重复不再永久停滞：源站分页重叠时有界续试后续页（最多连试 3 页、页码照常推进），
+    // 空页才判到底；连试 3 页仍全重复则页脚给提示+重试（force 再续试），不再滑到底无反应。
+    fun loadMore(force: Boolean = false) {
+        val key = selectedSource ?: return
+        val tid = selectedClass ?: return
+        if (loadingMore || !hasMore) return
+        if (loadMoreError != null && !force) return
+        val gen = loadGen
+        val select = filterSelect
+        loadingMore = true
+        if (force) loadMoreError = null
+        scope.launch {
+            try {
+                var pageToTry = currentPage + 1
+                var attempts = 0
+                while (attempts < 3) {
+                    attempts++
+                    val result = withTimeoutOrNull(16000L) {
+                        SubDramaBridge.categoryResult(key, tid, pageToTry, select)
+                    }
+                    if (gen != loadGen || selectedSource != key || selectedClass != tid || filterSelect != select) {
+                        return@launch
+                    }
+                    if (result == null || result.error != SubDramaBridge.DramaError.NONE) {
+                        loadMoreError = dramaErrorText(result?.error ?: SubDramaBridge.DramaError.TIMEOUT)
+                        break
+                    }
+                    val seen = dramaItems.map { it.sourceKey + "_" + it.id }.toSet()
+                    val fresh = result.items
+                        .distinctBy { it.sourceKey + "_" + it.id }
+                        .filter { (it.sourceKey + "_" + it.id) !in seen }
+                    when {
+                        fresh.isNotEmpty() -> {
+                            currentPage = pageToTry
+                            dramaItems = (dramaItems + fresh).distinctBy { it.sourceKey + "_" + it.id }
+                            loadMoreError = null
+                            break
+                        }
+                        result.items.isEmpty() -> {
+                            currentPage = pageToTry
+                            hasMore = false
+                            loadMoreError = null
+                            break
+                        }
+                        else -> {
+                            // 整页重复：页码推进后继续试下一页（有界 3 页）。
+                            currentPage = pageToTry
+                            pageToTry++
+                            if (attempts >= 3) {
+                                loadMoreError = "暂时没有新内容，点击重试继续加载"
+                            }
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (gen == loadGen) loadMoreError = dramaErrorText(SubDramaBridge.DramaError.FAILED)
+            } finally {
+                if (gen == loadGen) loadingMore = false
+            }
+        }
+    }
+''', "30 loadMore duplicate pages")
+
+# ===== 31/32) 源加载代次守卫 + 认记住源 + 无源空态重试/源就绪自动出现 =====
+rep("app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt", '''    var loadGen by remember { mutableStateOf(0) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+''', '''    var loadGen by remember { mutableStateOf(0) }
+    // [49v40] 32 源列表代次：初始加载与 reloadSources 共用，旧回包不覆盖新一轮。
+    var sourcesGen by remember { mutableStateOf(0) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+''', "32 sourcesGen field")
+rep("app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt", '''    // [49v2] 归类 Dialog 关掉后重载源列表：当前选中源还在就保持选中（内容不动），没了才回落到第一个源。
+    fun reloadSources() {
+        scope.launch {
+            val list = SubDramaBridge.loadDramaSources().distinctBy { it.key } // [49v36] 源去重防 key 重复
+            sources = list
+            diag = SubDramaBridge.diagnose()
+            if (selectedSource == null || list.none { it.key == selectedSource }) {
+                val first = list.firstOrNull()
+                selectedSource = first?.key
+                if (first != null) {
+                    loadHome(first.key)
+                } else {
+                    classes = emptyList()
+                    dramaItems = emptyList()
+                    loading = false
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        var list = SubDramaBridge.loadDramaSources().distinctBy { it.key } // [49v36] 源去重防 key 重复
+        var tries = 0
+        while (list.isEmpty() && tries < 3) {
+            delay(1000)
+            tries++
+            list = SubDramaBridge.loadDramaSources().distinctBy { it.key } // [49v36] 源去重防 key 重复
+        }
+        sources = list
+        diag = SubDramaBridge.diagnose()
+        loaded = true
+        // [49v25] 记住上次选的源：存过的 key 还在列表里就选它，不在或没存过就回落第一个（现行默认行为不变）。
+        val saved = SubDramaBridge.getLastDramaSource()
+        val initial = list.firstOrNull { it.key == saved } ?: list.firstOrNull()
+        if (initial != null) {
+            selectedSource = initial.key
+            loadHome(initial.key)
+        } else {
+            loading = false
+        }
+    }
+''', '''    // [49v40] 31/32 源列表落地统一口径：当前选中源还在就保持（内容不动）；
+    // 没了/未选则认记住的源（[49v25] 口径，reload 与初始一致），不在才回落第一个；
+    // 无源时清选中/分类/列表并停 loading（空态给重试，见下）。
+    fun applySources(list: List<SubDramaBridge.SubSource>) {
+        sources = list
+        diag = SubDramaBridge.diagnose()
+        loaded = true
+        if (selectedSource != null && list.any { it.key == selectedSource }) return
+        val saved = try { SubDramaBridge.getLastDramaSource() } catch (_: Exception) { null }
+        val pick = list.firstOrNull { it.key == saved } ?: list.firstOrNull()
+        if (pick != null) {
+            selectedSource = pick.key
+            loadHome(pick.key)
+        } else {
+            selectedSource = null
+            selectedClass = null
+            classes = emptyList()
+            dramaItems = emptyList()
+            loadError = null
+            loading = false
+        }
+    }
+
+    // [49v2] 归类 Dialog 关掉后重载源列表：当前选中源还在就保持选中（内容不动），没了才回落到第一个源。
+    // [49v40] 32 加代次守卫（与初始加载并发时旧回包不覆盖闪跳），回落认记住源（applySources）。
+    fun reloadSources() {
+        val gen = ++sourcesGen
+        scope.launch {
+            val list = SubDramaBridge.loadDramaSources().distinctBy { it.key } // [49v36] 源去重防 key 重复
+            if (gen != sourcesGen) return@launch
+            applySources(list)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        // [49v40] 31/32 初始加载同代次守卫；无源时轮询等源就绪拉长到约 12 秒自动出现
+        // （原约 3 秒定局空态、源就绪也不出现），超时落空态给手动重试。
+        val gen = ++sourcesGen
+        var list = SubDramaBridge.loadDramaSources().distinctBy { it.key } // [49v36] 源去重防 key 重复
+        var tries = 0
+        while (list.isEmpty() && tries < 12) {
+            delay(1000)
+            if (gen != sourcesGen) return@LaunchedEffect
+            tries++
+            list = SubDramaBridge.loadDramaSources().distinctBy { it.key } // [49v36] 源去重防 key 重复
+        }
+        if (gen != sourcesGen) return@LaunchedEffect
+        // [49v25] 记住上次选的源：存过的 key 还在列表里就选它，不在或没存过就回落第一个（applySources 同口径）。
+        applySources(list)
+    }
+''', "31/32 sources gen and saved")
+rep("app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt", '''                sources.isEmpty() -> Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "暂无短剧源：订阅源共 " + diag.total + " 个，未隐藏 " + diag.visible + " 个，名字带短剧 " + diag.nameMatched + " 个\\n订阅源里还没有归类为短剧的源",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+''', '''                // [49v40] 31 无源空态加重试（源慢就绪/刚归类完可手动重拉，不再定局）。
+                sources.isEmpty() -> Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "暂无短剧源：订阅源共 " + diag.total + " 个，未隐藏 " + diag.visible + " 个，名字带短剧 " + diag.nameMatched + " 个\\n订阅源里还没有归类为短剧的源",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextButton(onClick = { reloadSources() }) {
+                            Text("重试")
+                        }
+                    }
+                }
+''', "31 no source retry")
+
+# ===== 35) 小分类 chip 触摸区扩到 48dp（视觉 26dp 不变） =====
+rep("app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt", '''// [49v15] 小分类紧凑自绘 chip：高 26.dp、字 12sp、左右内边距 10.dp、圆角 13.dp；
+// 选中 primaryContainer 底、未选中透明底＋outline 描边、字 onSurfaceVariant；颜色一律走 colorScheme。
+@Composable
+private fun FilterOptionChip(
+    selected: Boolean,
+    label: String,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .height(26.dp)
+            .clip(RoundedCornerShape(13.dp))
+            .background(if (selected) colors.primaryContainer else Color.Transparent)
+            .border(1.dp, if (selected) colors.primaryContainer else colors.outline, RoundedCornerShape(13.dp))
+            // [49v32] 小分类 chip 与全局 Chip 同一套选中语义（选中 primaryContainer 底＋onPrimaryContainer 字，见下方 Text）。
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+            maxLines = 1,
+        )
+    }
+}
+''', '''// [49v15] 小分类紧凑自绘 chip：高 26.dp、字 12sp、左右内边距 10.dp、圆角 13.dp；
+// 选中 primaryContainer 底、未选中透明底＋outline 描边、字 onSurfaceVariant；颜色一律走 colorScheme。
+// [49v40] 35 触摸区扩到 48dp 高（外层 Box 承接点击），视觉 chip 仍 26dp。
+@Composable
+private fun FilterOptionChip(
+    selected: Boolean,
+    label: String,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .height(48.dp)
+            // [49v32] 小分类 chip 与全局 Chip 同一套选中语义（选中 primaryContainer 底＋onPrimaryContainer 字，见下方 Text）。
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .height(26.dp)
+                .clip(RoundedCornerShape(13.dp))
+                .background(if (selected) colors.primaryContainer else Color.Transparent)
+                .border(1.dp, if (selected) colors.primaryContainer else colors.outline, RoundedCornerShape(13.dp))
+                .padding(horizontal = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+    }
+}
+''', "35 filter chip 48dp")
+
+# ===== 34) 写盘失败反馈：桥接写函数改回 Boolean（只动写盘相关行） =====
+rep("app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt", '''    fun removeDramaCollect(sourceKey: String, vodId: String) {
+        if (sourceKey.isBlank() || vodId.isBlank()) return
+        try {
+            val kept = readDramaCollects().filterNot { it.sourceKey == sourceKey && it.vodId == vodId }
+            KV.put(DRAMA_COLLECT_KEY, dramaCollectToJson(kept))
+            _dramaCollectsFlow.value = kept
+        } catch (_: Exception) {
+            // 写盘失败静默，不拦主流程。
+        }
+    }
+''', '''    // [49v40] 34 写盘结果回 Boolean 供 UI 反馈（原静默回滚无提示）；忽略返回值的旧调用不受影响。
+    fun removeDramaCollect(sourceKey: String, vodId: String): Boolean {
+        if (sourceKey.isBlank() || vodId.isBlank()) return false
+        return try {
+            val kept = readDramaCollects().filterNot { it.sourceKey == sourceKey && it.vodId == vodId }
+            KV.put(DRAMA_COLLECT_KEY, dramaCollectToJson(kept))
+            _dramaCollectsFlow.value = kept
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+''', "34 removeCollect boolean")
+rep("app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt", '''    fun clearDramaHistory() {
+        try {
+            KV.delete(DRAMA_HISTORY_KEY)
+            _dramaHistoryFlow.value = emptyList()
+        } catch (_: Exception) {
+            // 清空失败静默（列表不变），不拦主流程。
+        }
+    }
+
+    fun clearDramaCollects() {
+        try {
+            KV.delete(DRAMA_COLLECT_KEY)
+            _dramaCollectsFlow.value = emptyList()
+        } catch (_: Exception) {
+            // 清空失败静默（列表不变），不拦主流程。
+        }
+    }
+
+    fun removeDramaHistory(sourceKey: String, id: String) {
+        if (sourceKey.isBlank() || id.isBlank()) return
+        try {
+            val kept = readDramaHistory().filterNot { it.sourceKey == sourceKey && it.id == id }
+            KV.put(DRAMA_HISTORY_KEY, dramaHistoryToJson(kept))
+            _dramaHistoryFlow.value = kept
+        } catch (_: Exception) {
+            // 删除失败静默（列表不变），不拦主流程。
+        }
+    }
+''', '''    // [49v40] 34 清空/删除结果回 Boolean 供 UI 反馈（原静默、列表不变也无报错）。
+    fun clearDramaHistory(): Boolean {
+        return try {
+            KV.delete(DRAMA_HISTORY_KEY)
+            _dramaHistoryFlow.value = emptyList()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun clearDramaCollects(): Boolean {
+        return try {
+            KV.delete(DRAMA_COLLECT_KEY)
+            _dramaCollectsFlow.value = emptyList()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun removeDramaHistory(sourceKey: String, id: String): Boolean {
+        if (sourceKey.isBlank() || id.isBlank()) return false
+        return try {
+            val kept = readDramaHistory().filterNot { it.sourceKey == sourceKey && it.id == id }
+            KV.put(DRAMA_HISTORY_KEY, dramaHistoryToJson(kept))
+            _dramaHistoryFlow.value = kept
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+''', "34 clear/remove history boolean")
+rep("app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt", '''    private fun writeManualMap(map: Map<String, Set<String>>) {
+        try {
+            val kept = map.filterValues { it.isNotEmpty() }
+            if (kept.isEmpty()) {
+                KV.delete(MANUAL_KEY)
+                return
+            }
+            val jo = JSONObject()
+            for ((api, keys) in kept) {
+                val arr = JSONArray()
+                for (k in keys) arr.put(k)
+                jo.put(api, arr)
+            }
+            KV.put(MANUAL_KEY, jo.toString())
+        } catch (e: Exception) {
+            // 写盘失败静默（下次打开归类页仍读旧值），不拦主流程
+        }
+    }
+''', '''    // [49v40] 34 写盘结果回 Boolean（原静默，勾选弹回无解释）。
+    private fun writeManualMap(map: Map<String, Set<String>>): Boolean {
+        return try {
+            val kept = map.filterValues { it.isNotEmpty() }
+            if (kept.isEmpty()) {
+                KV.delete(MANUAL_KEY)
+                return true
+            }
+            val jo = JSONObject()
+            for ((api, keys) in kept) {
+                val arr = JSONArray()
+                for (k in keys) arr.put(k)
+                jo.put(api, arr)
+            }
+            KV.put(MANUAL_KEY, jo.toString())
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+''', "34 writeManualMap boolean")
+rep("app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt", '''    fun setManualDrama(key: String, added: Boolean) {
+        val api = currentApi()
+        if (api.isEmpty() || key.isBlank()) return
+        val map = readManualMap()
+        val set = map.getOrPut(api) { mutableSetOf() }
+        if (added) set.add(key) else set.remove(key)
+        writeManualMap(map)
+    }
+
+    fun clearManualDrama() {
+        val api = currentApi()
+        if (api.isEmpty()) return
+        val map = readManualMap()
+        map.remove(api)
+        writeManualMap(map)
+    }
+''', '''    // [49v40] 34 归类写结果回 Boolean 供归类页 toast 反馈。
+    fun setManualDrama(key: String, added: Boolean): Boolean {
+        val api = currentApi()
+        if (api.isEmpty() || key.isBlank()) return false
+        val map = readManualMap()
+        val set = map.getOrPut(api) { mutableSetOf() }
+        if (added) set.add(key) else set.remove(key)
+        return writeManualMap(map)
+    }
+
+    fun clearManualDrama(): Boolean {
+        val api = currentApi()
+        if (api.isEmpty()) return false
+        val map = readManualMap()
+        map.remove(api)
+        return writeManualMap(map)
+    }
+''', "34 manual boolean")
+rep("app/src/main/res/values/strings.xml", '''    <string name="drama_classify_manual_add">点击加入短剧</string>
+''', '''    <string name="drama_classify_manual_add">点击加入短剧</string>
+    <!-- [49v40] 34 写盘失败反馈文案（归类/历史清空删除共用） -->
+    <string name="drama_write_failed">保存失败，请重试</string>
+''', "34 write failed string")
+
+# ===== 34) 归类页失败 toast =====
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaClassifyPage.kt", '''import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+''', '''import android.widget.Toast // [49v40] 34 写盘失败反馈
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+''', "34 classify toast import")
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaClassifyPage.kt", '''import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+''', '''import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext // [49v40] 34 写盘失败反馈
+import androidx.compose.ui.res.painterResource
+''', "34 classify context import")
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaClassifyPage.kt", '''    fun toggle(row: SubDramaBridge.ClassifyRow, checked: Boolean) {
+        SubDramaBridge.setManualDrama(row.key, checked)
+        manual = SubDramaBridge.getManualKeys()
+    }
+
+    fun clearManual() {
+        SubDramaBridge.clearManualDrama()
+        manual = emptySet()
+        scope.launch { refresh() }
+    }
+''', '''    val context = LocalContext.current
+    // [49v40] 34 写盘失败给 toast（原勾选弹回/重置无反馈）；状态仍以回读为准。
+    fun toggle(row: SubDramaBridge.ClassifyRow, checked: Boolean) {
+        val ok = SubDramaBridge.setManualDrama(row.key, checked)
+        manual = SubDramaBridge.getManualKeys()
+        if (!ok) {
+            Toast.makeText(context, R.string.drama_write_failed, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun clearManual() {
+        val ok = SubDramaBridge.clearManualDrama()
+        if (ok) {
+            manual = emptySet()
+        } else {
+            manual = SubDramaBridge.getManualKeys()
+            Toast.makeText(context, R.string.drama_write_failed, Toast.LENGTH_SHORT).show()
+        }
+        scope.launch { refresh() }
+    }
+''', "34 classify feedback")
+
+# ===== 33/35) 历史清空：空态/无痕禁用 + 触摸区 48dp（视觉 40dp 圆钮不变） =====
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaHistoryPage.kt", '''import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+''', '''import android.widget.Toast // [49v40] 34 写盘失败反馈
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable // [49v40] 35 清空钮 48dp 触摸区
+import androidx.compose.foundation.combinedClickable
+''', "33/35 history imports 1")
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaHistoryPage.kt", '''import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.res.painterResource
+''', '''import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha // [49v40] 33 清空禁用态变淡
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.platform.LocalContext // [49v40] 34 写盘失败反馈
+import androidx.compose.ui.res.painterResource
+''', "33/35 history imports 2")
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaHistoryPage.kt", '''import com.github.avbox.osc.ui.components.VodPoster
+import com.github.avbox.osc.ui.theme.cardContainer
+''', '''import com.github.avbox.osc.ui.components.VodPoster
+import com.github.avbox.osc.ui.components.glassTopBarSurface // [49v40] 35 清空钮视觉与 ManageActionIcon 同款
+import com.github.avbox.osc.ui.theme.cardContainer
+''', "35 history glass import")
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaHistoryPage.kt", '''        actions = {
+            // [49v23] 右上角一键清空（照抄主体 RecordsPage.kt 的 actions：ManageActionIcon ic_delete；当前 tab 是历史就清历史、是收藏就清收藏，各管各的）。
+            ManageActionIcon(
+                iconRes = R.drawable.ic_delete,
+                contentDescription = stringResource(if (tab == DramaHistoryTab.History) R.string.history_clear else R.string.collect_clear),
+                onClick = {
+                    dialog = if (tab == DramaHistoryTab.History) DramaHistoryDialog.ClearHistory else DramaHistoryDialog.ClearCollect
+                },
+            )
+        },
+''', '''        actions = {
+            // [49v23] 右上角一键清空（照抄主体 RecordsPage.kt 的 actions：ManageActionIcon ic_delete；当前 tab 是历史就清历史、是收藏就清收藏，各管各的）。
+            // [49v40] 33 空态/无痕禁用清空（无痕下不再能删看不见的存量历史；收藏空态同理），禁用变淡。
+            // [49v40] 35 触摸区扩到 48dp（外层 Box 承接点击，视觉仍 40dp 玻璃圆钮+22dp 图标，与 ManageActionIcon 同款）。
+            val clearEnabled = if (tab == DramaHistoryTab.History) {
+                !incognito && historyRows.isNotEmpty()
+            } else {
+                collectRows.isNotEmpty()
+            }
+            Box(
+                modifier = Modifier
+                    .alpha(if (clearEnabled) 1f else 0.4f)
+                    .size(48.dp)
+                    .clickable(enabled = clearEnabled) {
+                        dialog = if (tab == DramaHistoryTab.History) DramaHistoryDialog.ClearHistory else DramaHistoryDialog.ClearCollect
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .glassTopBarSurface(CircleShape, MaterialTheme.colorScheme.surfaceBright),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_delete),
+                        contentDescription = stringResource(if (tab == DramaHistoryTab.History) R.string.history_clear else R.string.collect_clear),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+        },
+''', "33/35 history clear button")
+
+# ===== 34) 历史清空/单删失败 toast =====
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaHistoryPage.kt", '''    // [49v22] 短剧自有 store：历史/收藏只读桥接 KV（见 SubDramaBridge），不再读主体 HistoryViewModel/CollectViewModel；迁移在首次访问时跑一次（见下）。
+    val dramaHistory by SubDramaBridge.dramaHistory.collectAsStateWithLifecycle()
+''', '''    val context = LocalContext.current // [49v40] 34 写盘失败 toast
+    // [49v22] 短剧自有 store：历史/收藏只读桥接 KV（见 SubDramaBridge），不再读主体 HistoryViewModel/CollectViewModel；迁移在首次访问时跑一次（见下）。
+    val dramaHistory by SubDramaBridge.dramaHistory.collectAsStateWithLifecycle()
+''', "34 history context")
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaHistoryPage.kt", '''                onDelete = { SubDramaBridge.removeDramaHistory(entry.sourceKey, entry.id) },
+''', '''                // [49v40] 34 单删失败给 toast，不再静默回滚。
+                onDelete = {
+                    if (!SubDramaBridge.removeDramaHistory(entry.sourceKey, entry.id)) {
+                        Toast.makeText(context, R.string.drama_write_failed, Toast.LENGTH_SHORT).show()
+                    }
+                },
+''', "34 history delete feedback")
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaHistoryPage.kt", '''                onDelete = { SubDramaBridge.removeDramaCollect(c.sourceKey, c.vodId) },
+''', '''                // [49v40] 34 取消收藏失败给 toast，不再静默回滚。
+                onDelete = {
+                    if (!SubDramaBridge.removeDramaCollect(c.sourceKey, c.vodId)) {
+                        Toast.makeText(context, R.string.drama_write_failed, Toast.LENGTH_SHORT).show()
+                    }
+                },
+''', "34 collect delete feedback")
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaHistoryPage.kt", '''        DramaHistoryDialog.ClearHistory -> ConfirmDeleteDialog(
+            title = stringResource(R.string.history_clear),
+            text = stringResource(R.string.history_clear_message),
+            onConfirm = { SubDramaBridge.clearDramaHistory() },
+            onDismiss = { dialog = null },
+        )
+
+        DramaHistoryDialog.ClearCollect -> ConfirmDeleteDialog(
+            title = stringResource(R.string.collect_clear),
+            text = stringResource(R.string.collect_clear_message),
+            onConfirm = { SubDramaBridge.clearDramaCollects() },
+            onDismiss = { dialog = null },
+        )
+''', '''        // [49v40] 34 清空失败给 toast（原清空无报错、列表不变像没点上）。
+        DramaHistoryDialog.ClearHistory -> ConfirmDeleteDialog(
+            title = stringResource(R.string.history_clear),
+            text = stringResource(R.string.history_clear_message),
+            onConfirm = {
+                if (!SubDramaBridge.clearDramaHistory()) {
+                    Toast.makeText(context, R.string.drama_write_failed, Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { dialog = null },
+        )
+
+        DramaHistoryDialog.ClearCollect -> ConfirmDeleteDialog(
+            title = stringResource(R.string.collect_clear),
+            text = stringResource(R.string.collect_clear_message),
+            onConfirm = {
+                if (!SubDramaBridge.clearDramaCollects()) {
+                    Toast.makeText(context, R.string.drama_write_failed, Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { dialog = null },
+        )
+''', "34 clear feedback")
+
+# ===== 36) 历史行集数标签钳制到总集数 =====
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaHistoryPage.kt", '''                val numberedEpisode = data.playNote.isEmpty() || isNumberedEpisodeName(data.playNote)
+                val episodeLabel = when {
+                    data.playNote.isEmpty() -> data.note ?: ""
+                    numberedEpisode -> stringResource(R.string.history_episode_num, (data.episodeIndex ?: 0) + 1)
+                    else -> data.playNote
+                }
+''', '''                val numberedEpisode = data.playNote.isEmpty() || isNumberedEpisodeName(data.playNote)
+                // [49v40] 36 集数标签钳制：总集数已知时不超过总集数，不再第120集与共100集并排矛盾。
+                val clampedEpisodeNum = data.totalEpisodes?.takeIf { it > 0 }?.let { total ->
+                    minOf((data.episodeIndex ?: 0) + 1, total)
+                } ?: ((data.episodeIndex ?: 0) + 1)
+                val episodeLabel = when {
+                    data.playNote.isEmpty() -> data.note ?: ""
+                    numberedEpisode -> stringResource(R.string.history_episode_num, clampedEpisodeNum)
+                    else -> data.playNote
+                }
+''', "36 episode label clamp")
+
+# ===== 29) 剧库保活隐藏时不自动分页 =====
+rep("app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt", '''@Composable
+fun ShortDramaPage(
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    onEnterFeed: ((SubDramaBridge.DramaItem?) -> Unit)? = null,
+) {
+''', '''@Composable
+fun ShortDramaPage(
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    onEnterFeed: ((SubDramaBridge.DramaItem?) -> Unit)? = null,
+    // [49v40] 29 保活隐藏标记（独立页剧库 tab 传可见态；feed 选剧列表默认 true 不变）。
+    active: Boolean = true,
+) {
+''', "29 library active param")
+rep("app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt", '''    LaunchedEffect(endReached, dramaItems.size) {
+        if (endReached) loadMore()
+    }
+''', '''    // [49v40] 29 隐藏保活时不自动分页（否则追加改 size 反复触发、后台把分页拉干）；
+    // 切回可见 active 变 true 重新触发判定，停在底部照常续拉。
+    LaunchedEffect(endReached, dramaItems.size, active) {
+        if (active && endReached) loadMore()
+    }
+''', "29 library active paging")
+
+
+# ===== v40 收尾断言 =====
+for key, text in texts.items():
+    if "[49v40]" not in text and "drama_write_failed" not in text:
+        fail("post-assert missing marker: " + key)
+    if key.endswith(".kt"):
+        for a, b in [("(", ")"), ("{", "}"), ("[", "]")]:
+            if text.count(a) != text.count(b):
+                fail("bracket imbalance " + key + " " + a + b)
+        for line in text.splitlines():
+            if "//" in line and line.split("//", 1)[0].strip():
+                after = line.split("//", 1)[1]
+                if "49v40" in after and (after.rstrip().endswith(",") or after.rstrip().endswith(")")):
+                    fail("comment eats delimiter: " + line.strip()[:120])
+
+for key, text in texts.items():
+    p = pathlib.Path(key)
+    if p.read_text(encoding="utf-8") != text:
+        p.write_text(text, encoding="utf-8", newline="\n")
+print("[49v40] applied to " + str(len(texts)) + " files")
+PYEOF49V40
+grep -q "49v40" "$BRIDGE" || die "[49v40] 收尾：桥接标记缺失"
+grep -q "49v40" "$FEED_VM" || die "[49v40] 收尾：VM标记缺失"
+grep -q "49v40" "$FEED_PAGE" || die "[49v40] 收尾：feed页标记缺失"
+info "[49v40] 短剧复查整改完成"
