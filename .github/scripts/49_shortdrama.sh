@@ -13766,7 +13766,7 @@ grep -q 'out.shuffle()' "$BRIDGE" || die "[49v30] 收尾：桥接打乱丢了（
 grep -q '49v30' "$FEED_VM" || die "[49v30] 收尾：VM 无 49v30 标记"
 grep -q 'loadFeedDramas(0, 6)' "$FEED_VM" || die "[49v30] 收尾：VM 首批不是 6 部"
 grep -q 'cachedDetailFor(dramaKey(firstItem))' "$FEED_VM" || die "[49v30] 收尾：VM 未用预热 detail"
-grep -q 'delay(6000)' "$FEED_VM" || die "[49v30] 收尾：VM detail 超时未缩短"
+grep -Eq 'delay\(6000\)|6000L' "$FEED_VM" || die "[49v30] 收尾：VM detail 超时未缩短" # [49v42] detail 预算分级后为 6000L 形态
 [ "$(grep -c 'delay(15000)' "$FEED_VM")" = "0" ] || die "[49v30] 收尾：VM 旧 15s 等待还在"
 grep -q 'SubDramaBridge.prewarmFeed()' "$MS" || die "[49v30] 收尾：MainScreen 未挂预热"
 grep -q 'fun reshuffleQueue() {' "$FEED_VM" || die "[49v30] 收尾：VM 重排丢了（v27）"
@@ -20858,7 +20858,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text or "[49v41]" in text:
+    if new in text or "[49v41]" in text or "[49v42]" in text:
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -24512,3 +24512,1142 @@ grep -q "49v41" "$BRIDGE" || die "[49v41] 收尾：桥接标记缺失"
 grep -q "49v41" "$FEED_VM" || die "[49v41] 收尾：VM标记缺失"
 grep -q "49v41" "$FEED_PAGE" || die "[49v41] 收尾：feed页标记缺失"
 info "[49v41] 短剧复查整改完成"
+
+# === 49 v42 池子扩大任意取+黑屏修（2026-12-09 用户定像抖音一直能刷、源里任意取不止第一页）：供给随机抽源/分类/页码续供+每源上限放宽+首页失败试分类重试+认源补categories、detail预算分级迟到接受+预解窗扩大+append提前退避复探超时+队尾占位页、黑屏清标记统一带重建恢复 ===
+python3 <<'PYEOF49V42'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v42] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+# [49v42] feed 供给组片段（只写片段，不推送不改脚本）：嵌入 49 脚本 v42 的 python
+# heredoc 块内，假设外层已定义 rep(key, old, new, label)（new 已在文本中则跳过=
+# 幂等、old 出现次数 != 1 即 fail 退出）、load/fail/texts 及收尾写盘循环；本片段
+# 只调 rep，只改 SubDramaBridge.kt。锚点均按 49v41 生成态逐字核对唯一存在；
+# new 文本保留被改行上的旧版本标记（[49v27]/[49v36]/[49v38]/[49v40] 等）。
+# 改动点：
+# 1) 认源口径补 categories 声明：isDramaSource 新增 bean 重载，源名命中或
+#    categories 任一项含“短剧”（非短剧除外）即算短剧源；dramaBeans/
+#    listClassifyRows/diagnose 同口径。仅靠 categories 准入的综合源，feed 只取
+#    名字含短剧或在声明名单内的分类，不把电影/电视剧分类灌进推荐（对不上时
+#    回落全部分类，不空供）；名字含非短剧的分类一律不取。
+# 2) 供给真分页（随机任意取）：会话级 supply 状态（绑 gen+指纹，换代清零）记
+#    每源分类表、每分类页游标（已试页集合/页码上限/坏页连击）、home 尝试预算
+#    与跨批 seen。源窗走完且池吃空后进入续供轮：每轮随机抽源、随机分类、随机
+#    未试页码（1..20）并行拉 4 个任务，每任务最多进批 8 部、余量入溢出池，
+#    空页收紧该分类页码上限、全重复/连续报错判死该分类，去重靠会话 seen，
+#    保证一直刷到不同剧且供给空间有限、hasMore 最终能真 false 不空转。
+# 3) 游标改源+分类页码轮次编码：nextIndex 在源阶段为源下标，源走完后为
+#    sources.size+轮次+1 单调递增（VM 空批连击判定不误杀续供）；hasMore 在
+#    池有货/窗在途/源未走完/还有未试页或 home 可重试时为 true。
+# 4) 每源上限放宽：首轮每源 10->24 部、每分类第 1 页 2->4 部（首页仍 3 部），
+#    余量走既有溢出池；首批 6 部仍不等慢源（窗 5s/收集后台化不变）。
+# 5) 首页失败不整源清零：home 超时/失败只记尝试次数、分类表留未知，续供轮以
+#    6s 超时重试 home（每源每会话最多 3 次尝试），成功后其分类页随即进入
+#    随机续供；生产者被取消同样留未知可重试。溢出池/单飞/TTL 机制不改：
+#    seen 改会话级后 drain 无条件取池中剧（池中剧入池时已标记 seen，旧口径
+#    会把它们误判重复丢弃），取消回池头的剧下次 drain 照常取出。
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+
+# ===== 1) 认源口径补 categories 声明 =====
+rep(BRIDGE, '''    // [49v36] 「非短剧」段含“短剧”二字，旧判定误纳；段内出现非短剧即不算短剧段（其它段仍可命中）。
+    fun isDramaSource(name: String): Boolean {
+        if (name.contains("[短]")) return true
+        return name.split("┆").any { it.contains("短剧") && !it.contains("非短剧") }
+    }
+''', '''    // [49v36] 「非短剧」段含“短剧”二字，旧判定误纳；段内出现非短剧即不算短剧段（其它段仍可命中）。
+    fun isDramaSource(name: String): Boolean {
+        if (name.contains("[短]")) return true
+        return name.split("┆").any { it.contains("短剧") && !it.contains("非短剧") }
+    }
+
+    // [49v42] 认源补 categories 声明：订阅配置 categories 任一项含“短剧”
+    // （非短剧除外）同样算短剧源，不再只认源名。
+    fun isDramaSource(bean: com.github.avbox.osc.bean.SourceBean): Boolean =
+        isDramaSource(bean.name ?: "") ||
+            bean.categories?.any { it.contains("短剧") && !it.contains("非短剧") } == true
+''', "isDramaSource categories v42")
+
+rep(BRIDGE, '''                nameMatched = all.count { isDramaSource(it.name ?: "") }
+''', '''                nameMatched = all.count { isDramaSource(it) } // [49v42] 含 categories 声明口径
+''', "diagnose categories v42")
+
+rep(BRIDGE, '''                ClassifyRow(it.key ?: "", name, isDramaSource(name))
+''', '''                ClassifyRow(it.key ?: "", name, isDramaSource(it)) // [49v42] 含 categories 声明口径
+''', "classify rows categories v42")
+
+rep(BRIDGE, '''                .filter { isDramaSource(it.name ?: "") }
+''', '''                .filter { isDramaSource(it) } // [49v42] 含 categories 声明口径
+''', "dramaBeans categories v42")
+
+# ===== 2) 取量上限放宽 + 续供参数 =====
+rep(BRIDGE, '''    // [49v27] 推荐拉取范围扩大到全部分类＋整池打乱（用户 2026-11-30 19:47 定）：每源除 home().items 外，再对
+    // home().classes 里的每个 tid 调一次 category(tid, page=1)，拼进同一批、沿用 seen 去重；每源每批上限 10 部
+    // （首页最多 3 部、每类最多 2 部），一批仍混多个源；返回前整批 out.shuffle()（照阿圈 shuffle 语义，首批与续拉批同函数同打乱）。
+    private const val FEED_PER_SOURCE_LIMIT = 10
+    private const val FEED_HOME_TAKE = 3
+    private const val FEED_CATEGORY_TAKE = 2
+''', '''    // [49v27] 推荐拉取范围扩大到全部分类＋整池打乱（用户 2026-11-30 19:47 定）：每源除 home().items 外，再对
+    // home().classes 里的每个 tid 调一次 category(tid, page=1)，拼进同一批、沿用 seen 去重；每源每批上限 10 部
+    // （首页最多 3 部、每类最多 2 部），一批仍混多个源；返回前整批 out.shuffle()（照阿圈 shuffle 语义，首批与续拉批同函数同打乱）。
+    // [49v42] 池子扩大像抖音一直能刷：首轮每源上限 10->24、每类第 1 页 2->4（首页仍 3，首屏速度不变），
+    // 源窗+溢出池吃空后随机抽源/分类/未试页码（1..FEED_MAX_PAGE）续供；home 每源每会话最多尝试
+    // FEED_HOME_MAX_ATTEMPTS 次（首轮失败续供轮重试）；续供每轮并行 4 任务、单次 append 最多
+    // 12 任务/6 秒（首批 2.5 秒），每任务进批最多 8 部、余量入溢出池不丢。
+    private const val FEED_PER_SOURCE_LIMIT = 24
+    private const val FEED_HOME_TAKE = 3
+    private const val FEED_CATEGORY_TAKE = 4
+    private const val FEED_MAX_PAGE = 20
+    private const val FEED_HOME_MAX_ATTEMPTS = 3
+    private const val FEED_REFILL_TASKS_PER_ROUND = 4
+    private const val FEED_REFILL_MAX_TASKS = 12
+    private const val FEED_REFILL_DEADLINE_MS = 6000L
+    private const val FEED_REFILL_PER_TASK_TAKE = 8
+''', "feed limits v42")
+
+# ===== 3) 单源生产者：记分类表/页游标，home 失败留未知可重试 =====
+rep(BRIDGE, '''    // [49v36] 单源流式取量：home 先 emit 落袋，分类限并发 3、逐个完成逐个 emit，
+    // 每源取满上限即取消其余分类；慢分类只丢自己，不连累已落袋的 home（旧版整源 awaitAll）。
+    private suspend fun fetchFeedSource(
+        src: SubSource,
+        emit: suspend (List<DramaItem>) -> Unit,
+    ) = supervisorScope {
+        val home = homeResult(src.key, 4000L).home
+        val seen = HashSet<String>()
+        val mutex = Mutex()
+        var taken = 0
+
+        suspend fun offer(items: List<DramaItem>, perBatchTake: Int): Boolean {
+            mutex.withLock {
+                if (taken >= FEED_PER_SOURCE_LIMIT) return true
+                val slice = mutableListOf<DramaItem>()
+                for (item in items) {
+                    if (slice.size >= perBatchTake || taken + slice.size >= FEED_PER_SOURCE_LIMIT) break
+                    if (seen.add(item.sourceKey + "|" + item.id)) slice.add(item)
+                }
+                if (slice.isNotEmpty()) {
+                    taken += slice.size
+                    emit(slice)
+                }
+                return taken >= FEED_PER_SOURCE_LIMIT
+            }
+        }
+
+        if (offer(home.items, FEED_HOME_TAKE)) return@supervisorScope
+        if (home.classes.isEmpty()) return@supervisorScope
+        val semaphore = Semaphore(3)
+        val jobs = mutableListOf<Job>()
+        jobs.addAll(home.classes.map { cls ->
+            async(Dispatchers.IO, CoroutineStart.LAZY) {
+                semaphore.withPermit {
+                    val result = categoryResult(src.key, cls.id, 1, emptyMap(), 3000L)
+                    if (result.error == DramaError.NONE && offer(result.items, FEED_CATEGORY_TAKE)) {
+                        // [49v36] 够量取消：含自身在内全取消，自身已完成投递、取消无副作用。
+                        jobs.forEach { it.cancel() }
+                    }
+                }
+            }
+        })
+        jobs.forEach { it.start() }
+        jobs.joinAll()
+    }
+''', '''    // [49v36] 单源流式取量：home 先 emit 落袋，分类限并发 3、逐个完成逐个 emit，
+    // 每源取满上限即取消其余分类；慢分类只丢自己，不连累已落袋的 home（旧版整源 awaitAll）。
+    // [49v42] home 结果登记进会话 supply：成功记分类表（续供随机抽页的来源），
+    // 失败/被取消只记尝试次数、分类表留未知，续供轮重试 home 后再试分类，
+    // 不再首页 4s 超时整源清零；分类第 1 页尝试/结果记页游标，续供不重复抽。
+    private suspend fun fetchFeedSource(
+        src: SubSource,
+        gen: Int,
+        fingerprint: String,
+        emit: suspend (List<DramaItem>) -> Unit,
+    ) = supervisorScope {
+        recordFeedHomeAttempt(gen, fingerprint, src.key) // [49v42]
+        val homeRes = try {
+            homeResult(src.key, 4000L)
+        } finally {
+            clearFeedHomeInFlight(gen, fingerprint, src.key) // [49v42]
+        }
+        val home = homeRes.home
+        val classes = if (homeRes.error == DramaError.NONE) {
+            feedClassesFor(src, home.classes) // [49v42]
+        } else {
+            null
+        }
+        recordFeedHome(gen, fingerprint, src, classes) // [49v42]
+        val seen = HashSet<String>()
+        val mutex = Mutex()
+        var taken = 0
+
+        suspend fun offer(items: List<DramaItem>, perBatchTake: Int): Boolean {
+            mutex.withLock {
+                if (taken >= FEED_PER_SOURCE_LIMIT) return true
+                val slice = mutableListOf<DramaItem>()
+                for (item in items) {
+                    if (slice.size >= perBatchTake || taken + slice.size >= FEED_PER_SOURCE_LIMIT) break
+                    if (seen.add(item.sourceKey + "|" + item.id)) slice.add(item)
+                }
+                if (slice.isNotEmpty()) {
+                    taken += slice.size
+                    emit(slice)
+                }
+                return taken >= FEED_PER_SOURCE_LIMIT
+            }
+        }
+
+        if (offer(home.items, FEED_HOME_TAKE)) return@supervisorScope
+        if (classes.isNullOrEmpty()) return@supervisorScope
+        val semaphore = Semaphore(3)
+        val jobs = mutableListOf<Job>()
+        jobs.addAll(classes.map { cls ->
+            async(Dispatchers.IO, CoroutineStart.LAZY) {
+                semaphore.withPermit {
+                    recordFeedCategoryAttempt(gen, fingerprint, src.key, cls.id, 1) // [49v42]
+                    val result = categoryResult(src.key, cls.id, 1, emptyMap(), 3000L)
+                    recordFeedCategoryOutcome(
+                        gen, fingerprint, src.key, cls.id, 1,
+                        result.error, result.items.isEmpty(), false
+                    ) // [49v42]
+                    if (result.error == DramaError.NONE && offer(result.items, FEED_CATEGORY_TAKE)) {
+                        // [49v36] 够量取消：含自身在内全取消，自身已完成投递、取消无副作用。
+                        jobs.forEach { it.cancel() }
+                    }
+                }
+            }
+        })
+        jobs.forEach { it.start() }
+        jobs.joinAll()
+    }
+''', "fetchFeedSource supply v42")
+
+# ===== 4) 会话 supply 状态与续供 helper（挂溢出池旁，同锁）=====
+rep(BRIDGE, '''    private val feedWindows = mutableListOf<FeedWindowState>()
+''', '''    private val feedWindows = mutableListOf<FeedWindowState>()
+
+    // [49v42] 会话供给状态：绑溢出池代次+订阅指纹（换代清零），全部只在
+    // feedOverflowLock 内读写。classesBySource 记每源可用分类（键不存在=home
+    // 未成功、待重试；空表=home 成功但无分类）；cursors 记每分类已试页/页码
+    // 上限/坏页连击，续供随机抽未试页；seenKeys 为跨批去重（返回过的剧、
+    // 池中剧、续供抽过的剧都不重复出）。供给空间有限（源x分类x页码上限），
+    // 全部试完 hasMore 真 false，不靠无限重试空转。
+    private class FeedClassCursor {
+        var maxPage = FEED_MAX_PAGE
+        val triedPages = HashSet<Int>()
+        var badStreak = 0
+        var dead = false
+        fun hasUntriedPage(): Boolean =
+            !dead && maxPage >= 1 && (1..maxPage).any { it !in triedPages }
+    }
+
+    private class FeedSupplyState(val gen: Int, val fingerprint: String) {
+        val classesBySource = HashMap<String, List<DramaClass>>()
+        val cursors = HashMap<String, FeedClassCursor>()
+        val homeAttempts = HashMap<String, Int>()
+        val homeInFlight = HashSet<String>()
+        val seenKeys = HashSet<String>()
+    }
+
+    private var feedSupply: FeedSupplyState? = null
+
+    private data class FeedRefillTask(val src: SubSource, val cls: DramaClass?, val page: Int)
+
+    private data class FeedRefillResult(
+        val task: FeedRefillTask,
+        val items: List<DramaItem>,
+        val error: DramaError,
+    )
+
+    // [49v42] 调用方须已持 feedOverflowLock；只有 loadFeedDramasInternal 建
+    // 本代次状态，旧代次生产者的登记一律走 matching 版丢弃，不覆盖新代次。
+    private fun feedSupplyLocked(gen: Int, fingerprint: String): FeedSupplyState {
+        val cur = feedSupply
+        if (cur != null && cur.gen == gen && cur.fingerprint == fingerprint) return cur
+        val fresh = FeedSupplyState(gen, fingerprint)
+        feedSupply = fresh
+        return fresh
+    }
+
+    private fun feedSupplyMatchingLocked(gen: Int, fingerprint: String): FeedSupplyState? =
+        feedSupply?.takeIf { it.gen == gen && it.fingerprint == fingerprint }
+
+    private fun feedCursorLocked(
+        state: FeedSupplyState,
+        srcKey: String,
+        clsId: String,
+    ): FeedClassCursor = state.cursors.getOrPut(srcKey + "|" + clsId) { FeedClassCursor() }
+
+    // [49v42] 调用方须已持 feedOverflowLock：还有未试分类页、或有源 home
+    // 未成功且尝试未超预算（含在途），供给就没到底。
+    private fun feedSupplyHasMoreLocked(
+        gen: Int,
+        fingerprint: String,
+        sources: List<SubSource>,
+    ): Boolean {
+        val state = feedSupplyMatchingLocked(gen, fingerprint) ?: return false
+        if (state.cursors.values.any { it.hasUntriedPage() }) return true
+        return sources.any { src ->
+            src.key !in state.classesBySource &&
+                (state.homeAttempts[src.key] ?: 0) < FEED_HOME_MAX_ATTEMPTS
+        }
+    }
+
+    // [49v42] feed 可用分类：名字含非短剧的一律不取；仅靠 categories 声明
+    // 准入的综合源只取短剧分类（名字含短剧或在声明名单内），对不上回落
+    // 声明名单内分类、再对不上回落全部，不空供；源名/手动准入取全部。
+    private fun feedClassesFor(src: SubSource, classes: List<DramaClass>): List<DramaClass> {
+        val usable = classes.filter { !it.name.contains("非短剧") }
+        val bean = try {
+            ApiConfig.get().getSource(src.key)
+        } catch (_: Exception) {
+            null
+        }
+        val declared = bean?.categories.orEmpty()
+        val declaredDrama = declared.filter { it.contains("短剧") && !it.contains("非短剧") }
+        if (bean == null || isDramaSource(bean.name ?: "") || declaredDrama.isEmpty()) {
+            return usable
+        }
+        val picked = usable.filter { cls ->
+            cls.name.contains("短剧") || cls.name in declaredDrama
+        }
+        return picked.ifEmpty { usable.filter { it.name in declared }.ifEmpty { usable } }
+    }
+
+    private fun recordFeedHomeAttempt(gen: Int, fingerprint: String, srcKey: String) {
+        synchronized(feedOverflowLock) {
+            val state = feedSupplyMatchingLocked(gen, fingerprint)
+            if (state != null) {
+                state.homeAttempts[srcKey] = (state.homeAttempts[srcKey] ?: 0) + 1
+                state.homeInFlight.add(srcKey)
+            }
+        }
+    }
+
+    private fun clearFeedHomeInFlight(gen: Int, fingerprint: String, srcKey: String) {
+        synchronized(feedOverflowLock) {
+            feedSupplyMatchingLocked(gen, fingerprint)?.homeInFlight?.remove(srcKey)
+        }
+    }
+
+    // [49v42] classes=null 表示 home 失败：只清在途、分类表留未知待续供重试。
+    private fun recordFeedHome(
+        gen: Int,
+        fingerprint: String,
+        src: SubSource,
+        classes: List<DramaClass>?,
+    ) {
+        synchronized(feedOverflowLock) {
+            val state = feedSupplyMatchingLocked(gen, fingerprint)
+            if (state != null) {
+                state.homeInFlight.remove(src.key)
+                if (classes != null) {
+                    state.classesBySource[src.key] = classes
+                    for (cls in classes) feedCursorLocked(state, src.key, cls.id)
+                }
+            }
+        }
+    }
+
+    private fun recordFeedCategoryAttempt(
+        gen: Int,
+        fingerprint: String,
+        srcKey: String,
+        clsId: String,
+        page: Int,
+    ) {
+        synchronized(feedOverflowLock) {
+            val state = feedSupplyMatchingLocked(gen, fingerprint)
+            if (state != null) {
+                feedCursorLocked(state, srcKey, clsId).triedPages.add(page)
+            }
+        }
+    }
+
+    // [49v42] 页结果登记：空页收紧页码上限（该页起大概率没货，不判死、继续
+    // 抽更小页码）；全重复连击 3 次判死（源翻页回绕）；报错连击 4 次判死；
+    // 抽到新剧清连击。已试页永不重抽，供给必然收敛到底。
+    private fun recordFeedCategoryOutcome(
+        gen: Int,
+        fingerprint: String,
+        srcKey: String,
+        clsId: String,
+        page: Int,
+        error: DramaError,
+        itemsEmpty: Boolean,
+        allDuplicate: Boolean,
+    ) {
+        synchronized(feedOverflowLock) {
+            val state = feedSupplyMatchingLocked(gen, fingerprint)
+            if (state != null) {
+                val cursor = feedCursorLocked(state, srcKey, clsId)
+                cursor.triedPages.add(page)
+                when {
+                    error != DramaError.NONE -> {
+                        cursor.badStreak++
+                        if (cursor.badStreak >= 4) cursor.dead = true
+                    }
+                    itemsEmpty -> {
+                        if (page - 1 < cursor.maxPage) cursor.maxPage = page - 1
+                        if (cursor.maxPage < 1) cursor.dead = true
+                    }
+                    allDuplicate -> {
+                        cursor.badStreak++
+                        if (cursor.badStreak >= 3) cursor.dead = true
+                    }
+                    else -> cursor.badStreak = 0
+                }
+            }
+        }
+    }
+
+    // [49v42] 随机抽续供任务：候选为 home 待重试的源（cls=null）与还有未试
+    // 页的源+分类，整表打乱取 count 个，页码在该分类未试页里随机抽并立即
+    // 标记已试（并发/取消都不重抽同一页）。
+    private fun pickFeedRefillTasks(
+        gen: Int,
+        fingerprint: String,
+        sources: List<SubSource>,
+        count: Int,
+    ): List<FeedRefillTask> {
+        if (count <= 0) return emptyList()
+        synchronized(feedOverflowLock) {
+            val state = feedSupplyMatchingLocked(gen, fingerprint) ?: return emptyList()
+            val candidates = mutableListOf<FeedRefillTask>()
+            for (src in sources) {
+                val classes = state.classesBySource[src.key]
+                if (classes == null) {
+                    val attempts = state.homeAttempts[src.key] ?: 0
+                    if (attempts < FEED_HOME_MAX_ATTEMPTS && src.key !in state.homeInFlight) {
+                        candidates.add(FeedRefillTask(src, null, 0))
+                    }
+                } else {
+                    for (cls in classes) {
+                        if (feedCursorLocked(state, src.key, cls.id).hasUntriedPage()) {
+                            candidates.add(FeedRefillTask(src, cls, -1))
+                        }
+                    }
+                }
+            }
+            return candidates.shuffled().take(count).map { task ->
+                val cls = task.cls ?: return@map task
+                val cursor = feedCursorLocked(state, task.src.key, cls.id)
+                val page = (1..cursor.maxPage).filter { it !in cursor.triedPages }.random()
+                cursor.triedPages.add(page)
+                task.copy(page = page)
+            }
+        }
+    }
+''', "feed supply state v42")
+
+# ===== 5) loadFeedDramasInternal：seen 会话级 + 游标编码 + hasMore 供给口径 =====
+rep(BRIDGE, '''            val out = mutableListOf<DramaItem>()
+            val seen = HashSet<String>()
+            if (limit <= 0) {
+                val cursorReset = synchronized(feedOverflowLock) {
+                    startIndex > 0 && feedOverflowFingerprint != fingerprint
+                }
+                val idx = if (cursorReset) 0 else startIndex.coerceIn(0, sources.size)
+                val curGen = synchronized(feedOverflowLock) { feedOverflowGen }
+                return@withContext FeedDramas(emptyList(), idx, idx < sources.size, curGen, fingerprint)
+            }
+''', '''            val out = mutableListOf<DramaItem>()
+            if (limit <= 0) {
+                val cursorReset = synchronized(feedOverflowLock) {
+                    startIndex > 0 && feedOverflowFingerprint != fingerprint
+                }
+                // [49v42] 游标可越过源数（续供轮次编码），不再钳回源数；
+                // hasMore 含供给口径（还有未试页/home 可重试即没到底）。
+                val idx = if (cursorReset) 0 else startIndex.coerceAtLeast(0)
+                val curGen = synchronized(feedOverflowLock) { feedOverflowGen }
+                val supplyMore = synchronized(feedOverflowLock) {
+                    feedSupplyHasMoreLocked(curGen, fingerprint, sources)
+                }
+                return@withContext FeedDramas(
+                    emptyList(), idx, idx < sources.size || supplyMore, curGen, fingerprint
+                )
+            }
+''', "feed limit cursor v42")
+
+rep(BRIDGE, '''                    } else {
+                        feedOverflow.clear()
+                        feedOverflowGen++
+''', '''                    } else {
+                        feedOverflow.clear()
+                        feedSupply = null // [49v42] 换代清供给状态（分类表/页游标/seen 同池作废）
+                        feedOverflowGen++
+''', "feed supply reset v42")
+
+rep(BRIDGE, '''            staleJobs.forEach { it.cancel() }
+            var i = effectiveStart.coerceIn(0, sources.size)
+''', '''            staleJobs.forEach { it.cancel() }
+            // [49v42] seen 改会话级（本代次 supply 的 seenKeys，仍只在
+            // feedOverflowLock 内写）：跨批去重，随机续供不重复出已刷过的剧。
+            val seen = synchronized(feedOverflowLock) {
+                feedSupplyLocked(gen, fingerprint).seenKeys
+            }
+            var i = effectiveStart.coerceIn(0, sources.size)
+            // [49v42] 游标编码：源阶段 nextIndex=源下标；源走完后
+            // nextIndex=sources.size+续供轮次+1 单调递增，VM 不把续供空批
+            // 误判游标不推进而连击判到底。
+            val cursorRound = if (effectiveStart > sources.size) {
+                effectiveStart - sources.size
+            } else {
+                0
+            }
+            fun nextIndexNow(): Int =
+                if (i < sources.size) i else sources.size + cursorRound + 1
+''', "feed seen cursor v42")
+
+rep(BRIDGE, '''                            // [49v38] seen 只在 feedOverflowLock 内写（前台/后台/drain 同锁）。
+                            if (seen.add(item.sourceKey + "|" + item.id)) out.add(item)
+''', '''                            // [49v38] seen 只在 feedOverflowLock 内写（前台/后台/drain 同锁）。
+                            // [49v42] seen 会话级后池中剧入池时已标记，drain 无条件
+                            // 取出（取消回池头的剧同理），只补标记不判重复丢弃。
+                            seen.add(item.sourceKey + "|" + item.id)
+                            out.add(item)
+''', "feed drain seen v42")
+
+rep(BRIDGE, '''                    // [49v40] hasMore 的池存货只认本代次同指纹池，不拿换代后的新池误报。
+                    (feedOverflowGen == gen && feedOverflowFingerprint == fingerprint &&
+                        feedOverflow.isNotEmpty()) || feedWindows.any { window ->
+                        window.gen == gen &&
+                            (!window.producersDone || window.sent.get() > window.received.get())
+                    }
+''', '''                    // [49v40] hasMore 的池存货只认本代次同指纹池，不拿换代后的新池误报。
+                    // [49v42] 供给口径：还有未试分类页或 home 可重试，池空也算没到底，
+                    // append 会进续供轮随机抽页回补。
+                    (feedOverflowGen == gen && feedOverflowFingerprint == fingerprint &&
+                        feedOverflow.isNotEmpty()) || feedWindows.any { window ->
+                        window.gen == gen &&
+                            (!window.producersDone || window.sent.get() > window.received.get())
+                    } || feedSupplyHasMoreLocked(gen, fingerprint, sources)
+''', "feed hasMore supply v42")
+
+rep(BRIDGE, '''                            fetchFeedSource(src) { batch ->
+''', '''                            fetchFeedSource(src, gen, fingerprint) { batch -> // [49v42]
+''', "feed producer call v42")
+
+rep(BRIDGE, '''                        return@withContext FeedDramas(out.take(limit), i, hasMoreNow(), gen, fingerprint)
+''', '''                        return@withContext FeedDramas(
+                            out.take(limit), nextIndexNow(), hasMoreNow(), gen, fingerprint
+                        ) // [49v42] 游标轮次编码
+''', "feed drain return cursor v42")
+
+# ===== 6) 续供轮：源窗走完、池吃空后随机抽源/分类/未试页回补 =====
+rep(BRIDGE, '''                    if (windowDrained) {
+                        windowState.collectorDone = true
+                    } else {
+                        // [49v37] 本窗剩余批次后台收进溢出池（含已排队与生产者后到的），不取消生产者。
+                        launchOverflowCollector(channel, producers, closer, windowState)
+                    }
+                }
+            } catch (e: CancellationException) {
+''', '''                    if (windowDrained) {
+                        windowState.collectorDone = true
+                    } else {
+                        // [49v37] 本窗剩余批次后台收进溢出池（含已排队与生产者后到的），不取消生产者。
+                        launchOverflowCollector(channel, producers, closer, windowState)
+                    }
+                }
+                // [49v42] 续供轮：源窗走完、溢出池吃空仍不够 limit 时，随机抽
+                // 源/分类/未试页码（1..20）并行回补，不只顺序翻第 1 页；home
+                // 失败源以 6s 超时重试一轮，成功后分类页进入随机抽取。每任务
+                // 进批最多 8 部、余量入溢出池；空页/重复/报错登记页游标换页
+                // 重试，任务数与时限有界，抽完所有页 hasMore 真 false。
+                if (out.size < limit) {
+                    val refillDeadlineMs = System.currentTimeMillis() +
+                        if (effectiveStart == 0) 2500L else FEED_REFILL_DEADLINE_MS
+                    var refillTasksDone = 0
+                    while (out.size < limit && refillTasksDone < FEED_REFILL_MAX_TASKS &&
+                        System.currentTimeMillis() < refillDeadlineMs
+                    ) {
+                        val tasks = pickFeedRefillTasks(
+                            gen, fingerprint, sources,
+                            minOf(
+                                FEED_REFILL_TASKS_PER_ROUND,
+                                FEED_REFILL_MAX_TASKS - refillTasksDone
+                            )
+                        )
+                        if (tasks.isEmpty()) break
+                        refillTasksDone += tasks.size
+                        val results = coroutineScope {
+                            tasks.map { task ->
+                                async(Dispatchers.IO) {
+                                    val cls = task.cls
+                                    if (cls == null) {
+                                        recordFeedHomeAttempt(gen, fingerprint, task.src.key)
+                                        try {
+                                            val homeRes = homeResult(task.src.key, 6000L)
+                                            val classes =
+                                                if (homeRes.error == DramaError.NONE) {
+                                                    feedClassesFor(task.src, homeRes.home.classes)
+                                                } else {
+                                                    null
+                                                }
+                                            recordFeedHome(
+                                                gen, fingerprint, task.src, classes
+                                            )
+                                            FeedRefillResult(
+                                                task, homeRes.home.items, homeRes.error
+                                            )
+                                        } finally {
+                                            clearFeedHomeInFlight(
+                                                gen, fingerprint, task.src.key
+                                            )
+                                        }
+                                    } else {
+                                        val result = categoryResult(
+                                            task.src.key, cls.id, task.page, emptyMap(), 2500L
+                                        )
+                                        FeedRefillResult(task, result.items, result.error)
+                                    }
+                                }
+                            }.map { it.await() }
+                        }
+                        for (result in results.shuffled()) {
+                            val cls = result.task.cls
+                            val newItems = synchronized(feedOverflowLock) {
+                                result.items.shuffled().filter { item ->
+                                    seen.add(item.sourceKey + "|" + item.id)
+                                }
+                            }
+                            if (cls != null) {
+                                recordFeedCategoryOutcome(
+                                    gen, fingerprint, result.task.src.key, cls.id,
+                                    result.task.page, result.error,
+                                    result.items.isEmpty(),
+                                    result.items.isNotEmpty() && newItems.isEmpty()
+                                )
+                            }
+                            var index = 0
+                            while (index < newItems.size && out.size < limit &&
+                                index < FEED_REFILL_PER_TASK_TAKE
+                            ) {
+                                out.add(newItems[index])
+                                index++
+                            }
+                            if (index < newItems.size) {
+                                synchronized(feedOverflowLock) {
+                                    if (feedOverflowGen == gen &&
+                                        feedOverflowFingerprint == fingerprint
+                                    ) {
+                                        while (index < newItems.size) {
+                                            feedOverflow.addLast(newItems[index])
+                                            index++
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+''', "feed refill v42")
+
+rep(BRIDGE, '''            out.shuffle()
+            FeedDramas(out.take(limit), i, hasMoreNow(), gen, fingerprint)
+''', '''            out.shuffle()
+            // [49v42] 游标轮次编码（见 nextIndexNow），hasMore 含供给口径。
+            FeedDramas(out.take(limit), nextIndexNow(), hasMoreNow(), gen, fingerprint)
+''', "feed final cursor v42")
+# [49v42] 播放/detail 组片段（推荐滑几部划不动，像抖音一直能刷），嵌入 49 脚本 v42 python 块使用：
+# 依赖外层 helper 签名 rep(key, old, new, label)（texts/load/fail 与写回由宿主块负责）；
+# rep 先查 new 已在文本则跳过、否则 assert old 次数==1 未命中 fail，逐条幂等可重入。
+# 锚点全部对 v41 生成态（drama49_v41/sim/avbox）核对唯一；new 保留被改行上的旧标记。
+# 核对结论：DramaItem 无 type 字段（只有 sourceKey/sourceName/id/title/pic/remark），
+# 源类型只能经 ApiConfig.get().getSource(sourceKey)?.type 取（SourceBean.type，DetailLoader 同口径：
+# type3=蜘蛛，type0/1/4=API）；getDetail 的 fallback 只改底层超时（蜘蛛 BoundedCall/extend 拉取
+# fallback=true 时 6s、false 时 playTimeoutSeconds 默认 15s），不改源选择。
+# 改动点：
+#  1) detail 预算分级：蜘蛛 type3/type4 给 12s 且 fallback=false（底层不再 6s 先杀），普通源 6s；
+#     判死不再 cancelDetail（会连迟到回包一起杀），token 转入迟到表宽限 12s，
+#     迟到回包仍在预解窗附近（当前剧起 +7 队列位内）接受建页，失败不重复计数；
+#     手动暂停/选剧列表 emitPlay 守卫、身份校验原样保留。
+#  2) 预解窗当前+2 扩大到当前+4（slots 3->5）；append 提前到剩 4 页触发
+#     （needMorePages/ensureNextResolved 的 size-2 -> size-4），且 append 与 detail 预解并行
+#     （原先有候选/在途就 return 等回包，队尾库存被 detail 速度卡住），
+#     前方可用库存（已解/可重试）>=8 时不拉批防囤积。
+#  3) 空 append 退避：空转连击 1/2 次先 delay 1.5s/3s 再拉，不再三连击瞬间判到底；
+#     判到底（hasMore=false/连击满）后 20s 自动复探一次（复探再到底则再排，有界不空转），
+#     队尾占位页提供手动重试入口 retryTail（清连击/到底标记立即 resolve+append）。
+#  4) append 加 20s 超时（withTimeoutOrNull，超时按失败连击退避），不再无限锁死 appendInFlight。
+#  5) pager 队尾占位页：非单剧且有页时 pageCount = pages.size+1，占位页只挂在队尾、
+#     不移位已有页身份/索引；占位页转圈+文案+重试按钮，滑到占位页触发 onTailPlaceholderSeen
+#     （到底时节流复探、未到底走续拉）；占位页被新页顶替（settled 不变、无 settled 事件）时
+#     按 prevPagesSize 守卫补 onPageSelected，只认“原占位位变真页”，不误伤竞速插入的身份修正。
+# 标记注释一律独立行或行尾闭合符号之后，不吃同行分隔符。
+
+VM = "app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt"
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt"
+STRINGS = "app/src/main/res/values/strings.xml"
+
+# ===== 1) VM import：ApiConfig（查源 type）+ withTimeoutOrNull（append 超时） =====
+rep(VM, '''import com.github.avbox.osc.R
+''', '''import com.github.avbox.osc.R
+import com.github.avbox.osc.api.ApiConfig // [49v42] detail 预算分级查源 type（DramaItem 无 type 字段）
+''', "1 import ApiConfig")
+rep(VM, '''import kotlinx.coroutines.withContext
+''', '''import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull // [49v42] append 超时防锁死
+''', "1 import withTimeoutOrNull")
+
+# ===== 2) VM 状态：迟到 detail 表 + 队尾复探 job/节流时刻 =====
+rep(VM, '''    private var appendEmptyStreak = 0
+    private var appendFailStreak = 0
+''', '''    private var appendEmptyStreak = 0
+    private var appendFailStreak = 0
+    // [49v42] 迟到 detail 表（token -> dramaKey）：预算判死后宽限 12s，窗内迟到回包仍接受；
+    // 队尾复探 job（判到底后 20s 自动复探）与占位页复探节流时刻。
+    private val detailLate = mutableMapOf<Int, String>()
+    private var tailReprobeJob: Job? = null
+    private var lastTailRetryMs = 0L
+''', "2 late/reprobe state")
+
+# ===== 3) invalidateInFlight 清迟到表/复探（旧代次迟到回包不落新队列） =====
+rep(VM, '''        cancelDetailRetryTimers() // [49v38] 条目8：旧代次冷却定时器一并取消
+        detailPending.clear()
+        resolveInFlight = null
+        sourceViewModel.cancelDetail()
+''', '''        cancelDetailRetryTimers() // [49v38] 条目8：旧代次冷却定时器一并取消
+        detailPending.clear()
+        detailLate.clear() // [49v42] 旧代次迟到回包一并作废
+        tailReprobeJob?.cancel(); tailReprobeJob = null // [49v42] 旧代次复探取消
+        resolveInFlight = null
+        sourceViewModel.cancelDetail()
+''', "3 invalidate clears late/reprobe")
+
+# ===== 4) needMorePages 剩 4 页触发 + maybeContinueTail append/detail 并行 =====
+rep(VM, '''    private fun needMorePages(): Boolean {
+        if (_singleDramaMode.value || noMoreSources || destroyed) return false
+        if (autoAdvancePending) return true
+        val pages = _pages.value
+        if (pages.isEmpty()) return true
+        return _currentIndex.value >= pages.size - 2
+    }
+
+    private fun maybeContinueTail() {
+        if (!needMorePages()) return
+        if (detailCandidates().isNotEmpty()) {
+            resolveNext()
+            return
+        }
+        if (detailPending.isNotEmpty()) return
+        launchAppend()
+    }
+''', '''    private fun needMorePages(): Boolean {
+        if (_singleDramaMode.value || noMoreSources || destroyed) return false
+        if (autoAdvancePending) return true
+        val pages = _pages.value
+        if (pages.isEmpty()) return true
+        // [49v42] 剩 4 页就续拉（原 size-2 最后 2 页才触发，滑两下就到队尾干等）。
+        return _currentIndex.value >= pages.size - 4
+    }
+
+    private fun maybeContinueTail() {
+        if (!needMorePages()) return
+        if (detailCandidates().isNotEmpty()) resolveNext()
+        // [49v42] append 与 detail 预解并行：原先有候选/在途就 return 等回包，
+        // detail 慢时队尾库存迟迟不补、滑几部就划不动。前方可用库存（已解或可重试）
+        // 不足 8 部才拉批，库存够不囤积；append 在途由 launchAppend 守卫去重。
+        val currentKey = _pages.value.getOrNull(_currentIndex.value)?.dramaKey
+        val currentQueueIdx = if (currentKey == null) -1
+        else dramaQueue.indexOfFirst { dramaKey(it) == currentKey }
+        var stockAhead = 0
+        for (i in (currentQueueIdx + 1) until dramaQueue.size) {
+            val key = dramaKey(dramaQueue[i])
+            if (resolved[key] != null || isDetailRetryable(key)) stockAhead++
+        }
+        if (stockAhead < 8) launchAppend()
+    }
+''', "4 needMore size-4 + parallel append")
+
+# ===== 5) 首批 hasMore=false 也排复探（不只 append 路径） =====
+rep(VM, '''        if (!noMoreSources) launchAppend() // [49v30] 首批先播，其余后台补；[49v36] 带代次
+''', '''        if (!noMoreSources) launchAppend() // [49v30] 首批先播，其余后台补；[49v36] 带代次
+        if (noMoreSources) scheduleTailReprobe() // [49v42] 首批即到底也排 20s 复探，不永久划不动
+''', "5 initial exhausted reprobe")
+
+# ===== 6) append 20s 超时：超时返回 null 走既有失败连击退避 =====
+rep(VM, '''                val more = try {
+                    SubDramaBridge.loadFeedDramas(nextSourceIndex)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+''', '''                val more = try {
+                    // [49v42] append 20s 超时防锁死：原无超时，桥接挂死时 appendInFlight
+                    // 永久占用、队尾再无续拉。超时按失败连击退避（下方 null 分支）。
+                    withTimeoutOrNull(20000L) { SubDramaBridge.loadFeedDramas(nextSourceIndex) }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+''', "6 append timeout 20s")
+
+# ===== 7) 空 append 退避：连击 1/2 次先等 1.5s/3s，不瞬间三连击判到底 =====
+rep(VM, '''                } else if (more.nextIndex <= prevIndex) {
+                    appendEmptyStreak++
+                    if (appendEmptyStreak >= 3) {
+                        noMoreSources = true
+                        break
+                    }
+                } else {
+''', '''                } else if (more.nextIndex <= prevIndex) {
+                    appendEmptyStreak++
+                    if (appendEmptyStreak >= 3) {
+                        noMoreSources = true
+                        break
+                    }
+                    // [49v42] 空 append 退避：原循环无间隔三连击瞬间判到底且队尾无恢复；
+                    // 现连击 1/2 次先等 1.5s/3s 给桥接池回填时间，仍近队尾才等。
+                    if (needMorePages()) delay(1500L * appendEmptyStreak)
+                } else {
+''', "7 empty append backoff")
+
+# ===== 8) append 收尾判到底排自动复探 =====
+rep(VM, '''                if (!isStale(gen)) {
+                    maybeFinishLoading()
+''', '''                if (!isStale(gen)) {
+                    maybeFinishLoading()
+                    scheduleTailReprobe() // [49v42] 判到底（hasMore=false/连击满）20s 后自动复探
+''', "8 append finally schedule reprobe")
+
+# ===== 9) 预解窗 slots 3 -> 5（当前+4） =====
+rep(VM, '''    // [49v36] 条目5：预解窗候选。当前剧起共 3 个槽位（当前+2）：已解占槽、失败不占槽（窗滑过死剧找可播的）、
+''', '''    // [49v36][49v42] 条目5：预解窗候选。当前剧起共 5 个槽位（当前+4，原当前+2 滑几部就追上解析速度）：已解占槽、失败不占槽（窗滑过死剧找可播的）、
+''', "9 window comment +4")
+rep(VM, '''        var slots = 3
+''', '''        var slots = 5 // [49v42] 预解窗当前+4（原 3 槽当前+2）
+''', "9 window slots 5")
+
+# ===== 10) detail 分级/迟到窗/队尾复探 helper（插在 resolveNext 注释前） =====
+rep(VM, '''    // [49v36] 条目5：detail 首屏竞速。窗内候选（至多当前+2）并发发起，谁先回谁先建页，不再一部接一部串行等；
+''', '''    // [49v42] 源类型：DramaItem 无 type 字段，经 ApiConfig 查 SourceBean.type
+    // （DetailLoader 同口径：3=蜘蛛，0/1/4=API）；查不到按普通源处理。
+    private fun detailSourceType(item: SubDramaBridge.DramaItem): Int? = try {
+        ApiConfig.get().getSource(item.sourceKey)?.type
+    } catch (_: Exception) {
+        null
+    }
+
+    // [49v42] 迟到回包接受窗：仍在当前剧起 +7 队列位内（预解窗 5 槽 + 死剧跳过余量）
+    // 才接受建页；已滑过/离窗太远的迟到包丢弃，不把旧剧插回当前附近。单剧只认锁定剧。
+    private fun isLateDetailInWindow(key: String): Boolean {
+        if (_singleDramaMode.value) return key == singleDramaKey
+        val idx = dramaQueue.indexOfFirst { dramaKey(it) == key }
+        if (idx < 0) return false
+        val currentKey = _pages.value.getOrNull(_currentIndex.value)?.dramaKey
+        var startIdx = if (currentKey == null) 0
+        else dramaQueue.indexOfFirst { dramaKey(it) == currentKey }
+        if (startIdx < 0) startIdx = 0
+        return idx in startIdx..(startIdx + 7)
+    }
+
+    // [49v42] 判到底自动复探：hasMore=false/连击满判到底后 20s 复探一次（桥接池可能回填、
+    // 源可能恢复）；复探再到底由 append 收尾再排，有界不空转。用户不在队尾时只清到底标记，
+    // 滑到队尾 needMorePages 自然触发续拉。代次变化/单剧/销毁不复探。
+    private fun scheduleTailReprobe() {
+        if (_singleDramaMode.value || destroyed || !noMoreSources) return
+        tailReprobeJob?.cancel()
+        val gen = loadGeneration
+        tailReprobeJob = viewModelScope.launch {
+            delay(20000L)
+            tailReprobeJob = null
+            if (isStale(gen) || _singleDramaMode.value || !noMoreSources) return@launch
+            appendEmptyStreak = 0
+            appendFailStreak = 0
+            noMoreSources = false
+            resolveNext()
+            maybeContinueTail()
+        }
+    }
+
+    // [49v42] 队尾手动重试（占位页按钮）：清连击/到底标记立即预解+拉批，真实重试不是假按钮。
+    fun retryTail() {
+        if (_singleDramaMode.value || destroyed) return
+        tailReprobeJob?.cancel(); tailReprobeJob = null
+        appendEmptyStreak = 0
+        appendFailStreak = 0
+        noMoreSources = false
+        lastTailRetryMs = System.currentTimeMillis()
+        resolveNext()
+        launchAppend()
+    }
+
+    // [49v42] 滑到队尾占位页：未到底走正常续拉；已到底节流复探（10s 内不重复清连击，
+    // 防来回滑占位页刷请求）；append/detail 在途时等其收尾路径续拉，不叠加触发。
+    fun onTailPlaceholderSeen() {
+        if (_singleDramaMode.value || destroyed) return
+        if (appendInFlight || detailPending.isNotEmpty()) return
+        if (!noMoreSources) {
+            maybeContinueTail()
+            return
+        }
+        if (System.currentTimeMillis() - lastTailRetryMs < 10000L) return
+        retryTail()
+    }
+
+    // [49v36] 条目5：detail 首屏竞速。窗内候选（至多当前+4）并发发起，谁先回谁先建页，不再一部接一部串行等；
+''', "10 detail/tail helpers")
+
+# ===== 11) resolveNext 预算分级 + 判死转迟到表（不 cancelDetail 杀迟到包） =====
+rep(VM, '''            val token = ++detailRequestToken
+            detailPending[token] = key
+            detailTimeoutJobs[token] = viewModelScope.launch {
+                delay(6000)
+                if (gen != loadGeneration) return@launch
+                if (detailPending.remove(token) == null) return@launch
+                detailTimeoutJobs.remove(token)
+                markDetailFailed(key)
+                if (detailPending.isEmpty()) sourceViewModel.cancelDetail()
+                syncResolveInFlight()
+                resolveNext()
+                maybeContinueTail() // [49v38] 条目2：detail 全失败判死后自动续拉下一批
+                maybeFinishLoading()
+            }
+            sourceViewModel.getDetail(next.sourceKey, next.id, true, token)
+''', '''            val token = ++detailRequestToken
+            detailPending[token] = key
+            // [49v42] 预算分级：蜘蛛 type3/type4 本就慢，给 12s 且 fallback=false
+            // （底层 BoundedCall/extend 不再 6s 先杀，改 playTimeoutSeconds 默认 15s）；
+            // 普通源 6s。原全源 6s 判死成批砍剧，慢源整批进冷却划不动。
+            val sourceType = detailSourceType(next)
+            val slowSource = sourceType == 3 || sourceType == 4
+            detailTimeoutJobs[token] = viewModelScope.launch {
+                delay(if (slowSource) 12000L else 6000L)
+                if (gen != loadGeneration) return@launch
+                if (detailPending.remove(token) == null) return@launch
+                // [49v42] 判死转迟到表宽限 12s：窗滑过它继续找可播的，但迟到回包
+                // 仍在窗内可接受建页；不再 cancelDetail（会连迟到回包一起杀，
+                // 底层靠自身 BoundedCall/siteGet 超时收尾）。
+                detailLate[token] = key
+                markDetailFailed(key)
+                syncResolveInFlight()
+                resolveNext()
+                maybeContinueTail() // [49v38] 条目2：detail 全失败判死后自动续拉下一批
+                maybeFinishLoading()
+                delay(12000L)
+                detailLate.remove(token)
+                detailTimeoutJobs.remove(token)
+            }
+            sourceViewModel.getDetail(next.sourceKey, next.id, !slowSource, token)
+''', "11 detail budget graded + late table")
+
+# ===== 12) onDetailResult 接受窗内迟到回包（失败不重复计数） =====
+rep(VM, '''        val token = data.detailToken ?: return
+        val key = detailPending.remove(token) ?: return // [49v36] token 已摘（判死/代次失效）的迟到回包直接丢弃
+        detailTimeoutJobs.remove(token)?.cancel()
+''', '''        val token = data.detailToken ?: return
+        val pendingKey = detailPending.remove(token)
+        val lateKey = if (pendingKey == null) detailLate.remove(token) else null
+        val key = pendingKey ?: lateKey ?: return // [49v36] token 已摘（代次失效/宽限过期）丢弃
+        if (lateKey != null) {
+            // [49v42] 迟到回包仍在预解窗内才接受；判死时已记一次失败，
+            // 先回退计数，下方失败分支再记不重复、成功分支清账。
+            if (destroyed || !isLateDetailInWindow(key)) {
+                detailTimeoutJobs.remove(token)?.cancel()
+                return
+            }
+            failedAttempts[key] = ((failedAttempts[key] ?: 1) - 1).coerceAtLeast(0)
+        }
+        detailTimeoutJobs.remove(token)?.cancel()
+''', "12 accept late detail in window")
+
+# ===== 13) ensureNextResolved 剩 4 页触发（与 needMorePages 同口径） =====
+rep(VM, '''        resolveNext()
+        if (index >= _pages.value.size - 2) maybeContinueTail()
+''', '''        resolveNext()
+        if (index >= _pages.value.size - 4) maybeContinueTail() // [49v42] 剩 4 页触发续拉（原 size-2）
+''', "13 ensureNext size-4")
+
+# ===== 14) destroy 清迟到表/复探 =====
+rep(VM, '''        cancelDetailRetryTimers() // [49v38] 条目8：冷却定时器随 destroy 取消
+        detailPending.clear()
+        resolveInFlight = null
+''', '''        cancelDetailRetryTimers() // [49v38] 条目8：冷却定时器随 destroy 取消
+        detailPending.clear()
+        detailLate.clear() // [49v42] 迟到表随 destroy 清空
+        tailReprobeJob?.cancel(); tailReprobeJob = null // [49v42] 复探随 destroy 取消
+        resolveInFlight = null
+''', "14 destroy clears late/reprobe")
+
+# ===== 15) Page 收集单剧模式（占位页只给推荐 feed，单剧末集停住不加占位） =====
+rep(PAGE, '''    val loading by vm.loading.collectAsStateWithLifecycle()
+    val diag by vm.diag.collectAsStateWithLifecycle()
+''', '''    val loading by vm.loading.collectAsStateWithLifecycle()
+    val diag by vm.diag.collectAsStateWithLifecycle()
+    val singleDramaMode by vm.singleDramaMode.collectAsStateWithLifecycle() // [49v42] 队尾占位页单剧不加
+''', "15 page collect singleDramaMode")
+
+# ===== 16) pager pageCount 队尾 +1 占位（已有页索引/身份不动） =====
+rep(PAGE, '''    val pagerState = rememberPagerState(
+        initialPage = currentIndex.coerceIn(0, (pages.size - 1).coerceAtLeast(0)),
+        pageCount = { pages.size },
+    )
+''', '''    val pagerState = rememberPagerState(
+        initialPage = currentIndex.coerceIn(0, (pages.size - 1).coerceAtLeast(0)),
+        // [49v42] 队尾加载占位页：非单剧且有页时多一页挂队尾（转圈+重试），
+        // 不再硬停无提示；占位只在末尾，已有页索引/身份不移位。
+        pageCount = { pages.size + if (!singleDramaMode && pages.isNotEmpty()) 1 else 0 },
+    )
+''', "16 pager tail placeholder count")
+
+# ===== 17) 占位页触发复探 + 占位位变真页补 onPageSelected =====
+rep(PAGE, '''    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }.collect { page ->
+            // [49v40] B16 程序化滚页中间页不通知 VM（不清最后切集命令），
+            // 落定由 scroll 收集端显式通知；手动滑页照常通知。
+            if (!programmaticScroll) vm.onPageSelected(page)
+        }
+    }
+''', '''    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }.collect { page ->
+            // [49v40] B16 程序化滚页中间页不通知 VM（不清最后切集命令），
+            // 落定由 scroll 收集端显式通知；手动滑页照常通知。
+            if (!programmaticScroll) vm.onPageSelected(page)
+        }
+    }
+    // [49v42] 占位页被新页顶替时 settledPage 数值不变、无 settled 事件，补通知 VM
+    // 切到该真页；prevPagesSize 守卫只认“原占位位变真页”（settled >= 旧页数），
+    // 竞速插入修正 index 时 settled 在旧页表内，不误触 onPageSelected 顶掉身份修正。
+    var prevPagesSize by remember { mutableStateOf(pages.size) }
+    LaunchedEffect(pages.size) {
+        val settled = pagerState.settledPage
+        if (prevPagesSize > 0 && prevPagesSize <= settled && settled < pages.size) {
+            vm.onPageSelected(settled)
+        }
+        prevPagesSize = pages.size
+    }
+    // [49v42] 滑到队尾占位页触发续拉/节流复探（VM 内守卫在途与到底状态）。
+    LaunchedEffect(pagerState.settledPage, pages.size, singleDramaMode) {
+        if (!singleDramaMode && pages.isNotEmpty() && pagerState.settledPage >= pages.size) {
+            vm.onTailPlaceholderSeen()
+        }
+    }
+''', "17 placeholder seen + convert guard")
+
+# ===== 18) 占位页 UI：转圈 + 文案 + 手动重试 =====
+rep(PAGE, '''            ) { pageIndex ->
+                val page = pages.getOrNull(pageIndex) ?: return@VerticalPager
+''', '''            ) { pageIndex ->
+                if (pageIndex >= pages.size) {
+                    // [49v42] 队尾加载占位页：转圈+文案+手动重试入口，
+                    // 滑到这里不再硬停无提示；重试清到底标记立即续拉（VM retryTail）。
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(40.dp),
+                                color = Color.White,
+                            )
+                            Text(
+                                text = stringResource(R.string.drama_feed_loading_more),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.padding(top = 12.dp, bottom = 16.dp),
+                            )
+                            Button(onClick = { vm.retryTail() }) {
+                                Text(stringResource(R.string.common_retry))
+                            }
+                        }
+                    }
+                    return@VerticalPager
+                }
+                val page = pages.getOrNull(pageIndex) ?: return@VerticalPager
+''', "18 placeholder UI")
+
+# ===== 19) 占位页文案 string =====
+rep(STRINGS, '''    <string name="drama_feed_no_intro">暂无简介</string>
+''', '''    <string name="drama_feed_no_intro">暂无简介</string>
+    <string name="drama_feed_loading_more">正在为你找更多短剧…</string>
+''', "19 loading_more string")
+# [49v42] 黑屏组片段（有声音无画面），嵌入 49 脚本尾部 v42 python 块使用：
+# 依赖外层 helper 签名 rep(key, old, new, label)（texts/load/fail 与写回由宿主块负责）；
+# rep 先查 new 已在文本则跳过、否则 assert old 次数==1 未命中 fail，逐条幂等可重入。
+# 根因（v41 生成态核对）：推荐 feed 不保活（DramaHomePage 只在 RECOMMEND 时组合
+# DramaFeedPage），切剧库/历史容器 detach、SurfaceView surface 销毁；回推荐
+# selectHomeTab(RECOMMEND) 两条路径走 clearHostSuspendedWithoutResume()+ensurePlaying()，
+# 不走 hostResume()，而渲染重建 rebuildRenderViewAfterBackground()（内调
+# kernelView.rebuildRenderView(1)）只在 hostResume 且 hostSuspended&&!handedOver 时触发，
+# 清标记把重建条件一并清掉，后续续播/重播只出声不出画。同类只清标记路径：
+# DramaFeedActivity.onFeedListJumped（选剧点卡）、两 Activity onResume 手动暂停分支、
+# DramaFeedActivity.onFeedListClosed/返回键关列表的手动暂停分支。
+# 修法：不在 7 处调用点逐个补，而是改 clearHostSuspendedWithoutResume 本体一处——
+# 该方法本就是 [49v40] 为短剧新增、全仓调用方只有 DramaHomeActivity(3 处)与
+# DramaFeedActivity(4 处)，主体无其他调用方。清标记前先记 wasSuspended
+# (= hostSuspended && !handedOver，与 hostResume 的 resumedFromBackground 同条件），
+# 清标记后 wasSuspended 时显式 rebuildRenderViewAfterBackground() 再由调用方续播，
+# 于是所有「清标记后续播/等新剧/手动暂停待播」路径统一带重建恢复。
+# 不破坏手动暂停守卫：rebuildRenderViewAfterBackground 只重建渲染视图
+# （PlayerKernelView.rebuildRenderView(1)：换 Surface 工厂+addDisplay+恢复缩放/尺寸，
+# 新 SurfaceView 在容器 reattach 时 surfaceCreated 重新 setDisplay 绑定），
+# 不调 resume/start，暂停态不出声；其既有守卫（mediaPlayer 为空、engine 当前页
+# 不是本容器、startedPlaybackKey 为空、配置 pr!=1 非 Surface）原样保留，
+# handedOver 时不重建（引擎归别的页，attachedPage 守卫亦会拦）。
+# 标记注释一律独立行，不吃同行分隔符；new 保留旧 [49v40] 标记。
+
+# ===== 黑屏：clearHostSuspendedWithoutResume 清标记后补渲染重建 =====
+rep("app/src/main/java/com/github/avbox/osc/ui/player/PlayContainer.kt", '''    // [49v40] B7/B13/B14 只清宿主暂停标记不恢复声音：手动暂停/点卡跳新剧时
+    // 配对 hostPause 的 lifecyclePaused/hostSuspended 残留，又不先出声。
+    fun clearHostSuspendedWithoutResume() {
+        hostSuspended = false
+        if (playerController != null) playerController.setLifecyclePaused(false)
+    }
+''', '''    // [49v40] B7/B13/B14 只清宿主暂停标记不恢复声音：手动暂停/点卡跳新剧时
+    // 配对 hostPause 的 lifecyclePaused/hostSuspended 残留，又不先出声。
+    // [49v42] 黑屏修：清标记会把 hostResume 的重建条件（hostSuspended）一并清掉，
+    // 容器 detach 时已销毁的 surface 再无人重建，续播有声无画。故清标记前先记
+    // wasSuspended（与 hostResume 的 resumedFromBackground 同条件），清后显式
+    // rebuildRenderViewAfterBackground()（内调 rebuildRenderView(1)，守卫不变）
+    // 再由调用方 ensurePlaying 续播；重建只换渲染视图不 resume/start，
+    // 手动暂停路径仍不出声。覆盖回推荐 tab、选剧点卡、手动暂停回前台/关列表全路径。
+    fun clearHostSuspendedWithoutResume() {
+        val wasSuspended = hostSuspended && !handedOver
+        hostSuspended = false
+        if (playerController != null) playerController.setLifecyclePaused(false)
+        if (wasSuspended) rebuildRenderViewAfterBackground()
+    }
+''', "42 clear suspended rebuild render")
+
+# ===== v42 收尾断言 =====
+for key, text in texts.items():
+    if "[49v42]" not in text and "drama_feed_loading_more" not in text:
+        fail("post-assert missing marker: " + key)
+    if key.endswith(".kt"):
+        for a, b in [("(", ")"), ("{", "}"), ("[", "]")]:
+            if text.count(a) != text.count(b):
+                fail("bracket imbalance " + key + " " + a + b)
+        for line in text.splitlines():
+            if "//" in line and line.split("//", 1)[0].strip():
+                after = line.split("//", 1)[1]
+                if "49v42" in after and (after.rstrip().endswith(",") or after.rstrip().endswith(")")):
+                    fail("comment eats delimiter: " + line.strip()[:120])
+
+for key, text in texts.items():
+    p = pathlib.Path(key)
+    if p.read_text(encoding="utf-8") != text:
+        p.write_text(text, encoding="utf-8", newline="\n")
+print("[49v42] applied to " + str(len(texts)) + " files")
+PYEOF49V42
+grep -q "49v42" "$BRIDGE" || die "[49v42] 收尾：桥接标记缺失"
+grep -q "49v42" "$FEED_VM" || die "[49v42] 收尾：VM标记缺失"
+grep -q "49v42" "$FEED_PAGE" || die "[49v42] 收尾：feed页标记缺失"
+grep -q "49v42" "app/src/main/java/com/github/avbox/osc/ui/player/PlayContainer.kt" || die "[49v42] 收尾：PlayContainer标记缺失"
+info "[49v42] 池子扩大任意取+黑屏修完成"
