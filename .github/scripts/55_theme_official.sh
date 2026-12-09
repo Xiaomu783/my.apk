@@ -16,6 +16,8 @@
 # 默认莫奈直用系统方案、复位含模式/纯黑去双入口、纯黑不被海报覆盖、无彩海报不染色、
 # 下拉锚点 BottomEnd 向下展开不截断+选中态、KV 兜底批量落盘、缓存有界、window 背景跟随、
 # 版本胶囊字色配对、死代码清理、守卫补全。
+# [55v7] 主题对比度整改：副标题去 alpha、玻璃胶囊联动色+alpha 下限、底栏垫底、
+# 分区罩纱保对比、质感 SPEC 显示值、色圆选中描边、pill 跟 App 主题。
 set -e
 cd avbox
 python3 - <<'PYEOF'
@@ -1322,3 +1324,151 @@ grep -F -q "[55v6]" app/src/main/java/com/github/avbox/osc/ui/components/HomeBac
 grep -F -q "backdropContainer) // [55v6]" app/src/main/java/com/github/avbox/osc/ui/page/HomePage.kt || { echo "[55v6] 收尾缺胶囊联动"; exit 1; }
 grep -F -q "val contentColor = scheme.onSurface" app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt || { echo "[55v6] 收尾缺版本胶囊字色"; exit 1; }
 grep -F -q "theme_spec_cmf_hint" app/src/main/res/values/strings.xml || { echo "[55v6] 收尾缺 strings"; exit 1; }
+python3 - <<'PYEOF'
+import pathlib, sys
+def die(m): print("[55v7] ERROR " + m); sys.exit(1)
+def read(p):
+    f = pathlib.Path(p)
+    if not f.exists(): die("缺失文件 " + p)
+    return f.read_text(encoding="utf-8")
+def rep(s, old, new, label):
+    n = s.count(old)
+    if n != 1: die("%s 锚点异常（期望 1，实际 %d）" % (label, n))
+    return s.replace(old, new, 1)
+
+BASE = "app/src/main/java/com/github/avbox/osc/"
+PAGE = BASE + "ui/page/ThemeSettingsPage.kt"
+page = read(PAGE)
+if "[55v7]" in page:
+    for p in [
+        BASE + "ui/page/SettingsAppInfoCard.kt",
+        BASE + "ui/components/GlassTopBar.kt",
+        BASE + "ui/navbar/FloatingNavBar.kt",
+        BASE + "ui/page/MainScreen.kt",
+        BASE + "ui/components/HomeHeroBackdrop.kt",
+    ]:
+        if "[55v7]" not in read(p): die("已标记但 %s 缺 [55v7]" % p)
+    print("[55v7] 已应用，跳过"); sys.exit(0)
+
+# ---- 1 HarBox 副标题去 alpha：浅色质感等组合下 0.75 必跌破 4.5 ----
+p = BASE + "ui/page/SettingsAppInfoCard.kt"; s = read(p)
+s = rep(s, """                    text = stringResource(R.string.settings_app_tagline),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = contentColor.copy(alpha = 0.75f),""",
+        """                    text = stringResource(R.string.settings_app_tagline),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = contentColor, // [55v7] 副标题去 alpha 保对比""", "副标题 alpha")
+pathlib.Path(p).write_text(s, encoding="utf-8")
+
+# ---- 2 玻璃胶囊：容器色用传入 fallbackColor（海报联动色）且 alpha 下限 0.85 ----
+# 估算：深色+亮海报底 alpha 0.85 合成亮度约 0.20，白字对比约 4.4-4.7；
+# 浅色+暗海报底约 0.64，黑字对比远超 4.5。原 surfaceContainer alpha 0.4 仅 1.9-2.7。
+p = BASE + "ui/components/GlassTopBar.kt"; s = read(p)
+s = rep(s, "import com.github.avbox.osc.ui.theme.LiquidGlassState",
+        "import com.github.avbox.osc.ui.theme.AppThemeState\nimport com.github.avbox.osc.ui.theme.LiquidGlassState",
+        "GlassTopBar import")
+s = rep(s, "    val isLightTheme = !isSystemInDarkTheme()",
+        "    val isLightTheme = !AppThemeState.isDark(isSystemInDarkTheme()) // [55v7] 跟 App 主题非系统",
+        "GlassTopBar 明暗")
+s = rep(s, """    val containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(
+        alpha = 0.4f * config.containerAlphaScale
+    )""",
+        """    // [55v7] 玻璃开时也用传入联动色，alpha 下限 0.85 保文字对比
+    val containerColor = fallbackColor.copy(
+        alpha = maxOf(0.4f * config.containerAlphaScale, 0.85f)
+    )""", "玻璃容器色")
+pathlib.Path(p).write_text(s, encoding="utf-8")
+
+# ---- 3 玻璃底栏：容器 alpha 下限 0.85 + pill 明暗跟 App 主题 ----
+p = BASE + "ui/navbar/FloatingNavBar.kt"; s = read(p)
+s = rep(s, "import com.github.avbox.osc.ui.theme.LiquidGlassConfig",
+        "import com.github.avbox.osc.ui.theme.AppThemeState\nimport com.github.avbox.osc.ui.theme.LiquidGlassConfig",
+        "FloatingNavBar import")
+s = rep(s, "    val isLightTheme = !isSystemInDarkTheme()",
+        "    val isLightTheme = !AppThemeState.isDark(isSystemInDarkTheme()) // [55v7] pill 跟 App 主题",
+        "底栏明暗")
+s = rep(s, "        alpha = if (isBlurEnabled) 0.4f * config.containerAlphaScale else 1f",
+        "        alpha = if (isBlurEnabled) maxOf(0.4f * config.containerAlphaScale, 0.85f) else 1f // [55v7] alpha 下限保对比",
+        "底栏容器 alpha")
+pathlib.Path(p).write_text(s, encoding="utf-8")
+
+# ---- 3b 主屏底栏 scrim 垫底：横版首页不再豁免 ----
+p = BASE + "ui/page/MainScreen.kt"; s = read(p)
+s = rep(s, """                val homeHorizontal = HomeSettings.layoutFlow.collectAsStateWithLifecycle().value ==
+                    HomeSettings.HomeLayout.Horizontal
+                if (navAxis == NavAxis.Horizontal && !homeHorizontal) {""",
+        """                if (navAxis == NavAxis.Horizontal) { // [55v7] 横版首页也垫 scrim 保底栏对比""",
+        "底栏 scrim")
+pathlib.Path(p).write_text(s, encoding="utf-8")
+
+# ---- 4 分区/卡片文字压 scrim：提高罩纱 alpha ----
+# 深色+亮海报：reveal 0.90/0.88 合成亮度约 0.16-0.18，白字对比约 4.9-5.3；
+# 原 0.72/0.68 约 2.9。顶部 0.66 配合胶囊自身 0.85 容器达标。
+p = BASE + "ui/components/HomeHeroBackdrop.kt"; s = read(p)
+s = rep(s, "private const val HOME_HERO_BACKDROP_TOP_SCRIM = 0.42f // [55v1]",
+        "private const val HOME_HERO_BACKDROP_TOP_SCRIM = 0.66f // [55v1][55v7] 顶部罩纱保对比", "TOP_SCRIM")
+s = rep(s, "private const val HOME_HERO_BACKDROP_MIN_SCRIM = 0.48f // [55v1]",
+        "private const val HOME_HERO_BACKDROP_MIN_SCRIM = 0.82f // [55v1][55v7] 分区文字区罩纱保对比", "MIN_SCRIM")
+s = rep(s, "    0.33f to 0.72f, // [55v1] scrim 降低，海报模糊底透出",
+        "    0.33f to 0.90f, // [55v1][55v7] 分区文字压罩纱达标", "reveal stop 1")
+s = rep(s, "    1f to 0.68f, // [55v1]",
+        "    1f to 0.88f, // [55v1][55v7]", "reveal stop 2")
+pathlib.Path(p).write_text(s, encoding="utf-8")
+
+# ---- 建议：质感 SPEC 显示值不矛盾 + 主题色圆选中描边/圆边界 ----
+s = page
+s = rep(s, "import androidx.compose.foundation.background",
+        "import androidx.compose.foundation.background\nimport androidx.compose.foundation.border",
+        "border import")
+s = rep(s, """                        valueText = SpecVersions.firstOrNull { it.first == config.spec }?.second
+                            ?: "SPEC_2026",""",
+        """                        // [55v7] 质感恒 SPEC_2026，显示值不与副标题矛盾
+                        valueText = if (config.style is PaletteStyle.Cmf) {
+                            "SPEC_2026"
+                        } else {
+                            SpecVersions.firstOrNull { it.first == config.spec }?.second
+                                ?: "SPEC_2026"
+                        },""", "SPEC 显示值")
+s = rep(s, """            .then(
+                if (selected) Modifier.background(
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.18f), CircleShape
+                ) else Modifier
+            )
+            .padding(4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+        ) { content() }""",
+        """            .then(
+                // [55v7] 选中描边替代弱光晕，浅色黄/橙圆也分得清
+                if (selected) Modifier.border(
+                    2.dp, MaterialTheme.colorScheme.primary, CircleShape
+                ) else Modifier
+            )
+            .padding(4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .border(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                    CircleShape,
+                )
+        ) { content() }""", "色圆描边")
+if "[55v7]" not in s: die("页面未落 v7 标记")
+pathlib.Path(PAGE).write_text(s, encoding="utf-8")
+print("[55v7] 主题对比度整改已落盘")
+PYEOF
+grep -F -q "[55v7]" app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt || { echo "[55v7] 收尾缺页面标记"; exit 1; }
+grep -F -q "color = contentColor, // [55v7]" app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt || { echo "[55v7] 收尾缺副标题"; exit 1; }
+grep -F -q "fallbackColor.copy(" app/src/main/java/com/github/avbox/osc/ui/components/GlassTopBar.kt || { echo "[55v7] 收尾缺玻璃联动色"; exit 1; }
+grep -F -q "0.85f) else 1f // [55v7]" app/src/main/java/com/github/avbox/osc/ui/navbar/FloatingNavBar.kt || { echo "[55v7] 收尾缺底栏 alpha 下限"; exit 1; }
+grep -F -q "横版首页也垫 scrim" app/src/main/java/com/github/avbox/osc/ui/page/MainScreen.kt || { echo "[55v7] 收尾缺底栏垫底"; exit 1; }
+grep -F -q "HOME_HERO_BACKDROP_MIN_SCRIM = 0.82f" app/src/main/java/com/github/avbox/osc/ui/components/HomeHeroBackdrop.kt || { echo "[55v7] 收尾缺罩纱"; exit 1; }
+echo "[55v7] done"
