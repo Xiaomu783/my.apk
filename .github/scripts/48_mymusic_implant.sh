@@ -1,4 +1,9 @@
 #!/bin/bash
+# [48v27] v1.1.156 三轮构建红修：mergeDebugNativeLibs 红——libffmpegJNI.so 重名。
+#   主体原有 org.jellyfin.media3:media3-ffmpeg-decoder 1.9.0+1 AAR 与 myMusic 新模块
+#   lib-decoder-ffmpeg 同包名 androidx.media3.decoder.ffmpeg、同类同 .so。保留主体
+#   jellyfin AAR（主体解码链不回归，myMusic 的 FfmpegAudioRenderer 由同一 AAR 提供），
+#   去掉 lib-decoder-ffmpeg 的 app 依赖与 settings include。
 # [48v26] myMusic 源码下载地址改指自有 Fork Xiaomu783/myMusic（同一 pin
 #   452edb80，上游 mytv-android/myMusic 删库不影响构建）。
 # [48v25] v1.1.156 二轮构建红修：Manifest merger 红——SuperLyricApi 4.0 AAR
@@ -3752,6 +3757,44 @@ if "package com.github.mytv.music.ui.settings" not in text: die("WallpaperLibrar
 if "com.mytv.mymusic" in text: die("WallpaperLibrary 仍有旧包名")
 print("[48v24] 补丁完成")
 PYEOF48V24
+
+# ============ 9c. [48v27] v1.1.156 三轮构建红修：libffmpegJNI.so 重名 ============
+# 主体原有 jellyfin media3-ffmpeg-decoder AAR 与 myMusic lib-decoder-ffmpeg 模块
+# 同包名同类同 .so，mergeDebugNativeLibs 报 2 files。保留主体 AAR，去模块依赖。
+info "== 9c. [48v27] ffmpeg 重名修 =="
+python3 - <<'PYEOF48V27'
+import pathlib, sys
+def die(msg):
+    print("[48v27] ERROR " + msg, file=sys.stderr); sys.exit(1)
+def load(rel):
+    p = pathlib.Path(rel)
+    if not p.is_file(): die("目标文件缺失 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def drop_line(rel, line):
+    p, text = load(rel)
+    lines = text.split("\n")
+    hits = [ln for ln in lines if ln.strip() == line]
+    if len(hits) > 1: die(rel + " 目标行出现 " + str(len(hits)) + " 次：" + line)
+    if hits:
+        lines = [ln for ln in lines if ln.strip() != line]
+        p.write_text("\n".join(lines), encoding="utf-8")
+        print("[48v27] 已删 " + rel + "：" + line)
+    else:
+        print("[48v27] 已无此行，跳过 " + rel + "：" + line)
+    return p.read_text(encoding="utf-8")
+
+appbg = drop_line("app/build.gradle.kts",
+                  'implementation(project(":lib-decoder-ffmpeg")) // [48v1]')
+if 'project(":lib-decoder-ffmpeg")' in appbg:
+    die("app 仍依赖 lib-decoder-ffmpeg")
+if appbg.count("implementation(libs.media3.ffmpeg.decoder)") != 1:
+    die("主体 jellyfin ffmpeg AAR 依赖不在位或重复")
+settings = drop_line("settings.gradle.kts",
+                     'include(":lib-decoder-ffmpeg") // [48v23] myMusic FFmpeg 音频软解')
+if 'include(":lib-decoder-ffmpeg")' in settings:
+    die("settings 仍 include lib-decoder-ffmpeg")
+print("[48v27] 补丁完成：ffmpeg 只留主体 jellyfin AAR 一份")
+PYEOF48V27
 
 # ============ 10. 收尾断言与汇总 ============
 info "== 10. 收尾断言 =="
