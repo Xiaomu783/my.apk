@@ -1,4 +1,7 @@
 #!/bin/bash
+# [48v28] 审计必须项：移植卡文案改真实版本 v1.1.156 @ 452edb80（源码
+#   Xiaomu783/myMusic Fork，去「与音乐专区并存」）；删关于页「GitHub 镜像源」
+#   摆设行并重编号；多选 Dock 约 80dp 计入 overlayBottom 让位，列表末行不被遮。
 # [48v27] v1.1.156 三轮构建红修：mergeDebugNativeLibs 红——libffmpegJNI.so 重名。
 #   主体原有 org.jellyfin.media3:media3-ffmpeg-decoder 1.9.0+1 AAR 与 myMusic 新模块
 #   lib-decoder-ffmpeg 同包名 androidx.media3.decoder.ffmpeg、同类同 .so。保留主体
@@ -3795,6 +3798,97 @@ if 'include(":lib-decoder-ffmpeg")' in settings:
     die("settings 仍 include lib-decoder-ffmpeg")
 print("[48v27] 补丁完成：ffmpeg 只留主体 jellyfin AAR 一份")
 PYEOF48V27
+
+# ============ 9d. [48v28] 审计必须项修 ============
+info "== 9d. [48v28] 移植卡/镜像行/多选让位 =="
+python3 - <<'PYEOF48V28'
+import pathlib, sys
+def die(msg):
+    print("[48v28] ERROR " + msg, file=sys.stderr); sys.exit(1)
+def load(rel):
+    p = pathlib.Path(rel)
+    if not p.is_file(): die("目标文件缺失 " + rel)
+    return p, p.read_text(encoding="utf-8")
+
+# --- AboutScreen：移植卡文案 + 删镜像源行 ---
+rel = "app/src/main/java/com/github/mytv/music/ui/settings/AboutScreen.kt"
+p, s = load(rel)
+if "[48v28]" in s:
+    if "myMusic v1.1.156 @ 452edb80" not in s: die("AboutScreen 已有 v28 标记但移植卡新文案缺失")
+    if 'title = "GitHub 镜像源",' in s: die("AboutScreen 已有 v28 标记但镜像源行仍在")
+    print("[48v28] AboutScreen 已修，跳过")
+else:
+    pairs = [
+        ('/** [48v2] 移植说明静态卡片', '/** [48v2][48v28] 移植说明静态卡片'),
+        ('"myMusic @ 1c14ca28 · 植入 my.apk"',
+         '"myMusic v1.1.156 @ 452edb80 · 植入 HarBox"'),
+        ('Text("· 本页 myMusic 由 HarBox 主体植入（源码 mytv-android/myMusic @ 1c14ca28），与原有音乐专区并存，互不影响。", style = MaterialTheme.typography.bodyMedium, color = content)',
+         'Text("· 本页 myMusic 由 HarBox 主体植入（源码 Xiaomu783/myMusic Fork，v1.1.156 @ 452edb80）。", style = MaterialTheme.typography.bodyMedium, color = content)'),
+    ]
+    for old, new in pairs:
+        if s.count(old) != 1: die("AboutScreen 锚点出现次数 != 1：" + old[:40])
+        s = s.replace(old, new)
+    # 删镜像源 ListRow 整块（按括号平衡定位）
+    key = 'title = "GitHub 镜像源",'
+    if s.count(key) != 1: die("AboutScreen 镜像源行出现次数 != 1")
+    tpos = s.index(key)
+    start = s.rfind("ListRow(", 0, tpos)
+    if start < 0: die("AboutScreen 镜像源 ListRow 起点未找到")
+    while start > 0 and s[start - 1] in " \t":
+        start -= 1
+    i = s.index("(", start); depth = 0
+    while i < len(s):
+        if s[i] == "(": depth += 1
+        elif s[i] == ")":
+            depth -= 1
+            if depth == 0: break
+        i += 1
+    if depth != 0: die("AboutScreen 镜像源 ListRow 括号不平衡")
+    end = i + 1
+    while end < len(s) and s[end] in " \t": end += 1
+    if end < len(s) and s[end] == "\n": end += 1
+    s = s[:start] + s[end:]
+    # 剩余 5 行重编号 index-1、count 6→5
+    for title, old_idx in [("隐私说明", 1), ("开源许可", 2), ("项目主页", 3),
+                           ("复制诊断信息", 4), ("导出日志文件", 5)]:
+        k = 'title = "' + title + '",'
+        if s.count(k) != 1: die("AboutScreen " + title + " 出现次数 != 1")
+        tp = s.index(k)
+        st = s.rfind("ListRow(", 0, tp)
+        j = s.index("(", st); d = 0
+        while j < len(s):
+            if s[j] == "(": d += 1
+            elif s[j] == ")":
+                d -= 1
+                if d == 0: break
+            j += 1
+        block = s[st:j + 1]
+        oi = "index = " + str(old_idx) + ","
+        if block.count(oi) != 1: die("AboutScreen " + title + " index 锚点 != 1")
+        if block.count("count = 6,") != 1: die("AboutScreen " + title + " count 锚点 != 1")
+        block = block.replace(oi, "index = " + str(old_idx - 1) + ",")
+        block = block.replace("count = 6,", "count = 5,")
+        s = s[:st] + block + s[j + 1:]
+    if 'title = "GitHub 镜像源",' in s: die("AboutScreen 镜像源行未删净")
+    if "1c14ca28" in s: die("AboutScreen 仍残留旧版本 1c14ca28")
+    p.write_text(s, encoding="utf-8")
+    print("[48v28] AboutScreen 移植卡已改真实版本、镜像源行已删并重编号")
+
+# --- AppNavigation：多选 Dock 让位 ---
+rel = "app/src/main/java/com/github/mytv/music/ui/AppNavigation.kt"
+p, s = load(rel)
+old = "window.isPhone -> phoneOverlayHeight(hasMini = selectionDock != null || state.current != null) + navInset"
+new = old + " + if (selectionDock != null) 80.dp else 0.dp // [48v28] 多选 Dock 让位"
+if "[48v28]" in s:
+    if s.count(new) != 1: die("AppNavigation 已有 v28 标记但让位行不符")
+    print("[48v28] AppNavigation 已修，跳过")
+else:
+    if s.count(old) != 1: die("AppNavigation overlayBottom 锚点出现次数 != 1")
+    s = s.replace(old, new)
+    p.write_text(s, encoding="utf-8")
+    print("[48v28] AppNavigation 多选 Dock 80dp 已计入 overlayBottom")
+print("[48v28] 补丁完成")
+PYEOF48V28
 
 # ============ 10. 收尾断言与汇总 ============
 info "== 10. 收尾断言 =="
