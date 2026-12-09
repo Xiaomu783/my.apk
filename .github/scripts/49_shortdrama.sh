@@ -15161,3 +15161,65 @@ grep -q 'navigationBarsPadding' "$CLASSIFY" || die "[49v33] 收尾：归类页�
 grep -q 'DramaHistoryPlayBadgeSize = 28.dp' "$HISTORY_PAGE" || die "[49v33] 收尾：历史播放按钮未缩小"
 grep -q 'primaryContainer' "$HISTORY_PAGE" || die "[49v33] 收尾：历史播放按钮未弱化"
 info "[49v33] 短剧视觉还原补充清单完成"
+
+# === 49 v34 构建红修（2026-12-09）：48v29 后 MYMUSIC 内容分支是多行块，v1 把 SETTINGS 分支行移到 MYMUSIC 行之后会插进块内，致 when 缺 SETTINGS 分支 + 块内 Unexpected tokens；尾块把 SETTINGS 移到 MYMUSIC 块闭合之后 ===
+python3 - "$MS" <<'PYEOF49V34'
+import sys
+
+ms_file = sys.argv[1]
+with open(ms_file, 'r', encoding='utf-8') as f:
+    lines = f.read().split('\n')
+
+
+def find_one(token):
+    idx = [i for i, ln in enumerate(lines) if token in ln]
+    assert len(idx) == 1, "[49v34] 锚点不是唯一：" + token + " 共 " + str(len(idx)) + " 行"
+    return idx[0]
+
+
+def block_end(start):
+    depth = 0
+    seen = False
+    for i in range(start, len(lines)):
+        for ch in lines[i]:
+            if ch == '{':
+                depth += 1
+                seen = True
+            elif ch == '}':
+                depth -= 1
+        if seen and depth == 0:
+            return i
+    raise AssertionError("[49v34] MYMUSIC 分支块括号不闭合")
+
+
+m = find_one('AppTab.MYMUSIC ->')
+s = find_one('AppTab.SETTINGS ->')
+end = block_end(m)
+if s == m + 1:
+    ln = lines.pop(s)
+    if '[49v34]' not in ln:
+        ln = ln + ' // [49v34]'
+    m = find_one('AppTab.MYMUSIC ->')
+    end = block_end(m)
+    lines.insert(end + 1, ln)
+    print("[49v34] SETTINGS 分支已移出 MYMUSIC 块、落到块闭合之后")
+elif s == end + 1:
+    if '[49v34]' not in lines[s]:
+        lines[s] = lines[s] + ' // [49v34]'
+    print("[49v34] SETTINGS 分支已在 MYMUSIC 块之后，跳过")
+else:
+    raise AssertionError("[49v34] SETTINGS/MYMUSIC 分支形态意外：m=%d s=%d end=%d" % (m, s, end))
+
+m = find_one('AppTab.MYMUSIC ->')
+s = find_one('AppTab.SETTINGS ->')
+end = block_end(m)
+assert s == end + 1, "[49v34] 修复后 SETTINGS 仍不在 MYMUSIC 块之后"
+content = '\n'.join(lines)
+for o, c in [('{', '}'), ('(', ')'), ('[', ']')]:
+    assert content.count(o) == content.count(c), "[49v34] 括号失衡 " + o + c
+with open(ms_file, 'w', encoding='utf-8') as f:
+    f.write(content)
+print("[49v34] MainScreen.kt when 分支形态核对通过")
+PYEOF49V34
+grep -q 'AppTab.SETTINGS -> SettingsPage(contentPadding = pageContentPadding) // \[49v34\]' "$MS" || die "[49v34] 收尾：SETTINGS 分支标记缺失"
+info "[49v34] 构建红修完成"
