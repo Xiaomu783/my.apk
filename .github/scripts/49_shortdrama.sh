@@ -18193,3 +18193,164 @@ grep -q "49v36" "$BRIDGE" || die "[49v36] 收尾：桥接标记缺失"
 grep -q "49v36" "$FEED_VM" || die "[49v36] 收尾：VM 标记缺失"
 grep -q "49v36" "$FEED_PAGE" || die "[49v36] 收尾：feed 页标记缺失"
 info "[49v36] 短剧审计整改完成"
+
+# === 49 v37 短剧推荐截断修复（2026-12-09 用户报滑几部就到底）：v36 limit 截断停收后本窗剩余剧被扔、游标已越过该窗，源<=4 时 feed 只剩首批 6 部；溢出剧存桥接层溢出池（后台继续收本窗、首批不等），append 先吃溢出池再推进源游标 ===
+python3 <<'PYEOF49V37'
+import pathlib
+import sys
+
+BRIDGE = pathlib.Path("app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt")
+
+def fail(msg):
+    print("[49v37] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+if not BRIDGE.is_file():
+    fail("missing " + str(BRIDGE))
+text = BRIDGE.read_text(encoding="utf-8")
+if "[49v37]" in text:
+    print("[49v37] SubDramaBridge.kt 已含标记，跳过")
+    sys.exit(0)
+
+start_marker = "    // [49v36] 多源流式：每窗 4 源并行生产、Channel 先到先收，整窗 5s 只丢未到部分；"
+end_marker = "    suspend fun loadFeedDramas(startIndex: Int, limit: Int = 30): FeedDramas {"
+if text.count(start_marker) != 1:
+    fail(f"span start count={text.count(start_marker)} != 1")
+if text.count(end_marker) != 1:
+    fail(f"span end count={text.count(end_marker)} != 1")
+i = text.index(start_marker)
+j = text.index(end_marker)
+if j <= i:
+    fail("span order wrong")
+old_span = text[i:j]
+for needle in ("out.take(limit)", "producers.forEach { it.cancel() }"):
+    if needle not in old_span:
+        fail("old span missing expected token: " + needle)
+
+new_span = '''    // [49v37] 溢出池：v36 收集满 limit 即停收并取消生产者，本窗剩余剧被扔、游标却已越过该窗，
+    // 源<=4 时 feed 只剩首批 6 部滑几下到底。改法：停收后不取消生产者，后台继续收本窗剩余进
+    // 溢出池（首批立即返回、不等慢源，保首屏速度）；append 先吃溢出池（在途收集先有界等一轮）
+    // 再推进源游标。池绑订阅指纹+代次，换订阅/首批重拉即作废，旧收集不回填。
+    private val feedOverflowLock = Any()
+    private val feedOverflow = ArrayDeque<DramaItem>()
+    private var feedOverflowFingerprint: String? = null
+    private var feedOverflowGen = 0
+    private var feedOverflowPending = 0
+    @Volatile private var feedOverflowJob: Job? = null
+    @Volatile private var feedOverflowJobGen = -1
+
+    // [49v36] 多源流式：每窗 4 源并行生产、Channel 先到先收，整窗 5s 只丢未到部分；
+    // [49v37] 收满 limit 立即停收返回，本窗剩余由后台收集进溢出池，不再取消生产者扔剧。
+    private suspend fun loadFeedDramasInternal(startIndex: Int, limit: Int = 30): FeedDramas =
+        withContext(Dispatchers.IO) {
+            val sources = loadDramaSources()
+            val fingerprint = feedFingerprint()
+            val out = mutableListOf<DramaItem>()
+            val seen = HashSet<String>()
+            var i = startIndex.coerceIn(0, sources.size)
+            if (limit <= 0) {
+                return@withContext FeedDramas(emptyList(), i, i < sources.size)
+            }
+            val gen = synchronized(feedOverflowLock) {
+                if (startIndex == 0 || feedOverflowFingerprint != fingerprint) {
+                    feedOverflow.clear()
+                    feedOverflowGen++
+                    feedOverflowFingerprint = fingerprint
+                }
+                feedOverflowGen
+            }
+            fun drainOverflow() {
+                synchronized(feedOverflowLock) {
+                    while (out.size < limit && feedOverflow.isNotEmpty()) {
+                        val item = feedOverflow.removeFirst()
+                        if (seen.add(item.sourceKey + "|" + item.id)) out.add(item)
+                    }
+                }
+            }
+            fun hasMoreNow(): Boolean {
+                val poolMore = synchronized(feedOverflowLock) {
+                    feedOverflow.isNotEmpty() || feedOverflowPending > 0
+                }
+                return poolMore || i < sources.size
+            }
+            if (startIndex > 0) {
+                // [49v37] append 先吃溢出池；池不够且本代次收集在途，有界等一轮再吃，不误判到底。
+                drainOverflow()
+                if (out.size < limit) {
+                    val job = feedOverflowJob
+                    if (job != null && job.isActive && feedOverflowJobGen == gen) {
+                        withTimeoutOrNull(6000L) { job.join() }
+                        drainOverflow()
+                    }
+                }
+                if (out.size >= limit) {
+                    out.shuffle()
+                    return@withContext FeedDramas(out.take(limit), i, hasMoreNow())
+                }
+            }
+            while (i < sources.size && out.size < limit) {
+                val window = sources.subList(i, minOf(i + 4, sources.size))
+                i += window.size
+                val channel = Channel<List<DramaItem>>(Channel.UNLIMITED)
+                val producers = window.map { src ->
+                    feedScope.async {
+                        fetchFeedSource(src) { batch -> channel.send(batch) }
+                    }
+                }
+                val closer = feedScope.launch {
+                    producers.joinAll()
+                    channel.close()
+                }
+                try {
+                    withTimeoutOrNull(5000L) {
+                        windowLoop@ for (batch in channel) {
+                            for (item in batch) {
+                                if (seen.add(item.sourceKey + "|" + item.id)) out.add(item)
+                                if (out.size >= limit) break@windowLoop
+                            }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    producers.forEach { it.cancel() }
+                    closer.cancel()
+                    throw e
+                }
+                // [49v37] 本窗剩余批次后台收进溢出池（含已排队与生产者后到的），不取消生产者。
+                synchronized(feedOverflowLock) { feedOverflowPending++ }
+                feedOverflowJobGen = gen
+                feedOverflowJob = feedScope.launch {
+                    try {
+                        for (batch in channel) {
+                            synchronized(feedOverflowLock) {
+                                if (feedOverflowGen == gen && feedOverflowFingerprint == fingerprint) {
+                                    for (item in batch) {
+                                        if (seen.add(item.sourceKey + "|" + item.id)) {
+                                            feedOverflow.addLast(item)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        // 收集被取消即停，池内已有部分仍可吃
+                    } finally {
+                        synchronized(feedOverflowLock) { feedOverflowPending-- }
+                    }
+                }
+            }
+            out.shuffle()
+            FeedDramas(out.take(limit), i, hasMoreNow())
+        }
+
+'''
+text = text[:i] + new_span + text[j:]
+for needle in ("[49v37] 溢出池", "feedOverflow.addLast(item)", "drainOverflow()", "hasMoreNow()"):
+    if needle not in text:
+        fail("post-assert missing: " + needle)
+if text.count("private suspend fun loadFeedDramasInternal") != 1:
+    fail("loadFeedDramasInternal count != 1")
+BRIDGE.write_text(text, encoding="utf-8")
+print("[49v37] SubDramaBridge.kt 溢出池已落地")
+PYEOF49V37
+grep -q "49v37" "$BRIDGE" || die "[49v37] 收尾：桥接标记缺失"
+info "[49v37] 短剧推荐截断修复完成"
