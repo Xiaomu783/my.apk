@@ -13712,7 +13712,7 @@ grep -q '49v27' "$FEED_VM" || die "[49v27] 收尾：VM 无 49v27 标记"
 grep -q 'fun reshuffleQueue() {' "$FEED_VM" || die "[49v27] 收尾：VM 无 reshuffleQueue"
 grep -q 'dramaQueue.shuffle()' "$FEED_VM" || die "[49v27] 收尾：VM 未打乱 queue"
 grep -q 'rebuildPages()' "$FEED_VM" || die "[49v27] 收尾：VM 重排未重建页"
-grep -q '_scrollRequests.tryEmit(0)' "$FEED_VM" || die "[49v27] 收尾：VM 重排未滚到 0"
+grep -qE '_scrollRequests.tryEmit\(0\)|emitScroll\(0\)' "$FEED_VM" || die "[49v27] 收尾：VM 重排未滚到 0" # [49v38] 命令代次化后 emitScroll(0) 等价
 grep -q '49v27' "$HOME_ACTIVITY" || die "[49v27] 收尾：独立页无 49v27 标记"
 grep -q 'feedVm.reshuffleQueue()' "$HOME_ACTIVITY" || die "[49v27] 收尾：独立页未调 reshuffleQueue"
 [ "$(grep -c -F -x '                feedVm.reshuffleQueue()' "$HOME_ACTIVITY")" = "1" ] || die "[49v27] 收尾：独立页再点分支未调 reshuffleQueue"
@@ -18354,3 +18354,2108 @@ print("[49v37] SubDramaBridge.kt 溢出池已落地")
 PYEOF49V37
 grep -q "49v37" "$BRIDGE" || die "[49v37] 收尾：桥接标记缺失"
 info "[49v37] 短剧推荐截断修复完成"
+
+# === 49 v38 短剧复检整改（2026-12-09 用户定修，20 项必须整改+随批建议）：feed batch尾入池/队尾续拉链/缓存池配对/seen同锁/收集多槽位分代次/后台时限取消/type4超时/换订阅游标重置/detail冷却定时重试；播放竞速保身份/换线路/命令代次/重建pager保页/选剧列表暂停/拖动不被淡出打断/收藏串行/destroy取消/手动暂停跨VM共享；底栏黑条/feed罩纱对比/骨架屏可见/归类加载与无结果态 ===
+python3 <<'PYEOF49V38'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v38] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+# [49v38] A组桥接层整改：只改 SubDramaBridge.kt。
+# 约定：fail(msg) 已定义、pathlib 已导入；本片段被嵌入 49 脚本 v38 heredoc 执行。
+# 修：1)收满 limit 当前 batch 剩余入溢出池；3)首批缓存与溢出池同代次配对、脱节重拉重建、
+#    append 取消 out 回池不丢剧；4)seen 全走 feedOverflowLock；5)收集 job 多槽位分代次、
+#    hasMore 按窗状态判；6)后台收集总时限+作废取消、type4 resolveExtend 超时且扣预算；
+#    7)换订阅游标重置、sources 与 fingerprint 同快照读。建议随批：append 池达阈值先返回。
+def fragA_apply():
+    fragA_path = pathlib.Path("app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt")
+    if not fragA_path.is_file():
+        fail("[49v38] missing " + str(fragA_path))
+    fragA_text = fragA_path.read_text(encoding="utf-8")
+    if "[49v38]" in fragA_text:
+        print("[49v38] SubDramaBridge.kt 已含标记，跳过")
+        return
+
+    def fragA_rep(fragA_old, fragA_new, fragA_label):
+        nonlocal fragA_text
+        if fragA_text.count(fragA_old) != 1:
+            fail("[49v38] " + fragA_label + " anchor count=" + str(fragA_text.count(fragA_old)) + " != 1")
+        fragA_text = fragA_text.replace(fragA_old, fragA_new, 1)
+
+    # ---- import：delay（append 等池轮询）+ AtomicInteger（窗 sent/received 计数）----
+    fragA_rep(
+        "import java.util.concurrent.ConcurrentHashMap\n",
+        "import java.util.concurrent.ConcurrentHashMap\nimport java.util.concurrent.atomic.AtomicInteger // [49v38]\n",
+        "import AtomicInteger",
+    )
+    fragA_rep(
+        "import kotlinx.coroutines.async\n",
+        "import kotlinx.coroutines.async\nimport kotlinx.coroutines.delay // [49v38]\n",
+        "import delay",
+    )
+
+    # ---- 7) sources 与 fingerprint 同读：手动名单/源列表都按同一 api 取 ----
+    fragA_rep(
+        """    fun getManualKeys(): Set<String> {
+        val api = currentApi()
+        if (api.isEmpty()) return emptySet()
+        return readManualMap()[api]?.toSet() ?: emptySet()
+    }
+""",
+        """    fun getManualKeys(): Set<String> = getManualKeys(currentApi())
+
+    // [49v38] 按指定 api 读手动名单，供 feedSnapshot 同快照读（不另读 currentApi 免错配）。
+    private fun getManualKeys(api: String): Set<String> {
+        if (api.isEmpty()) return emptySet()
+        return readManualMap()[api]?.toSet() ?: emptySet()
+    }
+""",
+        "getManualKeys overload",
+    )
+    fragA_rep(
+        "    fun loadDramaSources(): List<SubSource> {\n",
+        """    fun loadDramaSources(): List<SubSource> = loadDramaSourcesFor(currentApi())
+
+    // [49v38] 按指定 api 取源（手动名单同 api），供 feedSnapshot 同快照读。
+    private fun loadDramaSourcesFor(api: String): List<SubSource> {
+""",
+        "loadDramaSourcesFor header",
+    )
+    fragA_rep(
+        "        val manual = getManualKeys()\n",
+        "        val manual = getManualKeys(api) // [49v38] 与源列表同一 api\n",
+        "manual keys same api",
+    )
+
+    # ---- 6) type4 resolveExtend 加超时，extend 耗时从总预算扣 ----
+    fragA_rep(
+        """    private suspend fun resolveExtend(bean: com.github.avbox.osc.bean.SourceBean): String? =
+        withContext(Dispatchers.IO) {
+            SourceHelper.getFixUrl(extendCache, gsonForExtend, bean.ext, bean.playTimeoutSeconds().toLong())
+        }
+""",
+        """    // [49v38] type4 extend 解包加超时：getFixUrl 是阻塞调用，超时先放行调用方（底层线程自行收尾），
+    // 不让慢 extend 把 home/category 整段挂死在预算之外。
+    private suspend fun resolveExtend(
+        bean: com.github.avbox.osc.bean.SourceBean,
+        timeoutMs: Long,
+    ): String? = withTimeoutOrNull(timeoutMs.coerceAtLeast(1L)) {
+        withContext(Dispatchers.IO) {
+            SourceHelper.getFixUrl(extendCache, gsonForExtend, bean.ext, bean.playTimeoutSeconds().toLong())
+        }
+    }
+""",
+        "resolveExtend timeout",
+    )
+    fragA_rep(
+        """            4 -> {
+                val extend = resolveExtend(bean)
+                if (URLEncoder.encode(extend.orEmpty(), "UTF-8").length < 1000) {
+                    siteGetBounded(bean, timeoutMs) {
+                        params("filter", "true")
+                        if (!extend.isNullOrEmpty()) params("extend", extend)
+                    }
+                } else {
+                    postExtendedBounded(bean, timeoutMs)
+                }
+            }
+""",
+        """            4 -> {
+                // [49v38] extend 耗时从总预算扣，剩余预算才给正文请求，不叠两份 timeout。
+                val startedAtMs = System.currentTimeMillis()
+                val extend = resolveExtend(bean, timeoutMs)
+                val remainingMs = timeoutMs - (System.currentTimeMillis() - startedAtMs)
+                if (remainingMs <= 0L) {
+                    BodyResult(null, DramaError.TIMEOUT)
+                } else if (URLEncoder.encode(extend.orEmpty(), "UTF-8").length < 1000) {
+                    siteGetBounded(bean, remainingMs) {
+                        params("filter", "true")
+                        if (!extend.isNullOrEmpty()) params("extend", extend)
+                    }
+                } else {
+                    postExtendedBounded(bean, remainingMs)
+                }
+            }
+""",
+        "fetchHomeBody type4 budget",
+    )
+    fragA_rep(
+        """            4 -> {
+                val fixExtend = resolveExtend(bean)
+                val selectExt = if (extend.isNotEmpty()) {
+                    Base64.encodeToString(
+                        JSONObject(extend).toString().toByteArray(Charsets.UTF_8),
+                        Base64.DEFAULT or Base64.NO_WRAP
+                    )
+                } else {
+                    Base64.encodeToString("{}".toByteArray(Charsets.UTF_8), Base64.DEFAULT or Base64.NO_WRAP)
+                }
+                siteGetBounded(bean, timeoutMs) {
+                    params("ac", "detail")
+                    params("filter", "true")
+                    params("t", tid)
+                    params("pg", page.toString())
+                    params("ext", selectExt)
+                    if (!fixExtend.isNullOrEmpty()) params("extend", fixExtend)
+                }
+            }
+""",
+        """            4 -> {
+                // [49v38] extend 耗时从总预算扣，剩余预算才给正文请求，不叠两份 timeout。
+                val startedAtMs = System.currentTimeMillis()
+                val fixExtend = resolveExtend(bean, timeoutMs)
+                val remainingMs = timeoutMs - (System.currentTimeMillis() - startedAtMs)
+                if (remainingMs <= 0L) {
+                    BodyResult(null, DramaError.TIMEOUT)
+                } else {
+                    val selectExt = if (extend.isNotEmpty()) {
+                        Base64.encodeToString(
+                            JSONObject(extend).toString().toByteArray(Charsets.UTF_8),
+                            Base64.DEFAULT or Base64.NO_WRAP
+                        )
+                    } else {
+                        Base64.encodeToString("{}".toByteArray(Charsets.UTF_8), Base64.DEFAULT or Base64.NO_WRAP)
+                    }
+                    siteGetBounded(bean, remainingMs) {
+                        params("ac", "detail")
+                        params("filter", "true")
+                        params("t", tid)
+                        params("pg", page.toString())
+                        params("ext", selectExt)
+                        if (!fixExtend.isNullOrEmpty()) params("extend", fixExtend)
+                    }
+                }
+            }
+""",
+        "fetchCategoryBody type4 budget",
+    )
+
+    # ---- 3) FeedDramas 带代次+指纹，首批缓存才能与溢出池配对校验 ----
+    fragA_rep(
+        "    data class FeedDramas(val items: List<DramaItem>, val nextIndex: Int, val hasMore: Boolean)\n",
+        """    // [49v38] gen/fingerprint 记本批所属溢出池代次与订阅指纹，缓存命中时与池配对校验（默认值兼容旧构造点）。
+    data class FeedDramas(
+        val items: List<DramaItem>,
+        val nextIndex: Int,
+        val hasMore: Boolean,
+        val gen: Int = -1,
+        val fingerprint: String? = null,
+    )
+""",
+        "FeedDramas gen",
+    )
+
+    # ---- 7) feedSnapshot：同一 api 下取源，读后复核 api 未变，变了重试 ----
+    fragA_rep(
+        """    private fun feedFingerprint(): String {
+        return try {
+            currentApi() + "#" + loadDramaSources().joinToString(",") { it.key }
+        } catch (e: Exception) {
+            currentApi()
+        }
+    }
+""",
+        """    private data class FeedSnapshot(val sources: List<SubSource>, val fingerprint: String)
+
+    // [49v38] sources 与 fingerprint 同读：同一 api 下取源（含手动名单），读后复核 api 未变，
+    // 换订阅恰落在两次读之间时重试，不让源列表与指纹错配（旧版 loadDramaSources 与
+    // feedFingerprint 各读一遍，池/缓存会绑到另一订阅的指纹上）。
+    private fun feedSnapshot(): FeedSnapshot {
+        try {
+            repeat(3) {
+                val api = currentApi()
+                val sources = loadDramaSourcesFor(api)
+                if (currentApi() == api) {
+                    return FeedSnapshot(sources, api + "#" + sources.joinToString(",") { it.key })
+                }
+            }
+        } catch (e: Exception) {
+            return FeedSnapshot(emptyList(), currentApi())
+        }
+        val api = currentApi()
+        val sources = loadDramaSourcesFor(api)
+        return FeedSnapshot(sources, api + "#" + sources.joinToString(",") { it.key })
+    }
+
+    private fun feedFingerprint(): String = feedSnapshot().fingerprint
+""",
+        "feedSnapshot",
+    )
+
+    # ---- 3) 预热：会话进行中不预热清池；缓存只存与池同代次未被吃过的首批 ----
+    fragA_rep(
+        """    @Synchronized
+    fun prewarmFeed() {
+        if (cachedFeedIfFresh() != null) return
+        if (prewarmJob?.isActive == true) return
+        val gate = CompletableDeferred<Unit>()
+        prewarmGate = gate
+        prewarmJob = prewarmScope.launch {
+            try {
+                withTimeoutOrNull(3000L) { gate.await() }
+                val fingerprint = feedFingerprint()
+                val feed = loadFeedDramasInternal(0, 6)
+                if (feed.items.isNotEmpty() && feedFingerprint() == fingerprint) {
+                    cachedFeed = feed
+                    cachedFeedAtMs = System.currentTimeMillis()
+                    cachedFeedFingerprint = fingerprint
+                    prewarmFirstDetail(feed.items.first())
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // 预热失败静默，进短剧页走正常加载
+            }
+        }
+    }
+""",
+        """    @Synchronized
+    fun prewarmFeed() {
+        if (cachedFeedIfFresh() != null) return
+        if (prewarmJob?.isActive == true) return
+        // [49v38] feed 会话进行中（本代次池已被 append 吃过且仍有存货/收集在途）不预热：
+        // 预热重拉首批会清池作废续拉；脱节缓存等进页时走正常加载重拉重建池。
+        val sessionActive = synchronized(feedOverflowLock) {
+            feedOverflowDrainedGen == feedOverflowGen &&
+                (feedOverflow.isNotEmpty() || (feedOverflowPendingByGen[feedOverflowGen] ?: 0) > 0)
+        }
+        if (sessionActive) return
+        val gate = CompletableDeferred<Unit>()
+        prewarmGate = gate
+        prewarmJob = prewarmScope.launch {
+            try {
+                withTimeoutOrNull(3000L) { gate.await() }
+                val feed = loadFeedDramasInternal(0, 6)
+                // [49v38] 只缓存与当前溢出池同代次、池未被吃过、指纹仍对得上的首批，
+                // 保证缓存命中后 append 还能吃到同一代次的池续拉。
+                val poolPaired = synchronized(feedOverflowLock) {
+                    feed.gen == feedOverflowGen && feedOverflowDrainedGen != feed.gen
+                }
+                if (feed.items.isNotEmpty() && poolPaired &&
+                    feed.fingerprint != null && feedFingerprint() == feed.fingerprint
+                ) {
+                    cachedFeed = feed
+                    cachedFeedAtMs = System.currentTimeMillis()
+                    cachedFeedFingerprint = feed.fingerprint
+                    prewarmFirstDetail(feed.items.first())
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // 预热失败静默，进短剧页走正常加载
+            }
+        }
+    }
+""",
+        "prewarmFeed pool pairing",
+    )
+
+    # ---- 3) 缓存命中校验池配对：池已被吃/代次已换即作废，进页重拉重建 ----
+    fragA_rep(
+        """    fun cachedFeedIfFresh(): FeedDramas? {
+        val feed = cachedFeed ?: return null
+        if (System.currentTimeMillis() - cachedFeedAtMs >= 300000L) return null
+        // [49v36] 订阅指纹对不上（换接口/改归类）即作废，不喂旧订阅的剧。
+        if (cachedFeedFingerprint == null || cachedFeedFingerprint != feedFingerprint()) return null
+        return feed
+    }
+""",
+        """    fun cachedFeedIfFresh(): FeedDramas? {
+        val feed = cachedFeed ?: return null
+        if (System.currentTimeMillis() - cachedFeedAtMs >= 300000L) return null
+        // [49v36] 订阅指纹对不上（换接口/改归类）即作废，不喂旧订阅的剧。
+        if (cachedFeedFingerprint == null || cachedFeedFingerprint != feedFingerprint()) return null
+        // [49v38] 缓存与溢出池脱节即作废：池代次已换（首批重拉/换订阅清过池）或本代次池
+        // 已被 append 吃过（上一会话续拉已消费），再喂缓存首批将无池可续、滑几下到底；
+        // 返回 null 让进页走正常加载，重拉首批并重建同代次溢出池。
+        val poolPaired = synchronized(feedOverflowLock) {
+            feed.gen == feedOverflowGen && feedOverflowDrainedGen != feed.gen
+        }
+        if (!poolPaired) return null
+        return feed
+    }
+""",
+        "cachedFeedIfFresh pool pairing",
+    )
+
+    # ---- 1/3/4/5/6/7) 溢出池字段 + loadFeedDramasInternal 整段替换 ----
+    fragA_span_start = "    // [49v37] 溢出池："
+    fragA_span_end = "    suspend fun loadFeedDramas(startIndex: Int, limit: Int = 30): FeedDramas {"
+    if fragA_text.count(fragA_span_start) != 1:
+        fail("[49v38] overflow span start count=" + str(fragA_text.count(fragA_span_start)) + " != 1")
+    if fragA_text.count(fragA_span_end) != 1:
+        fail("[49v38] overflow span end count=" + str(fragA_text.count(fragA_span_end)) + " != 1")
+    fragA_i = fragA_text.index(fragA_span_start)
+    fragA_j = fragA_text.index(fragA_span_end)
+    if fragA_j <= fragA_i:
+        fail("[49v38] overflow span order wrong")
+    fragA_old_span = fragA_text[fragA_i:fragA_j]
+    for fragA_needle in ("feedOverflowPending", "feedOverflowJob", "loadFeedDramasInternal", "drainOverflow"):
+        if fragA_needle not in fragA_old_span:
+            fail("[49v38] overflow old span missing expected token: " + fragA_needle)
+
+    fragA_new_span = '''    // [49v37] 溢出池：v36 收集满 limit 即停收并取消生产者，本窗剩余剧被扔、游标却已越过该窗，
+    // 源<=4 时 feed 只剩首批 6 部滑几下到底。改法：停收后不取消生产者，后台继续收本窗剩余进
+    // 溢出池（首批立即返回、不等慢源，保首屏速度）；append 先吃溢出池（在途收集先有界等一轮）
+    // 再推进源游标。池绑订阅指纹+代次，换订阅/首批重拉即作废，旧收集不回填。
+    // [49v38] 整改：收满时当前 batch 剩余入池不丢；seen 前台/后台共用 feedOverflowLock；
+    // 收集 job 多槽位按代次登记、pending 分代次、hasMore 按窗 sent/received 判不误报；
+    // 后台收集总时限 15s 超时取消生产者，代次作废取消全部旧收集；换订阅游标重置到 0；
+    // append 被取消时 out 回池头不丢剧；append 等池达所需量先返回不等慢源收尾。
+    private val feedOverflowLock = Any()
+    private val feedOverflow = ArrayDeque<DramaItem>()
+    private var feedOverflowFingerprint: String? = null
+    private var feedOverflowGen = 0
+    private var feedOverflowDrainedGen = -1
+    private val feedOverflowPendingByGen = HashMap<Int, Int>()
+    private val feedOverflowJobsByGen = HashMap<Int, MutableList<Job>>()
+
+    // [49v38] 每窗生产/收集状态：hasMore 只认本代次仍可能往池里加剧的窗，
+    // 生产者已完且已发批次全被收走、或收集已结束（超时/作废）的窗不再误报。
+    private class FeedWindowState(val gen: Int) {
+        @Volatile var producersDone = false
+        @Volatile var collectorDone = false
+        val sent = AtomicInteger(0)
+        val received = AtomicInteger(0)
+    }
+
+    private val feedWindows = mutableListOf<FeedWindowState>()
+
+    // [49v36] 多源流式：每窗 4 源并行生产、Channel 先到先收，整窗 5s 只丢未到部分；
+    // [49v37] 收满 limit 立即停收返回，本窗剩余由后台收集进溢出池，不再取消生产者扔剧。
+    private suspend fun loadFeedDramasInternal(startIndex: Int, limit: Int = 30): FeedDramas =
+        withContext(Dispatchers.IO) {
+            // [49v38] sources 与 fingerprint 同一快照读，不各读一遍错配。
+            val snapshot = feedSnapshot()
+            val sources = snapshot.sources
+            val fingerprint = snapshot.fingerprint
+            val out = mutableListOf<DramaItem>()
+            val seen = HashSet<String>()
+            if (limit <= 0) {
+                val cursorReset = synchronized(feedOverflowLock) {
+                    startIndex > 0 && feedOverflowFingerprint != fingerprint
+                }
+                val idx = if (cursorReset) 0 else startIndex.coerceIn(0, sources.size)
+                val curGen = synchronized(feedOverflowLock) { feedOverflowGen }
+                return@withContext FeedDramas(emptyList(), idx, idx < sources.size, curGen, fingerprint)
+            }
+            var staleJobs: List<Job> = emptyList()
+            var effectiveStart = startIndex
+            val gen = synchronized(feedOverflowLock) {
+                val fingerprintChanged = feedOverflowFingerprint != fingerprint
+                if (startIndex == 0 || fingerprintChanged) {
+                    feedOverflow.clear()
+                    feedOverflowGen++
+                    feedOverflowFingerprint = fingerprint
+                    feedOverflowDrainedGen = -1
+                    // [49v38] 代次作废：摘下全部旧代次收集 job，锁外取消（连带取消其生产者）。
+                    staleJobs = feedOverflowJobsByGen.values.flatten()
+                    feedOverflowJobsByGen.clear()
+                    feedWindows.removeAll { it.gen != feedOverflowGen }
+                    // [49v38] 换订阅（或无在途会话）时旧游标作废，重置到 0 从新源表头拉，
+                    // 不拿旧订阅的 nextIndex 跳过新订阅前面的源。
+                    if (fingerprintChanged && startIndex > 0) effectiveStart = 0
+                }
+                feedOverflowGen
+            }
+            staleJobs.forEach { it.cancel() }
+            var i = effectiveStart.coerceIn(0, sources.size)
+            fun drainOverflow() {
+                synchronized(feedOverflowLock) {
+                    var removedAny = false
+                    while (out.size < limit && feedOverflow.isNotEmpty()) {
+                        val item = feedOverflow.removeFirst()
+                        removedAny = true
+                        // [49v38] seen 只在 feedOverflowLock 内写（前台/后台/drain 同锁）。
+                        if (seen.add(item.sourceKey + "|" + item.id)) out.add(item)
+                    }
+                    // [49v38] 本代次池已被吃，首批缓存与池脱节（cachedFeedIfFresh 据此作废重建）。
+                    if (removedAny) feedOverflowDrainedGen = gen
+                }
+            }
+            fun poolSize(): Int = synchronized(feedOverflowLock) { feedOverflow.size }
+            fun hasMoreNow(): Boolean {
+                val poolMore = synchronized(feedOverflowLock) {
+                    feedWindows.removeAll {
+                        it.collectorDone || (it.producersDone && it.sent.get() <= it.received.get())
+                    }
+                    feedOverflow.isNotEmpty() || feedWindows.any { window ->
+                        window.gen == gen &&
+                            (!window.producersDone || window.sent.get() > window.received.get())
+                    }
+                }
+                return poolMore || i < sources.size
+            }
+            fun stashOutToPoolFront() {
+                if (out.isEmpty()) return
+                synchronized(feedOverflowLock) {
+                    if (feedOverflowGen == gen && feedOverflowFingerprint == fingerprint) {
+                        for (item in out.asReversed()) feedOverflow.addFirst(item)
+                        if (feedOverflowDrainedGen == gen) feedOverflowDrainedGen = -1
+                    }
+                }
+                out.clear()
+            }
+            fun launchOverflowCollector(
+                channel: Channel<List<DramaItem>>,
+                producers: List<Job>,
+                closer: Job,
+                windowState: FeedWindowState,
+            ) {
+                synchronized(feedOverflowLock) {
+                    feedOverflowPendingByGen[gen] = (feedOverflowPendingByGen[gen] ?: 0) + 1
+                }
+                val job = feedScope.launch {
+                    try {
+                        // [49v38] 后台收集总时限 15s：超时即停并取消生产者，
+                        // 不让慢/挂死生产者把 pending 与 hasMore 永久挂住。
+                        withTimeoutOrNull(15000L) {
+                            for (batch in channel) {
+                                windowState.received.incrementAndGet()
+                                synchronized(feedOverflowLock) {
+                                    if (feedOverflowGen == gen && feedOverflowFingerprint == fingerprint) {
+                                        for (item in batch) {
+                                            if (seen.add(item.sourceKey + "|" + item.id)) {
+                                                feedOverflow.addLast(item)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        // [49v38] 代次作废/取消即停，池内已有部分仍可吃。
+                    } finally {
+                        windowState.collectorDone = true
+                        producers.forEach { it.cancel() }
+                        closer.cancel()
+                        synchronized(feedOverflowLock) {
+                            val left = (feedOverflowPendingByGen[gen] ?: 1) - 1
+                            if (left <= 0) feedOverflowPendingByGen.remove(gen)
+                            else feedOverflowPendingByGen[gen] = left
+                        }
+                    }
+                }
+                // [49v38] 多槽位登记：每窗一个收集 job 按代次入表，不再单槽覆盖丢等。
+                synchronized(feedOverflowLock) {
+                    if (job.isActive) {
+                        feedOverflowJobsByGen.getOrPut(gen) { mutableListOf() }.add(job)
+                    }
+                }
+            }
+            try {
+                if (effectiveStart > 0) {
+                    // [49v37] append 先吃溢出池；池不够且本代次收集在途，有界等一轮再吃，不误判到底。
+                    drainOverflow()
+                    if (out.size < limit) {
+                        // [49v38] 等本代次全部收集 job（多槽位）；池达所需量先返回，
+                        // 不等慢源把整窗收尾（剩余仍在后台进池，下次 append 再吃）。
+                        val deadlineMs = System.currentTimeMillis() + 6000L
+                        while (out.size < limit && System.currentTimeMillis() < deadlineMs) {
+                            val jobs = synchronized(feedOverflowLock) {
+                                feedOverflowJobsByGen[gen]?.filter { it.isActive }.orEmpty()
+                            }
+                            if (jobs.isEmpty()) break
+                            if (poolSize() >= limit - out.size) break
+                            delay(50L)
+                        }
+                        drainOverflow()
+                    }
+                    if (out.size >= limit) {
+                        out.shuffle()
+                        return@withContext FeedDramas(out.take(limit), i, hasMoreNow(), gen, fingerprint)
+                    }
+                }
+                while (i < sources.size && out.size < limit) {
+                    val window = sources.subList(i, minOf(i + 4, sources.size))
+                    i += window.size
+                    val channel = Channel<List<DramaItem>>(Channel.UNLIMITED)
+                    val windowState = FeedWindowState(gen)
+                    synchronized(feedOverflowLock) { feedWindows.add(windowState) }
+                    val producers = window.map { src ->
+                        feedScope.async {
+                            fetchFeedSource(src) { batch ->
+                                windowState.sent.incrementAndGet()
+                                channel.send(batch)
+                            }
+                        }
+                    }
+                    val closer = feedScope.launch {
+                        producers.joinAll()
+                        windowState.producersDone = true
+                        channel.close()
+                    }
+                    var limitReached = false
+                    var windowDrained = false
+                    try {
+                        withTimeoutOrNull(5000L) {
+                            windowLoop@ for (batch in channel) {
+                                windowState.received.incrementAndGet()
+                                var batchIndex = 0
+                                while (batchIndex < batch.size) {
+                                    val item = batch[batchIndex]
+                                    batchIndex++
+                                    // [49v38] seen 跨线程竞态：前台写 seen 也走 feedOverflowLock，
+                                    // 与后台收集/drain 同锁，不再裸写 HashSet。
+                                    val isNew = synchronized(feedOverflowLock) {
+                                        seen.add(item.sourceKey + "|" + item.id)
+                                    }
+                                    if (isNew) out.add(item)
+                                    if (out.size >= limit) {
+                                        limitReached = true
+                                        // [49v38] 收满 limit 时当前 batch 剩余剧入溢出池，
+                                        // 不随 break 丢失（游标已越过本窗，丢了再也拉不回）。
+                                        if (batchIndex < batch.size) {
+                                            synchronized(feedOverflowLock) {
+                                                if (feedOverflowGen == gen &&
+                                                    feedOverflowFingerprint == fingerprint
+                                                ) {
+                                                    while (batchIndex < batch.size) {
+                                                        val rest = batch[batchIndex]
+                                                        batchIndex++
+                                                        if (seen.add(rest.sourceKey + "|" + rest.id)) {
+                                                            feedOverflow.addLast(rest)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        break@windowLoop
+                                    }
+                                }
+                            }
+                            windowDrained = !limitReached
+                        }
+                    } catch (e: CancellationException) {
+                        // [49v38] 调用方取消：本窗剩余转后台收集进池（代次未作废时），
+                        // 已收的 out 由外层回池头，整批不丢。
+                        launchOverflowCollector(channel, producers, closer, windowState)
+                        throw e
+                    }
+                    if (windowDrained) {
+                        windowState.collectorDone = true
+                    } else {
+                        // [49v37] 本窗剩余批次后台收进溢出池（含已排队与生产者后到的），不取消生产者。
+                        launchOverflowCollector(channel, producers, closer, windowState)
+                    }
+                }
+            } catch (e: CancellationException) {
+                // [49v38] append/首批被取消：已 drain/已收的剧回池头，下次 append 先吃，不丢剧。
+                stashOutToPoolFront()
+                throw e
+            }
+            out.shuffle()
+            FeedDramas(out.take(limit), i, hasMoreNow(), gen, fingerprint)
+        }
+
+'''
+    fragA_text = fragA_text[:fragA_i] + fragA_new_span + fragA_text[fragA_j:]
+
+    # ---- 3) 缓存命中不截断丢剧：limit 小于缓存首批走重拉重建池 ----
+    fragA_rep(
+        """    suspend fun loadFeedDramas(startIndex: Int, limit: Int = 30): FeedDramas {
+        // [49v36] 首批先 join 预热（放行延迟门），预热没产出再正常拉，不重复等固定 delay。
+        if (startIndex == 0 && limit in 1..6) {
+            awaitPrewarmFeed()?.let { return it.copy(items = it.items.take(limit)) }
+        }
+        return loadFeedDramasInternal(startIndex, limit)
+    }
+""",
+        """    suspend fun loadFeedDramas(startIndex: Int, limit: Int = 30): FeedDramas {
+        // [49v36] 首批先 join 预热（放行延迟门），预热没产出再正常拉，不重复等固定 delay。
+        if (startIndex == 0 && limit in 1..6) {
+            val cached = awaitPrewarmFeed()
+            // [49v38] limit 小于缓存首批时不截断返回：被截掉的剧不在溢出池里会丢，
+            // 落到正常拉取按该 limit 重拉首批并重建同代次溢出池。
+            if (cached != null && limit >= cached.items.size) {
+                return cached.copy(items = cached.items.take(limit))
+            }
+        }
+        return loadFeedDramasInternal(startIndex, limit)
+    }
+""",
+        "loadFeedDramas cache limit",
+    )
+
+    fragA_path.write_text(fragA_text, encoding="utf-8")
+    print("[49v38] SubDramaBridge.kt A组桥接层整改已落地")
+
+
+fragA_apply()
+
+# [49v38] B 组片段：VM/播放核心（cwd=avbox 根；约定 fail(msg) 已定义、pathlib 已导入）。
+# 改 DramaFeedViewModel.kt + DramaFeedActivity.kt + DramaHomeActivity.kt；
+# 另改 DramaFeedPage.kt 两处命令 collect（条目11 命令带代次后消费端必须验代次，
+# 只改 VM 类型会让页面编译不过，故此一处跨文件为必需，锚点只限两个 collect 块）。
+# 幂等：逐文件含 [49v38] 标记即跳过该文件；锚点逐字唯一断言，未命中 fail。
+# 落地：2 队尾续拉链自愈 / 8 detail 冷却到期定时重试 / 9 rebuildPages 保当前身份 /
+# 10 线路耗尽 VM 换下一线路+手动(引擎)换线状态收养 / 11 scroll/play 命令带代次+身份、
+# pendingEpisodeGen 真用(切集命令代次) / 15 收藏串行链+destroy 取消 /
+# 16 手动暂停 companion 单例共享 / 建议 retry 清理完整、append 异常退避自愈。
+
+_B_VM = pathlib.Path("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt")
+_B_FEED_ACT = pathlib.Path("app/src/main/java/com/github/avbox/osc/ui/DramaFeedActivity.kt")
+_B_HOME_ACT = pathlib.Path("app/src/main/java/com/github/avbox/osc/ui/DramaHomeActivity.kt")
+_B_FEED_PAGE = pathlib.Path("app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt")
+
+
+def _b_rep(text, old, new, label, count=1):
+    n = text.count(old)
+    if n != count:
+        fail("[49v38] anchor count=" + str(n) + " != " + str(count) + ": " + label)
+    return text.replace(old, new)
+
+
+def _b_span(text, start_marker, end_marker, new, label):
+    if text.count(start_marker) != 1:
+        fail("[49v38] span start count != 1: " + label)
+    if text.count(end_marker) != 1:
+        fail("[49v38] span end count != 1: " + label)
+    i = text.index(start_marker)
+    j = text.index(end_marker)
+    if j <= i:
+        fail("[49v38] span order wrong: " + label)
+    return text[:i] + new + text[j:]
+
+
+def _b_load(path):
+    if not path.is_file():
+        fail("[49v38] missing " + str(path))
+    return path.read_text(encoding="utf-8")
+
+
+# ================= DramaFeedViewModel.kt =================
+_b_text = _b_load(_B_VM)
+if "[49v38]" in _b_text:
+    print("[49v38] DramaFeedViewModel.kt 已含标记，跳过")
+else:
+    # ---- 文件头说明 ----
+    _b_text = _b_rep(_b_text,
+        "// 简化（v3 定稿）：推荐每部剧从第 1 集开始播（历史入口除外，见 [49v19]）；跨剧预取没有，滑到队尾附近才解下一部剧。",
+        "// [49v38] B 组整改：队尾续拉链自愈（append 空/全重复/detail 全失败/异常退避后自动再触发，loading 必结算到重试可达）；\n"
+        "// detail 冷却到期定时重试（不再只靠下一次换页）；rebuildPages 保当前剧身份并修正 index（竞速回包插入不顶掉当前剧）；\n"
+        "// 线路耗尽由 VM 换下一线路重播（引擎已逐线试过一轮，VM 只多给一轮防无限循环），手动/引擎换线后 VM 收养新线路恢复状态；\n"
+        "// scroll/play 命令带代次+剧身份（+切集代次），旧命令在消费端丢弃；收藏写走串行链保点击顺序、destroy 取消；\n"
+        "// 手动暂停标记 companion 单例跨 VM 共享（推荐 VM 暂停、独立页 VM 不自动恢复，反之亦然）；retry 清理完整。\n"
+        "// 简化（v3 定稿）：推荐每部剧从第 1 集开始播（历史入口除外，见 [49v19]）；跨剧预取没有，滑到队尾附近才解下一部剧。",
+        "vm header")
+
+    # ---- companion 单例（条目16 手动暂停共享 + 条目15 跨 VM 收藏锁）----
+    _b_text = _b_rep(_b_text,
+        "class DramaFeedViewModel : ViewModel() {\n",
+        "class DramaFeedViewModel : ViewModel() {\n\n"
+        "    // [49v38] 条目16/15：跨 VM 共享态。手动暂停标记单例共享（推荐 feed VM 与独立播放页 VM 是两个实例，\n"
+        "    // 原先各记各的，推荐页手动暂停后跳独立页会被 ensurePlaying 自动恢复出声）；收藏锁单例共享，\n"
+        "    // 两 VM 同时写收藏时桥接读-改-写不交错。destroy 不清手动暂停（退出独立页回推荐仍应保持暂停）。\n"
+        "    companion object {\n"
+        "        @Volatile private var sharedManualPausedKey: String? = null\n"
+        "        private val sharedCollectMutex = Mutex()\n"
+        "    }\n",
+        "vm companion")
+
+    # ---- 条目11：命令类型带代次+身份 ----
+    _b_text = _b_rep(_b_text,
+        """    // [49v36] 条目21：命令流缓冲 1→64，tryEmit 在收集端忙（滚页动画）时不再丢命令；不设 replay，防重收集时重放旧命令。
+    private val _scrollRequests = MutableSharedFlow<Int>(extraBufferCapacity = 64)
+    val scrollRequests: SharedFlow<Int> = _scrollRequests.asSharedFlow()
+
+    private val _playRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 64)
+    val playRequests: SharedFlow<Unit> = _playRequests.asSharedFlow()""",
+        """    // [49v36] 条目21：命令流缓冲 1→64，tryEmit 在收集端忙（滚页动画）时不再丢命令；不设 replay，防重收集时重放旧命令。
+    // [49v38] 条目11：命令带代次+身份。缓冲里排队的旧命令（jump/reshuffle/retry/destroy 前发出的）在
+    // 消费端按 gen 丢弃；dramaKey 校验目标页仍是发命令时那部剧（rebuild 插入/重排后 index 指向别剧时丢弃）；
+    // episodeGen 为切集命令代次（pendingEpisodeGen 真用：连点两集时先到的旧集命令丢弃，-1 表示与切集无关）。
+    data class ScrollCommand(val index: Int, val gen: Int, val dramaKey: String?, val episodeGen: Int = -1)
+    data class PlayCommand(val gen: Int, val dramaKey: String?, val episodeGen: Int = -1)
+
+    private val _scrollRequests = MutableSharedFlow<ScrollCommand>(extraBufferCapacity = 64)
+    val scrollRequests: SharedFlow<ScrollCommand> = _scrollRequests.asSharedFlow()
+
+    private val _playRequests = MutableSharedFlow<PlayCommand>(extraBufferCapacity = 64)
+    val playRequests: SharedFlow<PlayCommand> = _playRequests.asSharedFlow()""",
+        "vm command types")
+
+    # ---- 状态字段：手动暂停共享访问器 + 新状态 ----
+    _b_text = _b_rep(_b_text,
+        """    private var manualPausedKey: String? = null
+    private var collectGen = 0
+    private val collectMutex = Mutex()
+    private var destroyed = false""",
+        """    // [49v38] 条目16：手动暂停读写直达 companion 单例，现有全部赋值点自动跨 VM 生效。
+    private var manualPausedKey: String?
+        get() = sharedManualPausedKey
+        set(value) { sharedManualPausedKey = value }
+    private var collectGen = 0
+    private val collectMutex: Mutex
+        get() = sharedCollectMutex
+    private var destroyed = false
+    // [49v38] B 组状态：命令代次（jump/retry/reshuffle/destroy 递增，旧命令丢弃）、detail 冷却定时器、
+    // append 空转/失败连击（有界自愈）、线路耗尽 VM 换线轮次（每剧每集至多一轮）、收藏串行链尾。
+    private var commandGen = 0
+    private val detailRetryJobs = mutableMapOf<String, Job>()
+    private var appendEmptyStreak = 0
+    private var appendFailStreak = 0
+    private val lineExhaustedRounds = mutableMapOf<String, Int>()
+    private var collectTail: Job? = null
+    private val collectQueueLock = Any()""",
+        "vm state fields")
+
+    # ---- 命令发出/验收 + 续拉/定时/换线/收藏链 helper（插在 isManuallyPausedForCurrent 后）----
+    _b_text = _b_rep(_b_text,
+        """    fun isManuallyPausedForCurrent(): Boolean {
+        val key = manualPausedKey ?: return false
+        val page = _pages.value.getOrNull(_currentIndex.value) ?: return false
+        return key == page.dramaKey + "|" + _liveEpisodeIndex.value
+    }
+""",
+        """    fun isManuallyPausedForCurrent(): Boolean {
+        val key = manualPausedKey ?: return false
+        val page = _pages.value.getOrNull(_currentIndex.value) ?: return false
+        return key == page.dramaKey + "|" + _liveEpisodeIndex.value
+    }
+
+    // [49v38] 条目11：命令发出统一入口，发出当刻捕获代次+目标剧身份；消费端验收不过直接丢弃。
+    private fun emitScroll(index: Int, episodeGen: Int = -1) {
+        _scrollRequests.tryEmit(
+            ScrollCommand(index, commandGen, _pages.value.getOrNull(index)?.dramaKey, episodeGen)
+        )
+    }
+
+    private fun emitPlay(episodeGen: Int = -1) {
+        _playRequests.tryEmit(
+            PlayCommand(commandGen, _pages.value.getOrNull(_currentIndex.value)?.dramaKey, episodeGen)
+        )
+    }
+
+    fun acceptScrollCommand(cmd: ScrollCommand): Boolean {
+        if (destroyed || cmd.gen != commandGen) return false
+        if (cmd.episodeGen >= 0 && cmd.episodeGen != pendingEpisodeGen) return false
+        val page = _pages.value.getOrNull(cmd.index) ?: return false
+        return cmd.dramaKey == null || cmd.dramaKey == page.dramaKey
+    }
+
+    fun acceptPlayCommand(cmd: PlayCommand): Boolean {
+        if (destroyed || cmd.gen != commandGen) return false
+        if (cmd.episodeGen >= 0 && cmd.episodeGen != pendingEpisodeGen) return false
+        val page = _pages.value.getOrNull(_currentIndex.value) ?: return false
+        return cmd.dramaKey == null || cmd.dramaKey == page.dramaKey
+    }
+
+    // [49v38] 条目2：队尾续拉判定与触发。需要更多页 = 自动推进待兑现 / 还没页 / 当前已近队尾；
+    // 有 detail 候选先解 detail，在途 detail 等其回包（回包路径再调本函数），两者皆无才 append 下一批。
+    // 原链断点：append 返回空/全重复时 maybeFinishLoading 里 launchAppend 被在途标记挡回、之后无人再触发；
+    // detail 全失败后无人 append。现所有收尾路径（append/detail 成功失败超时/冷却到期）都汇到这里。
+    private fun needMorePages(): Boolean {
+        if (_singleDramaMode.value || noMoreSources || destroyed) return false
+        if (autoAdvancePending) return true
+        val pages = _pages.value
+        if (pages.isEmpty()) return true
+        return _currentIndex.value >= pages.size - 2
+    }
+
+    private fun maybeContinueTail() {
+        if (!needMorePages()) return
+        if (detailCandidates().isNotEmpty()) {
+            resolveNext()
+            return
+        }
+        if (detailPending.isNotEmpty()) return
+        launchAppend()
+    }
+
+    // [49v38] 条目8：detail 冷却到期定时重试。失败即排一个 30s 冷却到期定时器（每 key 一个，重复失败重置），
+    // 到期且代次未换、仍在失败表且可重试才 resolveNext+续拉+结算；尝试满 3 次不排（与 isDetailRetryable 同口径）。
+    // 原先冷却到期只能等下一次换页/追加触发，停在空页/队尾时永远等不到。
+    private fun scheduleDetailRetry(key: String) {
+        detailRetryJobs.remove(key)?.cancel()
+        if ((failedAttempts[key] ?: 0) >= 3) return
+        val gen = loadGeneration
+        val waitMs = (30000L - (System.currentTimeMillis() - (failedAtMs[key] ?: 0L)))
+            .coerceIn(1000L, 30000L)
+        detailRetryJobs[key] = viewModelScope.launch {
+            delay(waitMs)
+            detailRetryJobs.remove(key)
+            if (isStale(gen)) return@launch
+            if (!failedKeys.contains(key) || !isDetailRetryable(key)) return@launch
+            resolveNext()
+            maybeContinueTail()
+            maybeFinishLoading()
+        }
+    }
+
+    private fun cancelDetailRetryTimers() {
+        for (job in detailRetryJobs.values) job.cancel()
+        detailRetryJobs.clear()
+    }
+
+    // [49v38] 条目10：手动/引擎换线路后状态收养。播放器 overlay 手动选线或引擎自动换线后，引擎装的
+    // playFlag 与页不一致，原先 poll/selection 一律按身份不符丢弃（UI 态恒 IDLE、ensurePlaying 还会把
+    // 旧线路重播回去）。现认同剧（id/源）+新线路在 resolved 线路表内即收养：resolved 换 flag、页表重建
+    // （保身份）、直播集数跟引擎、清该集耗尽轮次与已记历史键（新线路重新记）。返回是否已收养/本来一致。
+    private fun adoptEngineLine(playing: VodInfo): Boolean {
+        val page = _pages.value.getOrNull(_currentIndex.value) ?: return false
+        if (playing.id != page.vod.id || playing.sourceKey != page.vod.sourceKey) return false
+        val flag = playing.playFlag ?: return false
+        if (flag == page.vod.playFlag) return true
+        val vod = resolved[page.dramaKey] ?: page.vod
+        val episodes = vod.seriesMap?.get(flag)
+        if (episodes.isNullOrEmpty()) return false
+        val adopted = vod.copy(playFlag = flag)
+        resolved[page.dramaKey] = adopted
+        currentVod = adopted
+        lineExhaustedRounds.remove(page.dramaKey + "|" + _liveEpisodeIndex.value)
+        recordedKey = null
+        rebuildPages()
+        val newPage = _pages.value.getOrNull(_currentIndex.value) ?: return false
+        _liveEpisodeIndex.value = if (pendingEpisodeTarget != null &&
+            pendingEpisodeDramaKey == newPage.dramaKey
+        ) {
+            _liveEpisodeIndex.value.coerceIn(0, newPage.totalEpisodes - 1)
+        } else {
+            playing.playIndex.coerceIn(0, newPage.totalEpisodes - 1)
+        }
+        return true
+    }
+
+    // [49v38] 条目10：线路耗尽接 VM 换下一线路。引擎 tryNextLine 已在会话内逐线试过全部线路才回调
+    // onLinesExhausted，故 VM 只多给一轮：resolved 切到当前线路的下一条（循环）、重建页表、重播当前集，
+    // 返回 true 让引擎不走终端提示；同剧同集第二轮耗尽或只有一条线路返回 false。成功播放（poll 见
+    // PLAYING）/手动换线收养/换页都会清轮次。回调可能不在主线程：只动 StateFlow/tryEmit 与本 VM 状态，
+    // 与 DetailViewModel.startFallbackAfterLinesExhausted 同款直调口径。
+    fun onPlaybackLinesExhausted(): Boolean {
+        if (destroyed) return false
+        val page = _pages.value.getOrNull(_currentIndex.value) ?: return false
+        val playing = PlaybackService.peek()?.controller()?.vod()
+        if (playing != null && (playing.id != page.vod.id || playing.sourceKey != page.vod.sourceKey)) {
+            return false
+        }
+        val vod = resolved[page.dramaKey] ?: page.vod
+        val flags = vod.seriesMap?.entries
+            ?.filter { !it.value.isNullOrEmpty() }
+            ?.mapNotNull { it.key }
+            ?: return false
+        if (flags.size < 2) return false
+        val roundKey = page.dramaKey + "|" + _liveEpisodeIndex.value
+        if ((lineExhaustedRounds[roundKey] ?: 0) >= 1) return false
+        val currentFlag = playing?.playFlag?.takeIf { flags.contains(it) } ?: vod.playFlag.orEmpty()
+        val nextFlag = flags[(flags.indexOf(currentFlag) + 1) % flags.size]
+        lineExhaustedRounds[roundKey] = 1
+        val switched = vod.copy(playFlag = nextFlag)
+        resolved[page.dramaKey] = switched
+        currentVod = switched
+        recordedKey = null
+        manualPausedKey = null
+        rebuildPages()
+        val newPage = _pages.value.getOrNull(_currentIndex.value) ?: return false
+        _liveEpisodeIndex.value = _liveEpisodeIndex.value.coerceIn(0, newPage.totalEpisodes - 1)
+        emitPlay()
+        return true
+    }
+
+    // [49v38] 条目15：收藏串行链。每次操作挂到链尾 Job 之后执行，执行顺序严格等于入队（点击）顺序；
+    // 原先各起 IO 协程抢 Mutex，调度顺序不定，连点收藏/取消可能落盘顺序颠倒。链内仍持共享 Mutex
+    // 保跨 VM 桥接调用原子性。destroy 取消链尾即取消全部排队操作。
+    private fun enqueueCollect(block: suspend () -> Unit) {
+        synchronized(collectQueueLock) {
+            val prev = collectTail
+            collectTail = viewModelScope.launch(Dispatchers.IO) {
+                prev?.join()
+                block()
+            }
+        }
+    }
+""",
+        "vm helpers")
+
+    # ---- launchAppend 在途双守卫 ----
+    _b_text = _b_rep(_b_text,
+        """    private fun launchAppend() {
+        if (_singleDramaMode.value) return // [49v36] 条目6：单剧不追加 feed
+        if (appendJob?.isActive == true) return""",
+        """    private fun launchAppend() {
+        if (_singleDramaMode.value) return // [49v36] 条目6：单剧不追加 feed
+        if (appendJob?.isActive == true || appendInFlight) return // [49v38] 条目2：在途双守卫，防重复拉同一批""",
+        "vm launchAppend guard")
+
+    # ---- invalidateInFlight：命令代次+定时器+连击清理 ----
+    _b_text = _b_rep(_b_text,
+        """    private fun invalidateInFlight() {
+        loadGeneration++
+        loadJob?.cancel(); loadJob = null
+        appendJob?.cancel(); appendJob = null
+        appendInFlight = false
+        for (job in detailTimeoutJobs.values) job.cancel()
+        detailTimeoutJobs.clear()
+        detailPending.clear()
+        resolveInFlight = null
+        sourceViewModel.cancelDetail()
+    }""",
+        """    private fun invalidateInFlight() {
+        loadGeneration++
+        commandGen++ // [49v38] 条目11：换代即作废缓冲里排队的旧 scroll/play 命令
+        loadJob?.cancel(); loadJob = null
+        appendJob?.cancel(); appendJob = null
+        appendInFlight = false
+        appendEmptyStreak = 0
+        appendFailStreak = 0
+        for (job in detailTimeoutJobs.values) job.cancel()
+        detailTimeoutJobs.clear()
+        cancelDetailRetryTimers() // [49v38] 条目8：旧代次冷却定时器一并取消
+        detailPending.clear()
+        resolveInFlight = null
+        sourceViewModel.cancelDetail()
+    }""",
+        "vm invalidateInFlight")
+
+    # ---- syncPlayingEpisode：收养换线 + 命令发出 ----
+    _b_text = _b_rep(_b_text,
+        """        val pages = _pages.value
+        val idx = if (_singleDramaMode.value) {""",
+        """        adoptEngineLine(playing) // [49v38] 条目10：引擎已换线路时先收养，再按新线路查页
+        val pages = _pages.value
+        val idx = if (_singleDramaMode.value) {""",
+        "vm sync adopt")
+    _b_text = _b_rep(_b_text,
+        """        if (idx != _currentIndex.value) {
+            _scrollRequests.tryEmit(idx)
+            return
+        }""",
+        """        if (idx != _currentIndex.value) {
+            emitScroll(idx) // [49v38] 条目11：带代次+目标剧身份
+            return
+        }""",
+        "vm sync emitScroll")
+
+    # ---- poll：page 改 var + 换线收养 + 成功清耗尽轮次 ----
+    _b_text = _b_rep(_b_text,
+        "        val page = _pages.value.getOrNull(_currentIndex.value) ?: run { _playbackUi.value = DramaPlaybackUi.IDLE; return }",
+        "        var page = _pages.value.getOrNull(_currentIndex.value) ?: run { _playbackUi.value = DramaPlaybackUi.IDLE; return } // [49v38] 条目10：换线收养后页表重建，page 需重取",
+        "vm poll var page")
+    _b_text = _b_rep(_b_text,
+        """        if (playing.id != page.vod.id || playing.sourceKey != page.vod.sourceKey ||
+            playing.playFlag != page.vod.playFlag
+        ) {
+            // [49v32] 引擎装的不是当前页（切页途中）：UI 态回 IDLE，不把上一部的失败/缓冲带到这一部。
+            _playbackUi.value = DramaPlaybackUi.IDLE
+            return
+        }""",
+        """        if (playing.id != page.vod.id || playing.sourceKey != page.vod.sourceKey) {
+            // [49v32] 引擎装的不是当前页（切页途中）：UI 态回 IDLE，不把上一部的失败/缓冲带到这一部。
+            _playbackUi.value = DramaPlaybackUi.IDLE
+            return
+        }
+        if (playing.playFlag != page.vod.playFlag) {
+            // [49v38] 条目10：同剧换了线路（手动选线/引擎自动换线）先收养恢复状态，收养不了才回 IDLE。
+            if (!adoptEngineLine(playing)) {
+                _playbackUi.value = DramaPlaybackUi.IDLE
+                return
+            }
+            page = _pages.value.getOrNull(_currentIndex.value) ?: run {
+                _playbackUi.value = DramaPlaybackUi.IDLE
+                return
+            }
+        }""",
+        "vm poll adopt")
+    _b_text = _b_rep(_b_text,
+        "        _playing.value = state == PlayState.PLAYING || state == PlayState.BUFFERING",
+        "        _playing.value = state == PlayState.PLAYING || state == PlayState.BUFFERING\n"
+        "        // [49v38] 条目10：真播起来清线路耗尽轮次，下次失败可再换一轮。\n"
+        "        if (state == PlayState.PLAYING) lineExhaustedRounds.remove(page.dramaKey + \"|\" + liveEp)",
+        "vm poll clear rounds")
+
+    # ---- advanceToNextDrama ----
+    _b_text = _b_rep(_b_text,
+        """    private fun advanceToNextDrama() {
+        val next = _currentIndex.value + 1
+        if (next < _pages.value.size) {
+            _scrollRequests.tryEmit(next)
+            return
+        }
+        autoAdvancePending = true
+        launchAppend() // [49v36] 条目7：追加带代次，jump/retry 后旧追加结果丢弃
+    }""",
+        """    private fun advanceToNextDrama() {
+        val next = _currentIndex.value + 1
+        if (next < _pages.value.size) {
+            emitScroll(next) // [49v38] 条目11：带代次+目标剧身份
+            return
+        }
+        autoAdvancePending = true
+        maybeContinueTail() // [49v38] 条目2：先解在途/候选 detail，皆无才 append，不再只发一次 append 就等
+    }""",
+        "vm advanceToNextDrama")
+
+    # ---- maybeFinishLoading 续拉汇合 ----
+    _b_text = _b_rep(_b_text,
+        """        if (!noMoreSources && !_singleDramaMode.value) {
+            launchAppend()
+            return
+        }""",
+        """        if (!noMoreSources && !_singleDramaMode.value) {
+            maybeContinueTail() // [49v38] 条目2：经续拉汇合点触发，不被在途标记吞掉后无人再触发
+            return
+        }""",
+        "vm maybeFinishLoading")
+
+    # ---- appendMoreDramas 整段重写：循环续拉+空转有界+异常退避 ----
+    _b_text = _b_span(_b_text,
+        "    private suspend fun appendMoreDramas(gen: Int) {",
+        "    // [49v36] 条目5：预解窗候选。",
+        """    // [49v38] 条目2+建议 append 异常自愈：单次 append 改为有界循环续拉——本批空/全重复但 hasMore、
+    // 或本批剧 detail 候选已空（全失败冷却/已解完）且仍近队尾/没页/自动推进待兑现时，同一 Job 内
+    // 直接拉下一批，不再等下一次换页触发（原链在此断掉：滑到队尾再无新页、loading 不结算）。
+    // 空转有界：游标不推进且无新增连击 3 次判到底；异常退避重试 3 次（1s/2s）后判到底，
+    // maybeFinishLoading 随之结算，空页重试按钮可达。游标推进的空批是真实消费源，不计空转。
+    private suspend fun appendMoreDramas(gen: Int) {
+        if (_singleDramaMode.value || noMoreSources || appendInFlight) return // [49v30] 在途守卫；[49v36] 单剧不追加
+        if (isStale(gen)) return
+        appendInFlight = true
+        appendOwnerGen = gen
+        try {
+            while (!isStale(gen) && !noMoreSources) {
+                val more = try {
+                    SubDramaBridge.loadFeedDramas(nextSourceIndex)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                if (more == null) {
+                    appendFailStreak++
+                    if (appendFailStreak >= 3) {
+                        noMoreSources = true
+                        break
+                    }
+                    delay(1000L * appendFailStreak)
+                    continue
+                }
+                if (isStale(gen)) return // [49v36] 条目7：追加期间 jump/retry，旧批不进新队列
+                appendFailStreak = 0
+                val prevIndex = nextSourceIndex
+                nextSourceIndex = more.nextIndex
+                noMoreSources = !more.hasMore
+                var added = false
+                for (item in more.items) {
+                    if (dramaQueue.none { dramaKey(it) == dramaKey(item) }) {
+                        dramaQueue.add(item)
+                        added = true
+                    }
+                }
+                if (added) {
+                    appendEmptyStreak = 0
+                    resolveNext()
+                } else if (more.nextIndex <= prevIndex) {
+                    appendEmptyStreak++
+                    if (appendEmptyStreak >= 3) {
+                        noMoreSources = true
+                        break
+                    }
+                } else {
+                    appendEmptyStreak = 0
+                }
+                maybeFinishLoading()
+                if (!needMorePages()) break
+                if (detailPending.isNotEmpty() || detailCandidates().isNotEmpty()) break
+                // 仍需更多页且无 detail 可解/在途：循环拉下一批（append 空/hasMore/detail 全失败都走这里）。
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (th: Throwable) {
+            // [49v38] 建议：append 异常自愈。非取消异常不杀链：记连击，满 3 次判到底结算 loading，
+            // 未满靠 finally 的延迟续拉再触发（下一次换页 ensureNextResolved 也可再触发）。
+            AppLog.e("DramaFeedViewModel", "append failed: " + th, th)
+            appendFailStreak++
+            if (appendFailStreak >= 3) noMoreSources = true
+        } finally {
+            // [49v36] 只有本代次的追加能清在途标记，旧代次收尾不误清新代次标记。
+            if (appendOwnerGen == gen) {
+                appendInFlight = false
+                if (!isStale(gen)) {
+                    maybeFinishLoading()
+                    // [49v38] 条目2：延迟一拍再续拉——此刻 appendJob 仍 active，立即 launchAppend 会被
+                    // 在途守卫挡回且无人再触发（原断链点）；delay 后 Job 已完成，续拉可达。
+                    viewModelScope.launch {
+                        delay(50)
+                        if (!isStale(gen)) maybeContinueTail()
+                    }
+                }
+            }
+        }
+    }
+
+""",
+        "vm appendMoreDramas")
+
+    # ---- markDetailFailed 排定时器 ----
+    _b_text = _b_rep(_b_text,
+        """    private fun markDetailFailed(key: String) {
+        failedKeys.add(key)
+        failedAtMs[key] = System.currentTimeMillis()
+        failedAttempts[key] = (failedAttempts[key] ?: 0) + 1
+    }""",
+        """    private fun markDetailFailed(key: String) {
+        failedKeys.add(key)
+        failedAtMs[key] = System.currentTimeMillis()
+        failedAttempts[key] = (failedAttempts[key] ?: 0) + 1
+        scheduleDetailRetry(key) // [49v38] 条目8：冷却到期定时重试，不等下一次换页
+    }""",
+        "vm markDetailFailed")
+
+    # ---- resolveNext：重试开始取消定时器；超时收尾续拉 ----
+    _b_text = _b_rep(_b_text,
+        "            failedKeys.remove(key) // 冷却到期重试：先摘失败标记，失败再由 markDetailFailed 记回",
+        "            failedKeys.remove(key) // 冷却到期重试：先摘失败标记，失败再由 markDetailFailed 记回\n"
+        "            detailRetryJobs.remove(key)?.cancel() // [49v38] 条目8：已开始重试，取消其冷却定时器",
+        "vm resolveNext cancel timer")
+    _b_text = _b_rep(_b_text,
+        """                syncResolveInFlight()
+                resolveNext()
+                maybeFinishLoading()
+            }
+            sourceViewModel.getDetail(next.sourceKey, next.id, true, token)""",
+        """                syncResolveInFlight()
+                resolveNext()
+                maybeContinueTail() // [49v38] 条目2：detail 全失败判死后自动续拉下一批
+                maybeFinishLoading()
+            }
+            sourceViewModel.getDetail(next.sourceKey, next.id, true, token)""",
+        "vm detail timeout continue")
+
+    # ---- onDetailResult：失败两处+成功一处续拉；play 命令带身份 ----
+    _b_text = _b_rep(_b_text,
+        """            markDetailFailed(key)
+            resolveNext()
+            maybeFinishLoading()
+            return""",
+        """            markDetailFailed(key)
+            resolveNext()
+            maybeContinueTail() // [49v38] 条目2：detail 失败后自动续拉，不停在队尾/空页
+            maybeFinishLoading()
+            return""",
+        "vm onDetailResult fail continue", count=2)
+    _b_text = _b_rep(_b_text,
+        """        val page = _pages.value.getOrNull(_currentIndex.value)
+        if (page != null && page.dramaKey == key) {
+            _playRequests.tryEmit(Unit)
+        }
+        resolveNext()
+        maybeFinishLoading()
+    }""",
+        """        val page = _pages.value.getOrNull(_currentIndex.value)
+        if (page != null && page.dramaKey == key) {
+            emitPlay() // [49v38] 条目11：带代次+当前剧身份，旧回包的播放命令不误播新剧
+        }
+        resolveNext()
+        maybeContinueTail() // [49v38] 条目2：解出后仍近队尾则继续预解/续拉
+        maybeFinishLoading()
+    }""",
+        "vm onDetailResult success")
+
+    # ---- rebuildPages 整段：保当前身份修正 index ----
+    _b_text = _b_span(_b_text,
+        "    private fun rebuildPages() {",
+        "    private fun syncCurrentPageState() {",
+        """    // [49v38] 条目9：rebuildPages 保当前身份。竞速回包把新剧插到当前剧之前时，原先 _currentIndex
+    // 数值不动、指向的剧被顶掉（标题/播放/收藏全串到插入剧）。现重建前记当前 dramaKey（单剧模式
+    // 再加 episodeIndex），重建后按身份找回 index；身份已不在新页表才钳制旧 index。reshuffle
+    // 明确要回第 0 页，传 preserveIdentity=false 不保身份。
+    private fun rebuildPages(preserveIdentity: Boolean = true) {
+        val prevIndex = _currentIndex.value
+        val prevPage = _pages.value.getOrNull(prevIndex)
+        val out = mutableListOf<FeedPage>()
+        if (_singleDramaMode.value) {
+            val key = singleDramaKey
+            val item = dramaQueue.firstOrNull { dramaKey(it) == key }
+            val vod = item?.let { resolved[dramaKey(it)] }
+            val episodes = vod?.seriesMap?.get(vod.playFlag)
+            if (vod != null && !episodes.isNullOrEmpty()) {
+                for (i in episodes.indices) {
+                    out.add(FeedPage(dramaKey(item), vod, i, episodes.size))
+                }
+            }
+        } else {
+            for (item in dramaQueue) {
+                val vod = resolved[dramaKey(item)] ?: continue
+                val episodes = vod.seriesMap?.get(vod.playFlag) ?: continue
+                if (episodes.isEmpty()) continue
+                out.add(FeedPage(dramaKey(item), vod, 0, episodes.size))
+            }
+        }
+        if (out.isNotEmpty()) {
+            _currentIndex.value = if (preserveIdentity && prevPage != null) {
+                val found = if (_singleDramaMode.value) {
+                    out.indexOfFirst {
+                        it.dramaKey == prevPage?.dramaKey && it.episodeIndex == prevPage?.episodeIndex
+                    }
+                } else {
+                    out.indexOfFirst { it.dramaKey == prevPage?.dramaKey }
+                }
+                if (found >= 0) found else prevIndex.coerceIn(0, out.size - 1)
+            } else {
+                prevIndex.coerceIn(0, out.size - 1)
+            }
+        }
+        _pages.value = out
+        // [49v38] 条目9：身份修正改了 index 时同步滚 pager 到同一部剧，否则 pager 还停在旧 index
+        // 显示插入剧、VM/引擎却在播修正后的剧，画面与声音串剧。
+        if (preserveIdentity && prevPage != null && out.isNotEmpty() &&
+            _currentIndex.value != prevIndex
+        ) {
+            emitScroll(_currentIndex.value)
+        }
+        maybeApplyStartResume()
+        syncCurrentPageState()
+        if (!_singleDramaMode.value && autoAdvancePending && out.size > _currentIndex.value + 1) {
+            autoAdvancePending = false
+            emitScroll(_currentIndex.value + 1) // [49v38] 条目11：带代次+目标剧身份
+        }
+    }
+
+""",
+        "vm rebuildPages")
+
+    # ---- reshuffle：命令代次+不保身份+emitScroll ----
+    _b_text = _b_rep(_b_text,
+        """        dramaQueue.shuffle()
+        _currentIndex.value = 0""",
+        """        commandGen++ // [49v38] 条目11：重排作废排队中的旧 scroll/play 命令
+        lineExhaustedRounds.clear()
+        // [49v38] 条目2：append 因空转/失败判到底后，用户重排即恢复续拉资格（真到底时连击为 0 不误恢复）。
+        if (appendEmptyStreak >= 3 || appendFailStreak >= 3) {
+            noMoreSources = false
+            appendEmptyStreak = 0
+            appendFailStreak = 0
+        }
+        dramaQueue.shuffle()
+        _currentIndex.value = 0""",
+        "vm reshuffle gen")
+    _b_text = _b_rep(_b_text,
+        """        autoAdvancePending = false
+        rebuildPages()
+        _scrollRequests.tryEmit(0)
+        resolveNext()""",
+        """        autoAdvancePending = false
+        rebuildPages(preserveIdentity = false) // [49v38] 条目9：重排明确回第 0 页，不保旧身份
+        emitScroll(0)
+        resolveNext()
+        maybeContinueTail() // [49v38] 条目2：重排后队尾续拉链保持可达""",
+        "vm reshuffle rebuild")
+
+    # ---- onPageSelected 换页清耗尽轮次（新剧新集重新计）----
+    _b_text = _b_rep(_b_text,
+        """        _currentIndex.value = index
+        completedHandledKey = null
+        recordedKey = null
+        syncCurrentPageState()""",
+        """        _currentIndex.value = index
+        completedHandledKey = null
+        recordedKey = null
+        lineExhaustedRounds.clear() // [49v38] 条目10：换页后线路耗尽轮次重新计
+        // [49v38] 条目2：append 判到底后用户换页恢复一次续拉资格（每换一页至多再试一轮，不空转）。
+        if (appendEmptyStreak >= 3 || appendFailStreak >= 3) {
+            noMoreSources = false
+            appendEmptyStreak = 0
+            appendFailStreak = 0
+        }
+        syncCurrentPageState()""",
+        "vm onPageSelected clear rounds")
+
+    # ---- ensureNextResolved 汇合续拉 ----
+    _b_text = _b_span(_b_text,
+        "    private fun ensureNextResolved(index: Int) {",
+        "    // [49v19] jumpToDrama 加续播参数",
+        """    private fun ensureNextResolved(index: Int) {
+        // [49v20] 单剧模式不追加（队尾是最后一集，不是下一部剧；解析新剧无意义）。
+        if (_singleDramaMode.value) return
+        // [49v36] 条目5：换页即按新当前页重算预解窗（当前+2），不再等滑到队尾才解。
+        // [49v38] 条目2：续拉统一走 maybeContinueTail（候选先解、在途等回包、皆无才 append），
+        // 且只在近队尾时触发，避免每换一页都无谓拉批。
+        resolveNext()
+        if (index >= _pages.value.size - 2) maybeContinueTail()
+    }
+
+""",
+        "vm ensureNextResolved")
+
+    # ---- jumpToDrama 清耗尽轮次 ----
+    _b_text = _b_rep(_b_text,
+        """        failedKeys.clear(); failedAtMs.clear(); failedAttempts.clear()
+        autoAdvancePending = false""",
+        """        failedKeys.clear(); failedAtMs.clear(); failedAttempts.clear()
+        lineExhaustedRounds.clear() // [49v38] 条目10：跳剧线路耗尽轮次重新计
+        autoAdvancePending = false""",
+        "vm jump clear rounds")
+
+    # ---- maybeApplyStartResume emitScroll ----
+    _b_text = _b_rep(_b_text,
+        """            if (target != _currentIndex.value) {
+                _currentIndex.value = target
+                _scrollRequests.tryEmit(target)
+            }""",
+        """            if (target != _currentIndex.value) {
+                _currentIndex.value = target
+                emitScroll(target) // [49v38] 条目11：带代次+目标剧身份
+            }""",
+        "vm startResume emitScroll")
+
+    # ---- playEpisode 命令带切集代次（pendingEpisodeGen 真用）----
+    _b_text = _b_rep(_b_text,
+        """        _liveEpisodeIndex.value = episodeIndex
+        if (_singleDramaMode.value && episodeIndex != _currentIndex.value) {
+            _scrollRequests.tryEmit(episodeIndex)
+        } else {
+            _playRequests.tryEmit(Unit)
+        }""",
+        """        _liveEpisodeIndex.value = episodeIndex
+        // [49v38] 条目11：命令带切集代次，连点两集时旧集命令在消费端按 episodeGen 丢弃。
+        val episodeGen = pendingEpisodeGen
+        if (_singleDramaMode.value && episodeIndex != _currentIndex.value) {
+            emitScroll(episodeIndex, episodeGen)
+        } else {
+            emitPlay(episodeGen)
+        }""",
+        "vm playEpisode command gen")
+
+    # ---- jumpToPage emitScroll ----
+    _b_text = _b_rep(_b_text,
+        """    fun jumpToPage(index: Int) {
+        if (index in 0 until _pages.value.size) _scrollRequests.tryEmit(index)
+    }""",
+        """    fun jumpToPage(index: Int) {
+        if (index in 0 until _pages.value.size) emitScroll(index) // [49v38] 条目11：带代次+目标剧身份
+    }""",
+        "vm jumpToPage")
+
+    # ---- retryLoad 清理完整 ----
+    _b_span_old = """    // [49v32] 空页失败重试：清失败记录后重拉队列（单剧模式把 start 剧重新放回队首）；真实重拉，不是假按钮。
+    fun retryLoad() {
+        // [49v36] 条目7/5：重试先换代取消在途（旧 load/append/detail 结果丢弃），清失败计数立即重试。
+        invalidateInFlight()
+        destroyed = false
+        failedKeys.clear(); failedAtMs.clear(); failedAttempts.clear()
+        if (_singleDramaMode.value) startApplied = false
+        manualPausedKey = null
+        _loading.value = true
+        launchLoad()
+    }"""
+    _b_text = _b_rep(_b_text, _b_span_old,
+        """    // [49v32] 空页失败重试：清失败记录后重拉队列（单剧模式把 start 剧重新放回队首）；真实重拉，不是假按钮。
+    fun retryLoad() {
+        // [49v36] 条目7/5：重试先换代取消在途（旧 load/append/detail 结果丢弃），清失败计数立即重试。
+        // [49v38] 建议 retry 清理完整：队列/已解/页表/索引/直播集/当前剧/收藏态/采样/切集命令/
+        // 续播待执行/游标/连击/耗尽轮次全部复位（原先只清失败表，旧页表与游标残留会让重试半新半旧）；
+        // start 剧与续播集/位置保留并重新应用（startApplied/startEpisodeApplied 复位）。
+        writeResumeState(forceEpisode = false)
+        invalidateInFlight()
+        destroyed = false
+        failedKeys.clear(); failedAtMs.clear(); failedAttempts.clear()
+        dramaQueue.clear()
+        resolved.clear()
+        _pages.value = emptyList()
+        _currentIndex.value = 0
+        _liveEpisodeIndex.value = 0
+        currentVod = null
+        collectGen++; _collected.value = false
+        resetSampleIdentity()
+        clearEpisodeCommand()
+        manualPausedKey = null
+        autoAdvancePending = false
+        completedHandledKey = null
+        recordedKey = null
+        pendingResumeSeekMs = null
+        pendingResumeDramaKey = null
+        pendingResumeEpisode = -1
+        nextSourceIndex = 0
+        noMoreSources = false
+        lineExhaustedRounds.clear()
+        startApplied = false
+        startEpisodeApplied = false
+        _loading.value = true
+        launchLoad()
+    }""",
+        "vm retryLoad")
+
+    # ---- 收藏读/写走串行链 + 取消不吞 + destroy 后不回写 UI ----
+    _b_text = _b_rep(_b_text,
+        """    private fun refreshCollectState(key: String, vid: String, gen: Int) {
+        viewModelScope.launch(Dispatchers.IO) {""",
+        """    private fun refreshCollectState(key: String, vid: String, gen: Int) {
+        enqueueCollect { // [49v38] 条目15：读也进串行链，排在已入队写之后且顺序确定""",
+        "vm refreshCollect enqueue")
+    _b_text = _b_rep(_b_text,
+        """            } catch (th: Throwable) {
+                AppLog.e("DramaFeedViewModel", "collect state read failed: " + th, th)
+                return@launch
+            }
+            withContext(Dispatchers.Main) {
+                if (gen != collectGen) return@withContext // [49v36] 身份已换，旧读回包丢弃""",
+        """            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e // [49v38] 条目15：destroy 取消不吞、不当读失败
+            } catch (th: Throwable) {
+                AppLog.e("DramaFeedViewModel", "collect state read failed: " + th, th)
+                return@enqueueCollect
+            }
+            withContext(Dispatchers.Main) {
+                if (destroyed || gen != collectGen) return@withContext // [49v36] 身份已换，旧读回包丢弃；[49v38] destroy 后不回写""",
+        "vm refreshCollect cancel")
+    _b_text = _b_rep(_b_text,
+        """        _collected.value = target
+        viewModelScope.launch(Dispatchers.IO) {""",
+        """        _collected.value = target
+        enqueueCollect { // [49v38] 条目15：写进串行链，落盘顺序严格等于点击顺序""",
+        "vm toggleCollect enqueue")
+    _b_text = _b_rep(_b_text,
+        """            } catch (th: Throwable) {
+                ok = false
+                AppLog.e("DramaFeedViewModel", "collect write failed: " + th, th)
+            }""",
+        """            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e // [49v38] 条目15：destroy 取消不吞、不再回读/回写
+            } catch (th: Throwable) {
+                ok = false
+                AppLog.e("DramaFeedViewModel", "collect write failed: " + th, th)
+            }""",
+        "vm toggleCollect cancel")
+    _b_text = _b_rep(_b_text,
+        """            withContext(Dispatchers.Main) {
+                if (gen != collectGen) return@withContext
+                val cur = _pages.value.getOrNull(_currentIndex.value) ?: return@withContext""",
+        """            withContext(Dispatchers.Main) {
+                if (destroyed || gen != collectGen) return@withContext // [49v38] 条目15：destroy 后不回写 UI/不弹 toast
+                val cur = _pages.value.getOrNull(_currentIndex.value) ?: return@withContext""",
+        "vm toggleCollect destroyed guard")
+
+    # ---- destroy：命令代次+定时器+收藏链取消 ----
+    _b_text = _b_rep(_b_text,
+        """        writeResumeState(forceEpisode = false)
+        destroyed = true
+        loadGeneration++
+        observeJob?.cancel(); observeJob = null
+        engineJob?.cancel(); engineJob = null
+        loadJob?.cancel(); loadJob = null
+        appendJob?.cancel(); appendJob = null
+        appendInFlight = false
+        for (job in detailTimeoutJobs.values) job.cancel()
+        detailTimeoutJobs.clear()
+        detailPending.clear()
+        resolveInFlight = null
+        sourceViewModel.cancelDetail()""",
+        """        writeResumeState(forceEpisode = false)
+        destroyed = true
+        loadGeneration++
+        commandGen++ // [49v38] 条目11：destroy 作废排队中的旧命令
+        observeJob?.cancel(); observeJob = null
+        engineJob?.cancel(); engineJob = null
+        loadJob?.cancel(); loadJob = null
+        appendJob?.cancel(); appendJob = null
+        appendInFlight = false
+        for (job in detailTimeoutJobs.values) job.cancel()
+        detailTimeoutJobs.clear()
+        cancelDetailRetryTimers() // [49v38] 条目8：冷却定时器随 destroy 取消
+        detailPending.clear()
+        resolveInFlight = null
+        // [49v38] 条目15：收藏串行链整链取消（排队未执行的写不再落盘），收藏代次递增作废回包；
+        // 手动暂停共享标记不清（条目16：回推荐页仍保持暂停）。
+        collectGen++
+        synchronized(collectQueueLock) {
+            collectTail?.cancel()
+            collectTail = null
+        }
+        sourceViewModel.cancelDetail()""",
+        "vm destroy")
+
+    # ---- 后验：旧命令发出点清零 ----
+    for _b_old_emit in ("_scrollRequests.tryEmit(idx)", "_scrollRequests.tryEmit(next)",
+                        "_scrollRequests.tryEmit(0)", "_scrollRequests.tryEmit(target)",
+                        "_scrollRequests.tryEmit(episodeIndex)", "_scrollRequests.tryEmit(index)",
+                        "_scrollRequests.tryEmit(_currentIndex", "_playRequests.tryEmit(Unit)"):
+        if _b_old_emit in _b_text:
+            fail("[49v38] vm old command emit remains: " + _b_old_emit)
+    if _b_text.count("[49v38]") < 20:
+        fail("[49v38] vm marker count too low")
+    _B_VM.write_text(_b_text, encoding="utf-8")
+    print("[49v38] DramaFeedViewModel.kt 已写入")
+
+# ================= DramaFeedActivity.kt =================
+_b_text = _b_load(_B_FEED_ACT)
+if "[49v38]" in _b_text:
+    print("[49v38] DramaFeedActivity.kt 已含标记，跳过")
+else:
+    _b_text = _b_rep(_b_text,
+        """    // [49v3] feed 不做详情页那种“线路耗尽换源”兜底，返回 false 让引擎走终端提示。
+    override fun onPlaybackLinesExhausted(): Boolean = false""",
+        """    // [49v38] 条目10：线路耗尽接 VM 换下一线路重播（VM 内有界一轮），无下一线路才返回 false 走终端提示。
+    override fun onPlaybackLinesExhausted(): Boolean = vm.onPlaybackLinesExhausted()""",
+        "feed activity lines exhausted")
+    _B_FEED_ACT.write_text(_b_text, encoding="utf-8")
+    print("[49v38] DramaFeedActivity.kt 已写入")
+
+# ================= DramaHomeActivity.kt =================
+_b_text = _b_load(_B_HOME_ACT)
+if "[49v38]" in _b_text:
+    print("[49v38] DramaHomeActivity.kt 已含标记，跳过")
+else:
+    _b_text = _b_rep(_b_text,
+        """    // [49v9] feed 不做详情页那种“线路耗尽换源”兜底，返回 false 让引擎走终端提示（与 DramaFeedActivity 同款）。
+    override fun onPlaybackLinesExhausted(): Boolean = false""",
+        """    // [49v38] 条目10：线路耗尽接 VM 换下一线路重播（与 DramaFeedActivity 同款，VM 内有界一轮）。
+    override fun onPlaybackLinesExhausted(): Boolean = feedVm.onPlaybackLinesExhausted()""",
+        "home activity lines exhausted")
+    _B_HOME_ACT.write_text(_b_text, encoding="utf-8")
+    print("[49v38] DramaHomeActivity.kt 已写入")
+
+# ================= DramaFeedPage.kt（仅命令消费端）=================
+_b_text = _b_load(_B_FEED_PAGE)
+if "[49v38]" in _b_text:
+    print("[49v38] DramaFeedPage.kt 已含标记，跳过")
+else:
+    _b_text = _b_rep(_b_text,
+        """        vm.scrollRequests.collect { target ->
+            if (target in 0 until pagerState.pageCount) {
+                runCatching { pagerState.animateScrollToPage(target) }
+            }
+        }""",
+        """        vm.scrollRequests.collect { cmd ->
+            // [49v38] 条目11：旧代次/身份不符的排队命令丢弃，不滚到错误页。
+            if (vm.acceptScrollCommand(cmd) && cmd.index in 0 until pagerState.pageCount) {
+                runCatching { pagerState.animateScrollToPage(cmd.index) }
+            }
+        }""",
+        "feed page scroll collect")
+    _b_text = _b_rep(_b_text,
+        "        vm.playRequests.collect { host.playFeedItem() }",
+        "        vm.playRequests.collect { cmd -> if (vm.acceptPlayCommand(cmd)) host.playFeedItem() } // [49v38] 条目11：旧代次播放命令丢弃",
+        "feed page play collect")
+    _B_FEED_PAGE.write_text(_b_text, encoding="utf-8")
+    print("[49v38] DramaFeedPage.kt 已写入")
+
+# [49v38] C 组（UI）整改片段：嵌入 49 脚本 v38 heredoc，约定 fail(msg) 已定义、pathlib 已导入，cwd 为 avbox 根。
+# 修 12) pager 重建 initialPage=currentIndex 不打回；13) 选剧列表打开暂停声音（关列表恢复）；
+# 14) 进度拖动不被淡出打断、取消不 seek、dragFraction 清理；17) 底栏导航区黑条；
+# 18) feed 罩纱加高/上段 alpha 更陡；19) 浅色骨架屏可见（共享 Skeleton，全站生效）；
+# 20) 归类搜索加载态/无结果态/trim/汇总过滤数。随批：归类刷新代次、选集集名省略号。
+# ShortDramaPage.kt 不直接改：剧库骨架走共享 SkeletonBox，19 修组件即覆盖。
+# 幂等：逐条 rep 以「新文已在」判已应用（不靠文件级标记，防与 A/B 组同文件 [49v38] 标记互扰）；
+# 锚点未命中/多命中 fail 大声失败；全部变换内存完成、断言全过后才写盘。颜色走主题 token，罩纱黑渐变为例外。
+
+_c38_base = "app/src/main/java/com/github/avbox/osc/ui/"
+_c38_files = {
+    "feed": _c38_base + "page/DramaFeedPage.kt",
+    "home": _c38_base + "page/DramaHomePage.kt",
+    "classify": _c38_base + "page/DramaClassifyPage.kt",
+    "skeleton": _c38_base + "components/Skeleton.kt",
+    "feed_activity": _c38_base + "DramaFeedActivity.kt",
+}
+
+
+def _c38_rep(text, old, new, label):
+    if new in text:
+        return text
+    _c38_n = text.count(old)
+    if _c38_n != 1:
+        fail("[49v38] C anchor count=" + str(_c38_n) + " (want 1): " + label)
+    return text.replace(old, new, 1)
+
+
+_c38_texts = {}
+for _c38_key, _c38_path in _c38_files.items():
+    _c38_p = pathlib.Path(_c38_path)
+    if not _c38_p.is_file():
+        fail("[49v38] C missing file (cwd 须为 avbox 根): " + _c38_path)
+    _c38_texts[_c38_key] = _c38_p.read_text(encoding="utf-8")
+
+# ---------------- DramaFeedPage：12/14/18 + 选集省略号 ----------------
+_c38_t = _c38_texts["feed"]
+_c38_t = _c38_rep(
+    _c38_t,
+    "import androidx.compose.foundation.gestures.detectTapGestures\n",
+    "import androidx.compose.foundation.gestures.detectHorizontalDragGestures // [49v38] 14\n"
+    "import androidx.compose.foundation.gestures.detectTapGestures\n",
+    "feed import detectHorizontalDragGestures",
+)
+_c38_t = _c38_rep(
+    _c38_t,
+    "import androidx.compose.runtime.rememberCoroutineScope\n",
+    "import androidx.compose.runtime.rememberCoroutineScope\n"
+    "import androidx.compose.runtime.rememberUpdatedState // [49v38] 14\n",
+    "feed import rememberUpdatedState",
+)
+_c38_t = _c38_rep(
+    _c38_t,
+    "import androidx.compose.ui.input.pointer.changedToDown\n"
+    "import androidx.compose.ui.input.pointer.pointerInput\n"
+    "import androidx.compose.ui.input.pointer.positionChanged\n",
+    "import androidx.compose.ui.input.pointer.pointerInput // [49v38] 14 原始指针循环已换手势检测器\n",
+    "feed drop changedToDown/positionChanged imports",
+)
+# 12) pager 重建（如切 tab 回推荐重组）从 VM 当前页起，不从 0 起被 settledPage 打回第 1 部。
+_c38_t = _c38_rep(
+    _c38_t,
+    "    val pagerState = rememberPagerState(pageCount = { pages.size })\n",
+    "    // [49v38] 12 pager 重建以 currentIndex 为初始页（钳到页表内），settledPage 首帧不再把当前剧打回第 0 页。\n"
+    "    val pagerState = rememberPagerState(\n"
+    "        initialPage = currentIndex.coerceIn(0, (pages.size - 1).coerceAtLeast(0)),\n"
+    "        pageCount = { pages.size },\n"
+    "    )\n",
+    "feed 12 pager initialPage",
+)
+# 14) dragFraction 上提（淡出 effect 要读它判拖动态）；latestDurationMs 供 pointerInput(Unit) 读最新时长，
+# 不再以 durationMs 为 key（时长轮询变化会重启手势、拖动中途被取消）。
+_c38_t = _c38_rep(
+    _c38_t,
+    "    var tapSeq by remember { mutableStateOf(0) }\n",
+    "    var tapSeq by remember { mutableStateOf(0) }\n"
+    "    // [49v38] 14 进度拖动态上提到此（淡出判定/切页清理都要读）；时长走 rememberUpdatedState 读最新值。\n"
+    "    var dragFraction by remember { mutableStateOf<Float?>(null) }\n"
+    "    val latestDurationMs by rememberUpdatedState(progress.durationMs)\n",
+    "feed 14 hoist dragFraction",
+)
+_c38_t = _c38_rep(
+    _c38_t,
+    "    // [49v32] 播放中 3 秒无操作淡出标题/进度行（菜单/选集面板开着不淡；暂停时不淡，保证能操作）。\n"
+    "    LaunchedEffect(interactSeq, playbackUi, menuExpanded, episodeSheetOpen) {\n"
+    "        if (playbackUi == DramaFeedViewModel.DramaPlaybackUi.PLAYING && !menuExpanded && !episodeSheetOpen) {\n",
+    "    // [49v32] 播放中 3 秒无操作淡出标题/进度行（菜单/选集面板开着不淡；暂停时不淡，保证能操作）。\n"
+    "    // [49v38] 14 进度拖动中不淡出（原先拖满 3 秒整块被移除、手势被取消且 dragFraction 残留）；松手后 interactSeq 重启计时。\n"
+    "    LaunchedEffect(interactSeq, playbackUi, menuExpanded, episodeSheetOpen, dragFraction != null) {\n"
+    "        if (playbackUi == DramaFeedViewModel.DramaPlaybackUi.PLAYING && !menuExpanded && !episodeSheetOpen && dragFraction == null) {\n",
+    "feed 14 fade guard while dragging",
+)
+# 14) 切页/开选剧列表清 dragFraction 残留（显示时间不再冻结在旧拖动值）。
+_c38_t = _c38_rep(
+    _c38_t,
+    "    LaunchedEffect(currentIndex) {\n"
+    "        host.playFeedItem()\n"
+    "    }\n",
+    "    LaunchedEffect(currentIndex) {\n"
+    "        dragFraction = null // [49v38] 14 切页清拖动残留\n"
+    "        host.playFeedItem()\n"
+    "    }\n"
+    "    LaunchedEffect(showList) {\n"
+    "        if (showList) dragFraction = null // [49v38] 14 开选剧列表清拖动残留\n"
+    "    }\n",
+    "feed 14 clear dragFraction on page/list change",
+)
+_c38_t = _c38_rep(
+    _c38_t,
+    "            var dragFraction by remember { mutableStateOf<Float?>(null) }\n"
+    "            val displayMs = dragFraction?.let { (it * durationMs).toLong() } ?: positionMs\n",
+    "            // [49v38] 14 dragFraction 已上提声明（见 chromeVisible 旁），此处只算显示时间。\n"
+    "            val displayMs = dragFraction?.let { (it * durationMs).toLong() } ?: positionMs\n",
+    "feed 14 drop inner dragFraction decl",
+)
+_c38_t = _c38_rep(
+    _c38_t,
+    "                visible = chromeVisible,\n"
+    "                enter = fadeIn(),\n"
+    "                exit = fadeOut(),\n"
+    "                modifier = Modifier.align(Alignment.BottomCenter),\n",
+    "                visible = chromeVisible || dragFraction != null, // [49v38] 14 拖动中整块不淡出\n"
+    "                enter = fadeIn(),\n"
+    "                exit = fadeOut(),\n"
+    "                modifier = Modifier.align(Alignment.BottomCenter),\n",
+    "feed 14 chrome visible while dragging",
+)
+# 18) 罩纱 300->380dp 且上段更陡：标题/简介所在高度 alpha 从约 0.3/0.5 提到约 0.6/0.75，亮场景白字保对比。
+_c38_t = _c38_rep(
+    _c38_t,
+    "                // [49v33] 底部黑色渐变罩纱（压暗标题/简介/进度行背景，亮场景白字可读；不拦截触摸）。\n"
+    "                Box(\n"
+    "                    modifier = Modifier\n"
+    "                        .align(Alignment.BottomCenter)\n"
+    "                        .fillMaxWidth()\n"
+    "                        .height(300.dp)\n"
+    "                        .background(\n"
+    "                            Brush.verticalGradient(\n"
+    "                                0f to Color.Transparent,\n"
+    "                                1f to Color.Black.copy(alpha = 0.78f),\n"
+    "                            ),\n"
+    "                        ),\n"
+    "                )\n",
+    "                // [49v33] 底部黑色渐变罩纱（压暗标题/简介/进度行背景，亮场景白字可读；不拦截触摸）。\n"
+    "                // [49v38] 18 罩纱加高 300->380dp、上段 alpha 更陡（标题/简介高度先压到约 0.6/0.75），保亮场景对比。\n"
+    "                Box(\n"
+    "                    modifier = Modifier\n"
+    "                        .align(Alignment.BottomCenter)\n"
+    "                        .fillMaxWidth()\n"
+    "                        .height(380.dp)\n"
+    "                        .background(\n"
+    "                            Brush.verticalGradient(\n"
+    "                                0f to Color.Transparent,\n"
+    "                                0.35f to Color.Black.copy(alpha = 0.45f),\n"
+    "                                0.65f to Color.Black.copy(alpha = 0.72f),\n"
+    "                                1f to Color.Black.copy(alpha = 0.88f),\n"
+    "                            ),\n"
+    "                        ),\n"
+    "                )\n",
+    "feed 18 scrim taller/steeper",
+)
+# 14) 原始指针循环换 detectHorizontalDragGestures（onDragCancel 与 onDragEnd 分开：取消不 seek、只清理）
+# + detectTapGestures 点按 seek（与主体 PlayerProgressBar 同形态）；key 改 Unit，时长读 latestDurationMs。
+_c38_t = _c38_rep(
+    _c38_t,
+    """                            .pointerInput(durationMs) {
+                                if (durationMs <= 0) return@pointerInput
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val down = awaitPointerEvent().changes.firstOrNull { it.changedToDown() } ?: continue
+                                        down.consume()
+                                        chromeVisible = true
+                                        interactSeq++
+                                        fun update(x: Float) {
+                                            dragFraction = (x / size.width).coerceIn(0f, 1f)
+                                        }
+                                        update(down.position.x)
+                                        var released = false
+                                        while (!released) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == down.id }
+                                            if (change == null) continue
+                                            if (!change.pressed) {
+                                                released = true
+                                                change.consume()
+                                            } else if (change.positionChanged()) {
+                                                change.consume()
+                                                update(change.position.x)
+                                            }
+                                        }
+                                        val f = dragFraction
+                                        dragFraction = null
+                                        if (f != null && durationMs > 0) {
+                                            vm.seekTo((f * durationMs).toLong())
+                                        }
+                                    }
+                                }
+                            },
+""",
+    """                            // [49v38] 14 拖动/点按 seek 改手势检测器：取消走 onDragCancel 不 seek 只清 dragFraction；
+                            // key 用 Unit（时长变化不重启手势），时长读 latestDurationMs 最新值。
+                            .pointerInput(Unit) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { offset ->
+                                        if (latestDurationMs > 0) {
+                                            chromeVisible = true
+                                            interactSeq++
+                                            dragFraction = (offset.x / size.width).coerceIn(0f, 1f)
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        val f = dragFraction
+                                        dragFraction = null
+                                        interactSeq++
+                                        if (f != null && latestDurationMs > 0) {
+                                            vm.seekTo((f * latestDurationMs).toLong())
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        dragFraction = null
+                                        interactSeq++
+                                    },
+                                    onHorizontalDrag = { change, _ ->
+                                        if (latestDurationMs > 0) {
+                                            dragFraction = (change.position.x / size.width).coerceIn(0f, 1f)
+                                            change.consume()
+                                        }
+                                    },
+                                )
+                            }
+                            .pointerInput(Unit) {
+                                detectTapGestures { offset ->
+                                    if (latestDurationMs > 0) {
+                                        chromeVisible = true
+                                        interactSeq++
+                                        val f = (offset.x / size.width).coerceIn(0f, 1f)
+                                        vm.seekTo((f * latestDurationMs).toLong())
+                                    }
+                                }
+                            },
+""",
+    "feed 14 progress gesture detectors",
+)
+# 随批：选集集名真省略（原只有 maxLines=1 无 overflow，长名硬截无省略号；补左右内边距不贴边）。
+_c38_t = _c38_rep(
+    _c38_t,
+    "                                textAlign = TextAlign.Center,\n"
+    "                                maxLines = 1,\n",
+    "                                textAlign = TextAlign.Center,\n"
+    "                                maxLines = 1,\n"
+    "                                overflow = TextOverflow.Ellipsis, // [49v38] 随批集名省略号\n"
+    "                                modifier = Modifier.padding(horizontal = 4.dp),\n",
+    "feed episode name ellipsis",
+)
+_c38_texts["feed"] = _c38_t
+
+# ---------------- DramaHomePage：17 底栏导航区黑条 ----------------
+_c38_t = _c38_texts["home"]
+# background 须在 windowInsetsPadding 之前：原顺序背景只画内容区，导航栏区露出根 Box 的 Color.Black 成黑条（浅色页尤甚）。
+_c38_t = _c38_rep(
+    _c38_t,
+    "            .alpha(barAlpha)\n"
+    "            .fillMaxWidth()\n"
+    "            .windowInsetsPadding(WindowInsets.navigationBars)\n"
+    "            .background(backgroundColor),\n",
+    "            .alpha(barAlpha)\n"
+    "            .fillMaxWidth()\n"
+    "            // [49v38] 17 background 在 insets 前：背景铺满含导航栏区，不再露出根 Box 黑底成黑条。\n"
+    "            .background(backgroundColor)\n"
+    "            .windowInsetsPadding(WindowInsets.navigationBars),\n",
+    "home 17 bottom bar background before insets",
+)
+_c38_texts["home"] = _c38_t
+
+# ---------------- DramaFeedActivity：13 选剧列表打开暂停声音 ----------------
+_c38_t = _c38_texts["feed_activity"]
+_c38_t = _c38_rep(
+    _c38_t,
+    "    override fun onFeedSelectDrama() {\n"
+    "        vm.setShowList(true)\n"
+    "    }\n",
+    "    override fun onFeedSelectDrama() {\n"
+    "        // [49v38] 13 打开选剧列表先暂停（原先列表盖住 feed 但声音继续）；hostPause 记 lifecyclePaused，关列表 hostResume 只恢复原本在播的。\n"
+    "        playContainer?.hostPause()\n"
+    "        vm.setShowList(true)\n"
+    "    }\n",
+    "feed activity 13 pause on select-drama list",
+)
+_c38_t = _c38_rep(
+    _c38_t,
+    "                if (vm.showList.value) {\n"
+    "                    vm.setShowList(false)\n"
+    "                    return\n"
+    "                }\n",
+    "                if (vm.showList.value) {\n"
+    "                    vm.setShowList(false)\n"
+    "                    // [49v38] 13 关选剧列表恢复播放（与打开时 hostPause 配对；原本暂停的不误恢复）。\n"
+    "                    playContainer?.hostResume()\n"
+    "                    return\n"
+    "                }\n",
+    "feed activity 13 resume on list close",
+)
+_c38_texts["feed_activity"] = _c38_t
+
+# ---------------- Skeleton：19 浅色骨架屏可见（共享组件，全站） ----------------
+_c38_t = _c38_texts["skeleton"]
+# 原底色 cardContainer=surfaceBright，浅色下近白、与页面 surface 几乎同色看不见；改 surfaceVariant（深浅色都与 surface 拉开），
+# 闪光 onSurface alpha 0.18->0.22。SkeletonBox 底色同步。cardContainer 定义不动（全站卡片不受影响）。
+_c38_t = _c38_rep(
+    _c38_t,
+    "import com.github.avbox.osc.ui.theme.cardContainer\n",
+    "// [49v38] 19 骨架底色改 surfaceVariant，不再用 cardContainer（=surfaceBright，浅色近白看不见）\n",
+    "skeleton 19 drop cardContainer import",
+)
+_c38_t = _c38_rep(
+    _c38_t,
+    "    val baseColor = base ?: MaterialTheme.colorScheme.cardContainer\n"
+    "    val shineColor = highlight ?: MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)\n",
+    "    // [49v38] 19 底色 surfaceVariant 与页面 surface 拉开对比（深浅色/纯黑都可见），闪光 alpha 提到 0.22。\n"
+    "    val baseColor = base ?: MaterialTheme.colorScheme.surfaceVariant\n"
+    "    val shineColor = highlight ?: MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)\n",
+    "skeleton 19 shimmer base/shine contrast",
+)
+_c38_t = _c38_rep(
+    _c38_t,
+    "            .clip(shape)\n"
+    "            .background(MaterialTheme.colorScheme.cardContainer)\n"
+    "            .shimmer(),\n",
+    "            .clip(shape)\n"
+    "            .background(MaterialTheme.colorScheme.surfaceVariant) // [49v38] 19 与 shimmer 底色一致\n"
+    "            .shimmer(),\n",
+    "skeleton 19 box background",
+)
+_c38_texts["skeleton"] = _c38_t
+
+# ---------------- DramaClassifyPage：20 加载/无结果/trim/过滤数 + 刷新代次 ----------------
+_c38_t = _c38_texts["classify"]
+_c38_t = _c38_rep(
+    _c38_t,
+    "import androidx.compose.foundation.layout.Arrangement\n"
+    "import androidx.compose.foundation.layout.Column\n",
+    "import androidx.compose.foundation.layout.Arrangement\n"
+    "import androidx.compose.foundation.layout.Box // [49v38] 20 加载/无结果态居中容器\n"
+    "import androidx.compose.foundation.layout.Column\n",
+    "classify import Box",
+)
+_c38_t = _c38_rep(
+    _c38_t,
+    "import androidx.compose.material3.Checkbox\n",
+    "import androidx.compose.material3.Checkbox\n"
+    "import androidx.compose.material3.CircularProgressIndicator // [49v38] 20 加载态\n",
+    "classify import CircularProgressIndicator",
+)
+_c38_t = _c38_rep(
+    _c38_t,
+    "    val scope = rememberCoroutineScope()\n"
+    "    // [49v36] 26 桥接读取抽到 LaunchedEffect/回调层+IO，不在组合期直连；\n"
+    "    // toggle/clear 的小 KV 写留在点击回调同步执行（保连点顺序一致，不丢 IO 并行乱序）。\n"
+    "    suspend fun refresh() {\n"
+    "        val loaded = withContext(Dispatchers.IO) {\n"
+    "            SubDramaBridge.listClassifyRows() to SubDramaBridge.getManualKeys()\n"
+    "        }\n"
+    "        // [49v36] 22 行去重防 LazyColumn items key 崩（同 key 只留首条）。\n"
+    "        rows = loaded.first.distinctBy { it.key }\n"
+    "        manual = loaded.second\n"
+    "    }\n",
+    "    val scope = rememberCoroutineScope()\n"
+    "    // [49v38] 20 加载态＋刷新代次：首帧/重刷有明确加载指示，旧刷新结果不覆盖新一轮。\n"
+    "    var loading by remember { mutableStateOf(true) }\n"
+    "    var refreshGen by remember { mutableStateOf(0) }\n"
+    "    // [49v36] 26 桥接读取抽到 LaunchedEffect/回调层+IO，不在组合期直连；\n"
+    "    // toggle/clear 的小 KV 写留在点击回调同步执行（保连点顺序一致，不丢 IO 并行乱序）。\n"
+    "    suspend fun refresh() {\n"
+    "        val gen = ++refreshGen\n"
+    "        loading = true\n"
+    "        try {\n"
+    "            val loaded = withContext(Dispatchers.IO) {\n"
+    "                SubDramaBridge.listClassifyRows() to SubDramaBridge.getManualKeys()\n"
+    "            }\n"
+    "            if (gen != refreshGen) return\n"
+    "            // [49v36] 22 行去重防 LazyColumn items key 崩（同 key 只留首条）。\n"
+    "            rows = loaded.first.distinctBy { it.key }\n"
+    "            manual = loaded.second\n"
+    "        } finally {\n"
+    "            if (gen == refreshGen) loading = false\n"
+    "        }\n"
+    "    }\n",
+    "classify 20 loading state + refresh generation",
+)
+_c38_t = _c38_rep(
+    _c38_t,
+    "    val filtered = if (query.isBlank()) rows else rows.filter { it.name.contains(query, ignoreCase = true) }\n",
+    "    // [49v38] 20 搜索词 trim 后再过滤（首尾空格不再搜不到），汇总/无结果态共用 trimmedQuery。\n"
+    "    val trimmedQuery = query.trim()\n"
+    "    val filtered = if (trimmedQuery.isEmpty()) rows else rows.filter { it.name.contains(trimmedQuery, ignoreCase = true) }\n",
+    "classify 20 trim query",
+)
+_c38_t = _c38_rep(
+    _c38_t,
+    "                Text(\n"
+    "                    text = stringResource(R.string.drama_classify_summary, totalCount, autoCount, manualCount), // [49v36] 26\n"
+    "                    style = MaterialTheme.typography.bodyMedium,\n"
+    "                    color = MaterialTheme.colorScheme.onSurfaceVariant,\n"
+    "                )\n",
+    "                Text(\n"
+    "                    // [49v38] 20 加载中汇总行显示加载中（不再假报已归类 0 个）；搜索时汇总后附过滤数 筛选 N/总数。\n"
+    "                    text = if (loading) {\n"
+    "                        stringResource(R.string.common_loading_more)\n"
+    "                    } else if (trimmedQuery.isEmpty()) {\n"
+    "                        stringResource(R.string.drama_classify_summary, totalCount, autoCount, manualCount)\n"
+    "                    } else {\n"
+    "                        stringResource(R.string.drama_classify_summary, totalCount, autoCount, manualCount) +\n"
+    "                            \" · \" + stringResource(R.string.common_filter) + \" \" + filtered.size + \"/\" + rows.size\n"
+    "                    },\n"
+    "                    style = MaterialTheme.typography.bodyMedium,\n"
+    "                    color = MaterialTheme.colorScheme.onSurfaceVariant,\n"
+    "                )\n",
+    "classify 20 summary loading/filtered count",
+)
+_c38_t = _c38_rep(
+    _c38_t,
+    "                Spacer(modifier = Modifier.height(12.dp))\n"
+    "                LazyColumn(\n"
+    "                    modifier = Modifier.weight(1f),\n"
+    "                ) {\n",
+    "                Spacer(modifier = Modifier.height(12.dp))\n"
+    "                // [49v38] 20 加载态转圈、无结果态给文案（搜索无匹配/真无源分开），不再一片空白。\n"
+    "                if (loading) {\n"
+    "                    Box(\n"
+    "                        modifier = Modifier.weight(1f).fillMaxWidth(),\n"
+    "                        contentAlignment = Alignment.Center,\n"
+    "                    ) {\n"
+    "                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)\n"
+    "                    }\n"
+    "                } else if (filtered.isEmpty()) {\n"
+    "                    Box(\n"
+    "                        modifier = Modifier.weight(1f).fillMaxWidth(),\n"
+    "                        contentAlignment = Alignment.Center,\n"
+    "                    ) {\n"
+    "                        Text(\n"
+    "                            text = stringResource(\n"
+    "                                if (trimmedQuery.isEmpty()) R.string.common_empty_content else R.string.home_site_search_empty,\n"
+    "                            ),\n"
+    "                            style = MaterialTheme.typography.bodyMedium,\n"
+    "                            color = MaterialTheme.colorScheme.onSurfaceVariant,\n"
+    "                        )\n"
+    "                    }\n"
+    "                } else {\n"
+    "                LazyColumn(\n"
+    "                    modifier = Modifier.weight(1f),\n"
+    "                ) {\n",
+    "classify 20 loading/empty states open",
+)
+_c38_t = _c38_rep(
+    _c38_t,
+    "                                Checkbox(\n"
+    "                                    checked = added,\n"
+    "                                    onCheckedChange = { checked -> toggle(row, checked) },\n"
+    "                                )\n"
+    "                            }\n"
+    "                        }\n"
+    "                    }\n"
+    "                }\n"
+    "            }\n"
+    "        }\n"
+    "    }\n"
+    "}\n",
+    "                                Checkbox(\n"
+    "                                    checked = added,\n"
+    "                                    onCheckedChange = { checked -> toggle(row, checked) },\n"
+    "                                )\n"
+    "                            }\n"
+    "                        }\n"
+    "                    }\n"
+    "                }\n"
+    "                } // [49v38] 20 else（有结果列表）收尾\n"
+    "            }\n"
+    "        }\n"
+    "    }\n"
+    "}\n",
+    "classify 20 loading/empty states close",
+)
+_c38_texts["classify"] = _c38_t
+
+# ---------------- 改后断言 + 括号平衡，断言全过才写盘 ----------------
+_c38_checks = [
+    ("feed", "initialPage = currentIndex.coerceIn(0, (pages.size - 1).coerceAtLeast(0))", "12 initialPage"),
+    ("feed", "dragFraction != null) {", "14 fade guard"),
+    ("feed", "onDragCancel = {", "14 cancel no seek"),
+    ("feed", "detectTapGestures { offset ->", "14 tap seek"),
+    ("feed", ".height(380.dp)", "18 scrim height"),
+    ("feed", "0.35f to Color.Black.copy(alpha = 0.45f)", "18 scrim steep stop"),
+    ("feed", "overflow = TextOverflow.Ellipsis, // [49v38] 随批集名省略号", "episode ellipsis"),
+    ("home", ".background(backgroundColor)\n            .windowInsetsPadding(WindowInsets.navigationBars)", "17 background before insets"),
+    ("feed_activity", "playContainer?.hostPause()\n        vm.setShowList(true)", "13 pause on list open"),
+    ("feed_activity", "playContainer?.hostResume()", "13 resume on list close"),
+    ("skeleton", "val baseColor = base ?: MaterialTheme.colorScheme.surfaceVariant", "19 skeleton base"),
+    ("skeleton", "onSurface.copy(alpha = 0.22f)", "19 skeleton shine"),
+    ("classify", "var refreshGen by remember { mutableStateOf(0) }", "20 refresh generation"),
+    ("classify", "val trimmedQuery = query.trim()", "20 trim"),
+    ("classify", "R.string.home_site_search_empty", "20 no-result state"),
+    ("classify", "filtered.size + \"/\" + rows.size", "20 filtered count"),
+]
+for _c38_key, _c38_needle, _c38_label in _c38_checks:
+    if _c38_needle not in _c38_texts[_c38_key]:
+        fail("[49v38] C post-assert missing: " + _c38_label)
+for _c38_key, _c38_text in _c38_texts.items():
+    if "[49v38]" not in _c38_text:
+        fail("[49v38] C post-assert missing marker: " + _c38_key)
+    for _c38_a, _c38_b in [("(", ")"), ("{", "}"), ("[", "]")]:
+        if _c38_text.count(_c38_a) != _c38_text.count(_c38_b):
+            fail(
+                "[49v38] C bracket imbalance " + _c38_key + " " + _c38_a + _c38_b
+                + " " + str(_c38_text.count(_c38_a)) + "/" + str(_c38_text.count(_c38_b))
+            )
+
+for _c38_key, _c38_path in _c38_files.items():
+    _c38_p = pathlib.Path(_c38_path)
+    if _c38_p.read_text(encoding="utf-8") != _c38_texts[_c38_key]:
+        _c38_p.write_text(_c38_texts[_c38_key], encoding="utf-8", newline="\n")
+print("[49v38] C applied to " + str(len(_c38_files)) + " files")
+
+PYEOF49V38
+grep -q "49v38" "$BRIDGE" || die "[49v38] 收尾：桥接标记缺失"
+grep -q "49v38" "$FEED_VM" || die "[49v38] 收尾：VM标记缺失"
+grep -q "49v38" "$FEED_PAGE" || die "[49v38] 收尾：feed页标记缺失"
+info "[49v38] 短剧复检整改完成"
