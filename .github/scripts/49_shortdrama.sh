@@ -20858,7 +20858,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text:
+    if new in text or "[49v41]" in text:
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -23354,3 +23354,1161 @@ grep -q "49v40" "$BRIDGE" || die "[49v40] 收尾：桥接标记缺失"
 grep -q "49v40" "$FEED_VM" || die "[49v40] 收尾：VM标记缺失"
 grep -q "49v40" "$FEED_PAGE" || die "[49v40] 收尾：feed页标记缺失"
 info "[49v40] 短剧复查整改完成"
+
+# === 49 v41 短剧复查整改（2026-12-09 用户定修，9 项必须整改）：单飞key含指纹等待方校验/会话占用释放TTL/type4线程上限真取消/换线集号解析/换线回调真成功/scroll收集不被打断杀死/IDLE出口不误伤慢起播/写盘失败真触发toast/chip48x48 ===
+python3 <<'PYEOF49V41'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v41] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+# [49v41] feed 组整改片段（只写片段，不推送）：嵌入 49 脚本 v41 的 python heredoc 块内，
+# 假设外层已按 v40 块同款定义 rep(key, old, new, label)（new 已在文本中则跳过=幂等、
+# old 出现次数 != 1 即 fail 退出）、load/fail/texts 及收尾写盘循环；本片段只调 rep。
+# 改动点：
+# 1) 首批单飞 key 不再只含 limit：登记 limit+订阅指纹+预热/用户标记；等待方先等在途
+#    拉取收尾（串行化换代、不并发串池），再校验 gen>=0、结果指纹与当前指纹一致、
+#    预热不消费用户首批，任一不符丢弃自拉（有界重试）；在途失败/取消不传染等待方；
+#    用户 owner 拉取中途换订阅同样丢弃旧首批重拉。换订阅不拿旧首批。
+# 2) 会话占用泄漏：占用登记带时间戳，TTL 10 分钟过期可被预热抢占（连带清 drained
+#    标记）；append/首批取消与异常路径释放占用；耗尽释放同时清 drained；窗状态带
+#    创建时间，collectorDone 永不置位的僵尸窗 60 秒后不再算会话进行中。
+# 3) type4 interrupt 停不掉内层线程：BoundedCall 全局信号量上限 16，许可由 worker
+#    线程持有至任务真结束（超时孤儿仍占额），满额立即返回 null 不再起新线程；
+#    超时/中断回调 onAbandon，桥接层据此 OkHttp.cancel(tag) 真取消 ext 拉取的 socket
+#    （OkHttp 新增带 tag 的 string/newCall，SourceHelper 透传 tag）；同 ext 孤儿未
+#    真结束前（workerDone 回调清除，兜底 30 秒）后续 resolveExtend 直接返回 null，
+#    不重复起线程；resolveExtend 自身被取消时经 Job 完成回调立即 cancel 该 call。
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+BOUNDED = "app/src/main/java/com/github/avbox/osc/util/BoundedCall.kt"
+SOURCE_HELPER = "app/src/main/java/com/github/avbox/osc/sourcedata/SourceHelper.kt"
+OKHTTP = "app/src/main/java/com/github/catvod/net/OkHttp.kt"
+
+# ===== 1+2) 桥接字段：会话占用时间戳、单飞 key（指纹+预热标记）=====
+rep(BRIDGE, '''    // [49v40] feedSessionGen：用户会话占用的溢出池代次（首批/append 在换代同锁内登记，
+    // 只在 feedOverflowLock 内读写）；feedFirstFlight：首批单飞在途结果（同 limit 共用一拉）。
+    private var feedSessionGen = -1
+    private var feedFirstFlight: CompletableDeferred<FeedDramas>? = null
+    private var feedFirstFlightLimit = -1
+''', '''    // [49v40][49v41] feedSessionGen：用户会话占用的溢出池代次（首批/append 在换代同锁内登记，
+    // 只在 feedOverflowLock 内读写），feedSessionClaimedAtMs 为最近占用/续拉时间，TTL 过期
+    // 视为会话已离开、预热可抢占换代，不再永久失效；feedFirstFlight：首批单飞在途结果，
+    // key 含 limit+订阅指纹+预热/用户标记，换订阅不共用旧首批。
+    private var feedSessionGen = -1
+    private var feedSessionClaimedAtMs = 0L
+    private var feedFirstFlight: CompletableDeferred<FeedDramas>? = null
+    private var feedFirstFlightLimit = -1
+    private var feedFirstFlightFingerprint: String? = null
+    private var feedFirstFlightPrewarm = false
+''', "feed session/flight fields v41")
+
+rep(BRIDGE, '''import com.github.avbox.osc.util.BoundedCall
+''', '''import com.github.avbox.osc.util.BoundedCall
+import com.github.catvod.net.OkHttp // [49v41] type4 ext 超时按 tag 真取消 call
+import kotlinx.coroutines.currentCoroutineContext // [49v41]
+import kotlinx.coroutines.isActive // [49v41]
+''', "feed imports v41")
+
+# ===== 2) 会话判定 TTL 抢占 + 释放补全 =====
+rep(BRIDGE, '''    // [49v39][49v40] feed 会话判定（调用方须已持 feedOverflowLock）：本代次池已被 append
+    // 吃过、用户会话已占用本代次（首批/append 登记，含未 drain 的进行中会话）、本代次
+    // 收集在途、或本代次窗未收尾，任一即算会话进行中，预热不得换代清池劫持，
+    // 否则 VM 游标与池脱节、剧重复或永久丢失。
+    private fun feedSessionActiveLocked(): Boolean =
+        feedOverflowDrainedGen == feedOverflowGen ||
+            feedSessionGen == feedOverflowGen ||
+            (feedOverflowPendingByGen[feedOverflowGen] ?: 0) > 0 ||
+            feedWindows.any { it.gen == feedOverflowGen && !it.collectorDone }
+
+    private fun feedSessionActive(): Boolean = synchronized(feedOverflowLock) {
+        feedSessionActiveLocked()
+    }
+
+    // [49v40] 用户拿到首批（缓存/单飞共用结果）即占用该代次会话，预热此后不得换代；
+    // hasMore=false 表示池空、窗收尾、游标到底，会话已耗尽，释放占用容预热刷新。
+    private fun claimFeedSession(gen: Int) {
+        if (gen < 0) return
+        synchronized(feedOverflowLock) {
+            if (feedOverflowGen == gen) feedSessionGen = gen
+        }
+    }
+
+    private fun releaseFeedSessionIfExhausted(result: FeedDramas) {
+        if (result.hasMore) return
+        synchronized(feedOverflowLock) {
+            if (feedSessionGen == result.gen) feedSessionGen = -1
+        }
+    }
+''', '''    // [49v41] 会话占用 TTL：首批/append 每次活动刷新时间戳，10 分钟无活动视为用户
+    // 已离开本会话，预热可抢占换代；窗收集最长约 15 秒，60 秒未收尾的窗按僵尸处理。
+    private const val FEED_SESSION_TTL_MS = 600000L
+    private const val FEED_WINDOW_TTL_MS = 60000L
+
+    // [49v39][49v40][49v41] feed 会话判定（调用方须已持 feedOverflowLock）：用户会话
+    // 占用本代次且未过期（含池已被 append 吃过的进行中会话）、本代次收集在途、或
+    // 本代次窗未收尾且未僵尸，任一即算会话进行中，预热不得换代清池劫持，否则 VM
+    // 游标与池脱节、剧重复或永久丢失。占用过期在此同锁清除（含 drained 标记），
+    // 中途退出/取消漏释放的占用不再让预热永久失效。
+    private fun feedSessionActiveLocked(): Boolean {
+        val nowMs = System.currentTimeMillis()
+        if (feedSessionGen == feedOverflowGen &&
+            nowMs - feedSessionClaimedAtMs >= FEED_SESSION_TTL_MS
+        ) {
+            feedSessionGen = -1
+            feedSessionClaimedAtMs = 0L
+            if (feedOverflowDrainedGen == feedOverflowGen) feedOverflowDrainedGen = -1
+        }
+        feedWindows.removeAll {
+            it.collectorDone || nowMs - it.createdAtMs >= FEED_WINDOW_TTL_MS
+        }
+        return feedSessionGen == feedOverflowGen ||
+            (feedOverflowPendingByGen[feedOverflowGen] ?: 0) > 0 ||
+            feedWindows.any { it.gen == feedOverflowGen && !it.collectorDone }
+    }
+
+    private fun feedSessionActive(): Boolean = synchronized(feedOverflowLock) {
+        feedSessionActiveLocked()
+    }
+
+    // [49v40][49v41] 用户拿到首批（缓存/单飞共用结果）即占用该代次会话并刷新 TTL，
+    // 预热此后不得换代；hasMore=false 表示池空、窗收尾、游标到底，会话已耗尽，
+    // 释放占用容预热刷新。
+    private fun claimFeedSession(gen: Int) {
+        if (gen < 0) return
+        synchronized(feedOverflowLock) {
+            if (feedOverflowGen == gen) {
+                feedSessionGen = gen
+                feedSessionClaimedAtMs = System.currentTimeMillis()
+            }
+        }
+    }
+
+    // [49v41] 释放指定代次占用（取消/异常/耗尽共用）：连带清 drained 标记，
+    // 否则 drained 单独残留仍会把预热永久挡在门外。
+    private fun releaseFeedSession(gen: Int) {
+        if (gen < 0) return
+        synchronized(feedOverflowLock) {
+            if (feedSessionGen == gen) {
+                feedSessionGen = -1
+                feedSessionClaimedAtMs = 0L
+            }
+            if (feedOverflowDrainedGen == gen) feedOverflowDrainedGen = -1
+        }
+    }
+
+    private fun releaseFeedSessionIfExhausted(result: FeedDramas) {
+        if (result.hasMore) return
+        releaseFeedSession(result.gen) // [49v41]
+    }
+''', "feed session TTL/release v41")
+
+# ===== 1) 首批单飞 key 含指纹+预热标记，等待方校验丢弃自拉 =====
+rep(BRIDGE, '''    // [49v40] 首批单飞：预热首批超 await 上限时进页不再并发第二路 loadFeedDramasInternal(0,6)
+    // 交错换代串池，而是共用同一在途结果；等待方取消只取消自身等待，不取消在途拉取。
+    private suspend fun loadFeedFirstBatch(limit: Int, prewarm: Boolean): FeedDramas {
+        val mine = CompletableDeferred<FeedDramas>()
+        val existing = synchronized(feedOverflowLock) {
+            val flight = feedFirstFlight
+            if (flight != null && feedFirstFlightLimit == limit) {
+                flight
+            } else {
+                feedFirstFlight = mine
+                feedFirstFlightLimit = limit
+                null
+            }
+        }
+        if (existing != null) return existing.await()
+        try {
+            val result = loadFeedDramasInternal(0, limit, prewarm)
+            mine.complete(result)
+            return result
+        } catch (e: CancellationException) {
+            mine.completeExceptionally(e)
+            throw e
+        } catch (e: Exception) {
+            mine.completeExceptionally(e)
+            throw e
+        } finally {
+            synchronized(feedOverflowLock) {
+                if (feedFirstFlight === mine) {
+                    feedFirstFlight = null
+                    feedFirstFlightLimit = -1
+                }
+            }
+        }
+    }
+''', '''    // [49v40][49v41] 首批单飞：预热首批超 await 上限时进页不再并发第二路
+    // loadFeedDramasInternal(0,6) 交错换代串池，而是共用同一在途结果；等待方取消只
+    // 取消自身等待，不取消在途拉取。单飞 key 含 limit+订阅指纹+预热/用户标记：
+    // key 不符也先等在途拉取收尾串行化换代，再丢弃其结果自拉，换订阅不拿旧首批、
+    // 预热不消费用户首批、预热被会话挡下的 gen<0 空结果不喂给用户；在途失败/取消
+    // 不传染等待方。用户 owner 拉取中途换订阅同样丢弃重拉，重试有界防抖动活锁。
+    private suspend fun loadFeedFirstBatch(limit: Int, prewarm: Boolean): FeedDramas {
+        var attempt = 0
+        while (true) {
+            attempt++
+            val fingerprint = feedFingerprint()
+            val mine = CompletableDeferred<FeedDramas>()
+            var existing: CompletableDeferred<FeedDramas>? = null
+            var existingLimit = -1
+            var existingFingerprint: String? = null
+            var existingPrewarm = false
+            synchronized(feedOverflowLock) {
+                val flight = feedFirstFlight
+                if (flight != null) {
+                    existing = flight
+                    existingLimit = feedFirstFlightLimit
+                    existingFingerprint = feedFirstFlightFingerprint
+                    existingPrewarm = feedFirstFlightPrewarm
+                } else {
+                    feedFirstFlight = mine
+                    feedFirstFlightLimit = limit
+                    feedFirstFlightFingerprint = fingerprint
+                    feedFirstFlightPrewarm = prewarm
+                }
+            }
+            val flight = existing
+            if (flight != null) {
+                val joined = try {
+                    flight.await()
+                } catch (e: CancellationException) {
+                    if (!currentCoroutineContext().isActive) throw e
+                    null
+                } catch (e: Exception) {
+                    null
+                }
+                synchronized(feedOverflowLock) {
+                    if (feedFirstFlight === flight && flight.isCompleted) {
+                        feedFirstFlight = null
+                        feedFirstFlightLimit = -1
+                        feedFirstFlightFingerprint = null
+                        feedFirstFlightPrewarm = false
+                    }
+                }
+                if (joined != null && existingLimit == limit &&
+                    existingFingerprint == fingerprint &&
+                    joined.gen >= 0 && joined.fingerprint == fingerprint &&
+                    feedFingerprint() == fingerprint &&
+                    (!prewarm || existingPrewarm)
+                ) {
+                    return joined
+                }
+                if (attempt >= 3) {
+                    if (prewarm) {
+                        return FeedDramas(emptyList(), 0, false, -1, fingerprint)
+                    }
+                    return loadFeedDramasInternal(0, limit, prewarm = false)
+                }
+                continue
+            }
+            try {
+                val result = loadFeedDramasInternal(0, limit, prewarm)
+                mine.complete(result)
+                if (!prewarm && attempt < 3 &&
+                    (result.gen < 0 || result.fingerprint != feedFingerprint())
+                ) {
+                    continue
+                }
+                return result
+            } catch (e: CancellationException) {
+                mine.completeExceptionally(e)
+                throw e
+            } catch (e: Exception) {
+                mine.completeExceptionally(e)
+                throw e
+            } finally {
+                synchronized(feedOverflowLock) {
+                    if (feedFirstFlight === mine) {
+                        feedFirstFlight = null
+                        feedFirstFlightLimit = -1
+                        feedFirstFlightFingerprint = null
+                        feedFirstFlightPrewarm = false
+                    }
+                }
+            }
+        }
+    }
+''', "feed first batch flight key v41")
+
+# ===== 2) internal 占用登记刷新 TTL（首批/换订阅与 append 两处）=====
+rep(BRIDGE, '''                        if (fingerprintChanged && startIndex > 0) effectiveStart = 0
+                        if (!prewarm) feedSessionGen = feedOverflowGen
+''', '''                        if (fingerprintChanged && startIndex > 0) effectiveStart = 0
+                        if (!prewarm) {
+                            feedSessionGen = feedOverflowGen
+                            feedSessionClaimedAtMs = System.currentTimeMillis() // [49v41]
+                        }
+''', "feed claim timestamp first v41")
+
+rep(BRIDGE, '''                } else {
+                    // [49v40] append 同指纹即占用本代次会话（登记与预热换代判定同锁，
+                    // 未 drain 的进行中 append 也能拦住预热）。
+                    feedSessionGen = feedOverflowGen
+                }
+''', '''                } else {
+                    // [49v40][49v41] append 同指纹即占用本代次会话并刷新 TTL（登记与
+                    // 预热换代判定同锁，未 drain 的进行中 append 也能拦住预热）。
+                    feedSessionGen = feedOverflowGen
+                    feedSessionClaimedAtMs = System.currentTimeMillis()
+                }
+''', "feed claim timestamp append v41")
+
+# ===== 2) internal 取消/异常释放占用 =====
+rep(BRIDGE, '''            } catch (e: CancellationException) {
+                // [49v38] append/首批被取消：已 drain/已收的剧回池头，下次 append 先吃，不丢剧。
+                stashOutToPoolFront()
+                throw e
+            }
+''', '''            } catch (e: CancellationException) {
+                // [49v38] append/首批被取消：已 drain/已收的剧回池头，下次 append 先吃，不丢剧。
+                stashOutToPoolFront()
+                // [49v41] 取消即释放本代次占用，中途退出不再把预热永久挡住
+                // （预热自身不占会话，不释放用户占用）。
+                if (!prewarm) releaseFeedSession(gen)
+                throw e
+            } catch (e: Exception) {
+                // [49v41] 异常退出同取消：已收的剧回池头、释放占用后原样抛出。
+                stashOutToPoolFront()
+                if (!prewarm) releaseFeedSession(gen)
+                throw e
+            }
+''', "feed release on cancel/error v41")
+
+# ===== 2) 窗状态创建时间（僵尸窗 TTL 判定）=====
+rep(BRIDGE, '''    private class FeedWindowState(val gen: Int) {
+        @Volatile var producersDone = false
+''', '''    private class FeedWindowState(val gen: Int) {
+        val createdAtMs = System.currentTimeMillis() // [49v41] 僵尸窗 TTL 判定
+        @Volatile var producersDone = false
+''', "feed window createdAt v41")
+
+# ===== 3) extend 孤儿登记表 =====
+rep(BRIDGE, '''    // [49v40] type4 extend 在途单飞表：同 ext 只跑一个解包，其余调用方共用结果，
+    // 不再同 key 重复往共享池塞任务；表大小即在途 distinct ext 数，无排队队列。
+    private val extendFlight = ConcurrentHashMap<String, CompletableDeferred<String?>>()
+''', '''    // [49v40] type4 extend 在途单飞表：同 ext 只跑一个解包，其余调用方共用结果，
+    // 不再同 key 重复往共享池塞任务；表大小即在途 distinct ext 数，无排队队列。
+    private val extendFlight = ConcurrentHashMap<String, CompletableDeferred<String?>>()
+    // [49v41] type4 extend 孤儿表：超时后内层线程未真结束前同 ext 不再起新线程，
+    // worker 真结束回调清除，30 秒兜底过期（OkHttp 读超时同为 30 秒）。
+    private val extendOrphanTag = ConcurrentHashMap<String, String>()
+    private val extendOrphanDeadlineMs = ConcurrentHashMap<String, Long>()
+''', "extend orphan fields v41")
+
+# ===== 3) resolveExtend：孤儿门 + tag 真取消 =====
+rep(BRIDGE, '''    // [49v39][49v40] type4 extend 真超时且不堵共享池：旧链 BoundedCall 包 getFixUrl，
+    // 内层任务进 SourceHelper 共享 3 线程 SPIDER_POOL（队列无界），外层先超时只中断
+    // 等待线程、内层不取消，孤儿占池最长约 30s 饿死后续源与 detail extend。
+    // 改走 fixUrlDirect 在 BoundedCall 专用线程同步解包（同缓存/同 minify/同回落口径，
+    // 不进共享池、无排队），超时 cancel(true) 中断该专用线程；同 ext 单飞去重，
+    // 等待方按各自预算有界等待，超时返回 null 放行调用方（与 v39 外层超时口径一致）。
+    private suspend fun resolveExtend(
+        bean: com.github.avbox.osc.bean.SourceBean,
+        timeoutMs: Long,
+    ): String? {
+        val extKey = bean.ext ?: ""
+        val mine = CompletableDeferred<String?>()
+        val existing = extendFlight.putIfAbsent(extKey, mine)
+        if (existing != null) {
+            return withTimeoutOrNull(timeoutMs.coerceAtLeast(1L)) { existing.await() }
+        }
+        try {
+            val result = withContext(Dispatchers.IO) {
+                BoundedCall.call(Callable<String?> {
+                    SourceHelper.fixUrlDirect(extendCache, gsonForExtend, bean.ext)
+                }, timeoutMs.coerceAtLeast(1L), "drama-extend-" + (bean.key ?: ""))
+            }
+            mine.complete(result)
+            return result
+        } catch (e: CancellationException) {
+            mine.complete(null)
+            throw e
+        } catch (e: Exception) {
+            mine.complete(null)
+            return null
+        } finally {
+            extendFlight.remove(extKey, mine)
+        }
+    }
+''', '''    // [49v39][49v40][49v41] type4 extend 真超时且不堵共享池：旧链 BoundedCall 包
+    // getFixUrl，内层任务进 SourceHelper 共享 3 线程 SPIDER_POOL（队列无界），外层先
+    // 超时只中断等待线程、内层不取消，孤儿占池最长约 30s 饿死后续源与 detail extend。
+    // 改走 fixUrlDirect 在 BoundedCall 专用线程同步解包（同缓存/同 minify/同回落口径，
+    // 不进共享池、无排队）；interrupt 停不掉 OkHttp 同步 execute，超时/取消改按唯一
+    // tag 真取消该 call 的 socket；同 ext 单飞去重，等待方按各自预算有界等待，超时
+    // 返回 null 放行调用方；孤儿线程未真结束前同 ext 不再起新线程。
+    private suspend fun resolveExtend(
+        bean: com.github.avbox.osc.bean.SourceBean,
+        timeoutMs: Long,
+    ): String? {
+        val extKey = bean.ext ?: ""
+        val orphanTag = extendOrphanTag[extKey]
+        if (orphanTag != null) {
+            val deadlineMs = extendOrphanDeadlineMs[extKey] ?: 0L
+            if (System.currentTimeMillis() < deadlineMs) return null
+            extendOrphanTag.remove(extKey, orphanTag)
+            extendOrphanDeadlineMs.remove(extKey)
+        }
+        val mine = CompletableDeferred<String?>()
+        val existing = extendFlight.putIfAbsent(extKey, mine)
+        if (existing != null) {
+            return withTimeoutOrNull(timeoutMs.coerceAtLeast(1L)) { existing.await() }
+        }
+        val callTag = "drama-extend-" + extKey.hashCode() + "-" + System.nanoTime()
+        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) OkHttp.cancel(callTag)
+        }
+        try {
+            val result = withContext(Dispatchers.IO) {
+                BoundedCall.call(
+                    Callable<String?> {
+                        SourceHelper.fixUrlDirect(extendCache, gsonForExtend, bean.ext, callTag)
+                    },
+                    timeoutMs.coerceAtLeast(1L),
+                    "drama-extend-" + (bean.key ?: ""),
+                    onAbandon = {
+                        extendOrphanTag[extKey] = callTag
+                        extendOrphanDeadlineMs[extKey] =
+                            System.currentTimeMillis() + 30000L
+                        OkHttp.cancel(callTag)
+                    },
+                    onWorkerDone = {
+                        if (extendOrphanTag.remove(extKey, callTag)) {
+                            extendOrphanDeadlineMs.remove(extKey)
+                        }
+                    },
+                )
+            }
+            mine.complete(result)
+            return result
+        } catch (e: CancellationException) {
+            OkHttp.cancel(callTag)
+            mine.complete(null)
+            throw e
+        } catch (e: Exception) {
+            mine.complete(null)
+            return null
+        } finally {
+            cancelHandle?.dispose()
+            extendFlight.remove(extKey, mine)
+        }
+    }
+''', "resolveExtend orphan/cancel v41")
+
+# ===== 3) BoundedCall 全局线程上限 + abandon/workerDone 回调 =====
+rep(BOUNDED, '''import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+''', '''import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
+''', "bounded imports v41")
+
+rep(BOUNDED, '''object BoundedCall {
+
+    @JvmStatic
+    fun <T> call(task: Callable<T>, timeoutMs: Long, tag: String): T? {
+        val executor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "bounded-call") }
+        val future = executor.submit(task)
+''', '''object BoundedCall {
+
+    // [49v41] 全局线程上限：interrupt 停不掉的孤儿（蜘蛛原生/JS、OkHttp 同步
+    // execute）仍占许可，许可由 worker 线程持有至任务真结束；满额立即返回 null
+    // （调用方按超时口径处理），不再无上限新建专用线程。
+    private const val MAX_WORKERS = 16
+    private val permits = Semaphore(MAX_WORKERS)
+    private val threadSeq = AtomicInteger(0)
+
+    // [49v41] onAbandon：超时/中断放弃等待时回调（供调用方真取消底层 call）；
+    // onWorkerDone：worker 线程真结束时回调（供调用方清除孤儿登记）。
+    @JvmStatic
+    fun <T> call(
+        task: Callable<T>,
+        timeoutMs: Long,
+        tag: String,
+        onAbandon: (() -> Unit)? = null,
+        onWorkerDone: (() -> Unit)? = null,
+    ): T? {
+        if (!permits.tryAcquire()) {
+            AppLog.i(tag + "-rejected(global cap " + MAX_WORKERS + ")")
+            return null
+        }
+        val executor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "bounded-call-" + threadSeq.incrementAndGet()).apply {
+                isDaemon = true
+            }
+        }
+        val future = try {
+            executor.submit(Callable<T> {
+                try {
+                    task.call()
+                } finally {
+                    permits.release()
+                    runCatching { onWorkerDone?.invoke() }
+                }
+            })
+        } catch (e: Exception) {
+            permits.release()
+            executor.shutdown()
+            AppLog.e("BoundedCall", tag + "-submit-error: " + e, e)
+            return null
+        }
+''', "bounded global cap v41")
+
+rep(BOUNDED, '''            future.cancel(true)
+            null
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            AppLog.i("$tag-interrupted")
+            null
+''', '''            future.cancel(true)
+            runCatching { onAbandon?.invoke() } // [49v41] 真取消底层 call
+            null
+        } catch (e: InterruptedException) {
+            future.cancel(true) // [49v41] 中断同样取消 worker 并回调真取消
+            runCatching { onAbandon?.invoke() }
+            Thread.currentThread().interrupt()
+            AppLog.i("$tag-interrupted")
+            null
+''', "bounded abandon callback v41")
+
+# ===== 3) SourceHelper 透传 tag（fixUrlDirect + getFixUrl）=====
+rep(SOURCE_HELPER, '''    fun getFixUrl(extendCache: ConcurrentHashMap<String, String>, gson: Gson, extend: String?, timeoutSeconds: Long): String? {
+''', '''    fun getFixUrl(extendCache: ConcurrentHashMap<String, String>, gson: Gson, extend: String?, timeoutSeconds: Long, tag: String? = null): String? { // [49v41] tag 供超时真取消
+''', "getFixUrl tag param v41")
+
+rep(SOURCE_HELPER, '''            } else if (url.startsWith("http")) {
+                result = OkHttp.string(url, null)
+''', '''            } else if (url.startsWith("http")) {
+                result = OkHttp.string(url, null, tag) // [49v41]
+''', "getFixUrl tagged string v41")
+
+rep(SOURCE_HELPER, '''        } catch (te: TimeoutException) {
+            AppLog.e("SourceViewModel", te)
+            future.cancel(true)
+            return extend
+''', '''        } catch (te: TimeoutException) {
+            AppLog.e("SourceViewModel", te)
+            future.cancel(true)
+            if (tag != null) OkHttp.cancel(tag) // [49v41] interrupt 停不掉 execute，按 tag 真取消
+            return extend
+''', "getFixUrl timeout cancel v41")
+
+rep(SOURCE_HELPER, '''    fun fixUrlDirect(extendCache: ConcurrentHashMap<String, String>, gson: Gson, extend: String?): String? {
+''', '''    fun fixUrlDirect(extendCache: ConcurrentHashMap<String, String>, gson: Gson, extend: String?, tag: String? = null): String? { // [49v41] tag 供超时真取消
+''', "fixUrlDirect tag param v41")
+
+rep(SOURCE_HELPER, '''            } else {
+                result = OkHttp.string(url, null)
+''', '''            } else {
+                result = OkHttp.string(url, null, tag) // [49v41]
+''', "fixUrlDirect tagged string v41")
+
+# ===== 3) OkHttp 带 tag 的 string/newCall（可按 tag 真取消）=====
+rep(OKHTTP, '''        @JvmStatic
+        fun string(url: String?, headers: Map<String, String>?): String {
+            if (url == null || !url.startsWith("http")) return ""
+            try {
+                newCall(url, headers).execute().use { res ->
+                    return res.body.string()
+                }
+            } catch (e: Exception) {
+                AppLog.e("OkHttp", e)
+                return ""
+            }
+        }
+''', '''        @JvmStatic
+        fun string(url: String?, headers: Map<String, String>?): String {
+            if (url == null || !url.startsWith("http")) return ""
+            try {
+                newCall(url, headers).execute().use { res ->
+                    return res.body.string()
+                }
+            } catch (e: Exception) {
+                AppLog.e("OkHttp", e)
+                return ""
+            }
+        }
+
+        // [49v41] 带 tag 的同步 string：超时方可用 cancel(tag) 真取消 socket，
+        // 不再只能靠 interrupt 干等读超时。
+        @JvmStatic
+        fun string(url: String?, headers: Map<String, String>?, tag: String?): String {
+            if (url == null || !url.startsWith("http")) return ""
+            try {
+                newCall(url, headers, tag).execute().use { res ->
+                    return res.body.string()
+                }
+            } catch (e: Exception) {
+                AppLog.e("OkHttp", e)
+                return ""
+            }
+        }
+
+        @JvmStatic
+        fun newCall(url: String, headers: Map<String, String>?, tag: String?): Call {
+            return client().newCall(
+                Request.Builder().url(url).headers(headers(headers)).tag(tag).build()
+            )
+        }
+''', "okhttp tagged string v41")
+
+# [49v41] 播放组片段（条目 4/5/6/7），嵌入 49 脚本尾部 v41 python 块使用：
+# 依赖 v40 块 helper 签名 rep(key, old, new, label)（texts/load/fail 与写回由宿主块负责）；
+# rep 先查 new 已在文本则跳过、否则 assert old 次数==1 未命中 fail，逐条幂等可重入。
+# 含反斜杠的锚点用 r''' 原样匹配生成代码，避免转义层数出错。
+# 改动点：
+#  4) 换线同集匹配取集名第一个数字（DramaFeedViewModel.kt:544,551）——年份/季号在前时
+#     把 2024/S2 当集号误配。新增 episodeNoOf：优先解析 第N集/话/回，其次 EP N，
+#     都没有才取集名末位数字组；当前集与候选集两侧同口径。
+#  5) 换线回调假成功（VM:587-596、DramaFeedPage.kt:249）——emitPlay tryEmit 成功只代表
+#     进缓冲，页端守卫（选剧列表打开/手动暂停/代次身份）丢弃时回调仍报 true，引擎不走
+#     终端也不重播。现回调先同步预检页端全部守卫（手动暂停/选剧列表/无收集者），
+#     任一会丢弃即在改状态前回 false 让引擎走终端；命令带 lineFallback 标记，发出后
+#     守卫竞态翻转被页端丢弃时回告 VM：列表打开暂存、关列表身份相符重发，守卫已恢复
+#     直接重发一次（fallbackAttempt 有界防环），代次/身份已变或手动暂停视为已被用户
+#     意图取代不重发。真发出且未被丢弃才回 true。
+#  6) scroll 收集协程被滚页打断杀死（DramaFeedPage.kt:204,219）——animateScrollToPage
+#     被手势/新滚页打断抛 CancellationException，原无条件 rethrow 把 LaunchedEffect
+#     的 collect 协程一并杀死，后续 scrollRequests 永不再收。现以 isActive 区分：
+#     收集协程本身被取消（离页）才 rethrow，动画打断（协程仍 active）吞掉走 settled
+#     接管，收集继续。
+#  7) IDLE 出口误伤慢起播（VM:704-713）——身份不符持续 3s 即 ERROR，切页新剧
+#     detail 解析/慢起播超 3s 被误报；身份相符但播放器 IDLE 又因计时被无条件清零
+#     永不转 ERROR 无限转圈。现统一 noteIdle(key)：计时绑身份 key（不符绑当前剧、
+#     相符绑剧+线路+集），换剧/换集重置给足慢起播窗，阈值 3s 放宽到 15s（与切集
+#     命令超时同口径）；选剧列表打开/手动暂停期间不累计；身份相符 IDLE 同样持续
+#     15s 转 ERROR 给重试出口；非 IDLE 状态清计时。
+# 标记注释一律独立行或行尾闭合符号之后，不吃同行分隔符。
+
+# ===== 4) 集号解析 episodeNoOf + 换线匹配两侧同口径 =====
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''    fun onPlaybackLinesExhausted(): Boolean = synchronized(stateLock) {
+''', r'''    // [49v41] 4 集号解析：优先 第N集/话/回，其次 EP N，都没有才取集名末位数字组；
+    // 原取第一个数字组会把年份/季号当集号（2024第5集、S2第5集误配错集）。
+    private fun episodeNoOf(name: String): Int {
+        val text = name.trim()
+        Regex("第\\s*(\\d+)\\s*[集话話回]").find(text)?.groupValues?.getOrNull(1)
+            ?.toIntOrNull()?.let { return it }
+        Regex("(?i)EP\\s*[-_. ]?(\\d+)").find(text)?.groupValues?.getOrNull(1)
+            ?.toIntOrNull()?.let { return it }
+        return Regex("\\d+").findAll(text).lastOrNull()?.value?.toIntOrNull() ?: 0
+    }
+
+    fun onPlaybackLinesExhausted(): Boolean = synchronized(stateLock) {
+''', "4 episodeNoOf helper")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", r'''        // [49v40] B4 按集名/集号匹配继承同集：线路集序不同不再只钳制序号播错集；
+        // 集名全等优先，其次集名内数字（第N集）相等，都对不上才钳制旧序号。
+        val currentEpName = vod.seriesMap?.get(currentFlag)?.getOrNull(liveEp)?.name?.trim().orEmpty()
+        val currentEpNo = Regex("\\d+").find(currentEpName)?.value?.toIntOrNull() ?: 0
+        val nextEpisodes = vod.seriesMap?.get(nextFlag).orEmpty()
+        var targetEp = nextEpisodes.indexOfFirst {
+            currentEpName.isNotEmpty() && it.name?.trim() == currentEpName
+        }
+        if (targetEp < 0 && currentEpNo > 0) {
+            targetEp = nextEpisodes.indexOfFirst {
+                (Regex("\\d+").find(it.name.orEmpty())?.value?.toIntOrNull() ?: 0) == currentEpNo
+            }
+        }
+''', '''        // [49v40] B4 按集名/集号匹配继承同集：线路集序不同不再只钳制序号播错集；
+        // 集名全等优先，其次集号相等，都对不上才钳制旧序号。
+        // [49v41] 4 集号走 episodeNoOf（第N集/EP N 优先、末位数字兜底），两侧同口径，
+        // 不再取集名第一个数字把年份/季号当集号。
+        val currentEpName = vod.seriesMap?.get(currentFlag)?.getOrNull(liveEp)?.name?.trim().orEmpty()
+        val currentEpNo = episodeNoOf(currentEpName)
+        val nextEpisodes = vod.seriesMap?.get(nextFlag).orEmpty()
+        var targetEp = nextEpisodes.indexOfFirst {
+            currentEpName.isNotEmpty() && it.name?.trim() == currentEpName
+        }
+        if (targetEp < 0 && currentEpNo > 0) {
+            targetEp = nextEpisodes.indexOfFirst {
+                episodeNoOf(it.name.orEmpty()) == currentEpNo
+            }
+        }
+''', "4 line switch episode match")
+
+# ===== 5) 换线回调真成功才 true：命令标记 + 同步预检 + 丢弃回告重发/暂存 =====
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''    data class PlayCommand(val gen: Int, val dramaKey: String?, val episodeGen: Int = -1)
+''', '''    // [49v41] 5 lineFallback 标记换线回调发出的播放命令，页端守卫丢弃时回告 VM
+    // 重发/暂存；fallbackAttempt 有界（至多重发一次）防丢弃-重发环。
+    data class PlayCommand(
+        val gen: Int,
+        val dramaKey: String?,
+        val episodeGen: Int = -1,
+        val lineFallback: Boolean = false,
+        val fallbackAttempt: Int = 0,
+    )
+''', "5 PlayCommand lineFallback fields")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''    // [49v40] B21 身份不符 IDLE 起始时刻，持续 3s 转 ERROR 给重试出口。
+    private var idleMismatchSinceMs = 0L
+''', '''    // [49v40][49v41] B21/7 IDLE 起始时刻与所绑身份 key，持续 15s 转 ERROR 给重试出口；
+    // key 变化（换剧/换集）重置计时，慢起播不被上一身份的计时误伤。
+    private var idleMismatchSinceMs = 0L
+    private var idleKey: String? = null
+    // [49v41] 5 换线命令被选剧列表守卫丢弃时的暂存剧身份，关列表后身份相符重发。
+    @Volatile private var pendingLineFallbackDramaKey: String? = null
+''', "5+7 idle key and pending fallback fields")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''    // [49v40] B5 返回 tryEmit 结果：换线回调据此判断命令是否真发出，被丢弃不报成功。
+    private fun emitPlay(episodeGen: Int = -1): Boolean {
+        return _playRequests.tryEmit(
+            PlayCommand(commandGen, _pages.value.getOrNull(_currentIndex.value)?.dramaKey, episodeGen)
+        )
+    }
+''', '''    // [49v40] B5 返回 tryEmit 结果：换线回调据此判断命令是否真发出，被丢弃不报成功。
+    // [49v41] 5 lineFallback/fallbackAttempt 透传到命令，页端丢弃可回告重发。
+    private fun emitPlay(
+        episodeGen: Int = -1,
+        lineFallback: Boolean = false,
+        fallbackAttempt: Int = 0,
+    ): Boolean {
+        return _playRequests.tryEmit(
+            PlayCommand(
+                commandGen,
+                _pages.value.getOrNull(_currentIndex.value)?.dramaKey,
+                episodeGen,
+                lineFallback,
+                fallbackAttempt,
+            )
+        )
+    }
+''', "5 emitPlay fallback params")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''    fun acceptPlayCommand(cmd: PlayCommand): Boolean {
+        if (destroyed || cmd.gen != commandGen) return false
+        if (cmd.episodeGen >= 0 && cmd.episodeGen != pendingEpisodeGen) return false
+        val page = _pages.value.getOrNull(_currentIndex.value) ?: return false
+        return cmd.dramaKey == null || cmd.dramaKey == page.dramaKey
+    }
+''', '''    fun acceptPlayCommand(cmd: PlayCommand): Boolean {
+        if (destroyed || cmd.gen != commandGen) return false
+        if (cmd.episodeGen >= 0 && cmd.episodeGen != pendingEpisodeGen) return false
+        val page = _pages.value.getOrNull(_currentIndex.value) ?: return false
+        return cmd.dramaKey == null || cmd.dramaKey == page.dramaKey
+    }
+
+    // [49v41] 5 换线播放命令被页端守卫丢弃的回告：发出后守卫竞态翻转（列表刚打开等）
+    // 不让已报的成功落空。代次/身份已变或手动暂停视为已被用户意图取代，不重发；
+    // 选剧列表打开暂存待关列表兑现；守卫已恢复直接重发一次（attempt 有界防环）。
+    fun onLineFallbackPlayDropped(cmd: PlayCommand) = synchronized(stateLock) {
+        if (destroyed || cmd.gen != commandGen) return@synchronized
+        val page = _pages.value.getOrNull(_currentIndex.value) ?: return@synchronized
+        if (cmd.dramaKey != null && cmd.dramaKey != page.dramaKey) return@synchronized
+        if (isManuallyPausedForCurrent()) return@synchronized
+        if (_showList.value) {
+            pendingLineFallbackDramaKey = page.dramaKey
+            return@synchronized
+        }
+        if (cmd.fallbackAttempt == 0) emitPlay(lineFallback = true, fallbackAttempt = 1)
+    }
+''', "5 onLineFallbackPlayDropped")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''        if (destroyed) return false
+        // [49v40] B5 手动暂停中不换线不报成功，更不清手动暂停标记。
+        if (isManuallyPausedForCurrent()) return false
+''', '''        if (destroyed) return false
+        // [49v40] B5 手动暂停中不换线不报成功，更不清手动暂停标记。
+        if (isManuallyPausedForCurrent()) return false
+        // [49v41] 5 同步预检页端守卫：选剧列表打开时 playRequests 收集端必丢弃命令，
+        // 无收集者时 tryEmit 进缓冲也无人消费，两者都在改状态前回 false 让引擎走
+        // 终端，不再报假成功（原只查 tryEmit 结果，命令被丢弃引擎以为已处理）。
+        if (_showList.value) return false
+        if (_playRequests.subscriptionCount.value == 0) return false
+''', "5 exhausted guard precheck")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''        if (!emitPlay()) {
+''', '''        if (!emitPlay(lineFallback = true)) {
+''', "5 exhausted emit marked")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''    fun setShowList(show: Boolean) {
+        _showList.value = show
+    }
+''', '''    fun setShowList(show: Boolean) {
+        _showList.value = show
+        // [49v41] 5 关列表兑现暂存的换线播放命令：身份仍是当前剧且未手动暂停才重发；
+        // 点卡跳剧随后 commandGen 换代，排队命令按代次在页端丢弃，不误播旧剧。
+        if (!show) {
+            val pendingKey = pendingLineFallbackDramaKey
+            pendingLineFallbackDramaKey = null
+            val page = _pages.value.getOrNull(_currentIndex.value)
+            if (pendingKey != null && page != null && pendingKey == page.dramaKey &&
+                !destroyed && !isManuallyPausedForCurrent()
+            ) {
+                emitPlay(lineFallback = true, fallbackAttempt = 1)
+            }
+        }
+    }
+''', "5 setShowList pending fallback")
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt", '''        vm.playRequests.collect { cmd ->
+            if (vm.acceptPlayCommand(cmd) && !vm.isManuallyPausedForCurrent() && !vm.showList.value) {
+                host.playFeedItem()
+            }
+        }
+''', '''        vm.playRequests.collect { cmd ->
+            if (vm.acceptPlayCommand(cmd) && !vm.isManuallyPausedForCurrent() && !vm.showList.value) {
+                host.playFeedItem()
+            } else if (cmd.lineFallback) {
+                // [49v41] 5 换线命令被守卫丢弃回告 VM 重发/暂存，不静默落空假成功。
+                vm.onLineFallbackPlayDropped(cmd)
+            }
+        }
+''', "5 page dropped fallback callback")
+
+# ===== 6) scroll 收集：动画打断不杀 collect，协程真取消才 rethrow =====
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt", '''import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+''', '''import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive // [49v41] 6 区分收集协程取消与滚页动画打断
+import kotlinx.coroutines.launch
+''', "6 isActive import")
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt", '''            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                // 动画被手势打断：不显式通知，settled 正常路径接管。
+''', '''            } catch (e: Exception) {
+                // [49v41] 6 区分协程取消与动画打断：animateScrollToPage 被手势/新滚页
+                // 打断也抛 CancellationException，但收集协程仍 active，无条件 rethrow
+                // 会杀死 collect、后续 scrollRequests 永不再收；仅协程本身被取消
+                // （离页）才 rethrow，打断吞掉走 settled 接管、收集继续。
+                if (e is kotlinx.coroutines.CancellationException && !isActive) throw e
+                // 动画被手势打断：不显式通知，settled 正常路径接管。
+''', "6 scroll collect interruption first")
+rep("app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt", '''                    } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        // 复核滚页被打断同上，settled 接管。
+''', '''                    } catch (e: Exception) {
+                        // [49v41] 6 复核滚页同上：动画打断不杀收集协程，真取消才 rethrow。
+                        if (e is kotlinx.coroutines.CancellationException && !isActive) throw e
+                        // 复核滚页被打断同上，settled 接管。
+''', "6 scroll collect interruption recheck")
+
+# ===== 7) IDLE 出口：计时绑身份、15s 阈值、相符 IDLE 同样转 ERROR =====
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''    // [49v40] B21 身份不符 IDLE 不无限转圈：持续 3s 转 ERROR，页面给重试/重建出口；
+    // B3 提前返回同时断开换线持续播放计时，回来不一帧清账。
+    private fun noteIdleMismatch() {
+        linePlayingSinceMs.clear()
+        linePlayingLastMs.clear()
+        val now = System.currentTimeMillis()
+        if (idleMismatchSinceMs == 0L) idleMismatchSinceMs = now
+        _playbackUi.value = if (now - idleMismatchSinceMs >= 3000L) {
+            DramaPlaybackUi.ERROR
+        } else {
+            DramaPlaybackUi.IDLE
+        }
+    }
+''', '''    // [49v40] B21 身份不符 IDLE 不无限转圈：持续转 ERROR，页面给重试/重建出口；
+    // B3 提前返回同时断开换线持续播放计时，回来不一帧清账。
+    // [49v41] 7 计时绑身份 key、阈值 3s 放宽到 15s：切页新剧 detail 解析/慢起播
+    // 超 3s 不再误报 ERROR，换剧/换集 key 变即重置给足起播窗；选剧列表打开/
+    // 手动暂停期间不累计。身份相符的 IDLE 走同一计时（见 poll UI 态推导）。
+    private fun noteIdle(key: String): DramaPlaybackUi {
+        linePlayingSinceMs.clear()
+        linePlayingLastMs.clear()
+        val now = System.currentTimeMillis()
+        if (idleKey != key) {
+            idleKey = key
+            idleMismatchSinceMs = now
+        }
+        if (_showList.value || isManuallyPausedForCurrent()) {
+            idleMismatchSinceMs = now
+            return DramaPlaybackUi.IDLE
+        }
+        return if (now - idleMismatchSinceMs >= 15000L) {
+            DramaPlaybackUi.ERROR
+        } else {
+            DramaPlaybackUi.IDLE
+        }
+    }
+
+    private fun noteIdleMismatch() {
+        val key = _pages.value.getOrNull(_currentIndex.value)?.dramaKey ?: "none"
+        _playbackUi.value = noteIdle(key)
+    }
+''', "7 noteIdle keyed 15s")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''        idleMismatchSinceMs = 0L // [49v40] B21 身份相符清 IDLE 计时
+''', '''        // [49v41] 7 身份相符不再无条件清 IDLE 计时：相符但播放器 IDLE 同样要能
+        // 持续转 ERROR（原清零致无限转圈无出口），计时在 UI 态推导处按 key 累计。
+''', "7 matched idle not cleared")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''            } else if (System.currentTimeMillis() - pendingEpisodeAtMs < 15000L) {
+                _playbackUi.value = DramaPlaybackUi.BUFFERING
+                return
+''', '''            } else if (System.currentTimeMillis() - pendingEpisodeAtMs < 15000L) {
+                // [49v41] 7 切集命令在途报 BUFFERING 期间清 IDLE 计时，命令确认后
+                // 新集 IDLE 从零累计，不把切集等待算进新集起播超时。
+                idleKey = null
+                idleMismatchSinceMs = 0L
+                _playbackUi.value = DramaPlaybackUi.BUFFERING
+                return
+''', "7 episode command clears idle")
+rep("app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt", '''        // [49v32] UI 态推导：缓冲与暂停分开，ERROR/START_ABORT 走失败兜底。
+        _playbackUi.value = when (state) {
+            PlayState.PLAYING -> DramaPlaybackUi.PLAYING
+            PlayState.PAUSED, PlayState.COMPLETED, PlayState.PREPARED, PlayState.BUFFERED -> DramaPlaybackUi.PAUSED
+            PlayState.BUFFERING, PlayState.PREPARING -> DramaPlaybackUi.BUFFERING
+            PlayState.ERROR, PlayState.START_ABORT -> DramaPlaybackUi.ERROR
+            else -> DramaPlaybackUi.IDLE
+        }
+''', '''        // [49v32] UI 态推导：缓冲与暂停分开，ERROR/START_ABORT 走失败兜底。
+        // [49v41] 7 身份相符 IDLE（else）走 noteIdle 同一计时：绑剧+线路+集，
+        // 持续 15s 转 ERROR 给重试出口，慢起播窗内仍 IDLE 不误报；非 IDLE 清计时。
+        _playbackUi.value = when (state) {
+            PlayState.PLAYING -> DramaPlaybackUi.PLAYING
+            PlayState.PAUSED, PlayState.COMPLETED, PlayState.PREPARED, PlayState.BUFFERED -> DramaPlaybackUi.PAUSED
+            PlayState.BUFFERING, PlayState.PREPARING -> DramaPlaybackUi.BUFFERING
+            PlayState.ERROR, PlayState.START_ABORT -> DramaPlaybackUi.ERROR
+            else -> noteIdle(page.dramaKey + "|" + page.vod.playFlag + "|" + liveEp)
+        }
+        if (state != null && state != PlayState.IDLE) {
+            idleKey = null
+            idleMismatchSinceMs = 0L
+        }
+''', "7 matched idle to error")
+
+# [49v41] UI/写盘组片段（条目 8/9），嵌入 49 脚本尾部 v41 python 块使用：
+# 依赖 v40 块 helper 签名 rep(key, old, new, label)（texts/load/fail 与写回由宿主块负责）；
+# rep 先查 new 已在文本则跳过、否则 assert old 次数==1 未命中 fail，逐条幂等可重入。
+# 改动点：
+#  8) 写盘失败 toast 真实失败不触发——KV.put 本已回 Boolean（KV.kt:35-37）但桥接层丢弃结果
+#     无条件更新 flow/回 true（SubDramaBridge.kt:390,428,558），KV.delete 无返回值（KV.kt:62-63）；
+#     现 KV.delete 回 Boolean（删后 containsKey 复核、key 空/不存在算无操作成功），KV.put 置空
+#     分支改走 delete 复核；桥接 remove/clear/writeManualMap 传播 put/delete 结果，false 时
+#     不更新 flow 并回 false 触发既有 toast；身份 key/api 空是无操作回 true，不误报保存失败。
+#  9) 小 chip 只扩高未扩宽（ShortDramaPage.kt:749,756-769）——外层触摸 Box 加
+#     widthIn(min=48.dp) 达 48x48，视觉 chip 仍 26dp 高居中不变（widthIn 已有 import）。
+# 标记注释一律独立行或行尾闭合符号之后，不吃同行分隔符。
+
+# ===== 8a) KV.delete 回 Boolean + KV.put 置空分支复核 =====
+rep("app/src/main/java/com/github/avbox/osc/util/KV.kt", '''        if (value == null) {
+            instance.removeValueForKey(key)
+            return true
+        }
+''', '''        if (value == null) {
+            // [49v41] 8 置空即删除，结果同样复核传播，不再无条件报成功。
+            return delete(key)
+        }
+''', "8 kv put null delete result")
+rep("app/src/main/java/com/github/avbox/osc/util/KV.kt", '''    @JvmStatic
+    fun delete(key: String) {
+        requireStore().removeValueForKey(key)
+    }
+''', '''    // [49v41] 8 删除结果回 Boolean：MMKV removeValueForKey 无返回值，删后以 containsKey 复核，
+    // 仍在才算失败；key 空/原本不存在是无操作成功，不误报写盘失败。忽略返回值的旧调用不受影响。
+    @JvmStatic
+    fun delete(key: String): Boolean {
+        if (key.isEmpty()) return true
+        val instance = requireStore()
+        instance.removeValueForKey(key)
+        val ok = !instance.containsKey(key)
+        if (!ok) AppLog.e("echo-kv delete-failed key=" + key)
+        return ok
+    }
+''', "8 kv delete boolean")
+
+# ===== 8b) 桥接收藏/历史单删与清空：传播 put/delete，false 不更新 flow =====
+rep("app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt", '''    fun removeDramaCollect(sourceKey: String, vodId: String): Boolean {
+        if (sourceKey.isBlank() || vodId.isBlank()) return false
+        return try {
+            val kept = readDramaCollects().filterNot { it.sourceKey == sourceKey && it.vodId == vodId }
+            KV.put(DRAMA_COLLECT_KEY, dramaCollectToJson(kept))
+            _dramaCollectsFlow.value = kept
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+''', '''    fun removeDramaCollect(sourceKey: String, vodId: String): Boolean {
+        // [49v41] 8 身份 key 空是无操作（无可删），回 true 不误报保存失败 toast。
+        if (sourceKey.isBlank() || vodId.isBlank()) return true
+        return try {
+            val kept = readDramaCollects().filterNot { it.sourceKey == sourceKey && it.vodId == vodId }
+            // [49v41] 8 put 真失败回 false 触发 toast，且不更新 flow 假装已删。
+            if (!KV.put(DRAMA_COLLECT_KEY, dramaCollectToJson(kept))) return false
+            _dramaCollectsFlow.value = kept
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+''', "8 remove collect put result")
+rep("app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt", '''    fun clearDramaHistory(): Boolean {
+        return try {
+            KV.delete(DRAMA_HISTORY_KEY)
+            _dramaHistoryFlow.value = emptyList()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun clearDramaCollects(): Boolean {
+        return try {
+            KV.delete(DRAMA_COLLECT_KEY)
+            _dramaCollectsFlow.value = emptyList()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun removeDramaHistory(sourceKey: String, id: String): Boolean {
+        if (sourceKey.isBlank() || id.isBlank()) return false
+        return try {
+            val kept = readDramaHistory().filterNot { it.sourceKey == sourceKey && it.id == id }
+            KV.put(DRAMA_HISTORY_KEY, dramaHistoryToJson(kept))
+            _dramaHistoryFlow.value = kept
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+''', '''    fun clearDramaHistory(): Boolean {
+        return try {
+            // [49v41] 8 delete 真失败回 false 触发 toast，且不清空 flow 假装已清。
+            if (!KV.delete(DRAMA_HISTORY_KEY)) return false
+            _dramaHistoryFlow.value = emptyList()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun clearDramaCollects(): Boolean {
+        return try {
+            // [49v41] 8 delete 真失败回 false 触发 toast，且不清空 flow 假装已清。
+            if (!KV.delete(DRAMA_COLLECT_KEY)) return false
+            _dramaCollectsFlow.value = emptyList()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun removeDramaHistory(sourceKey: String, id: String): Boolean {
+        // [49v41] 8 身份 key 空是无操作（无可删），回 true 不误报保存失败 toast。
+        if (sourceKey.isBlank() || id.isBlank()) return true
+        return try {
+            val kept = readDramaHistory().filterNot { it.sourceKey == sourceKey && it.id == id }
+            // [49v41] 8 put 真失败回 false 触发 toast，且不更新 flow 假装已删。
+            if (!KV.put(DRAMA_HISTORY_KEY, dramaHistoryToJson(kept))) return false
+            _dramaHistoryFlow.value = kept
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+''', "8 clear/remove history put-delete result")
+
+# ===== 8c) 手动归类写盘：传播 put/delete，api/key 空不误报 =====
+rep("app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt", '''            val kept = map.filterValues { it.isNotEmpty() }
+            if (kept.isEmpty()) {
+                KV.delete(MANUAL_KEY)
+                return true
+            }
+            val jo = JSONObject()
+            for ((api, keys) in kept) {
+                val arr = JSONArray()
+                for (k in keys) arr.put(k)
+                jo.put(api, arr)
+            }
+            KV.put(MANUAL_KEY, jo.toString())
+            true
+''', '''            val kept = map.filterValues { it.isNotEmpty() }
+            if (kept.isEmpty()) {
+                // [49v41] 8 delete 结果直接传播，失败回 false 触发归类页 toast。
+                return KV.delete(MANUAL_KEY)
+            }
+            val jo = JSONObject()
+            for ((api, keys) in kept) {
+                val arr = JSONArray()
+                for (k in keys) arr.put(k)
+                jo.put(api, arr)
+            }
+            // [49v41] 8 put 结果直接传播，失败回 false 触发归类页 toast。
+            KV.put(MANUAL_KEY, jo.toString())
+''', "8 writeManualMap put-delete result")
+rep("app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt", '''    fun setManualDrama(key: String, added: Boolean): Boolean {
+        val api = currentApi()
+        if (api.isEmpty() || key.isBlank()) return false
+''', '''    fun setManualDrama(key: String, added: Boolean): Boolean {
+        val api = currentApi()
+        // [49v41] 8 api/key 空是无操作（无可写），回 true 不误报保存失败 toast。
+        if (api.isEmpty() || key.isBlank()) return true
+''', "8 setManualDrama blank no-op")
+rep("app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt", '''    fun clearManualDrama(): Boolean {
+        val api = currentApi()
+        if (api.isEmpty()) return false
+''', '''    fun clearManualDrama(): Boolean {
+        val api = currentApi()
+        // [49v41] 8 api 空是无操作（无可清），回 true 不误报保存失败 toast。
+        if (api.isEmpty()) return true
+''', "8 clearManualDrama blank no-op")
+
+# ===== 9) 小 chip 触摸区补宽到 48dp（视觉 26dp 不变） =====
+rep("app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt", '''// [49v40] 35 触摸区扩到 48dp 高（外层 Box 承接点击），视觉 chip 仍 26dp。
+@Composable
+private fun FilterOptionChip(
+    selected: Boolean,
+    label: String,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .height(48.dp)
+''', '''// [49v40] 35 触摸区扩到 48dp 高（外层 Box 承接点击），视觉 chip 仍 26dp。
+// [49v41] 9 触摸区再补最小宽 48dp 达 48x48（短标签如「全部」原宽不足 48），视觉 chip 居中不变。
+@Composable
+private fun FilterOptionChip(
+    selected: Boolean,
+    label: String,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .height(48.dp)
+            .widthIn(min = 48.dp)
+''', "9 chip min width 48")
+
+
+# ===== v41 收尾断言 =====
+for key, text in texts.items():
+    if "[49v41]" not in text:
+        fail("post-assert missing marker: " + key)
+    if key.endswith(".kt"):
+        for a, b in [("(", ")"), ("{", "}"), ("[", "]")]:
+            if text.count(a) != text.count(b):
+                fail("bracket imbalance " + key + " " + a + b)
+        for line in text.splitlines():
+            if "//" in line and line.split("//", 1)[0].strip():
+                after = line.split("//", 1)[1]
+                if "49v41" in after and (after.rstrip().endswith(",") or after.rstrip().endswith(")")):
+                    fail("comment eats delimiter: " + line.strip()[:120])
+
+for key, text in texts.items():
+    p = pathlib.Path(key)
+    if p.read_text(encoding="utf-8") != text:
+        p.write_text(text, encoding="utf-8", newline="\n")
+print("[49v41] applied to " + str(len(texts)) + " files")
+PYEOF49V41
+grep -q "49v41" "$BRIDGE" || die "[49v41] 收尾：桥接标记缺失"
+grep -q "49v41" "$FEED_VM" || die "[49v41] 收尾：VM标记缺失"
+grep -q "49v41" "$FEED_PAGE" || die "[49v41] 收尾：feed页标记缺失"
+info "[49v41] 短剧复查整改完成"
