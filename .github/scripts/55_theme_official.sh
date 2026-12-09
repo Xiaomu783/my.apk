@@ -18,6 +18,7 @@
 # 版本胶囊字色配对、死代码清理、守卫补全。
 # [55v7] 主题对比度整改：副标题去 alpha、玻璃胶囊联动色+alpha 下限、底栏垫底、
 # 分区罩纱保对比、质感 SPEC 显示值、色圆选中描边、pill 跟 App 主题。
+# [55v8] 构建红修复：右侧胶囊行尾注释吃掉参数逗号（verticalAlignment 误入 Modifier 链），逗号移注释前。
 set -e
 cd avbox
 python3 - <<'PYEOF'
@@ -1078,7 +1079,7 @@ s = rep(s, """    val backdropContainer by animateColorAsState(
 s = rep(s, ".glassTopBarSurface(ContinuousCapsule, MaterialTheme.colorScheme.cardContainer)",
         ".glassTopBarSurface(ContinuousCapsule, backdropContainer) // [55v6] 源胶囊跟海报底联动", "源胶囊联动")
 s = rep(s, ".glassTopBarSurface(ContinuousCapsule, MaterialTheme.colorScheme.surfaceBright)",
-        ".glassTopBarSurface(ContinuousCapsule, backdropContainer) // [55v6] 右侧胶囊跟海报底联动", "右侧胶囊联动")
+        ".glassTopBarSurface(ContinuousCapsule, backdropContainer), // [55v6] 右侧胶囊跟海报底联动", "右侧胶囊联动")
 s = rep(s, """private fun HomeCapsule(
     text: String,
     onClick: () -> Unit,
@@ -1472,3 +1473,38 @@ grep -F -q "0.85f) else 1f // [55v7]" app/src/main/java/com/github/avbox/osc/ui/
 grep -F -q "横版首页也垫 scrim" app/src/main/java/com/github/avbox/osc/ui/page/MainScreen.kt || { echo "[55v7] 收尾缺底栏垫底"; exit 1; }
 grep -F -q "HOME_HERO_BACKDROP_MIN_SCRIM = 0.82f" app/src/main/java/com/github/avbox/osc/ui/components/HomeHeroBackdrop.kt || { echo "[55v7] 收尾缺罩纱"; exit 1; }
 echo "[55v7] done"
+python3 - <<'PYEOF'
+import pathlib, sys
+def die(m): print("[55v8] ERROR " + m); sys.exit(1)
+p = "app/src/main/java/com/github/avbox/osc/ui/page/HomePage.kt"
+f = pathlib.Path(p)
+if not f.exists(): die("缺失文件 " + p)
+s = f.read_text(encoding="utf-8")
+good = ".glassTopBarSurface(ContinuousCapsule, backdropContainer), // [55v6][55v8] 右侧胶囊跟海报底联动"
+broken = ".glassTopBarSurface(ContinuousCapsule, backdropContainer) // [55v6] 右侧胶囊跟海报底联动,"
+fresh = ".glassTopBarSurface(ContinuousCapsule, backdropContainer), // [55v6] 右侧胶囊跟海报底联动,"
+if good in s:
+    if s.count(good) != 1: die("v8 标记异常")
+    print("[55v8] 已应用，跳过")
+elif broken in s:
+    if s.count(broken) != 1: die("坏形态锚点异常")
+    s = s.replace(broken, good, 1)
+    f.write_text(s, encoding="utf-8")
+    print("[55v8] 已修复被注释吃掉的参数逗号")
+elif fresh in s:
+    if s.count(fresh) != 1: die("新形态锚点异常")
+    s = s.replace(fresh, good, 1)
+    f.write_text(s, encoding="utf-8")
+    print("[55v8] 已落标记，逗号在注释前")
+else:
+    die("右侧胶囊锚点未命中")
+s = f.read_text(encoding="utf-8")
+lines = s.splitlines()
+idx = [i for i, l in enumerate(lines) if "[55v8]" in l]
+if len(idx) != 1: die("v8 行异常")
+if "verticalAlignment = Alignment.CenterVertically," not in lines[idx[0] + 1]:
+    die("下一行不是 verticalAlignment 参数")
+print("[55v8] 参数表核对通过：modifier 逗号在注释前，verticalAlignment 独立参数")
+PYEOF
+grep -F -q "), // [55v6][55v8] 右侧胶囊跟海报底联动" app/src/main/java/com/github/avbox/osc/ui/page/HomePage.kt || { echo "[55v8] 收尾缺修复行"; exit 1; }
+echo "[55v8] done"
