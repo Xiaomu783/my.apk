@@ -1,4 +1,7 @@
 #!/bin/bash
+# [48v25] v1.1.156 二轮构建红修：Manifest merger 红——SuperLyricApi 4.0 AAR
+#   minSdk 26 > 主体 24，上游清单的 uses-sdk overrideLibrary 漏合并，补上
+#   （运行时低版本不加载发布器，上游同款放行）。
 # [48v24] v1.1.156 首构建红修：SubsonicCoverUris 的 BuildConfig 改主体包名、
 #   PhoneBottomBar 补 AnimatedVisibility/fadeIn/fadeOut import、SettingsSubScreens
 #   去重复 import、WallpaperLibrary 包名改 com.github.mytv.music.ui.settings。
@@ -2751,6 +2754,18 @@ if not has('android:name="android.permission.WRITE_EXTERNAL_STORAGE"'):
 else:
     print("[48v1] WRITE_EXTERNAL_STORAGE 已存在，保留 AVBox 的 maxSdkVersion，不另加")
 
+# --- 6.1c uses-sdk overrideLibrary [48v25]（插在 <application 之前）---
+# SuperLyricApi 4.0 的 AAR minSdk 是 26，主体 minSdk 24；上游清单带
+# <uses-sdk tools:overrideLibrary="com.hchen.superlyricapi" /> 放行合并，
+# v23 漏合并致 processDebugMainManifest 红。运行时低版本不加载发布器。
+if not has('overrideLibrary="com.hchen.superlyricapi"'):
+    app_idx = s.index("<application")
+    line = '    <uses-sdk tools:overrideLibrary="com.hchen.superlyricapi" /> <!-- [48v25] -->'
+    s = s[:app_idx] + line + "\n" + s[app_idx:]
+    print("[48v25] 已补 uses-sdk overrideLibrary superlyricapi")
+else:
+    print("[48v25] uses-sdk overrideLibrary 已存在，跳过")
+
 # --- 6.2 uses-feature +2（插在 <application 之前）---
 # [未核实]：touchscreen 一项 AVBox 已有，不重复；leanback/microphone 新增。
 features = [
@@ -2919,6 +2934,7 @@ else:
 PYEOF
 # 6.9 收尾断言（grep 特征字符串）
 assert_count "${MANIFEST}" 'android.permission.WAKE_LOCK' 1 "Manifest WAKE_LOCK"
+assert_count "${MANIFEST}" 'overrideLibrary="com.hchen.superlyricapi"' 1 "Manifest uses-sdk overrideLibrary [48v25]"
 assert_count "${MANIFEST}" 'android.permission.RECORD_AUDIO' 1 "Manifest RECORD_AUDIO"
 assert_count "${MANIFEST}" 'android.software.leanback' 1 "Manifest leanback"
 assert_count "${MANIFEST}" 'android.hardware.microphone' 1 "Manifest microphone"
