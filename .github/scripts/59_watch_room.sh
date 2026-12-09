@@ -40,6 +40,7 @@
 # [59v39] 半屏编辑区合一条胶囊输入框（表情/麦克风框内、发送右侧）+消息字号同大厅；键盘弹起隐藏房间卡与退出行、去双重 imePadding，胶囊贴键盘上方。
 # [59v40] 半屏键盘态胶囊输入被键盘盖住修复：DetailActivity 是 edge-to-edge，adjustResize 不缩 Compose 高度，半屏面板加回 imePadding（外层无 imePadding，非双重），消息区 weight 压缩、胶囊贴键盘上方；大厅不动。
 # [59v41] 一起看审计客户端整改（终端态/代次/可见性确认/聊天保留/真禁用等），排版不动。
+# [59v42] 修 v41 守卫误伤：halfScreen 进全屏不清零致全屏浮层永不组合，恢复 halfActive。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -7549,3 +7550,31 @@ for rel41, patches41 in PATCHES41.items():
     print("[59v41] patched " + rel41)
 print("[59v41] OK")
 PYEOF41
+
+# [59v42] 修一起看全屏浮层被 v41 修没：守卫 halfScreen 进全屏不清零，半屏起播进全屏浮层永不组合；恢复 halfActive（进全屏为 false），半屏/过渡期仍只留半屏面板不叠双表面。
+python3 - <<'PYEOF42'
+import pathlib, sys
+def die42(m):
+    print("[59v42] ERROR " + m, file=sys.stderr); sys.exit(1)
+P42 = "avbox/app/src/main/java/com/github/avbox/osc/ui/DetailScreen.kt"
+f42 = pathlib.Path(P42)
+if not f42.is_file():
+    die42("缺失文件 " + P42)
+s42 = f42.read_text(encoding="utf-8")
+OLD42 = "            if (watchRoomState.inRoom && roomPanelOpen && !(halfScreen && watchRoomState.playback != null)) { // [59v1][59v27][59v41] 半屏及过渡期只留半屏面板，不叠抽屉双录音/双播放"
+NEW42 = "            if (watchRoomState.inRoom && roomPanelOpen && !(halfActive && watchRoomState.playback != null)) { // [59v1][59v27][59v41][59v42] 半屏只留半屏面板，进全屏 halfActive 为 false 浮层正常"
+if "[59v42]" in s42:
+    if s42.count(NEW42) != 1 or OLD42 in s42:
+        die42("已有 [59v42] 但守卫形态异常")
+    print("[59v42] 已应用，跳过 " + P42)
+else:
+    n42 = s42.count(OLD42)
+    if n42 != 1:
+        die42("全屏浮层守卫锚点异常（期望 1，实际 " + str(n42) + "）")
+    s42 = s42.replace(OLD42, NEW42, 1)
+    if s42.count(NEW42) != 1 or OLD42 in s42:
+        die42("写入后守卫校验失败")
+    f42.write_text(s42, encoding="utf-8")
+    print("[59v42] patched " + P42)
+print("[59v42] OK")
+PYEOF42
