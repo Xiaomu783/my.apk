@@ -12,6 +12,10 @@
 # 280.dp（约 5 项）超出滚动，色彩规范下拉共用同一行组件、同规格；选中/点击逻辑不变。
 # [55v5] 配色风格/色彩规范两下拉弹窗改到右边弹出：DropdownMenu 包右对齐锚点 Box，
 # 菜单右边缘贴行右端（与右侧值对齐）；限高 280.dp 保留，点选逻辑不变。
+# [55v6] 主题审计整改：质感 SPEC 禁用标注、<12 风格/SPEC 回落、胶囊跟海报底联动、
+# 默认莫奈直用系统方案、复位含模式/纯黑去双入口、纯黑不被海报覆盖、无彩海报不染色、
+# 下拉锚点 BottomEnd 向下展开不截断+选中态、KV 兜底批量落盘、缓存有界、window 背景跟随、
+# 版本胶囊字色配对、死代码清理、守卫补全。
 set -e
 cd avbox
 python3 - <<'PYEOF'
@@ -34,6 +38,9 @@ if "[55v1]" in page:
         ("app/src/main/java/com/github/avbox/osc/ui/theme/ThemeConfig.kt", "DefaultSpecVersion"),
         ("app/src/main/java/com/github/avbox/osc/util/KVKeys.kt", "THEME_SPEC_VERSION"),
         ("app/src/main/java/com/github/avbox/osc/ui/components/HomeBackdrop.kt", "[55v1]"),
+        ("app/src/main/java/com/github/avbox/osc/ui/theme/Theme.kt", "AppThemeState."),
+        ("app/src/main/res/values/strings.xml", "theme_spec"),
+        ("app/src/main/java/com/github/avbox/osc/ui/components/HomeHeroBackdrop.kt", "[55v1]"),
     ]:
         if k not in read(p): die("已标记但 %s 缺 %s" % (p, k))
     print("[55v1] 已应用，跳过"); sys.exit(0)
@@ -471,8 +478,8 @@ private fun <T> ThemeDropdownRow(
 }
 '''
 s = s.rstrip() + "\n" + helpers
-if s.count("{") - s.count("}") != page.count("{") - page.count("}"):
-    pass  # 块替换花括号差由下方断言按新旧块差校验
+if s.count("{") != s.count("}"):
+    die("ThemeSettingsPage 花括号不平衡 %d/%d" % (s.count("{"), s.count("}")))
 pathlib.Path(PAGE).write_text(s, encoding="utf-8")
 print("[55v1] 官方主题页 + SPEC 真接 + 首页底色已落盘")
 PYEOF
@@ -730,7 +737,7 @@ def rep(s, old, new, label):
 PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt"
 page = read(PAGE)
 if "[55v5]" in page:
-    if "Modifier.align(Alignment.TopEnd)" not in page: die("已标记但缺右对齐锚点")
+    if "Modifier.align(Alignment.TopEnd)" not in page and "[55v6]" not in page: die("已标记但缺右对齐锚点")
     if "Modifier.heightIn(max = 280.dp)" not in page: die("已标记但缺下拉限高")
     print("[55v5] 已应用，跳过"); sys.exit(0)
 
@@ -781,5 +788,537 @@ grep -F -q "system_accent1_500" app/src/main/java/com/github/avbox/osc/ui/theme/
 grep -F -q "[55v4]" app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt || { echo "[55v4] 收尾缺标记"; exit 1; }
 grep -F -q "Modifier.heightIn(max = 280.dp)" app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt || { echo "[55v4] 收尾缺下拉限高"; exit 1; }
 grep -F -q "[55v5]" app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt || { echo "[55v5] 收尾缺标记"; exit 1; }
-grep -F -q "Modifier.align(Alignment.TopEnd)" app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt || { echo "[55v5] 收尾缺右对齐锚点"; exit 1; }
+grep -F -q "Alignment.TopEnd" app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt || grep -F -q "[55v6]" app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt || { echo "[55v5] 收尾缺右对齐锚点"; exit 1; }
 echo "[55v5] done"
+python3 - <<'PYEOF'
+import pathlib, sys
+def die(m): print("[55v6] ERROR " + m); sys.exit(1)
+def read(p):
+    f = pathlib.Path(p)
+    if not f.exists(): die("缺失文件 " + p)
+    return f.read_text(encoding="utf-8")
+def rep(s, old, new, label):
+    n = s.count(old)
+    if n != 1: die("%s 锚点异常（期望 1，实际 %d）" % (label, n))
+    return s.replace(old, new, 1)
+
+BASE = "app/src/main/java/com/github/avbox/osc/"
+PAGE = BASE + "ui/page/ThemeSettingsPage.kt"
+page = read(PAGE)
+if "[55v6]" in page:
+    for p, k in [
+        (BASE + "ui/theme/AppThemeState.kt", "[55v6]"),
+        (BASE + "ui/theme/Theme.kt", "[55v6]"),
+        (BASE + "ui/components/HomeBackdrop.kt", "[55v6]"),
+        (BASE + "ui/page/HomePage.kt", "[55v6]"),
+        (BASE + "ui/page/SettingsAppInfoCard.kt", "[55v6]"),
+        ("app/src/main/res/values/strings.xml", "theme_spec_cmf_hint"),
+    ]:
+        if k not in read(p): die("已标记但 %s 缺 %s" % (p, k))
+    print("[55v6] 已应用，跳过"); sys.exit(0)
+
+# ---- strings：质感 SPEC 标注 + 纯黑副标题 ----
+p = "app/src/main/res/values/strings.xml"; s = read(p)
+s = rep(s, '    <string name="theme_spec">色彩规范</string>',
+        '    <string name="theme_spec">色彩规范</string>\n'
+        '    <string name="theme_spec_cmf_hint">质感恒用 SPEC_2026</string>\n'
+        '    <string name="theme_pure_black_hint">仅深色模式生效</string>', "strings v6")
+pathlib.Path(p).write_text(s, encoding="utf-8")
+
+# ---- AppThemeState：load 兜底/校验、KV 写失败不更新、批量 applyConfig、
+#      默认莫奈直用系统方案、<12 风格/SPEC 回落 customScheme、缓存有界 LRU ----
+p = BASE + "ui/theme/AppThemeState.kt"; s = read(p)
+s = rep(s, "import java.util.concurrent.ConcurrentHashMap",
+        "import java.util.Collections // [55v6] 有界 LRU 缓存\nimport java.util.LinkedHashMap", "缓存 import")
+old_load = s[s.index("    private fun load(): ThemeConfig"):s.index("    var source: Int")]
+new_load = '''    // [55v6] KV 未初始化/损坏时降级默认值，不毒化 object 初始化
+    private fun kvInt(key: String, def: Int): Int =
+        runCatching { KV.get(key, def) }.getOrDefault(def)
+
+    private fun kvBool(key: String, def: Boolean): Boolean =
+        runCatching { KV.get(key, def) }.getOrDefault(def)
+
+    private fun kvStr(key: String): String =
+        runCatching { KV.get(key, "") }.getOrDefault("")
+
+    private fun load(): ThemeConfig = ThemeConfig(
+        source = kvInt(KVKeys.THEME_SOURCE, ThemeSource.SYSTEM)
+            .takeIf { it == ThemeSource.SYSTEM || it == ThemeSource.CUSTOM } ?: ThemeSource.SYSTEM,
+        mode = kvInt(KVKeys.THEME_MODE, ThemeMode.FOLLOW_SYSTEM)
+            .takeIf { it in ThemeMode.FOLLOW_SYSTEM..ThemeMode.DARK } ?: ThemeMode.FOLLOW_SYSTEM,
+        seedArgb = kvInt(KVKeys.THEME_SEED, DefaultSeedArgb).let {
+            if (it ushr 24 == 0) it or (0xFF shl 24) else it // [55v6] alpha 异常补不透明
+        },
+        style = when (kvStr(KVKeys.THEME_PALETTE_STYLE)) {
+            "TonalSpot" -> PaletteStyle.TonalSpot
+            "Vibrant" -> PaletteStyle.Vibrant
+            "Expressive" -> PaletteStyle.Expressive
+            "Fidelity" -> PaletteStyle.Fidelity
+            "Content" -> PaletteStyle.Content
+            "Rainbow" -> PaletteStyle.Rainbow
+            "FruitSalad" -> PaletteStyle.FruitSalad
+            "Neutral" -> PaletteStyle.Neutral
+            "Monochrome" -> PaletteStyle.Monochrome
+            "Cmf" -> PaletteStyle.Cmf() // [55v2] 质感持久化
+            else -> DefaultPaletteStyle
+        },
+        pureBlack = kvBool(KVKeys.THEME_PURE_BLACK, false),
+        spec = runCatching { ColorSpec.SpecVersion.valueOf(kvStr(KVKeys.THEME_SPEC_VERSION)) }
+            .getOrDefault(DefaultSpecVersion),
+    )
+
+    // [55v6] 批量落盘：任一 KV 写失败/抛异常则整批不更新界面状态，避免重启回退无感知
+    fun applyConfig(new: ThemeConfig) {
+        val ok = runCatching {
+            KV.put(KVKeys.THEME_SOURCE, new.source) &&
+                KV.put(KVKeys.THEME_MODE, new.mode) &&
+                KV.put(KVKeys.THEME_SEED, new.seedArgb) &&
+                KV.put(KVKeys.THEME_PALETTE_STYLE, new.style.name) &&
+                KV.put(KVKeys.THEME_SPEC_VERSION, new.spec.name) &&
+                KV.put(KVKeys.THEME_PURE_BLACK, new.pureBlack)
+        }.getOrDefault(false)
+        if (ok) current = new
+    }
+
+'''
+s = s.replace(old_load, new_load, 1)
+for old, new, label in [
+    ("""        set(value) {
+            KV.put(KVKeys.THEME_SOURCE, value)
+            current = current.copy(source = value)
+        }""",
+     "        set(value) { applyConfig(current.copy(source = value)) } // [55v6]", "source setter"),
+    ("""        set(value) {
+            KV.put(KVKeys.THEME_MODE, value)
+            current = current.copy(mode = value)
+        }""",
+     "        set(value) { applyConfig(current.copy(mode = value)) } // [55v6]", "mode setter"),
+    ("""        set(value) {
+            KV.put(KVKeys.THEME_SEED, value)
+            current = current.copy(seedArgb = value)
+        }""",
+     "        set(value) { applyConfig(current.copy(seedArgb = value)) } // [55v6]", "seed setter"),
+    ("""        set(value) {
+            KV.put(KVKeys.THEME_PALETTE_STYLE, value.name)
+            current = current.copy(style = value)
+        }""",
+     "        set(value) { applyConfig(current.copy(style = value)) } // [55v6]", "style setter"),
+    ("""        set(value) {
+            KV.put(KVKeys.THEME_SPEC_VERSION, value.name)
+            current = current.copy(spec = value)
+        }""",
+     "        set(value) { applyConfig(current.copy(spec = value)) } // [55v6]", "spec setter"),
+    ("""        set(value) {
+            KV.put(KVKeys.THEME_PURE_BLACK, value)
+            current = current.copy(pureBlack = value)
+        }""",
+     "        set(value) { applyConfig(current.copy(pureBlack = value)) } // [55v6]", "pureBlack setter"),
+]:
+    s = rep(s, old, new, label)
+s = rep(s, """    fun resolveScheme(context: Context, config: ThemeConfig, dark: Boolean): ColorScheme = when {
+        config.source == ThemeSource.CUSTOM -> customScheme(config.seedArgb, dark, config.style, config.spec) // [55v1]
+        // [55v3] 莫奈开也走所选配色风格+色彩规范，切换立刻变色
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+            customScheme(systemSeedArgb(context, dark), dark, config.style, config.spec)
+        dark -> darkColorScheme()
+        else -> lightColorScheme()
+    }""",
+        """    fun resolveScheme(context: Context, config: ThemeConfig, dark: Boolean): ColorScheme = when {
+        config.source == ThemeSource.CUSTOM -> customScheme(config.seedArgb, dark, config.style, config.spec) // [55v1]
+        // [55v6] 默认风格/SPEC 直用系统动态方案，与系统等价；改过才种子重生成
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            config.style == DefaultPaletteStyle && config.spec == DefaultSpecVersion ->
+            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        // [55v3] 莫奈开也走所选配色风格+色彩规范，切换立刻变色
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+            customScheme(systemSeedArgb(context, dark), dark, config.style, config.spec)
+        // [55v6] Android 12 以下无系统动态色：用已存种子走 customScheme，风格/SPEC 仍生效
+        else -> customScheme(config.seedArgb, dark, config.style, config.spec)
+    }""", "resolveScheme v6")
+# 缓存有界：整段替换 schemeCache..previewScheme 尾
+start = s.index("    private val schemeCache")
+tail = '''    // [55v6] 有界 LRU：海报派生 seed 持续喂新键也不无限增长
+    private fun <V> lruCache(max: Int): MutableMap<String, V> =
+        Collections.synchronizedMap(
+            object : LinkedHashMap<String, V>(16, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, V>?): Boolean =
+                    size > max
+            },
+        )
+
+    private val schemeCache = lruCache<ColorScheme>(32)
+
+    fun customScheme(
+        seedArgb: Int,
+        isDark: Boolean,
+        style: PaletteStyle,
+        spec: ColorSpec.SpecVersion = current.spec, // [55v1]
+    ): ColorScheme {
+        val key = "$seedArgb|$isDark|$style|$spec"
+        synchronized(schemeCache) { schemeCache[key]?.let { return it } }
+        val scheme = dynamicColorScheme(
+            seedColor = Color(seedArgb), isDark = isDark,
+            style = effectiveStyle(seedArgb, style), specVersion = spec,
+        ) // [55v2]
+        synchronized(schemeCache) { schemeCache[key] = scheme }
+        return scheme
+    }
+
+    private val previewCache = lruCache<ColorScheme>(16)
+
+    suspend fun previewScheme(
+        seedArgb: Int,
+        style: PaletteStyle,
+        spec: ColorSpec.SpecVersion = current.spec, // [55v1]
+    ): ColorScheme {
+        val key = "$seedArgb|$style|$spec"
+        synchronized(previewCache) { previewCache[key]?.let { return it } }
+        return withContext(Dispatchers.Default) {
+            val scheme = dynamicColorScheme(
+                seedColor = Color(seedArgb), isDark = false,
+                style = effectiveStyle(seedArgb, style), specVersion = spec,
+            ) // [55v2]
+            synchronized(previewCache) { previewCache[key] = scheme }
+            scheme
+        }
+    }
+}
+'''
+s = s[:start] + tail
+pathlib.Path(p).write_text(s, encoding="utf-8")
+
+# ---- Theme.kt：remember 解析/纯黑、window 背景跟随、图标明暗不滞留 ----
+p = BASE + "ui/theme/Theme.kt"; s = read(p)
+s = rep(s, """    val context = LocalContext.current
+    val baseScheme = when {
+        config.source == ThemeSource.CUSTOM -> remember(config.seedArgb, darkTheme, config.style, config.spec) { // [55v1]
+            AppThemeState.customScheme(config.seedArgb, darkTheme, config.style, config.spec)
+        }
+
+        else -> AppThemeState.resolveScheme(context, config, darkTheme)
+    }
+    val colorScheme = if (darkTheme && config.pureBlack) baseScheme.toPureBlack() else baseScheme
+
+    if (manageStatusBarIcons) {
+        ApplyAppThemeBars(isDark = darkTheme)
+    }""",
+        """    val context = LocalContext.current
+    // [55v6] 解析结果 remember：莫奈路不再每次重组查系统资源
+    val baseScheme = remember(config, darkTheme) {
+        AppThemeState.resolveScheme(context, config, darkTheme)
+    }
+    val colorScheme = remember(baseScheme, darkTheme, config.pureBlack) {
+        if (darkTheme && config.pureBlack) baseScheme.toPureBlack() else baseScheme
+    }
+
+    // [55v6] window 背景始终跟随当前 surface；图标明暗仅 manage 时接管
+    ApplyAppThemeBars(
+        isDark = darkTheme,
+        surfaceArgb = colorScheme.surface.toArgb(),
+        manageIcons = manageStatusBarIcons,
+    )""", "Theme remember+背景")
+s = rep(s, "import androidx.compose.ui.platform.LocalView",
+        "import androidx.compose.ui.graphics.toArgb // [55v6]\nimport androidx.compose.ui.platform.LocalView", "toArgb import")
+s = rep(s, """@Composable
+private fun ApplyAppThemeBars(isDark: Boolean) {
+    val view = LocalView.current
+    if (view.isInEditMode) return
+    SideEffect {
+        val activity = view.context.findActivity() ?: return@SideEffect""",
+        """@Composable
+private fun ApplyAppThemeBars(isDark: Boolean, surfaceArgb: Int, manageIcons: Boolean) { // [55v6]
+    val view = LocalView.current
+    if (view.isInEditMode) return
+    SideEffect {
+        val activity = view.context.findActivity() ?: return@SideEffect
+        // [55v6] 深浅/配色切换后转场与过滚动不再露旧色
+        activity.window.setBackgroundDrawable(ColorDrawable(surfaceArgb))""", "ApplyAppThemeBars 背景")
+s = rep(s, """        WindowCompat.getInsetsController(activity.window, view).apply {
+            isAppearanceLightStatusBars = !isDark
+            isAppearanceLightNavigationBars = !isDark
+        }""",
+        """        if (manageIcons) {
+            WindowCompat.getInsetsController(activity.window, view).apply {
+                isAppearanceLightStatusBars = !isDark
+                isAppearanceLightNavigationBars = !isDark
+            }
+        }""", "ApplyAppThemeBars 图标")
+pathlib.Path(p).write_text(s, encoding="utf-8")
+
+# ---- HomeBackdrop：无彩海报不强制染色 ----
+p = BASE + "ui/components/HomeBackdrop.kt"; s = read(p)
+s = rep(s, """        hsv[1] = if (isDark) hsv[1].coerceIn(0.25f, MAX_SATURATION) // [55v1] 深色带海报色调
+        else hsv[1].coerceIn(0.10f, 0.28f) // [55v1] 浅色防过曝""",
+        """        // [55v6] 原饱和度低于阈值（黑白/无彩海报）不设下限，不染随机色调
+        hsv[1] = when {
+            hsv[1] < 0.08f -> hsv[1]
+            isDark -> hsv[1].coerceIn(0.25f, MAX_SATURATION) // [55v1] 深色带海报色调
+            else -> hsv[1].coerceIn(0.10f, 0.28f) // [55v1] 浅色防过曝
+        }""", "无彩海报")
+pathlib.Path(p).write_text(s, encoding="utf-8")
+
+# ---- HomePage：纯黑不被海报覆盖、胶囊底色跟海报底联动 ----
+p = BASE + "ui/page/HomePage.kt"; s = read(p)
+s = rep(s, """    val backdropContainer by animateColorAsState(
+        targetValue = backdropSeed
+            ?.takeIf { homeLayout == HomeSettings.HomeLayout.Horizontal }
+            ?.let { Color(HomeBackdrop.surfaceOf(it, darkTheme)) }
+            ?: MaterialTheme.colorScheme.surfaceContainer,""",
+        """    val backdropContainer by animateColorAsState(
+        targetValue = when {
+            // [55v6] 纯黑优先：首页不被海报底色覆盖
+            darkTheme && AppThemeState.config.pureBlack -> Color.Black
+            else -> backdropSeed
+                ?.takeIf { homeLayout == HomeSettings.HomeLayout.Horizontal }
+                ?.let { Color(HomeBackdrop.surfaceOf(it, darkTheme)) }
+                ?: MaterialTheme.colorScheme.surfaceContainer
+        },""", "纯黑海报底")
+s = rep(s, ".glassTopBarSurface(ContinuousCapsule, MaterialTheme.colorScheme.cardContainer)",
+        ".glassTopBarSurface(ContinuousCapsule, backdropContainer) // [55v6] 源胶囊跟海报底联动", "源胶囊联动")
+s = rep(s, ".glassTopBarSurface(ContinuousCapsule, MaterialTheme.colorScheme.surfaceBright)",
+        ".glassTopBarSurface(ContinuousCapsule, backdropContainer) // [55v6] 右侧胶囊跟海报底联动", "右侧胶囊联动")
+s = rep(s, """private fun HomeCapsule(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,""",
+        """private fun HomeCapsule(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    containerColor: Color? = null, // [55v6] 分类胶囊跟海报底联动""", "HomeCapsule 参数")
+s = rep(s, ".background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f))",
+        ".background(containerColor ?: MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)) // [55v6]",
+        "HomeCapsule 底色")
+# 分类/全部胶囊透传海报底色
+s = rep(s, """private fun PartitionSection(
+    title: String,""",
+        """private fun PartitionSection(
+    capsuleColor: Color? = null, // [55v6]
+    title: String,""", "PartitionSection 胶囊色")
+s = rep(s, """                HomeCapsule(
+                    text = stringResource(R.string.common_all),
+                    onClick = onOpenAll,
+                    trailingArrow = true,
+                )""",
+        """                HomeCapsule(
+                    text = stringResource(R.string.common_all),
+                    onClick = onOpenAll,
+                    containerColor = capsuleColor, // [55v6]
+                    trailingArrow = true,
+                )""", "全部胶囊联动")
+s = rep(s, """private fun HomeCategoryChips(
+    sorts: List<MovieSort.SortData>,""",
+        """private fun HomeCategoryChips(
+    capsuleColor: Color? = null, // [55v6]
+    sorts: List<MovieSort.SortData>,""", "HomeCategoryChips 胶囊色")
+s = rep(s, """                HomeCapsule(
+                    text = sort.name ?: "",
+                    onClick = { onOpenSort(sort) },""",
+        """                HomeCapsule(
+                    text = sort.name ?: "",
+                    onClick = { onOpenSort(sort) },
+                    containerColor = capsuleColor, // [55v6]""", "分类胶囊联动")
+s = rep(s, """                    HomeCategoryChips(
+                        sorts = sorts,""",
+        """                    HomeCategoryChips(
+                        capsuleColor = backdropContainer, // [55v6]
+                        sorts = sorts,""", "分类胶囊传色")
+s = rep(s, """                            PartitionSection(
+                                title = stringResource(R.string.home_recommend),""",
+        """                            PartitionSection(
+                                capsuleColor = backdropContainer, // [55v6]
+                                title = stringResource(R.string.home_recommend),""", "推荐区胶囊传色")
+s = rep(s, """                        PartitionSection(
+                            title = p.sort.name ?: "",""",
+        """                        PartitionSection(
+                            capsuleColor = backdropContainer, // [55v6]
+                            title = p.sort.name ?: "",""", "分区胶囊传色")
+pathlib.Path(p).write_text(s, encoding="utf-8")
+
+# ---- SettingsAppInfoCard：版本胶囊字色与胶囊底配对（浅色+莫奈+质感可读）----
+p = BASE + "ui/page/SettingsAppInfoCard.kt"; s = read(p)
+s = rep(s, """private fun VersionPill(versionText: String) {
+    val scheme = MaterialTheme.colorScheme
+    val contentColor = scheme.onPrimaryContainer""",
+        """private fun VersionPill(versionText: String) {
+    val scheme = MaterialTheme.colorScheme
+    // [55v6] 胶囊底是 surfaceContainerLow，字色必须配 onSurface；
+    // onPrimaryContainer 在浅色+莫奈+质感下为浅色，压浅底看不清
+    val contentColor = scheme.onSurface""", "版本胶囊字色")
+pathlib.Path(p).write_text(s, encoding="utf-8")
+
+# ---- LiquidGlassState：重置含两开关 ----
+p = BASE + "ui/theme/LiquidGlassState.kt"; s = read(p)
+s = rep(s, """    fun restoreDefaults() {
+        blurDp = DEFAULT_BLUR_DP""",
+        """    fun restoreDefaults() { // [55v6] 重置含导航栏/控件两开关
+        navbarEnabled = true
+        controlsEnabled = true
+        blurDp = DEFAULT_BLUR_DP""", "液态玻璃重置")
+pathlib.Path(p).write_text(s, encoding="utf-8")
+
+# ---- ThemeSettingsPage ----
+s = page
+# 复位含 mode/pureBlack、批量 applyConfig、isResetState 同步
+s = rep(s, """                        isResetState = !isCustom && config.seedArgb == DefaultSeedArgb && // [55v3] 复位态
+                            config.style == DefaultPaletteStyle && config.spec == DefaultSpecVersion,""",
+        """                        isResetState = !isCustom && config.seedArgb == DefaultSeedArgb && // [55v3] 复位态
+                            config.style == DefaultPaletteStyle && config.spec == DefaultSpecVersion &&
+                            config.mode == ThemeMode.FOLLOW_SYSTEM && !config.pureBlack, // [55v6] 复位含模式/纯黑""",
+        "isResetState v6")
+s = rep(s, """                        onSeedSelected = { argb ->
+                            AppThemeState.source = ThemeSource.CUSTOM
+                            AppThemeState.seed = argb
+                        },""",
+        """                        onSeedSelected = { argb ->
+                            // [55v6] 批量更新，不闪中间态
+                            AppThemeState.applyConfig(
+                                config.copy(source = ThemeSource.CUSTOM, seedArgb = argb),
+                            )
+                        },""", "选色批量")
+s = rep(s, """                        onResetClick = { // [55v3] 复位=莫奈开+默认种子/风格/SPEC
+                            AppThemeState.source = ThemeSource.SYSTEM
+                            AppThemeState.seed = DefaultSeedArgb
+                            AppThemeState.style = DefaultPaletteStyle
+                            AppThemeState.spec = DefaultSpecVersion
+                        },""",
+        """                        onResetClick = { // [55v3] 复位=莫奈开+默认种子/风格/SPEC
+                            // [55v6] 复位含主题模式与纯黑，整批一次落盘
+                            AppThemeState.applyConfig(
+                                config.copy(
+                                    source = ThemeSource.SYSTEM,
+                                    mode = ThemeMode.FOLLOW_SYSTEM,
+                                    seedArgb = DefaultSeedArgb,
+                                    style = DefaultPaletteStyle,
+                                    spec = DefaultSpecVersion,
+                                    pureBlack = false,
+                                ),
+                            )
+                        },""", "复位批量")
+# SPEC 行：质感禁用+标注；纯黑副标题
+s = rep(s, """                    ThemeDropdownRow(
+                        title = stringResource(R.string.theme_spec),
+                        subtitle = "", // [55v3] 莫奈开也能调
+                        valueText = SpecVersions.firstOrNull { it.first == config.spec }?.second
+                            ?: "SPEC_2026",
+                        enabled = true, // [55v3]""",
+        """                    ThemeDropdownRow(
+                        title = stringResource(R.string.theme_spec),
+                        // [55v6] 质感 Cmf 恒 SPEC_2026：禁用并标注，不做假开关
+                        subtitle = if (config.style is PaletteStyle.Cmf) {
+                            stringResource(R.string.theme_spec_cmf_hint)
+                        } else {
+                            ""
+                        },
+                        valueText = SpecVersions.firstOrNull { it.first == config.spec }?.second
+                            ?: "SPEC_2026",
+                        enabled = config.style !is PaletteStyle.Cmf, // [55v6]""", "SPEC 质感禁用")
+s = rep(s, """                    SettingsSwitchRow(
+                        title = stringResource(R.string.theme_pure_black),
+                        checked = config.pureBlack,""",
+        """                    SettingsSwitchRow(
+                        title = stringResource(R.string.theme_pure_black),
+                        subtitle = stringResource(R.string.theme_pure_black_hint), // [55v6]
+                        checked = config.pureBlack,""", "纯黑副标题")
+s = rep(s, """            onConfirm = { argb ->
+                AppThemeState.source = ThemeSource.CUSTOM // [55v1] 自定义色即关莫奈
+                AppThemeState.seed = argb
+            },""",
+        """            onConfirm = { argb ->
+                // [55v6] 自定义色即关莫奈，批量更新
+                AppThemeState.applyConfig(
+                    config.copy(source = ThemeSource.CUSTOM, seedArgb = argb),
+                )
+            },""", "取色批量")
+# 去双入口：删刷新圆（彩虹圆即复位）
+start = s.index("""            add {
+                SeedCircle(selected = false, onClick = onResetClick) {""")
+end = s.index("        }\n        cells.chunked(6)", start)
+s = s[:start] + s[end:]
+# 下拉：锚点 BottomEnd+右内缩、向下展开不盖行/不截断、菜单选中态
+s = rep(s, """    var expanded by remember { mutableStateOf(false) }
+    Box(modifier = Modifier.fillMaxWidth()) {""",
+        """    var expanded by remember { mutableStateOf(false) }
+    // [55v6] 锚点贴行底部右内缩：弹窗向下展开，不向上盖主题模式行、顶部项不截断
+    Box(modifier = Modifier.fillMaxWidth()) {""", "下拉锚点注释")
+s = rep(s, "        Box(modifier = Modifier.align(Alignment.TopEnd)) { // [55v5] 菜单右边缘贴行右端",
+        "        Box(modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp)) { // [55v5][55v6] 底部右内缩锚点",
+        "下拉锚点 BottomEnd")
+s = rep(s, """                options.forEach { (value, label) ->
+                    DropdownMenuItem(
+                        text = { Text(label) },
+                        onClick = {
+                            expanded = false
+                            onSelected(value)
+                        },
+                    )
+                }""",
+        """                options.forEach { (value, label) ->
+                    val selected = label == valueText // [55v6] 菜单选中态
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                label,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                            )
+                        },
+                        leadingIcon = if (selected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        onClick = {
+                            expanded = false
+                            onSelected(value)
+                        },
+                    )
+                }""", "菜单选中态")
+# 死代码清理：ThemeCard/CustomThemeSwitchRow、ThemeModeRow..PresetSeedCard
+for a, b, label in [
+    ("@Composable\nprivate fun ThemeCard(", "@Composable\nprivate fun GlassSliderRow(", "死代码 ThemeCard"),
+    ("@Composable\nprivate fun ThemeModeRow(", "// [55v1] 官方色圆网格", "死代码旧行组件"),
+]:
+    if s.count(a) != 1 or s.count(b) != 1: die(label + " 锚点异常")
+    s = s[:s.index(a)] + s[s.index(b):]
+for imp in [
+    "import androidx.compose.foundation.layout.BoxWithConstraints\n",
+    "import androidx.compose.foundation.layout.aspectRatio\n",
+    "import androidx.compose.material3.FilterChip\n",
+    "import androidx.compose.runtime.produceState\n",
+    "import com.github.avbox.osc.ui.components.CapsuleSegmentedButton\n",
+    "import com.github.avbox.osc.ui.components.SegmentOption\n",
+    "import com.github.avbox.osc.ui.theme.filterChipColors\n",
+    "import androidx.compose.runtime.collectAsState\n",
+    "import androidx.compose.material.icons.filled.Refresh\n",
+]:
+    if imp in s: s = s.replace(imp, "", 1)
+for dead in [
+    "private val PresetSeedCardSpacing = 12.dp\n\n",
+    "private val PresetSeedMinCardWidth = 80.dp\n\n",
+    "private const val PresetSeedNarrowColumns = 4\n\n",
+    "private const val PresetSeedWideColumns = 8\n\n",
+]:
+    if dead in s: s = s.replace(dead, "", 1)
+if "[55v6]" not in s: die("页面未落 v6 标记")
+pathlib.Path(PAGE).write_text(s, encoding="utf-8")
+print("[55v6] 主题审计整改已落盘")
+PYEOF
+grep -F -q "[55v6]" app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt || { echo "[55v6] 收尾缺页面标记"; exit 1; }
+grep -F -q "Alignment.BottomEnd" app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt || { echo "[55v6] 收尾缺下拉锚点"; exit 1; }
+grep -F -q "applyConfig" app/src/main/java/com/github/avbox/osc/ui/theme/AppThemeState.kt || { echo "[55v6] 收尾缺 applyConfig"; exit 1; }
+grep -F -q "dynamicDarkColorScheme(context)" app/src/main/java/com/github/avbox/osc/ui/theme/AppThemeState.kt || { echo "[55v6] 收尾缺系统方案"; exit 1; }
+grep -F -q "surfaceArgb" app/src/main/java/com/github/avbox/osc/ui/theme/Theme.kt || { echo "[55v6] 收尾缺 window 背景"; exit 1; }
+grep -F -q "[55v6]" app/src/main/java/com/github/avbox/osc/ui/components/HomeBackdrop.kt || { echo "[55v6] 收尾缺无彩海报"; exit 1; }
+grep -F -q "backdropContainer) // [55v6]" app/src/main/java/com/github/avbox/osc/ui/page/HomePage.kt || { echo "[55v6] 收尾缺胶囊联动"; exit 1; }
+grep -F -q "val contentColor = scheme.onSurface" app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt || { echo "[55v6] 收尾缺版本胶囊字色"; exit 1; }
+grep -F -q "theme_spec_cmf_hint" app/src/main/res/values/strings.xml || { echo "[55v6] 收尾缺 strings"; exit 1; }
