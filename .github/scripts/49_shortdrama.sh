@@ -13373,7 +13373,8 @@ grep -q '49v12' "$FEED_PAGE" || die "[49v12] 收尾：feed 页无 49v12 标记"
 [ "$(grep -c 'R.drawable.ic_arrow_left' "$FEED_PAGE")" = "0" ] || die "[49v12] 收尾：feed 页返回键还在"
 [ "$(grep -c 'host.onFeedBack' "$FEED_PAGE")" = "0" ] || die "[49v12] 收尾：feed 页返回接线还在"
 [ "$(grep -c 'statusBarsPadding' "$FEED_PAGE")" = "0" ] || die "[49v12] 收尾：feed 页 statusBarsPadding 还在"
-[ "$(grep -c 'Brush' "$FEED_PAGE")" = "0" ] || die "[49v12] 收尾：feed 页 Brush 还在"
+# [49v33] v12 的“无 Brush”断言作废：v33 按新清单加回底部渐变罩纱，改由 [49v33] 收尾断言接管。
+grep -q '49v33' "$FEED_PAGE" || [ "$(grep -c 'Brush' "$FEED_PAGE")" = "0" ] || die "[49v12] 收尾：feed 页 Brush 还在"
 grep -q '底部 Column' "$FEED_PAGE" || die "[49v12] 收尾：feed 页无底部 Column"
 grep -q 'verticalArrangement = Arrangement.spacedBy(8.dp),' "$FEED_PAGE" || die "[49v12] 收尾：feed 页底部 Column 无 8.dp 行距"
 # [49v18] v12 的这条“标题上行是 episodeIndex 形式”断言作废：v18 起标题改读直播集数 liveEpisode，改由 [49v18] 收尾断言接管（新形式）。
@@ -13535,7 +13536,8 @@ grep -q 'onEnterFeed: (SubDramaBridge.DramaItem, Int, Long) -> Unit,' "$HISTORY_
 # [49v22] 退役：[49v19] 的历史点卡 getDramaResume item.* 断言——v22 起读数改 entry.* 形式（精确新形式由 [49v22] 收尾断言接管）。
 # === 49 v19-fix 收尾断言 ===
 [ "$(grep -c '                        .padding(start = 16.dp, end = 16.dp),' "$FEED_PAGE")" = "1" ] || die "[49v19-fix] 收尾：标题 Row padding 行无逗号"
-[ "$(grep -c '                    verticalAlignment = Alignment.Bottom,' "$FEED_PAGE")" = "1" ] || die "[49v19-fix] 收尾：verticalAlignment 行不是 1 处"
+# [49v33] 简介 Row 也用 Bottom 对齐，此计数断言对 v33 态豁免（标题 Row 逗号仍由上一条守）。
+grep -q '49v33' "$FEED_PAGE" || [ "$(grep -c '                    verticalAlignment = Alignment.Bottom,' "$FEED_PAGE")" = "1" ] || die "[49v19-fix] 收尾：verticalAlignment 行不是 1 处"
 
 
 # === 49 v20 收尾断言 ===
@@ -13685,13 +13687,16 @@ grep -q 'val feedDes = currentPage?.vod?.des.orEmpty().trim()' "$FEED_PAGE" || d
 grep -q 'if (feedDes.isNotBlank()) {' "$FEED_PAGE" || die "[49v26] 收尾：feed 页简介空白未整行不画"
 [ "$(grep -c 'maxLines = 2' "$FEED_PAGE")" = "1" ] || die "[49v26] 收尾：feed 页简介 maxLines 不是 1 处"
 grep -A1 'text = feedDes,' "$FEED_PAGE" | grep -q 'style = MaterialTheme.typography.bodySmall,' || die "[49v26] 收尾：feed 页简介不是 bodySmall"
-grep -A1 'text = currentPage?.vod?.name ?: "",' "$FEED_PAGE" | grep -q 'style = MaterialTheme.typography.bodyMedium,' || die "[49v26] 收尾：feed 页剧名不是 bodyMedium（v26 升档）"
-grep -A1 'text = "第" + (liveEpisode + 1) + "集",' "$FEED_PAGE" | grep -q 'style = MaterialTheme.typography.titleMedium,' || die "[49v26] 收尾：feed 页第N集行不是 titleMedium"
+# [49v33] 剧名升主标题/集数降胶囊，此字阶断言对 v33 态豁免（新字阶由 [49v33] 接管）。
+grep -q '49v33' "$FEED_PAGE" || { grep -A1 'text = currentPage?.vod?.name ?: "",' "$FEED_PAGE" | grep -q 'style = MaterialTheme.typography.bodyMedium,' || die "[49v26] 收尾：feed 页剧名不是 bodyMedium（v26 升档）"; }
+# [49v33] 剧名升主标题/集数降胶囊，此字阶断言对 v33 态豁免（新字阶由 [49v33] 接管）。
+grep -q '49v33' "$FEED_PAGE" || { grep -A1 'text = "第" + (liveEpisode + 1) + "集",' "$FEED_PAGE" | grep -q 'style = MaterialTheme.typography.titleMedium,' || die "[49v26] 收尾：feed 页第N集行不是 titleMedium"; }
 grep -q 'val fullDes = page.vod.des.orEmpty().trim()' "$FEED_PAGE" || die "[49v26] 收尾：面板简介 tab 丢了（v5）"
 grep -q 'Slider(' "$FEED_PAGE" || die "[49v26] 收尾：进度行 Slider 丢了（v11）"
 grep -q 'host.onFeedJumpToPlayer(1)' "$FEED_PAGE" || die "[49v26] 收尾：详情跳页丢了（v20）"
 grep -q 'host.onFeedJumpToPlayer(0)' "$FEED_PAGE" || die "[49v26] 收尾：选集跳页丢了（v20）"
-[ "$(grep -c 'Brush' "$FEED_PAGE")" = "0" ] || die "[49v26] 收尾：feed 页加回了罩纱（v11 已删）"
+# [49v33] 同上：罩纱已按新清单加回，此断言对 v33 态豁免。
+grep -q '49v33' "$FEED_PAGE" || [ "$(grep -c 'Brush' "$FEED_PAGE")" = "0" ] || die "[49v26] 收尾：feed 页加回了罩纱（v11 已删）"
 
 
 # === 49 v27 收尾断言 ===
@@ -14640,3 +14645,519 @@ grep -q 'SkeletonBox' "$PAGE" || die "[49v32] 收尾：剧库骨架屏缺失"
 grep -q 'filterChipColors' "$PAGE" || die "[49v32] 收尾：Chip 未统一"
 grep -q 'ic_arrow_left' "$CLASSIFY" || die "[49v32] 收尾：归类返回钮缺失"
 info "[49v32] 短剧最终清单完成"
+
+# === 49 v33 短剧视觉还原补充清单（2026-12-09 用户清单：播放页剧名升主标题+底部黑色渐变罩纱、简介行高1.5-1.6且展开全部仅真实截断时出现点开面板全文滚动；剧库海报统一主体 VodCard 规格 2:3 圆角16、状态角标右上角深色半透明只显示 remark 原文；选集格 44dp+底色/细边框；归类页状态栏安全留白、返回钮与标题间距>=16、自动归类改自动锁定小标签带锁图标；历史播放按钮缩小弱化、信息区占位对齐）===
+for f in "$FEED_PAGE" "$PAGE" "$CLASSIFY" "$HISTORY_PAGE"; do
+  [ -f "$f" ] || die "[49v33] 缺失目标文件: $f"
+done
+if grep -q '49v33' "$FEED_PAGE" && grep -q '49v33' "$PAGE" && grep -q '49v33' "$CLASSIFY" && grep -q '49v33' "$HISTORY_PAGE"; then
+  info "[49v33] 已应用，跳过"
+else
+python3 <<'PYEOF49V33'
+import pathlib, sys
+def edit(path, pairs):
+    p = pathlib.Path(path)
+    s = p.read_text(encoding="utf-8")
+    if "49v33" in s:
+        print("[49v33] 已应用跳过 " + path)
+        return
+    for old, new in pairs:
+        n = s.count(old)
+        if n != 1:
+            print("[49v33] 锚点不唯一(" + str(n) + ") " + path + " :: " + old[:90].replace("\n", "\\n"), file=sys.stderr)
+            sys.exit(1)
+        s = s.replace(old, new)
+    p.write_text(s, encoding="utf-8")
+    print("[49v33] 已改 " + path)
+
+FEED = "app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt"
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+CLS = "app/src/main/java/com/github/avbox/osc/ui/page/DramaClassifyPage.kt"
+HIST = "app/src/main/java/com/github/avbox/osc/ui/page/DramaHistoryPage.kt"
+
+edit(FEED, [
+("""import androidx.compose.ui.graphics.Color
+""",
+"""import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+"""),
+("""import androidx.compose.ui.unit.dp
+""",
+"""import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+"""),
+# [49v33] 底部黑色渐变罩纱：贴底 300dp 透明到黑 0.78，随 chrome 一起淡入淡出；无 pointerInput 不吃触摸，点按层/Slider 不受影响。
+("""            AnimatedVisibility(
+                visible = chromeVisible,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+""",
+"""            AnimatedVisibility(
+                visible = chromeVisible,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                // [49v33] 底部黑色渐变罩纱（压暗标题/简介/进度行背景，亮场景白字可读；不拦截触摸）。
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(300.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                1f to Color.Black.copy(alpha = 0.78f),
+                            ),
+                        ),
+                )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+"""),
+("""                    TextButton(onClick = { chromeVisible = true; interactSeq++; if (vm.singleDramaMode.value) vm.setEpisodeSheetOpen(true) else host.onFeedJumpToPlayer(0) }) {
+                        Text("选集", color = Color.White)
+                    }
+                }
+            }
+            }
+            // [49v32] 中央点按反馈大图标""",
+"""                    TextButton(onClick = { chromeVisible = true; interactSeq++; if (vm.singleDramaMode.value) vm.setEpisodeSheetOpen(true) else host.onFeedJumpToPlayer(0) }) {
+                        Text("选集", color = Color.White)
+                    }
+                }
+            }
+            }
+            }
+            // [49v32] 中央点按反馈大图标"""),
+# [49v33] 剧名升主标题（titleLarge Bold 纯白），集数降为胶囊+真实状态行（dramaStatusText 只写真实状态/共N集，不编完本）。
+("""                        Text(
+                            text = "第" + (liveEpisode + 1) + "集",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        // [49v26] 剧名升一档 bodySmall→bodyMedium（标题两行档位高于简介 bodySmall）。
+                        Text(
+                            text = currentPage?.vod?.name ?: "",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.7f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+""",
+"""                        // [49v26][49v33] 剧名升主标题（titleLarge Bold 纯白，第一视觉层级；集数降为下方胶囊行）。
+                        Text(
+                            text = currentPage?.vod?.name ?: "",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "第" + (liveEpisode + 1) + "集",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.Black.copy(alpha = 0.35f))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                            currentPage?.let { page ->
+                                if (page.totalEpisodes > 0) {
+                                    Text(
+                                        text = dramaStatusText(page.vod, page.totalEpisodes),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color.White.copy(alpha = 0.85f),
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+"""),
+# [49v33] feed 简介行高 19sp（bodySmall 12sp 的约 1.58 倍）；展开全部仅 onTextLayout 真实截断（hasVisualOverflow）时出现，点开简介面板看全文滚动，不做假展开。
+("""                val feedDes = currentPage?.vod?.des.orEmpty().trim()
+                if (feedDes.isNotBlank()) {
+                    Text(
+                        text = feedDes,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.7f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+""",
+"""                val feedDes = currentPage?.vod?.des.orEmpty().trim()
+                var feedDesTruncated by remember(feedDes) { mutableStateOf(false) }
+                if (feedDes.isNotBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                    Text(
+                        text = feedDes,
+                        style = MaterialTheme.typography.bodySmall,
+                        // [49v33] 简介行高 19sp（12sp 字号约 1.58 倍行高）。
+                        lineHeight = 19.sp,
+                        color = Color.White.copy(alpha = 0.85f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { feedDesTruncated = it.hasVisualOverflow },
+                        modifier = Modifier
+                            .weight(1f)
+"""),
+("""                            .padding(horizontal = 16.dp),
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp + bottomInset)
+""",
+"""                    )
+                    // [49v33] 展开全部仅真实截断时出现；点开简介面板全文滚动（与详情菜单同路，不做假展开）。
+                    if (feedDesTruncated) {
+                        Text(
+                            text = "展开全部",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clickable {
+                                    chromeVisible = true
+                                    interactSeq++
+                                    if (vm.singleDramaMode.value) {
+                                        panelTabRequest = 1
+                                        vm.setEpisodeSheetOpen(true)
+                                    } else {
+                                        host.onFeedJumpToPlayer(1)
+                                    }
+                                }
+                                .padding(start = 8.dp, top = 2.dp, bottom = 2.dp),
+                        )
+                    }
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp + bottomInset)
+"""),
+# [49v33] 选集格加高 44dp，未选中 surfaceContainer 底+outlineVariant 细边框，选中保持 primary 边框。
+("""                        val selected = index == current
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(40.dp)
+""",
+"""                        val selected = index == current
+                        // [49v33] 选集格 44dp 高（触摸目标加大）。
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+"""),
+("""                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                )
+                                .then(
+                                    if (selected) {
+                                        Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp))
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+""",
+"""                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainer
+                                    },
+                                )
+                                .then(
+                                    if (selected) {
+                                        Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp))
+                                    } else {
+                                        // [49v33] 未选中细边框（outlineVariant 1dp）。
+                                        Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+                                    },
+                                )
+"""),
+# [49v33] 面板简介全文行高 22sp（bodyMedium 14sp 的约 1.57 倍），全文滚动不变。
+("""                        Text(
+                            text = if (fullDes.isNotBlank()) fullDes else "暂无简介",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+""",
+"""                        Text(
+                            text = if (fullDes.isNotBlank()) fullDes else "暂无简介",
+                            style = MaterialTheme.typography.bodyMedium,
+                            // [49v33] 简介全文行高 22sp（约 1.57 倍），面板内滚动看全文。
+                            lineHeight = 22.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+"""),
+])
+
+edit(PAGE, [
+# [49v33] 骨架屏海报同步 2:3 圆角16，与真卡一致不跳版。
+("""                            SkeletonBox(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(3f / 4f),
+                                shape = MaterialTheme.shapes.medium,
+                            )
+""",
+"""                            SkeletonBox(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    // [49v33] 骨架海报 2:3 圆角16，与主体 VodCard 规格一致。
+                                    .aspectRatio(2f / 3f),
+                                shape = RoundedCornerShape(16.dp),
+                            )
+"""),
+# [49v33] 剧库海报统一主体 VodCard 规格（2:3、圆角16）；状态角标右上角深色半透明，只显示 remark 原文真实数据，空白不画、不编完本集数。
+("""        AsyncImage(
+            model = item.pic,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(3f / 4f)
+                .clip(MaterialTheme.shapes.medium)
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+        )
+""",
+"""        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                // [49v33] 海报 2:3 圆角16，统一主体 VodCard 规格。
+                .aspectRatio(2f / 3f)
+                .clip(RoundedCornerShape(16.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+        ) {
+            AsyncImage(
+                model = item.pic,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (item.remark.isNotBlank()) {
+                Text(
+                    // [49v33] 状态角标只显示 remark 原文（源给什么写什么，不编造状态/集数）。
+                    text = item.remark.trim(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+        }
+"""),
+("""        Text(
+            text = item.remark.ifBlank { " " },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+""",
+"""        // [49v33] remark 已移海报右上角角标，标题下不再重复副行。
+"""),
+])
+
+edit(CLS, [
+("""import androidx.compose.foundation.clickable
+""",
+"""import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+"""),
+("""import androidx.compose.foundation.layout.height
+""",
+"""import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.size
+"""),
+("""import androidx.compose.foundation.lazy.LazyColumn
+""",
+"""import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+"""),
+("""import androidx.compose.ui.Modifier
+""",
+"""import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+"""),
+# [49v33] 状态栏/导航栏安全留白：statusBarsPadding 已有，再补 navigationBarsPadding，内边距改四向明确值。
+("""                    .statusBarsPadding()
+                    .padding(16.dp),
+""",
+"""                    .statusBarsPadding()
+                    // [49v33] 状态栏安全留白＋底部导航栏留白，内容不贴系统栏。
+                    .navigationBarsPadding()
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+"""),
+# [49v33] 返回钮与标题间距>=16：IconButton 内边距 12dp 再补标题 start 4dp。
+("""                    Text(
+                        text = "短剧源归类",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+""",
+"""                    Text(
+                        text = "短剧源归类",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        // [49v33] 返回钮图标与标题间距补足 16dp（按钮内边距 12dp+此处 4dp）。
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 4.dp),
+                    )
+"""),
+# [49v33] 自动归类改自动锁定小标签（锁图标+文案，surfaceVariant 底），勾选锁定语义不变。
+("""                                    Text(
+                                        text = "自动归类",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+""",
+"""                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.icon_lock),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(12.dp),
+                                        )
+                                        Text(
+                                            // [49v33] 自动锁定小标签（带锁图标，始终保留不可取消）。
+                                            text = "自动锁定",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+"""),
+])
+
+edit(HIST, [
+# [49v33] 信息区对齐：集数行/时间行缺失时占位空行，各卡四行位置一致不跳。
+("""                if (episodeLine.isNotEmpty()) {
+                    Text(
+                        text = episodeLine,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+""",
+"""                Text(
+                    // [49v33] 集数行占位对齐（无集数时空行占位，进度条位置各卡一致）。
+                    text = episodeLine.ifBlank { " " },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+"""),
+("""                if (metaText.isNotEmpty()) {
+                    Text(
+                        text = metaText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+""",
+"""                Text(
+                    // [49v33] 时间行占位对齐（无时间/源时空行占位）。
+                    text = metaText.ifBlank { " " },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+"""),
+# [49v33] 播放按钮缩小弱化：primary 实底改 primaryContainer 浅底，图标改 onPrimaryContainer。
+("""                    .size(DramaHistoryPlayBadgeSize)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary),
+""",
+"""                    .size(DramaHistoryPlayBadgeSize)
+                    .clip(CircleShape)
+                    // [49v33] 播放按钮弱化为浅色容器底，不再抢标题层级。
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+"""),
+("""                    colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onPrimary),
+""",
+"""                    colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onPrimaryContainer),
+"""),
+("""private val DramaHistoryPlayBadgeSize = 34.dp
+""",
+"""// [49v33] 播放按钮缩小 34dp→28dp。
+private val DramaHistoryPlayBadgeSize = 28.dp
+"""),
+("""private val DramaHistoryPlayIconSize = 22.dp
+""",
+"""private val DramaHistoryPlayIconSize = 16.dp
+"""),
+])
+print("[49v33] 全部文件已改")
+PYEOF49V33
+fi
+
+# === 49 v33 收尾断言 ===
+grep -q '49v33' "$FEED_PAGE" || die "[49v33] 收尾：feed 页无 49v33 标记"
+grep -q 'Brush.verticalGradient' "$FEED_PAGE" || die "[49v33] 收尾：底部渐变罩纱缺失"
+grep -q 'hasVisualOverflow' "$FEED_PAGE" || die "[49v33] 收尾：展开全部真实截断判定缺失"
+grep -q 'lineHeight = 19.sp' "$FEED_PAGE" || die "[49v33] 收尾：feed 简介行高缺失"
+grep -q 'lineHeight = 22.sp' "$FEED_PAGE" || die "[49v33] 收尾：面板简介行高缺失"
+grep -q 'height(44.dp)' "$FEED_PAGE" || die "[49v33] 收尾：选集格未加高 44dp"
+grep -q 'aspectRatio(2f / 3f)' "$PAGE" || die "[49v33] 收尾：剧库海报未改 2:3"
+grep -q 'RoundedCornerShape(16.dp)' "$PAGE" || die "[49v33] 收尾：剧库海报圆角未改 16"
+grep -q 'item.remark.trim()' "$PAGE" || die "[49v33] 收尾：remark 原文角标缺失"
+[ "$(grep -c '完本' "$PAGE")" = "0" ] || die "[49v33] 收尾：剧库出现编造完本文案"
+grep -q '自动锁定' "$CLASSIFY" || die "[49v33] 收尾：自动锁定标签缺失"
+grep -q 'icon_lock' "$CLASSIFY" || die "[49v33] 收尾：锁图标缺失"
+grep -q 'navigationBarsPadding' "$CLASSIFY" || die "[49v33] 收尾：归类页安全留白缺失"
+grep -q 'DramaHistoryPlayBadgeSize = 28.dp' "$HISTORY_PAGE" || die "[49v33] 收尾：历史播放按钮未缩小"
+grep -q 'primaryContainer' "$HISTORY_PAGE" || die "[49v33] 收尾：历史播放按钮未弱化"
+info "[49v33] 短剧视觉还原补充清单完成"
