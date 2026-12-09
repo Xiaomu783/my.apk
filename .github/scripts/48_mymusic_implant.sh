@@ -1,4 +1,7 @@
 #!/bin/bash
+# [48v29] 审计建议项：音质降档顺位全景声、换源按音质 8s 截止、预取不依赖淡化、
+#   控制台队列入口、播放岛前台隐藏、音乐 tab 一步直达、QuickJS 文案对齐+漂移断言、
+#   人声分离模型固定提交+SHA-256/ORT CRC、迷你播放器文案清理。启动屏跟随主题做不到未动。
 # [48v28] 审计必须项：移植卡文案改真实版本 v1.1.156 @ 452edb80（源码
 #   Xiaomu783/myMusic Fork，去「与音乐专区并存」）；删关于页「GitHub 镜像源」
 #   摆设行并重编号；多选 Dock 约 80dp 计入 overlayBottom 让位，列表末行不被遮。
@@ -3889,6 +3892,610 @@ else:
     print("[48v28] AppNavigation 多选 Dock 80dp 已计入 overlayBottom")
 print("[48v28] 补丁完成")
 PYEOF48V28
+
+# ============ 9e. [48v29] 审计建议项 ============
+info "== 9e. [48v29] 建议项：音质链/换源超时/预取/队列/播放岛/一步直达/QuickJS/分离校验/文案 =="
+python3 - <<'PYEOF48V29A'
+import pathlib, sys
+def die(msg):
+    print("[48v29] ERROR " + msg, file=sys.stderr); sys.exit(1)
+def load(rel):
+    p = pathlib.Path(rel)
+    if not p.is_file(): die("目标文件缺失 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def patch(rel, pairs, verify):
+    p, s = load(rel)
+    if "[48v29]" in s:
+        for needle in verify:
+            if needle not in s: die(rel + " 已有 v29 标记但关键行缺失：" + needle[:60])
+        print("[48v29] " + rel + " 已修，跳过")
+        return
+    for old, new in pairs:
+        if s.count(old) != 1: die(rel + " 锚点出现次数 != 1：" + old[:60])
+        s = s.replace(old, new)
+    for needle in verify:
+        if needle not in s: die(rel + " 补丁后关键行缺失：" + needle[:60])
+    p.write_text(s, encoding="utf-8")
+    print("[48v29] " + rel + " 已修")
+
+# --- 1a. 洛雪母带降档链：master -> atmos_plus -> atmos -> hires -> flac24bit -> flac ---
+patch(
+    "app/src/main/java/com/github/mytv/music/data/lx/LxProtocol.kt",
+    [(
+        '"master", "ai00", "zq32", "jymaster" -> listOf("master", "hires", "flac24bit", "flac")',
+        '"master", "ai00", "zq32", "jymaster" -> listOf("master", "atmos_plus", "atmos", "hires", "flac24bit", "flac") // [48v29] 母带取不到顺位全景声再无损',
+    )],
+    ['listOf("master", "atmos_plus", "atmos", "hires", "flac24bit", "flac")'],
+)
+
+# --- 1b+2. SourceResolver：锁档失败顺位降档（不直落 Auto/320）+ 按音质单候选截止 ---
+patch(
+    "app/src/main/java/com/github/mytv/music/aggregate/SourceResolver.kt",
+    [
+        (
+            "import kotlinx.coroutines.async\n"
+            "import kotlinx.coroutines.awaitAll\n"
+            "import kotlinx.coroutines.coroutineScope\n",
+            "import kotlinx.coroutines.async\n"
+            "import kotlinx.coroutines.coroutineScope\n"
+            "import kotlinx.coroutines.delay // [48v29]\n",
+        ),
+        (
+            """        val attempts = mutableListOf<Attempt>()
+        var ready = mutableListOf<Probe.Ready>()
+        for ((source, probe) in ordered.map { source ->
+            async { source to probeSource(track, source, policy, explicitProvider, cookieMap, customGeneration, customSongs) }
+        }.awaitAll()) {
+            when (probe) {
+                is Probe.Skipped -> attempts += Attempt(source, probe.reason)
+                is Probe.Ready -> ready += probe
+            }
+        }
+""",
+            """        val attempts = mutableListOf<Attempt>()
+        var ready = mutableListOf<Probe.Ready>()
+        // [48v29] 单候选截止：已有可用候选时，慢候选最多拖到截止点就被取消，不等全部候选；
+        // 还没有可用候选时不掐——慢的那个可能是唯一能响的，掐掉就整首播不出来。
+        val deferreds = ordered.map { source ->
+            async { source to probeSource(track, source, policy, explicitProvider, cookieMap, customGeneration, customSongs) }
+        }
+        val deadline = System.currentTimeMillis() + QUALITY_CANDIDATE_TIMEOUT_MS
+        while (deferreds.any { !it.isCompleted }) {
+            val hasReady = deferreds.filter { it.isCompleted }
+                .any { it.await().second is Probe.Ready }
+            if (hasReady && System.currentTimeMillis() >= deadline) break
+            delay(50)
+        }
+        val timedOut = ordered.filterIndexed { index, _ -> !deferreds[index].isCompleted }
+        deferreds.forEach { if (!it.isCompleted) it.cancel() }
+        for ((source, probe) in deferreds.filter { it.isCompleted && !it.isCancelled }.map { it.await() }) {
+            when (probe) {
+                is Probe.Skipped -> attempts += Attempt(source, probe.reason)
+                is Probe.Ready -> ready += probe
+            }
+        }
+        timedOut.forEach { attempts += Attempt(it, "解析超时") }
+""",
+        ),
+        (
+            """        if (stream?.url.isNullOrBlank() && quality() != AudioQuality.Auto) {
+            // 用户锁了音质而这个平台给不了（没上架无损、账号没会员）：退回自动档再取一次，
+            // 宁可降档也要让这首歌响，不能因为一个音质偏好就整首播不出来。
+            fellBackToAuto = true
+            stream = runCatching {
+                if (custom) {
+                    val result = repository.playableLxStream(customSongs.value, AudioQuality.Auto)
+                    resolvedSong = result?.song ?: source.song
+                    result?.stream
+                } else {
+                    repository.playableStream(source.song, cookie, workDir(), AudioQuality.Auto)
+                }
+            }.onFailure {
+                if (it is CancellationException) throw it
+            }.getOrNull()
+        }
+""",
+            """        if (stream?.url.isNullOrBlank() && quality() != AudioQuality.Auto) {
+            // [48v29] 用户锁了音质而这个平台给不了：顺位降档再取，母带到全景声到无损到自动，
+            // 不能一失败就回落 Auto 让 320k 抢在全景声/无损前面；宁可降档也要让这首歌响。
+            val fallbackQualities = when (quality()) {
+                AudioQuality.Master -> listOf(AudioQuality.Atmos, AudioQuality.Lossless, AudioQuality.Auto)
+                AudioQuality.Atmos, AudioQuality.Atmos51, AudioQuality.Spatial, AudioQuality.Vivid,
+                AudioQuality.HiRes, AudioQuality.Ultra ->
+                    listOf(AudioQuality.Lossless, AudioQuality.Auto)
+                else -> listOf(AudioQuality.Auto)
+            }
+            for (fallbackQuality in fallbackQualities) {
+                if (fallbackQuality == AudioQuality.Auto) fellBackToAuto = true
+                stream = runCatching {
+                    if (custom) {
+                        val result = repository.playableLxStream(customSongs.value, fallbackQuality)
+                        resolvedSong = result?.song ?: source.song
+                        result?.stream
+                    } else {
+                        repository.playableStream(source.song, cookie, workDir(), fallbackQuality)
+                    }
+                }.onFailure {
+                    if (it is CancellationException) throw it
+                }.getOrNull()
+                if (!stream?.url.isNullOrBlank()) break
+            }
+        }
+""",
+        ),
+        (
+            "        const val URL_TTL_MS = 3 * 60_000L\n",
+            "        const val URL_TTL_MS = 3 * 60_000L\n"
+            "        const val QUALITY_CANDIDATE_TIMEOUT_MS = 8_000L // [48v29] 按音质换源的单候选截止\n",
+        ),
+    ],
+    [
+        "QUALITY_CANDIDATE_TIMEOUT_MS = 8_000L",
+        "listOf(AudioQuality.Atmos, AudioQuality.Lossless, AudioQuality.Auto)",
+        "import kotlinx.coroutines.delay",
+    ],
+)
+
+# --- 3. 预取下一首不依赖交叉淡化开关（分析仍只在淡化开时做） ---
+patch(
+    "app/src/main/java/com/github/mytv/music/ui/MusicViewModel.kt",
+    [
+        (
+            "     * 交叉淡化要提前把下一首的地址解析出来：队列里除当前这首以外通常还是空地址，等切过去才解析就来不及叠了。",
+            "     * 提前把下一首的地址解析出来（不依赖交叉淡化开关）：队列里除当前这首以外通常还是空地址，等切过去才解析就来不及了。",
+        ),
+        (
+            """        if (!settingsState.value.crossfadeEnabled || player.repeatMode == Player.REPEAT_MODE_ONE) return
+        // 选了不过渡：不用提前解析地址，也不用分析
+        if (settingsState.value.crossfadeMode == com.github.mytv.music.data.CrossfadeMode.None.name) return
+""",
+            """        if (player.repeatMode == Player.REPEAT_MODE_ONE) return
+        // [48v29] 预取下一首不依赖交叉淡化开关：播放中第一拍就提前解析，切歌不用等解析；
+        // 交叉淡化只决定要不要做接法分析，关掉时只预取地址和歌词，不分析。
+        val crossfadeOn = settingsState.value.crossfadeEnabled &&
+            settingsState.value.crossfadeMode != com.github.mytv.music.data.CrossfadeMode.None.name
+""",
+        ),
+        (
+            "        if (current != null && current.url.isNotBlank() && current.key != analysisCurrentRequested) {",
+            "        if (crossfadeOn && current != null && current.url.isNotBlank() && current.key != analysisCurrentRequested) {",
+        ),
+        (
+            "            if (analysisRequested != song.key) {",
+            "            if (crossfadeOn && analysisRequested != song.key) {",
+        ),
+        (
+            """            analysisRequested = resolved.key
+            app.automixAnalyzer.request(resolved)
+""",
+            """            if (crossfadeOn) {
+                analysisRequested = resolved.key
+                app.automixAnalyzer.request(resolved)
+            }
+""",
+        ),
+    ],
+    [
+        "val crossfadeOn = settingsState.value.crossfadeEnabled",
+        "if (crossfadeOn && current != null",
+        "if (crossfadeOn && analysisRequested != song.key)",
+    ],
+)
+print("[48v29] 补丁完成")
+PYEOF48V29A
+
+python3 - <<'PYEOF48V29B'
+# [48v29] UI 四项之 B 组（4 队列入口 / 5 播放岛前台隐藏 / 7 音乐 tab 一步直达；
+# 6 启动屏跟随主题做不到，见报告，不在此块动代码）。
+# 用法：作为 python3 heredoc 插入 48 脚本尾部（9d [48v28] 块之后、收尾断言之前），
+# 工作目录为 avbox/ 主体目录（路径写法同 9d 块：app/src/main/java/...）。
+import pathlib, sys
+def die(msg):
+    print("[48v29] ERROR " + msg, file=sys.stderr); sys.exit(1)
+def load(rel):
+    p = pathlib.Path(rel)
+    if not p.is_file(): die("目标文件缺失 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def apply_pairs(rel, pairs, verify):
+    p, s = load(rel)
+    if "[48v29]" in s:
+        for key in verify:
+            if key not in s: die(rel + " 已有 v29 标记但新代码缺失：" + key[:60])
+        print("[48v29] " + rel + " 已修，跳过")
+        return
+    for old, new in pairs:
+        if s.count(old) != 1: die(rel + " 锚点出现次数 != 1：" + old[:60])
+        s = s.replace(old, new)
+    for key in verify:
+        if key not in s: die(rel + " 替换后新代码缺失：" + key[:60])
+    p.write_text(s, encoding="utf-8")
+    print("[48v29] " + rel + " 已修")
+
+# --- 4) 液态控制台加队列入口 ---
+# 根因：48v4 黑胶/控制台替换长条迷你条时，PhoneBottomBar 的 onOpenQueue 参数
+# （AppNavigation 已接 { queueOpen = true }，打开上游 QueueSheet）没有往下传，
+# VinylHost/VinylConsole 根本没接，队列入口丢失。此处把现成回调透传到控制台
+# 顶行加 QueueMusic 图标按钮（图标与 LargeScreen.kt:223 同款），点按先关控制台
+# 再开上游 QueueSheet（state/actions 真实队列，非摆设）。
+apply_pairs(
+    "app/src/main/java/com/github/mytv/music/ui/adaptive/PhoneBottomBar.kt",
+    [
+        ("import androidx.compose.material.icons.filled.SkipPrevious // [48v4]\n",
+         "import androidx.compose.material.icons.filled.SkipPrevious // [48v4]\n"
+         "import androidx.compose.material.icons.automirrored.filled.QueueMusic // [48v29]\n"),
+        ("        VinylHost(state, position, actions, Modifier.fillMaxSize())",
+         "        VinylHost(state, position, actions, onOpenQueue, Modifier.fillMaxSize()) // [48v29]"),
+        ("private fun VinylHost(\n"
+         "    state: MusicUiState,\n"
+         "    position: State<Long>,\n"
+         "    actions: MusicActions,\n"
+         "    modifier: Modifier = Modifier,\n"
+         ") {",
+         "private fun VinylHost(\n"
+         "    state: MusicUiState,\n"
+         "    position: State<Long>,\n"
+         "    actions: MusicActions,\n"
+         "    onOpenQueue: () -> Unit, // [48v29]\n"
+         "    modifier: Modifier = Modifier,\n"
+         ") {"),
+        ("                    onCoverClick = {\n"
+         "                        showVinylConsole = false\n"
+         "                        actions.openNowPlaying()\n"
+         "                    },",
+         "                    onCoverClick = {\n"
+         "                        showVinylConsole = false\n"
+         "                        actions.openNowPlaying()\n"
+         "                    },\n"
+         "                    onOpenQueue = { // [48v29]\n"
+         "                        showVinylConsole = false\n"
+         "                        onOpenQueue()\n"
+         "                    },"),
+        ("    onClose: () -> Unit,\n"
+         "    onCoverClick: () -> Unit,\n"
+         ") {",
+         "    onClose: () -> Unit,\n"
+         "    onCoverClick: () -> Unit,\n"
+         "    onOpenQueue: () -> Unit, // [48v29]\n"
+         ") {"),
+        ("                IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) {\n"
+         "                    Icon(Icons.Filled.Close, \"关闭\", tint = MaterialTheme.colorScheme.onSurface)\n"
+         "                }",
+         "                Row(verticalAlignment = Alignment.CenterVertically) { // [48v29] 队列入口与关闭并排\n"
+         "                    IconButton(onClick = onOpenQueue, modifier = Modifier.size(40.dp)) {\n"
+         "                        Icon(Icons.AutoMirrored.Filled.QueueMusic, \"播放队列\", tint = MaterialTheme.colorScheme.onSurface)\n"
+         "                    }\n"
+         "                    IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) {\n"
+         "                        Icon(Icons.Filled.Close, \"关闭\", tint = MaterialTheme.colorScheme.onSurface)\n"
+         "                    }\n"
+         "                }"),
+    ],
+    ["Icons.AutoMirrored.Filled.QueueMusic",
+     "VinylHost(state, position, actions, onOpenQueue, Modifier.fillMaxSize())"],
+)
+
+# --- 5) 播放岛与黑胶同屏重复：App 前台时隐藏悬浮播放岛 ---
+# 根因：PlaybackIslandService 是 TYPE_APPLICATION_OVERLAY 悬浮窗，只看
+# mode/原生岛/权限（floatingIslandAllowed），不看 App 是否前台；App 内已有
+# 黑胶+控制台，同屏重复。前台判断复用现成 ForegroundActivity（MyMusicApp
+# 生命周期回调维护，resumed 非空/paused 清空，覆盖主体与 myMusic 全部页面）。
+# 服务已有 500/1000ms 周期循环，挂上可见性刷新；collect/onStartCommand
+# 渲染后也立即刷一次，避免起播瞬间闪现。原生岛（小米/荣耀通知胶囊）不在此列。
+apply_pairs(
+    "app/src/main/java/com/github/mytv/music/overlay/PlaybackIslandService.kt",
+    [
+        ("import com.github.mytv.music.MyMusicApp\n",
+         "import com.github.mytv.music.ForegroundActivity // [48v29]\n"
+         "import com.github.mytv.music.MyMusicApp\n"),
+        ("                    renderContent()\n"
+         "                    updateProgress()\n"
+         "                }",
+         "                    renderContent()\n"
+         "                    updateProgress()\n"
+         "                    updateForegroundVisibility() // [48v29]\n"
+         "                }"),
+        ("        renderContent()\n"
+         "        updateProgress()\n"
+         "        return START_NOT_STICKY",
+         "        renderContent()\n"
+         "        updateProgress()\n"
+         "        updateForegroundVisibility() // [48v29]\n"
+         "        return START_NOT_STICKY"),
+        ("                if (root != null) {\n"
+         "                    updateProgress()",
+         "                if (root != null) {\n"
+         "                    updateForegroundVisibility() // [48v29]\n"
+         "                    updateProgress()"),
+        ("    private fun removeOverlay() {",
+         "    // [48v29] App 前台时黑胶/控制台已在屏，悬浮岛让路隐藏；退到后台恢复显示\n"
+         "    private fun updateForegroundVisibility() {\n"
+         "        root?.visibility = if (ForegroundActivity.get() != null) View.GONE else View.VISIBLE\n"
+         "    }\n"
+         "\n"
+         "    private fun removeOverlay() {"),
+    ],
+    ["updateForegroundVisibility()",
+     "ForegroundActivity.get() != null"],
+)
+
+# --- 7) 音乐 tab 两步进入改一步 ---
+# 根因：[48v2] 把 MYMUSIC 做成 pager 页，页里只有一个“进入 myMusic”按钮，
+# 点 tab 先落按钮页、再点按钮才启动 MainActivity（再走启动屏）。
+# 改法：三处导航（ShortNavigationBar/FloatingNavBar/NavigationRail）共用的
+# selectTab 拦截 MYMUSIC——点击即启动、不切 pager，返回落回原 tab；
+# 滑动 pager 落到该页时 LaunchedEffect 同样直达（launched 用 rememberSaveable，
+# 返回后不重复启动、切走重置；按钮保留作兜底）。比 tab 身份不比下标。
+apply_pairs(
+    "app/src/main/java/com/github/avbox/osc/ui/page/MainScreen.kt",
+    [
+        ("import androidx.compose.runtime.remember\n",
+         "import androidx.compose.runtime.mutableStateOf // [48v29]\n"
+         "import androidx.compose.runtime.remember\n"
+         "import androidx.compose.runtime.saveable.rememberSaveable // [48v29]\n"
+         "import androidx.compose.runtime.setValue // [48v29]\n"),
+        ("    val selectTab: (Int) -> Unit = { index ->\n"
+         "        scope.launch {",
+         "    val selectTab: (Int) -> Unit = { index ->\n"
+         "        // [48v29] 音乐 tab 一步直达：点击即启动 myMusic，不切 pager、不经按钮页\n"
+         "        if (visibleTabs.getOrNull(index) == AppTab.MYMUSIC) {\n"
+         "            context.startActivity(Intent(context, com.github.mytv.music.MainActivity::class.java))\n"
+         "        } else scope.launch {"),
+        ("                                AppTab.MYMUSIC -> { val ctx = LocalContext.current; Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Button(onClick = { ctx.startActivity(Intent(ctx, com.github.mytv.music.MainActivity::class.java)) }) { Text(\"进入 myMusic\") } } } // [48v2]",
+         "                                AppTab.MYMUSIC -> { // [48v2][48v29] 滑动落到此页也直达（点击走 selectTab 拦截）\n"
+         "                                    val ctx = LocalContext.current\n"
+         "                                    val isCurrent = page == pagerState.targetPage\n"
+         "                                    var launched by rememberSaveable { mutableStateOf(false) }\n"
+         "                                    LaunchedEffect(isCurrent) {\n"
+         "                                        if (isCurrent && !launched) {\n"
+         "                                            launched = true\n"
+         "                                            ctx.startActivity(Intent(ctx, com.github.mytv.music.MainActivity::class.java))\n"
+         "                                        } else if (!isCurrent) {\n"
+         "                                            launched = false\n"
+         "                                        }\n"
+         "                                    }\n"
+         "                                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Button(onClick = { ctx.startActivity(Intent(ctx, com.github.mytv.music.MainActivity::class.java)) }) { Text(\"进入 myMusic\") } }\n"
+         "                                }"),
+    ],
+    ["visibleTabs.getOrNull(index) == AppTab.MYMUSIC",
+     "rememberSaveable { mutableStateOf(false) }"],
+)
+print("[48v29] 补丁完成（B 组：队列入口/播放岛前台隐藏/音乐 tab 一步直达）")
+PYEOF48V29B
+
+python3 - <<'PYEOF48V29C'
+# [48v29] 建议块 C（调查项 8/9/10）：插入 48 脚本 9d 之后、10 收尾之前，
+# 以 python3 - <<'heredoc' heredoc 形式。工作目录兼容仓库根（avbox/ 为主体）
+# 与 avbox/ 本身（尾块现状）两种：有 avbox/ 目录则以它为根，否则以当前目录为根。
+# 8) QuickJS：核实无不兼容（见报告），只把许可文案 2.4.0 对齐实际 3.2.3，
+#    并断言依赖声明不漂移（漂移即 exit 1，逼重新核实中断符号）。
+# 9) 人声分离：模型固定 HF 提交 + SHA-256 校验后才落盘；ORT 的 .so 无公开
+#    SHA-256 值，Range 抽取路径补中央目录 CRC32 核对（整包路径 ZipInputStream 自带）。
+# 10) 设置文案「迷你播放器」残留 5 处改黑胶挂件/控制台/正在播放说法，只改可见文案。
+import pathlib, sys
+
+MARK = "[48v29]"
+ROOT = pathlib.Path("avbox") if pathlib.Path("avbox").is_dir() else pathlib.Path(".")
+
+
+def die(msg):
+    print(MARK + " ERROR " + msg, file=sys.stderr)
+    sys.exit(1)
+
+
+def load(rel):
+    p = ROOT / rel
+    if not p.is_file():
+        die("目标文件缺失 " + str(p))
+    return p, p.read_text(encoding="utf-8")
+
+
+def patch(rel, pairs, must_have, must_not):
+    """pairs 全量替换（每锚点恰 1 次）；已带标记则只断言新文案在、旧文案不在。"""
+    p, s = load(rel)
+    if MARK in s:
+        for t in must_have:
+            if t not in s:
+                die(rel + " 已有标记但新文案缺失：" + t[:50])
+        for t in must_not:
+            if t in s:
+                die(rel + " 已有标记但旧文案仍在：" + t[:50])
+        print(MARK + " " + rel + " 已修，跳过")
+        return
+    for old, new in pairs:
+        if s.count(old) != 1:
+            die(rel + " 锚点出现次数 != 1：" + old[:60])
+        s = s.replace(old, new)
+    for t in must_have:
+        if t not in s:
+            die(rel + " 替换后新文案缺失：" + t[:50])
+    for t in must_not:
+        if t in s:
+            die(rel + " 替换后旧文案仍在：" + t[:50])
+    p.write_text(s, encoding="utf-8")
+    print(MARK + " " + rel + " 已修")
+
+
+# ---------- 8) QuickJS 依赖声明断言（只读，每跑必查） ----------
+_, catalog = load("gradle/libs.versions.toml")
+if catalog.count('quickjsWrapper = "3.2.3"') != 1:
+    die("catalog quickjsWrapper 不是恰一处 3.2.3，QuickJS 版本已漂移，须重新核实中断符号")
+for alias in ("quickjs-wrapper-android", "quickjs-wrapper-java"):
+    if catalog.count(alias) != 1 or "version.ref = \"quickjsWrapper\"" not in catalog:
+        die("catalog 缺 " + alias + " 别名或未走 quickjsWrapper 版本键")
+_, appbg = load("app/build.gradle.kts")
+if appbg.count('implementation(project(":quickjs"))') != 1:
+    die("app 未恰一处依赖 :quickjs 模块")
+if "quickjs" in appbg.replace('implementation(project(":quickjs"))', ""):
+    die("app 另有 QuickJS 依赖声明，可能与主体 3.2.3 冲突")
+_, qbg = load("quickjs/build.gradle.kts")
+for dep in ("api(libs.quickjs.wrapper.android)", "api(libs.quickjs.wrapper.java)"):
+    if qbg.count(dep) != 1:
+        die("quickjs 模块缺 " + dep)
+print(MARK + " QuickJS 依赖声明核实：主体 :quickjs 导出 wrapper 3.2.3，无第二份声明")
+
+# ---------- 8)+10) SettingsSubScreens：许可版本号 + 模糊/布局文案 ----------
+patch(
+    "app/src/main/java/com/github/mytv/music/ui/settings/SettingsSubScreens.kt",
+    [
+        (
+            '"LX Music / QuickJS" to "自定义音源使用落雪音乐移动版的自定义源协议适配层（Apache-2.0）与 QuickJS Wrapper 2.4.0（Apache-2.0）。pdone 音源合集仅作为导入入口，应用不内置其中的脚本。",',
+            '"LX Music / QuickJS" to "自定义音源使用落雪音乐移动版的自定义源协议适配层（Apache-2.0）与 QuickJS Wrapper 3.2.3（Apache-2.0）。pdone 音源合集仅作为导入入口，应用不内置其中的脚本。", // [48v29] 实际走主体 :quickjs 的 3.2.3，非上游 2.4.0',
+        ),
+        (
+            'if (tv) "电视在“自动”下不做实时模糊，迷你播放器和导航栏改用不透明底色，滑动更流畅。"',
+            'if (tv) "电视在“自动”下不做实时模糊，底部播放条和导航栏改用不透明底色，滑动更流畅。" // [48v29]',
+        ),
+        (
+            'else "自动：Android 12 以上且内存充足时，迷你播放器和导航栏用磨砂底；关闭后改用不透明底色。",',
+            'else "自动：Android 12 以上且内存充足时，底部播放条和导航栏用磨砂底；关闭后改用不透明底色。", // [48v29]',
+        ),
+        (
+            'LayoutMode.Phone -> "固定竖屏，使用底部导航和迷你播放器。"',
+            'LayoutMode.Phone -> "固定竖屏，使用底部导航和黑胶挂件。" // [48v29]',
+        ),
+    ],
+    must_have=["QuickJS Wrapper 3.2.3", "底部播放条和导航栏", "底部导航和黑胶挂件"],
+    must_not=["QuickJS Wrapper 2.4.0", "迷你播放器和导航栏", "底部导航和迷你播放器"],
+)
+
+# ---------- 10) LyricsSettingsScreen：点按目标文案 ----------
+patch(
+    "app/src/main/java/com/github/mytv/music/ui/settings/LyricsSettingsScreen.kt",
+    [
+        (
+            'item(key = "miniTargetHead", contentType = "sectionHeader") { SectionLabel("点按迷你播放器打开") }',
+            'item(key = "miniTargetHead", contentType = "sectionHeader") { SectionLabel("点按正在播放打开") } // [48v29] 手机是黑胶挂件/控制台、平板电视是底部播放条/导航栏，统一称正在播放',
+        ),
+        (
+            'window.isPhone -> "海报墙把播放队列铺成一面封面墙，正在放的歌放大显示歌词。选了海报墙，上滑迷你播放器仍然打开播放页。"',
+            'window.isPhone -> "海报墙把播放队列铺成一面封面墙，正在放的歌放大显示歌词。手机上点黑胶挂件打开控制台，再点控制台封面打开所选页面。" // [48v29] 黑胶无上滑手势，原说明已不成立',
+        ),
+    ],
+    must_have=["点按正在播放打开", "点黑胶挂件打开控制台，再点控制台封面打开所选页面"],
+    must_not=['SectionLabel("点按迷你播放器打开")', "上滑迷你播放器仍然打开播放页"],
+)
+
+# ---------- 9) SeparationEngine：模型固定提交 + SHA-256、ORT CRC ----------
+SEP = "app/src/main/java/com/github/mytv/music/playback/karaoke/SeparationEngine.kt"
+VOCALS_SHA = "24cef84aedcd1fe87c0b743ef3370ad34dc1fabf6c9014d6128a75a538c7b668"
+ACCOMP_SHA = "d14cea55793cc531a5875f5f4da08207d1c5ab9292e8e0099a104eecb014fcc0"
+HF_COMMIT = "93ba771920ade509f8cbd6825b1a90856c797e08"
+patch(
+    SEP,
+    [
+        (
+            "import java.nio.ByteOrder\n",
+            "import java.nio.ByteOrder\nimport java.security.MessageDigest // [48v29]\n",
+        ),
+        (
+            '"https://hf-mirror.com/csukuangfj/sherpa-onnx-spleeter-2stems-fp16/resolve/main/",',
+            '"https://hf-mirror.com/csukuangfj/sherpa-onnx-spleeter-2stems-fp16/resolve/' + HF_COMMIT + '/", // [48v29] 固定提交，不跟 main 漂移',
+        ),
+        (
+            '"https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems-fp16/resolve/main/",',
+            '"https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems-fp16/resolve/' + HF_COMMIT + '/", // [48v29]',
+        ),
+        (
+            """    private val models = mapOf(
+        "vocals.fp16.onnx" to 19_681_017L,
+        "accompaniment.fp16.onnx" to 19_681_024L,
+    )
+""",
+            """    private val models = mapOf(
+        "vocals.fp16.onnx" to 19_681_017L,
+        "accompaniment.fp16.onnx" to 19_681_024L,
+    )
+
+    // [48v29] 上面固定提交下两个模型的 SHA-256；大小对上不等于内容对上，校验不过不落盘。
+    // 模型若更新，提交、大小、哈希三处须一起改（大小本就是写死的，更新本来就会拦下）。
+    private val modelSha256 = mapOf(
+        "vocals.fp16.onnx" to "%s",
+        "accompaniment.fp16.onnx" to "%s",
+    )
+""" % (VOCALS_SHA, ACCOMP_SHA),
+        ),
+        (
+            """        for ((name, size) in models) {
+            val file = File(dir, name)
+            if (file.length() == size) {
+                report(size)
+                continue
+            }
+            val tmp = File(dir, "$name.part")
+            firstSuccess(modelBases) { base -> download(base + name, tmp, report, cancelled) }
+            if (tmp.length() != size) throw IOException("$name 大小不对：${tmp.length()}")
+            file.delete()
+            if (!tmp.renameTo(file)) throw IOException("无法保存 $name")
+        }
+""",
+            """        for ((name, size) in models) {
+            val file = File(dir, name)
+            val expectedSha = modelSha256.getValue(name)
+            if (file.length() == size && sha256(file) == expectedSha) { // [48v29] 已装的也验，坏了重下
+                report(size)
+                continue
+            }
+            val tmp = File(dir, "$name.part")
+            firstSuccess(modelBases) { base ->
+                download(base + name, tmp, report, cancelled)
+                if (tmp.length() != size) throw IOException("$name 大小不对：${tmp.length()}")
+                if (sha256(tmp) != expectedSha) { // [48v29] 校验不过换下一个源，都不过不落盘
+                    tmp.delete()
+                    throw IOException("$name 校验失败")
+                }
+            }
+            file.delete()
+            if (!tmp.renameTo(file)) throw IOException("无法保存 $name")
+        }
+""",
+        ),
+        (
+            "    fun delete(context: Context) {",
+            """    // [48v29] 整文件 SHA-256（十六进制小写）。
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    fun delete(context: Context) {""",
+        ),
+        (
+            "            val method = cd.getShort(p + 10).toInt() and 0xffff\n",
+            "            val method = cd.getShort(p + 10).toInt() and 0xffff\n"
+            "            val crc = cd.getInt(p + 16).toLong() and 0xffffffffL // [48v29] 中央目录 CRC，Range 抽取后核对（整包路径 ZipInputStream 自带）\n",
+        ),
+        (
+            "                    SeparationEngine.copy(stream, target, {}, cancelled)\n",
+            """                    SeparationEngine.copy(stream, target, {}, cancelled)
+                    val actualCrc = java.util.zip.CRC32().apply { // [48v29]
+                        target.inputStream().buffered().use { input ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                update(buffer, 0, read)
+                            }
+                        }
+                    }.value
+                    if (actualCrc != crc) {
+                        target.delete()
+                        throw IOException("$entry 校验失败")
+                    }
+""",
+        ),
+    ],
+    must_have=[VOCALS_SHA, ACCOMP_SHA, HF_COMMIT, "modelSha256", "actualCrc != crc"],
+    must_not=["resolve/main/", "if (file.length() == size) {"],
+)
+print(MARK + " 补丁完成")
+PYEOF48V29C
 
 # ============ 10. 收尾断言与汇总 ============
 info "== 10. 收尾断言 =="
