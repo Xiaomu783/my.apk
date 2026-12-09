@@ -1,4 +1,5 @@
 #!/bin/bash
+# [48v31] 母带落320修：锁高档时洛雪层 attemptQualities 不回落 Auto（顺位全景声/无损，全失败才 Auto 保出声）
 # [48v30] pin 升上游 a7dbb288（Fork 已同步）：启动自动播放上次进度、最近播放
 #   Apple 整曲卡死修；移植卡文案同步新 SHA。
 # [48v29] 审计建议项：音质降档顺位全景声、换源按音质 8s 截止、预取不依赖淡化、
@@ -4505,6 +4506,63 @@ patch(
 )
 print(MARK + " 补丁完成")
 PYEOF48V29C
+
+# ============ 9f. [48v31] 母带落 320 修 ============
+info "== 9f. [48v31] 锁高档洛雪层不回落 Auto =="
+python3 - <<'PYEOF48V31'
+import pathlib, sys
+def die(msg):
+    print("[48v31] ERROR " + msg, file=sys.stderr); sys.exit(1)
+rel = "app/src/main/java/com/github/mytv/music/data/lx/LxProtocol.kt"
+p = pathlib.Path(rel)
+if not p.is_file(): die("目标文件缺失 " + rel)
+s = p.read_text(encoding="utf-8")
+verify = ["[48v31] 锁高档不回落 Auto", '"vivid", "atmos_51"']
+if "[48v31]" in s:
+    for n in verify:
+        if n not in s: die(rel + " 已有 v31 标记但关键行缺失：" + n)
+    print("[48v31] " + rel + " 已修，跳过")
+else:
+    pairs = [
+        (
+            '"spatial", "sky", "jyeffect", "atmos", "q000", "dolby" -> listOf("atmos", "atmos_plus", "hires", "flac24bit", "flac")',
+            '"spatial", "sky", "jyeffect", "atmos", "q000", "dolby", "vivid", "atmos_51" -> listOf("atmos", "atmos_plus", "hires", "flac24bit", "flac")',
+        ),
+        (
+            """    fun attemptQualities(capability: LxCapability, requested: String): List<String?> =
+        preferredQualities(capability, requested)
+            .ifEmpty { preferredQualities(capability, "auto") }
+            .ifEmpty { capability.qualities }
+            .ifEmpty { listOf<String?>(null) }""",
+            """    fun attemptQualities(capability: LxCapability, requested: String): List<String?> {
+        // [48v31] 锁高档不回落 Auto：母带首轮失败后换源层顺位试全景声/无损时，
+        // 洛雪层若因档位无交集自动回落 Auto 链（320k 排第一），320 会抢在无损前面成功返回。
+        // 锁高档只试偏好链，交集为空就返回空表让换源层继续顺位，全失败才由 Auto 保出声。
+        val lockedHigh = requested.trim().lowercase() in setOf(
+            "lossless", "flac", "f000",
+            "hires", "hi_res", "hi-res", "24bit", "sq", "zq", "zq24",
+            "ultra", "640", "640k", "ogg", "o801",
+            "spatial", "sky", "jyeffect", "atmos", "q000", "dolby", "vivid", "atmos_51",
+            "master", "ai00", "zq32", "jymaster",
+        )
+        val preferred = preferredQualities(capability, requested)
+        if (lockedHigh) return preferred
+        return preferred
+            .ifEmpty { preferredQualities(capability, "auto") }
+            .ifEmpty { capability.qualities }
+            .ifEmpty { listOf<String?>(null) }
+    }""",
+        ),
+    ]
+    for old, new in pairs:
+        if s.count(old) != 1: die(rel + " 锚点出现次数 != 1：" + old[:60])
+        s = s.replace(old, new)
+    for n in verify:
+        if n not in s: die(rel + " 补丁后关键行缺失：" + n)
+    p.write_text(s, encoding="utf-8")
+    print("[48v31] " + rel + " 已修")
+print("[48v31] 补丁完成")
+PYEOF48V31
 
 # ============ 10. 收尾断言与汇总 ============
 info "== 10. 收尾断言 =="
