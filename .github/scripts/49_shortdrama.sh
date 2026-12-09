@@ -13,6 +13,7 @@
 # [49v6] 2026-11-29 用户装机报三个问题：①列表页顶栏“竖屏”按钮是 bug（tab 本身已是 feed 入口）——删按钮及专属接线，只留“归类”（enterFeed 本体保留供卡片点选；feed 内列表改由返回键关）；②feed 右侧收藏 / 选集太靠上——下移至进度条之上（BottomEnd + bottom 116.dp，仍右对齐，补 navigationBarsPadding）；③双击音乐 tab 误进 feed——根因是 FloatingNavBar 拖拽回落按滞后的 pill 目标值算索引调 selectTab——FloatingNavBar 新增 onTabDragged（拖拽只动 pager、不拉 feed），MainScreen 传 isScrollInProgress 守卫的 selectTabPagerOnly；点选路径不动，单击短剧 tab 仍直达 feed。
 # [49v7] 2026-11-29 用户装机报：v6 已装但双击音乐还是进 feed，单点音乐也是进 feed——[49v6] 的拖拽假说证伪，真根因是可见索引与全枚举下标错位：05 在全枚举第 3 位插了 MUSIC，SHORTDRAMA 全枚举下标是 4，底栏传的是可见索引（音乐可见 4），旧 selectTab 用全枚举比对 4==4 误拉 feed；修法是 selectTab 改 visibleTabs.getOrNull(index) == AppTab.SHORTDRAMA（v6 的拖拽拆分保留）；仿真即日起补 05 的 MainScreen 两步与 CI 基线对齐。订正：脚本头 [49v1] 的“6 个 tab”说法是错的（仿真没跑 05），CI 态全枚举是 7 项 HOME/RECORDS/FOLLOWING/MUSIC/SHORTDRAMA/MYMUSIC/SETTINGS。
 # [49v8] 2026-11-29 用户确认（13:01）：短剧 tab 落点改回列表页，feed 只从卡片进——selectTab 删拉起分支回纯翻页（可见索引翻页不变，v7 修法不白做），列表页/归类/卡片点选/feed/“选剧”/v6 拖拽拆分全部保留；全仓核对除卡片点选外无别的拉 feed 路径。
+# [49v31] 2026-12-09 构建红修：48v29 在 49 之前把 MYMUSIC 一步直达拦截写进 selectTab，v3-fix/v6/v9 的 selectTab 旧锚点对不上；三处锚点兼容带拦截形态并原样保留拦截（v7/v8 只动条件行/头部，不受影响）。
 # [49v9] 2026-11-29 用户确认（14:54）：短剧自成独立页——点短剧 tab 开 DramaHomeActivity，自带底部 4 tab（推荐/剧库/历史/首页），默认推荐＝竖屏 feed 嵌进来（抖音式上下滑，每部从第 1 集播；右侧详情加回、点开即简介 tab；底部栏改“看全集 · <状态>”）；剧库＝现有列表页；历史＝复用 HistoryViewModel 筛短剧源（限 100 条）；首页＝FLAG_ACTIVITY_CLEAR_TOP 回主 App 首页；主 pager SHORTDRAMA 分支保留为列表页（横滑可达，与独立页剧库同一页），selectTab 可见索引比对改拉独立页；Manifest 加 DramaHomeActivity 声明。
 set -e
 cd "$(dirname "$0")/../.." 2>/dev/null || true
@@ -1937,11 +1938,30 @@ new_select = [
     '        }',
     '    }',
 ]
+# [49v31] 48v29 先跑：selectTab 可能已带 MYMUSIC 一步直达拦截，兼容该形态并原样保留拦截
+old_select48 = [
+    '    val selectTab: (Int) -> Unit = { index ->',
+    '        // [48v29] 音乐 tab 一步直达：点击即启动 myMusic，不切 pager、不经按钮页',
+    '        if (visibleTabs.getOrNull(index) == AppTab.MYMUSIC) {',
+    '            context.startActivity(Intent(context, com.github.mytv.music.MainActivity::class.java))',
+    '        } else scope.launch {',
+    '            if (navAnimationEnabled) {',
+    '                pagerState.animateScrollToPage(index)',
+    '            } else {',
+    '                pagerState.scrollToPage(index)',
+    '            }',
+    '        }',
+    '    }',
+]
+new_select48 = new_select[:6] + old_select48[1:]
 jdx = [j for j, ln in enumerate(lines) if ln == old_select[0]]
 assert len(jdx) == 1, f'[49v3-fix] selectTab 不是唯一：{len(jdx)} 行'
 j = jdx[0]
-assert lines[j:j + len(old_select)] == old_select, '[49v3-fix] selectTab 内容不符'
-lines[j:j + len(old_select)] = new_select
+if lines[j:j + len(old_select48)] == old_select48:
+    lines[j:j + len(old_select48)] = new_select48
+else:
+    assert lines[j:j + len(old_select)] == old_select, '[49v3-fix] selectTab 内容不符'
+    lines[j:j + len(old_select)] = new_select
 
 # import DramaFeedActivity（缺失才补，插 package 行之后）
 if 'import com.github.avbox.osc.ui.DramaFeedActivity' not in '\n'.join(lines):
@@ -3239,11 +3259,21 @@ new_select = old_select + [
     '        }',
     '    }',
 ]
+# [49v31] 48v29 拦截形态：短剧拉起块之后是 MYMUSIC 拦截 + else scope.launch，原样保留
+old_select48 = old_select[:6] + [
+    '        // [48v29] 音乐 tab 一步直达：点击即启动 myMusic，不切 pager、不经按钮页',
+    '        if (visibleTabs.getOrNull(index) == AppTab.MYMUSIC) {',
+    '            context.startActivity(Intent(context, com.github.mytv.music.MainActivity::class.java))',
+    '        } else scope.launch {',
+] + old_select[7:]
 idx = [i for i, ln in enumerate(lines) if ln == old_select[0]]
 assert len(idx) == 1, '[49v6] MainScreen selectTab 锚点不是唯一：' + str(len(idx)) + ' 行'
 i = idx[0]
-assert lines[i:i + len(old_select)] == old_select, '[49v6] MainScreen selectTab 内容不符'
-lines[i:i + len(old_select)] = new_select
+if lines[i:i + len(old_select48)] == old_select48:
+    lines[i:i + len(old_select48)] = old_select48 + new_select[len(old_select):]
+else:
+    assert lines[i:i + len(old_select)] == old_select, '[49v6] MainScreen selectTab 内容不符'
+    lines[i:i + len(old_select)] = new_select
 old_call = '                        onTabSelected = selectTab,'
 cdx = [k for k, ln in enumerate(lines) if ln == old_call]
 assert len(cdx) == 1, '[49v6] FloatingNavBar 调用锚点不是唯一：' + str(len(cdx)) + ' 行'
@@ -4598,11 +4628,25 @@ new_select = [
     '        }',
     '    }',
 ]
+# [49v31] 48v29 拦截形态：v8 头部之后是 MYMUSIC 拦截 + else scope.launch，改成 else-if 链保留拦截
+old_select48 = old_select[:3] + [
+    '        // [48v29] 音乐 tab 一步直达：点击即启动 myMusic，不切 pager、不经按钮页',
+    '        if (visibleTabs.getOrNull(index) == AppTab.MYMUSIC) {',
+    '            context.startActivity(Intent(context, com.github.mytv.music.MainActivity::class.java))',
+    '        } else scope.launch {',
+] + old_select[4:]
+new_select48 = new_select[:5] + [
+    '        } else if (visibleTabs.getOrNull(index) == AppTab.MYMUSIC) { // [48v29] 音乐 tab 一步直达：点击即启动 myMusic，不切 pager、不经按钮页',
+    '            context.startActivity(Intent(context, com.github.mytv.music.MainActivity::class.java))',
+] + new_select[5:]
 idx = [i for i, ln in enumerate(lines) if ln == old_select[0]]
 assert len(idx) == 1, '[49v9] selectTab 不是唯一：' + str(len(idx)) + ' 行'
 i = idx[0]
-assert lines[i:i + len(old_select)] == old_select, '[49v9] selectTab 内容不符（不是 v8 态）'
-lines[i:i + len(old_select)] = new_select
+if lines[i:i + len(old_select48)] == old_select48:
+    lines[i:i + len(old_select48)] = new_select48
+else:
+    assert lines[i:i + len(old_select)] == old_select, '[49v9] selectTab 内容不符（不是 v8 态）'
+    lines[i:i + len(old_select)] = new_select
 
 # 3) SHORTDRAMA 分支注释同步：tab 不再翻页到这里，分支只是横滑可达的列表页
 old_branch = '                                AppTab.SHORTDRAMA -> { // [49v8] 列表页是短剧 tab 落点；feed 只从卡片点选进（onEnterFeed）'
