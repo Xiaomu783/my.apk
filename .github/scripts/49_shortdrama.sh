@@ -25651,3 +25651,312 @@ grep -q "49v42" "$FEED_VM" || die "[49v42] 收尾：VM标记缺失"
 grep -q "49v42" "$FEED_PAGE" || die "[49v42] 收尾：feed页标记缺失"
 grep -q "49v42" "app/src/main/java/com/github/avbox/osc/ui/player/PlayContainer.kt" || die "[49v42] 收尾：PlayContainer标记缺失"
 info "[49v42] 池子扩大任意取+黑屏修完成"
+
+# === 49 v43 短剧归类自动锁定取消（2026-12-09 用户定自动锁定取消掉、换成正常勾选）：自动归类源也可勾选取消/加入，取消进排除名单持久化（按接口隔离）、勾回移出排除，loadDramaSources 跳过排除的自动源（手动显式加入仍可进），重置归类同清手动+排除，文案同步 ===
+python3 <<'PYEOF49V43'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v43] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+CLASSIFY = "app/src/main/java/com/github/avbox/osc/ui/page/DramaClassifyPage.kt"
+STRINGS = "app/src/main/res/values/strings.xml"
+
+# ===== 桥接：排除名单持久化（同手动名单 JSON 格式，按接口隔离）=====
+rep(BRIDGE, '''    private const val MANUAL_KEY = "manual_drama_sources"
+''', '''    private const val MANUAL_KEY = "manual_drama_sources"
+
+    // [49v43] 自动归类排除名单：自动源取消勾选后记这里（格式同手动名单），
+    // loadDramaSources 跳过排除的自动源；勾回即移出。只对当前接口生效。
+    private const val EXCLUDED_KEY = "excluded_drama_sources"
+''', "43 excluded key")
+
+rep(BRIDGE, '''    private fun readManualMap(): MutableMap<String, MutableSet<String>> {
+        val out = mutableMapOf<String, MutableSet<String>>()
+        try {
+            val raw = KV.get(MANUAL_KEY, "")
+''', '''    // [49v43] storeKey 参数化：手动/排除两名单共用同一 JSON 读写。
+    private fun readManualMap(storeKey: String = MANUAL_KEY): MutableMap<String, MutableSet<String>> {
+        val out = mutableMapOf<String, MutableSet<String>>()
+        try {
+            val raw = KV.get(storeKey, "")
+''', "43 read map storekey")
+
+rep(BRIDGE, '''    private fun writeManualMap(map: Map<String, Set<String>>): Boolean {
+        return try {
+            val kept = map.filterValues { it.isNotEmpty() }
+            if (kept.isEmpty()) {
+                // [49v41] 8 delete 结果直接传播，失败回 false 触发归类页 toast。
+                return KV.delete(MANUAL_KEY)
+            }
+''', '''    // [49v43] storeKey 参数化：手动/排除两名单共用同一 JSON 读写。
+    private fun writeManualMap(map: Map<String, Set<String>>, storeKey: String = MANUAL_KEY): Boolean {
+        return try {
+            val kept = map.filterValues { it.isNotEmpty() }
+            if (kept.isEmpty()) {
+                // [49v41] 8 delete 结果直接传播，失败回 false 触发归类页 toast。
+                return KV.delete(storeKey)
+            }
+''', "43 write map storekey")
+
+rep(BRIDGE, '''            KV.put(MANUAL_KEY, jo.toString())
+''', '''            KV.put(storeKey, jo.toString()) // [49v43] 手动/排除共用
+''', "43 write map put storekey")
+
+rep(BRIDGE, '''    // [49v40] 34 归类写结果回 Boolean 供归类页 toast 反馈。
+    fun setManualDrama(key: String, added: Boolean): Boolean {
+''', '''    // [49v43] 自动归类排除名单读取（归类页勾选态+loadDramaSources 过滤共用）。
+    fun getExcludedKeys(): Set<String> = getExcludedKeys(currentApi())
+
+    private fun getExcludedKeys(api: String): Set<String> {
+        if (api.isEmpty()) return emptySet()
+        return readManualMap(EXCLUDED_KEY)[api]?.toSet() ?: emptySet()
+    }
+
+    // [49v43] 归类页统一勾选入口：自动源勾选=移出排除、取消=进排除（并清手动残留，
+    // 防手动并集把已排除的自动源又加回来）；非自动源走原手动名单。
+    fun setClassifyChecked(key: String, isAuto: Boolean, checked: Boolean): Boolean {
+        val api = currentApi()
+        if (api.isEmpty() || key.isBlank()) return true
+        if (!isAuto) return setManualDrama(key, checked)
+        val excludedMap = readManualMap(EXCLUDED_KEY)
+        val excludedSet = excludedMap.getOrPut(api) { mutableSetOf() }
+        if (checked) excludedSet.remove(key) else excludedSet.add(key)
+        val excludedOk = writeManualMap(excludedMap, EXCLUDED_KEY)
+        if (checked) return excludedOk
+        val manualMap = readManualMap()
+        val manualSet = manualMap[api]
+        if (manualSet == null || key !in manualSet) return excludedOk
+        manualSet.remove(key)
+        val manualOk = writeManualMap(manualMap)
+        return excludedOk && manualOk
+    }
+
+    // [49v40] 34 归类写结果回 Boolean 供归类页 toast 反馈。
+    fun setManualDrama(key: String, added: Boolean): Boolean {
+''', "43 classify checked entry")
+
+rep(BRIDGE, '''    fun clearManualDrama(): Boolean {
+        val api = currentApi()
+        // [49v41] 8 api 空是无操作（无可清），回 true 不误报保存失败 toast。
+        if (api.isEmpty()) return true
+        val map = readManualMap()
+        map.remove(api)
+        return writeManualMap(map)
+    }
+''', '''    fun clearManualDrama(): Boolean {
+        val api = currentApi()
+        // [49v41] 8 api 空是无操作（无可清），回 true 不误报保存失败 toast。
+        if (api.isEmpty()) return true
+        // [49v43] 重置归类：手动名单与自动排除名单一起清，恢复默认归类。
+        val manualMap = readManualMap()
+        manualMap.remove(api)
+        val manualOk = writeManualMap(manualMap)
+        val excludedMap = readManualMap(EXCLUDED_KEY)
+        excludedMap.remove(api)
+        val excludedOk = writeManualMap(excludedMap, EXCLUDED_KEY)
+        return manualOk && excludedOk
+    }
+''', "43 clear both lists")
+
+rep(BRIDGE, '''        for (bean in dramaBeans()) {
+            val key = bean.key ?: ""
+            if (key.isBlank() || !seen.add(key)) continue
+''', '''        val excluded = getExcludedKeys(api) // [49v43] 已取消勾选的自动源不进短剧源表
+        for (bean in dramaBeans()) {
+            val key = bean.key ?: ""
+            if (key.isBlank() || key in excluded || !seen.add(key)) continue
+''', "43 load sources skip excluded")
+
+rep(BRIDGE, '''                nameMatched = all.count { isDramaSource(it) } // [49v42] 含 categories 声明口径
+''', '''                nameMatched = all.count { isDramaSource(it) && (it.key ?: "") !in getExcludedKeys() } // [49v42] 含 categories 声明口径；[49v43] 排除已取消勾选的自动源
+''', "43 diagnose excluded")
+
+# ===== 归类页：自动行换正常勾选 =====
+rep(CLASSIFY, '''// 自动归类（源名含“短剧”段或 [短]）打勾锁定、始终保留；其余源点行手动加入/移出；手动名单只对当前接口生效（桥接 KV 存）。
+''', '''// [49v43] 自动归类与手动归类统一正常勾选：自动源取消勾选进排除名单、勾回移出排除；名单只对当前接口生效（桥接 KV 存）。
+''', "43 classify header comment")
+
+rep(CLASSIFY, '''    var manual by remember { mutableStateOf<Set<String>>(emptySet()) }
+''', '''    var manual by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var excluded by remember { mutableStateOf<Set<String>>(emptySet()) } // [49v43] 自动源排除名单（勾选态）
+''', "43 classify excluded state")
+
+rep(CLASSIFY, '''            val loaded = withContext(Dispatchers.IO) {
+                SubDramaBridge.listClassifyRows() to SubDramaBridge.getManualKeys()
+            }
+            if (gen != refreshGen) return
+            // [49v36] 22 行去重防 LazyColumn items key 崩（同 key 只留首条）。
+            rows = loaded.first.distinctBy { it.key }
+            manual = loaded.second
+''', '''            val loaded = withContext(Dispatchers.IO) {
+                Triple(
+                    SubDramaBridge.listClassifyRows(),
+                    SubDramaBridge.getManualKeys(),
+                    SubDramaBridge.getExcludedKeys(), // [49v43] 自动源勾选态同批读
+                )
+            }
+            if (gen != refreshGen) return
+            // [49v36] 22 行去重防 LazyColumn items key 崩（同 key 只留首条）。
+            rows = loaded.first.distinctBy { it.key }
+            manual = loaded.second
+            excluded = loaded.third
+''', "43 classify refresh excluded")
+
+rep(CLASSIFY, '''    fun toggle(row: SubDramaBridge.ClassifyRow, checked: Boolean) {
+        val ok = SubDramaBridge.setManualDrama(row.key, checked)
+        manual = SubDramaBridge.getManualKeys()
+''', '''    fun toggle(row: SubDramaBridge.ClassifyRow, checked: Boolean) {
+        // [49v43] 自动/手动统一勾选入口（自动取消进排除名单）。
+        val ok = SubDramaBridge.setClassifyChecked(row.key, row.isAuto, checked)
+        manual = SubDramaBridge.getManualKeys()
+        excluded = SubDramaBridge.getExcludedKeys()
+''', "43 classify toggle entry")
+
+rep(CLASSIFY, '''        val ok = SubDramaBridge.clearManualDrama()
+        if (ok) {
+            manual = emptySet()
+        } else {
+            manual = SubDramaBridge.getManualKeys()
+''', '''        val ok = SubDramaBridge.clearManualDrama()
+        if (ok) {
+            manual = emptySet()
+            excluded = emptySet() // [49v43] 重置归类同清排除名单
+        } else {
+            manual = SubDramaBridge.getManualKeys()
+            excluded = SubDramaBridge.getExcludedKeys()
+''', "43 classify clear excluded")
+
+rep(CLASSIFY, '''    val autoCount = rows.count { it.isAuto }
+''', '''    val autoCount = rows.count { it.isAuto && it.key !in excluded } // [49v43] 已取消勾选的自动源不计入
+''', "43 classify auto count")
+
+rep(CLASSIFY, '''                        items(autoRows, key = { it.key }) { row ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = row.name,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.icon_lock),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(12.dp),
+                                        )
+                                        Text(
+                                            // [49v33] 自动锁定小标签（带锁图标，始终保留不可取消）。
+                                            text = stringResource(R.string.drama_classify_auto_locked), // [49v36] 26
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+''', '''                        items(autoRows, key = { it.key }) { row ->
+                            // [49v43] 自动行换正常勾选（原 [49v33] 自动锁定标签取消）：勾选=在短剧源表内，
+                            // 取消=进排除名单；行点按与勾选框同 toggle，与手动行一致。
+                            val added = row.key !in excluded
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clickable { toggle(row, !added) }
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = row.name,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = stringResource(if (added) R.string.drama_classify_manual_added else R.string.drama_classify_manual_add), // [49v36] 26
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Checkbox(
+                                    checked = added,
+                                    onCheckedChange = { checked -> toggle(row, checked) },
+                                )
+                            }
+                        }
+''', "43 classify auto checkbox row")
+
+# ===== 文案同步 =====
+rep(STRINGS, '''    <string name="drama_classify_reset_manual">重置手动</string>
+''', '''    <string name="drama_classify_reset_manual">重置归类</string> <!-- [49v43] 同清手动+排除 -->
+''', "43 string reset")
+
+rep(STRINGS, '''    <string name="drama_classify_summary">已归类 %1$d 个源（自动 %2$d · 手动 %3$d）。源声明为短剧或名称含 [短] 时自动归类，其它源可手动加入；只对当前接口生效。</string>
+''', '''    <string name="drama_classify_summary">已归类 %1$d 个源（自动 %2$d · 手动 %3$d）。自动识别的源也可取消勾选移出，其它源可手动加入；只对当前接口生效。</string> <!-- [49v43] 自动锁定取消 -->
+''', "43 string summary")
+
+rep(STRINGS, '''    <string name="drama_classify_auto_note">由源自身识别，始终保留</string>
+''', '''    <string name="drama_classify_auto_note">由源自身识别，可取消勾选移出</string> <!-- [49v43] 自动锁定取消 -->
+''', "43 string auto note")
+
+# ===== v43 收尾断言 =====
+for key, text in texts.items():
+    if "[49v43]" not in text:
+        fail("post-assert missing marker: " + key)
+    if key.endswith(".kt"):
+        for a, b in [("(", ")"), ("{", "}"), ("[", "]")]:
+            if text.count(a) != text.count(b):
+                fail("bracket imbalance " + key + " " + a + b)
+        for line in text.splitlines():
+            if "//" in line and line.split("//", 1)[0].strip():
+                after = line.split("//", 1)[1]
+                if "49v43" in after and (after.rstrip().endswith(",") or after.rstrip().endswith(")")):
+                    fail("comment eats delimiter: " + line.strip()[:120])
+if "drama_classify_auto_locked" in texts[CLASSIFY]:
+    fail("post-assert auto locked label still used in classify page")
+if "setClassifyChecked" not in texts[BRIDGE] or "setClassifyChecked" not in texts[CLASSIFY]:
+    fail("post-assert setClassifyChecked wiring missing")
+
+for key, text in texts.items():
+    p = pathlib.Path(key)
+    if p.read_text(encoding="utf-8") != text:
+        p.write_text(text, encoding="utf-8", newline="\n")
+print("[49v43] applied to " + str(len(texts)) + " files")
+PYEOF49V43
+grep -q "49v43" "$BRIDGE" || die "[49v43] 收尾：桥接标记缺失"
+grep -q "49v43" "$CLASSIFY" || die "[49v43] 收尾：归类页标记缺失"
+info "[49v43] 短剧归类自动锁定取消完成"
