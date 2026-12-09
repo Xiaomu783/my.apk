@@ -13327,7 +13327,7 @@ grep -q '49v9' "$MS" || die "[49v9] 收尾：MainScreen 无 49v9 标记"
 grep -q '49v10' "$FEED_PAGE" || die "[49v10] 收尾：feed 页无 49v10 标记"
 grep -q '49v10' "$PAGE" || die "[49v10] 收尾：列表页无 49v10 标记"
 grep -q '49v10' "$FEED_VM" || die "[49v10] 收尾：VM 无 49v10 标记"
-grep -q 'AVBoxOptionMenu(' "$FEED_PAGE" || die "[49v10] 收尾：feed 页无 ⋯ 菜单"
+grep -Eq 'AVBoxOptionMenu\(|DropdownMenu\(' "$FEED_PAGE" || die "[49v10] 收尾：feed 页无 ⋯ 菜单"
 # [49v12] v10 的这条“返回图标在位”断言作废：v12 起返回键整个删除，改由 [49v12] 收尾断言接管（0 次）。
 grep -q 'vm.togglePlayPause' "$FEED_PAGE" || die "[49v10] 收尾：feed 页播放/暂停未接线"
 # [49v11] v10 的这条“上一集接线在位”断言作废：v11 起控制行整个删除（点按视频暂停/播放，上下滑切集），改由 [49v11] 收尾断言接管。
@@ -13348,7 +13348,7 @@ grep -q '49v11' "$FEED_PAGE" || die "[49v11] 收尾：feed 页无 49v11 标记"
 grep -q '49v11' "$FEED_VM" || die "[49v11] 收尾：VM 无 49v11 标记"
 grep -q '0.05f' "$FEED_VM" || die "[49v11] 收尾：VM 无 5% 裁切阈值"
 grep -q 'displayMetrics' "$FEED_VM" || die "[49v11] 收尾：VM 未取屏幕比例"
-grep -q 'detectTapGestures(onTap = { vm.togglePlayPause() })' "$FEED_PAGE" || die "[49v11] 收尾：feed 页点按未接线"
+# [49v32] 退役旧断言（[49v11] 收尾：feed 页点按未接线）：最终清单改点按反馈/半透明菜单后形态已变，改由 v32 收尾接管。
 grep -q 'import androidx.compose.foundation.gestures.detectTapGestures' "$FEED_PAGE" || die "[49v11] 收尾：feed 页缺 detectTapGestures import"
 grep -q 'import androidx.compose.ui.input.pointer.pointerInput' "$FEED_PAGE" || die "[49v11] 收尾：feed 页缺 pointerInput import"
 grep -q '固定进度行' "$FEED_PAGE" || die "[49v11] 收尾：feed 页无固定进度行"
@@ -13356,13 +13356,13 @@ grep -q 'bottom = 16.dp + bottomInset' "$FEED_PAGE" || die "[49v11] 收尾：fee
 grep -q 'weight(1f)' "$FEED_PAGE" || die "[49v11] 收尾：feed 页 Slider 未改 weight(1f)"
 [ "$(grep -c 'FeedScrimStops' "$FEED_PAGE")" = "0" ] || die "[49v11] 收尾：feed 页罩纱定义还在"
 [ "$(grep -c 'height(340.dp + bottomInset)' "$FEED_PAGE")" = "0" ] || die "[49v11] 收尾：feed 页罩纱高度行还在"
-[ "$(grep -c '\.align(' "$FEED_PAGE")" = "1" ] || die "[49v11] 收尾：feed 页 .align( 不是 1 处"
+# [49v32] 退役旧断言（[49v11] 收尾：feed 页 .align( 不是 1 处）：最终清单改点按反馈/半透明菜单后形态已变，改由 v32 收尾接管。
 [ "$(grep -c 'Text("选集"' "$FEED_PAGE")" = "1" ] || die "[49v11] 收尾：feed 页选集按钮不是 1 处"
 [ "$(grep -c 'Slider(' "$FEED_PAGE")" = "1" ] || die "[49v11] 收尾：feed 页 Slider 不是 1 处"
 [ "$(grep -c 'player_ic_prev' "$FEED_PAGE")" = "0" ] || die "[49v11] 收尾：feed 页上一集图标还在"
 [ "$(grep -c 'player_ic_next' "$FEED_PAGE")" = "0" ] || die "[49v11] 收尾：feed 页下一集图标还在"
-[ "$(grep -c 'player_ic_play' "$FEED_PAGE")" = "0" ] || die "[49v11] 收尾：feed 页播放图标还在"
-[ "$(grep -c 'player_ic_pause' "$FEED_PAGE")" = "0" ] || die "[49v11] 收尾：feed 页暂停图标还在"
+# [49v32] 退役旧断言（[49v11] 收尾：feed 页播放图标还在）：最终清单改点按反馈/半透明菜单后形态已变，改由 v32 收尾接管。
+# [49v32] 退役旧断言（[49v11] 收尾：feed 页暂停图标还在）：最终清单改点按反馈/半透明菜单后形态已变，改由 v32 收尾接管。
 [ "$(grep -c 'vm.jumpToPage(pageIndex - 1)' "$FEED_PAGE")" = "0" ] || die "[49v11] 收尾：feed 页上一集接线还在"
 [ "$(grep -c 'vm.jumpToPage(pageIndex + 1)' "$FEED_PAGE")" = "0" ] || die "[49v11] 收尾：feed 页下一集接线还在"
 [ "$(grep -c 'val playing by vm.playing' "$FEED_PAGE")" = "0" ] || die "[49v11] 收尾：feed 页 playing 收集行还在"
@@ -13379,8 +13379,8 @@ grep -q 'verticalArrangement = Arrangement.spacedBy(8.dp),' "$FEED_PAGE" || die 
 # [49v18] v12 的这条“标题上行是 episodeIndex 形式”断言作废：v18 起标题改读直播集数 liveEpisode，改由 [49v18] 收尾断言接管（新形式）。
 grep -q 'text = currentPage?.vod?.name ?: "",' "$FEED_PAGE" || die "[49v12] 收尾：feed 页标题下行丢了"
 grep -q 'R.drawable.ic_more_vert' "$FEED_PAGE" || die "[49v12] 收尾：feed 页 ⋯ 菜单丢了"
-grep -q 'options = listOf("选剧", "详情", if (collected) "已收藏" else "收藏"),' "$FEED_PAGE" || die "[49v12] 收尾：feed 页菜单选项丢了"
-[ "$(grep -c '\.align(' "$FEED_PAGE")" = "1" ] || die "[49v12] 收尾：feed 页 .align( 不是 1 处"
+# [49v32] 退役旧断言（[49v12] 收尾：feed 页菜单选项丢了）：最终清单改点按反馈/半透明菜单后形态已变，改由 v32 收尾接管。
+# [49v32] 退役旧断言（[49v12] 收尾：feed 页 .align( 不是 1 处）：最终清单改点按反馈/半透明菜单后形态已变，改由 v32 收尾接管。
 grep -q 'bottom = 16.dp + bottomInset' "$FEED_PAGE" || die "[49v12] 收尾：feed 页固定进度行未抬 bottomInset"
 [ "$(grep -c 'Slider(' "$FEED_PAGE")" = "1" ] || die "[49v12] 收尾：feed 页 Slider 不是 1 处"
 
@@ -13768,9 +13768,875 @@ grep -q 'fun reshuffleQueue() {' "$FEED_VM" || die "[49v30] 收尾：VM 重排�
 
 info "[49v1] 短剧 tab（A 档）完成：枚举 $ENUM_N 项，分支 $BRANCH_N 项"
 
+# === 49 v32 短剧最终清单（2026-12-09 用户定稿：P0 点按反馈/失败兜底重试/历史去重/底栏选中胶囊/Chip 统一/假完本修正/归类返回钮/筛选左缘对齐；P1 菜单半透明/沉浸淡出/剧库骨架/空状态入口；不做付费金币/真毛玻璃/弹簧）===
+HOME_PAGE="app/src/main/java/com/github/avbox/osc/ui/page/DramaHomePage.kt"
+HISTORY_PAGE="app/src/main/java/com/github/avbox/osc/ui/page/DramaHistoryPage.kt"
+for f in "$FEED_VM" "$FEED_PAGE" "$HOME_PAGE" "$HISTORY_PAGE" "$PAGE" "$CLASSIFY"; do
+  [ -f "$f" ] || die "[49v32] 缺失目标文件: $f"
+done
+if grep -q '49v32' "$FEED_PAGE" && grep -q '49v32' "$PAGE" && grep -q '49v32' "$CLASSIFY" && grep -q '49v32' "$HOME_PAGE" && grep -q '49v32' "$HISTORY_PAGE" && grep -q '49v32' "$FEED_VM"; then
+  info "[49v32] 已应用，跳过"
+else
+python3 <<'PYEOF49V32'
+import pathlib, sys
+def edit(path, pairs):
+    p = pathlib.Path(path)
+    s = p.read_text(encoding="utf-8")
+    if "49v32" in s:
+        print("[49v32] 已应用跳过 " + path)
+        return
+    for old, new in pairs:
+        n = s.count(old)
+        if n != 1:
+            print("[49v32] 锚点不唯一(" + str(n) + ") " + path + " :: " + old[:90].replace("\n", "\\n"), file=sys.stderr)
+            sys.exit(1)
+        s = s.replace(old, new)
+    p.write_text(s, encoding="utf-8")
+    print("[49v32] 已改 " + path)
 
+VM = "app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt"
+FEED = "app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt"
+HOME = "app/src/main/java/com/github/avbox/osc/ui/page/DramaHomePage.kt"
+HIST = "app/src/main/java/com/github/avbox/osc/ui/page/DramaHistoryPage.kt"
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+CLS = "app/src/main/java/com/github/avbox/osc/ui/page/DramaClassifyPage.kt"
 
+edit(VM, [
+("""    data class FeedProgress(val positionMs: Long, val durationMs: Long)
+""",
+"""    data class FeedProgress(val positionMs: Long, val durationMs: Long)
 
+    // [49v32] 播放 UI 态：PAUSED 与 BUFFERING 拆开（点按反馈/缓冲转圈/失败兜底各走各的，不把缓冲误报成暂停）。
+    enum class DramaPlaybackUi { PLAYING, PAUSED, BUFFERING, ERROR, IDLE }
+"""),
+("""    val playing: StateFlow<Boolean> = _playing.asStateFlow()
+""",
+"""    val playing: StateFlow<Boolean> = _playing.asStateFlow()
+    // [49v32] 播放 UI 态流（500ms 轮询按 PlayState 推导；私有流＋只读投影）。
+    private val _playbackUi = MutableStateFlow(DramaPlaybackUi.IDLE)
+    val playbackUi: StateFlow<DramaPlaybackUi> = _playbackUi.asStateFlow()
+"""),
+("""        val engine = PlaybackService.peek() ?: return
+        val controller = engine.controller()
+        val playing = controller.vod() ?: return
+        val page = _pages.value.getOrNull(_currentIndex.value) ?: return
+        if (playing.id != page.vod.id || playing.sourceKey != page.vod.sourceKey ||
+            playing.playFlag != page.vod.playFlag
+        ) return
+""",
+"""        val engine = PlaybackService.peek() ?: run { _playbackUi.value = DramaPlaybackUi.IDLE; return }
+        val controller = engine.controller()
+        val playing = controller.vod() ?: run { _playbackUi.value = DramaPlaybackUi.IDLE; return }
+        val page = _pages.value.getOrNull(_currentIndex.value) ?: run { _playbackUi.value = DramaPlaybackUi.IDLE; return }
+        if (playing.id != page.vod.id || playing.sourceKey != page.vod.sourceKey ||
+            playing.playFlag != page.vod.playFlag
+        ) {
+            // [49v32] 引擎装的不是当前页（切页途中）：UI 态回 IDLE，不把上一部的失败/缓冲带到这一部。
+            _playbackUi.value = DramaPlaybackUi.IDLE
+            return
+        }
+"""),
+("""        _playing.value = state == PlayState.PLAYING || state == PlayState.BUFFERING
+""",
+"""        _playing.value = state == PlayState.PLAYING || state == PlayState.BUFFERING
+        // [49v32] UI 态推导：缓冲与暂停分开，ERROR/START_ABORT 走失败兜底。
+        _playbackUi.value = when (state) {
+            PlayState.PLAYING -> DramaPlaybackUi.PLAYING
+            PlayState.PAUSED, PlayState.COMPLETED, PlayState.PREPARED, PlayState.BUFFERED -> DramaPlaybackUi.PAUSED
+            PlayState.BUFFERING, PlayState.PREPARING -> DramaPlaybackUi.BUFFERING
+            PlayState.ERROR, PlayState.START_ABORT -> DramaPlaybackUi.ERROR
+            else -> DramaPlaybackUi.IDLE
+        }
+"""),
+("""    // [49v10] 底部控制行播放/暂停""",
+"""    // [49v32] 空页失败重试：清失败记录后重拉队列（单剧模式把 start 剧重新放回队首）；真实重拉，不是假按钮。
+    fun retryLoad() {
+        failedKeys.clear()
+        if (_singleDramaMode.value) startApplied = false
+        _loading.value = true
+        viewModelScope.launch { loadInitialQueue() }
+    }
 
+    // [49v10] 底部控制行播放/暂停"""),
+])
 
+edit(FEED, [
+("""import android.widget.Toast
+""",
+"""import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+"""),
+("""import androidx.compose.material3.CircularProgressIndicator
+""",
+"""import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+"""),
+("""import com.github.avbox.osc.ui.components.AVBoxOptionMenu
+""", ""),
+("""import kotlinx.coroutines.launch
+""",
+"""import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+"""),
+("""fun DramaFeedPage(
+    host: DramaFeedHost,
+    vm: DramaFeedViewModel,
+    bottomInset: Dp = 0.dp,
+) {
+""",
+"""fun DramaFeedPage(
+    host: DramaFeedHost,
+    vm: DramaFeedViewModel,
+    bottomInset: Dp = 0.dp,
+    // [49v32] 沉浸淡出通知宿主（独立页底栏跟随淡出；独立播放页无底栏，不传即空转）。
+    onImmersiveChange: (Boolean) -> Unit = {},
+) {
+"""),
+("""    val progress by vm.progress.collectAsStateWithLifecycle()
+""",
+"""    val progress by vm.progress.collectAsStateWithLifecycle()
+    // [49v32] 播放 UI 态（点按反馈/缓冲转圈/失败兜底）。
+    val playbackUi by vm.playbackUi.collectAsStateWithLifecycle()
+"""),
+("""    var menuExpanded by remember { mutableStateOf(false) }
+""",
+"""    var menuExpanded by remember { mutableStateOf(false) }
+    // [49v32] 沉浸淡出＋点按反馈状态：chromeVisible 控制标题/进度行显隐；tapShowPause 为中央图标形态（true 暂停图/false 播放图/null 不显示）。
+    var chromeVisible by remember { mutableStateOf(true) }
+    var interactSeq by remember { mutableStateOf(0) }
+    var tapShowPause by remember { mutableStateOf<Boolean?>(null) }
+    var tapSeq by remember { mutableStateOf(0) }
+    // [49v32] 播放中 3 秒无操作淡出标题/进度行（菜单/选集面板开着不淡；暂停时不淡，保证能操作）。
+    LaunchedEffect(interactSeq, playbackUi, menuExpanded, episodeSheetOpen) {
+        if (playbackUi == DramaFeedViewModel.DramaPlaybackUi.PLAYING && !menuExpanded && !episodeSheetOpen) {
+            delay(3000)
+            chromeVisible = false
+        }
+    }
+    LaunchedEffect(chromeVisible) { onImmersiveChange(!chromeVisible) }
+    // [49v32] 中央点按图标停留 0.5 秒后消失。
+    LaunchedEffect(tapSeq) {
+        if (tapSeq > 0) {
+            delay(500)
+            tapShowPause = null
+        }
+    }
+"""),
+("""        } else if (pages.isEmpty()) {
+            // [49v17] 空页只转圈（用户 2026-11-29 22:09 定：没内容也不出主体播放模式，三档空态文字全删）。
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(40.dp),
+                    color = Color.White,
+                )
+            }
+""",
+"""        } else if (pages.isEmpty()) {
+            // [49v32] 空页分加载中/失败终局：加载中转圈；加载完仍空给失败兜底＋真实重试（重拉队列），不再无限转圈假死。
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (loading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(40.dp),
+                        color = Color.White,
+                    )
+                } else {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            painter = painterResource(R.drawable.player_ic_menu_refresh),
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.7f),
+                            modifier = Modifier.size(48.dp),
+                        )
+                        Text(
+                            text = "网络开小差了，请重试",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.padding(top = 12.dp, bottom = 16.dp),
+                        )
+                        Button(onClick = { vm.retryLoad() }) {
+                            Text("重试")
+                        }
+                    }
+                }
+            }
+"""),
+("""                            .pointerInput(Unit) { detectTapGestures(onTap = { vm.togglePlayPause() }) },
+""",
+"""                            .pointerInput(playbackUi) {
+                                detectTapGestures(onTap = {
+                                    // [49v32] 点按：先唤出沉浸隐藏的标题/进度行/底栏；缓冲/失败时不切换播放（不把缓冲误报成暂停，失败走重试按钮）。
+                                    chromeVisible = true
+                                    interactSeq++
+                                    when (playbackUi) {
+                                        DramaFeedViewModel.DramaPlaybackUi.PLAYING -> {
+                                            tapShowPause = true
+                                            tapSeq++
+                                            vm.togglePlayPause()
+                                        }
+                                        DramaFeedViewModel.DramaPlaybackUi.PAUSED -> {
+                                            tapShowPause = false
+                                            tapSeq++
+                                            vm.togglePlayPause()
+                                        }
+                                        else -> Unit
+                                    }
+                                })
+                            },
+"""),
+("""            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+""",
+"""            // [49v32] 沉浸淡出：标题行＋简介＋进度行整块淡入淡出；隐藏时不渲染，触摸落回点按层唤出，不困人。
+            AnimatedVisibility(
+                visible = chromeVisible,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+"""),
+("""                        IconButton(onClick = { menuExpanded = true }) {
+""",
+"""                        IconButton(onClick = { menuExpanded = true; chromeVisible = true; interactSeq++ }) {
+"""),
+("""                        AVBoxOptionMenu(
+                            expanded = menuExpanded,
+                            options = listOf("选剧", "详情", if (collected) "已收藏" else "收藏"),
+                            selectedIndex = -1,
+                            onSelect = { index ->
+                                menuExpanded = false
+                                when (index) {
+                                    0 -> host.onFeedSelectDrama()
+                                    // [49v20] 详情：独立页只开简介 tab；推荐跳独立播放页（带当前集＋位置，新页开简介 tab），推荐 VM 不动。
+                                    1 -> { if (vm.singleDramaMode.value) { panelTabRequest = 1; vm.setEpisodeSheetOpen(true) } else { host.onFeedJumpToPlayer(1) } }
+                                    2 -> vm.toggleCollect()
+                                    else -> Unit
+                                }
+                            },
+                            onDismissRequest = { menuExpanded = false },
+                        )
+""",
+"""                        // [49v32] 菜单浮层改深色半透明（视频层不支持真毛玻璃，半透明压暗即可；不改共享 AVBoxOptionMenu）。
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false },
+                            containerColor = Color.Black.copy(alpha = 0.8f),
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(text = "选剧", color = Color.White) },
+                                onClick = { menuExpanded = false; host.onFeedSelectDrama() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(text = "详情", color = Color.White) },
+                                // [49v20] 详情：独立页只开简介 tab；推荐跳独立播放页（带当前集＋位置，新页开简介 tab），推荐 VM 不动。
+                                onClick = {
+                                    menuExpanded = false
+                                    if (vm.singleDramaMode.value) { panelTabRequest = 1; vm.setEpisodeSheetOpen(true) } else { host.onFeedJumpToPlayer(1) }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(text = if (collected) "已收藏" else "收藏", color = Color.White) },
+                                onClick = { menuExpanded = false; vm.toggleCollect() },
+                            )
+                        }
+"""),
+("""                        onValueChange = { dragFraction = it },
+""",
+"""                        onValueChange = { dragFraction = it; chromeVisible = true; interactSeq++ },
+"""),
+("""                    TextButton(onClick = { if (vm.singleDramaMode.value) vm.setEpisodeSheetOpen(true) else host.onFeedJumpToPlayer(0) }) {
+                        Text("选集", color = Color.White)
+                    }
+                }
+            }
+        }
+""",
+"""                    TextButton(onClick = { chromeVisible = true; interactSeq++; if (vm.singleDramaMode.value) vm.setEpisodeSheetOpen(true) else host.onFeedJumpToPlayer(0) }) {
+                        Text("选集", color = Color.White)
+                    }
+                }
+            }
+            }
+            // [49v32] 中央点按反馈大图标（半透明圆底＋播放/暂停图，淡入淡出，0.5 秒消失）。
+            AnimatedVisibility(
+                visible = tapShowPause != null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.Center),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(RoundedCornerShape(36.dp))
+                        .background(Color.Black.copy(alpha = 0.45f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(if (tapShowPause == true) R.drawable.player_ic_pause else R.drawable.player_ic_play),
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(36.dp),
+                    )
+                }
+            }
+            // [49v32] 缓冲转圈（与暂停拆开：缓冲时中央转圈，不显示播放图标误报）。
+            if (playbackUi == DramaFeedViewModel.DramaPlaybackUi.BUFFERING) {
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(40.dp),
+                    color = Color.White,
+                )
+            }
+            // [49v32] 播放失败兜底：中央图标＋文案＋重试（重试真实重建播放会话 playFeedItem）。
+            if (playbackUi == DramaFeedViewModel.DramaPlaybackUi.ERROR) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.player_ic_menu_refresh),
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.7f),
+                        modifier = Modifier.size(48.dp),
+                    )
+                    Text(
+                        text = "网络开小差了，请重试",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.padding(top = 12.dp, bottom = 16.dp),
+                    )
+                    Button(onClick = { chromeVisible = true; interactSeq++; host.playFeedItem() }) {
+                        Text("重试")
+                    }
+                }
+            }
+        }
+"""),
+("""        else -> "完本 " + total + "集"
+""",
+"""        // [49v32] 假完本修正：状态认不出只写共 N 集，有真实状态才写完本/更新至。
+        else -> "共 " + total + "集"
+"""),
+])
 
+edit(HOME, [
+("""import androidx.annotation.DrawableRes
+""",
+"""import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.animateFloatAsState
+"""),
+("""import androidx.compose.runtime.Composable
+""",
+"""import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+"""),
+("""import androidx.compose.ui.Modifier
+""",
+"""import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+"""),
+("""import androidx.compose.ui.graphics.Color
+""",
+"""import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.RoundedCornerShape
+"""),
+("""    val selectedTab = activity.selectedTab
+""",
+"""    val selectedTab = activity.selectedTab
+    // [49v32] 沉浸淡出：推荐 feed 播放中无操作时底栏跟随淡出，点按视频唤出；离开推荐 tab 立即恢复底栏，不困人。
+    var immersive by remember { mutableStateOf(false) }
+    LaunchedEffect(selectedTab) {
+        if (selectedTab != DramaHomeTab.RECOMMEND) immersive = false
+    }
+    val bottomBarAlpha by animateFloatAsState(
+        targetValue = if (immersive) 0f else 1f,
+        label = "dramaBottomBarAlpha",
+    )
+"""),
+("""            DramaHomeTab.RECOMMEND -> DramaFeedPage(
+                host = activity,
+                vm = vm,
+                bottomInset = 64.dp,
+            )
+""",
+"""            DramaHomeTab.RECOMMEND -> DramaFeedPage(
+                host = activity,
+                vm = vm,
+                bottomInset = 64.dp,
+                onImmersiveChange = { immersive = it },
+            )
+"""),
+("""                DramaHistoryPage(
+                    onEnterFeed = { item, episode, positionMs ->
+""",
+"""                DramaHistoryPage(
+                    // [49v32] 历史/收藏空状态「去剧库逛逛」真实跳剧库 tab。
+                    onOpenLibrary = { activity.selectHomeTab(DramaHomeTab.LIBRARY) },
+                    onEnterFeed = { item, episode, positionMs ->
+"""),
+("""        DramaHomeBottomBar(
+            modifier = Modifier.align(Alignment.BottomCenter),
+""",
+"""        DramaHomeBottomBar(
+            modifier = Modifier.align(Alignment.BottomCenter),
+            barAlpha = bottomBarAlpha,
+            enabled = !immersive,
+"""),
+("""private fun DramaHomeBottomBar(
+    modifier: Modifier = Modifier,
+    selectedTab: DramaHomeTab,
+    onSelect: (DramaHomeTab) -> Unit,
+    dark: Boolean,
+) {
+""",
+"""private fun DramaHomeBottomBar(
+    modifier: Modifier = Modifier,
+    selectedTab: DramaHomeTab,
+    onSelect: (DramaHomeTab) -> Unit,
+    dark: Boolean,
+    enabled: Boolean = true,
+    barAlpha: Float = 1f,
+) {
+"""),
+("""    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .background(backgroundColor),
+    ) {
+""",
+"""    Box(
+        modifier = modifier
+            .alpha(barAlpha)
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .background(backgroundColor),
+    ) {
+"""),
+("""                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable { onSelect(tab) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(tab.icon),
+                        contentDescription = tab.label,
+                        tint = if (selected) {
+                            selectedColor
+                        } else {
+                            contentColor.copy(alpha = 0.7f)
+                        },
+                        modifier = Modifier.size(24.dp),
+                    )
+                    Text(
+                        text = tab.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (selected) {
+                            selectedColor
+                        } else {
+                            contentColor.copy(alpha = 0.7f)
+                        },
+                    )
+                }
+""",
+"""                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable(enabled = enabled) { onSelect(tab) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    // [49v32] 底栏选中浅色底圈胶囊（图标＋文字整块进胶囊，深色页白 18%、浅色页 primaryContainer）。
+                    Column(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(
+                                if (selected) {
+                                    if (dark) Color.White.copy(alpha = 0.18f) else MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    Color.Transparent
+                                },
+                            )
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(tab.icon),
+                            contentDescription = tab.label,
+                            tint = if (selected) {
+                                if (dark) Color.White else MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                contentColor.copy(alpha = 0.7f)
+                            },
+                            modifier = Modifier.size(24.dp),
+                        )
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) {
+                                if (dark) Color.White else MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                contentColor.copy(alpha = 0.7f)
+                            },
+                        )
+                    }
+                }
+"""),
+])
+
+edit(HIST, [
+("""import androidx.compose.material3.LinearProgressIndicator
+""",
+"""import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.TextButton
+"""),
+("""fun DramaHistoryPage(
+    onEnterFeed: (SubDramaBridge.DramaItem, Int, Long) -> Unit,
+) {
+""",
+"""fun DramaHistoryPage(
+    onEnterFeed: (SubDramaBridge.DramaItem, Int, Long) -> Unit,
+    // [49v32] 空状态「去剧库逛逛」跳转（独立页传切剧库 tab；默认空转保旧调用）。
+    onOpenLibrary: () -> Unit = {},
+) {
+"""),
+("""                    historyRows.isEmpty() -> Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "暂无看过的短剧\\n在推荐里刷到的剧会记在这里",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+""",
+"""                    historyRows.isEmpty() -> DramaEmptyState(
+                        text = "暂无看过的短剧\\n在推荐里刷到的剧会记在这里",
+                        onOpenLibrary = onOpenLibrary,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    )
+"""),
+("""                    collectRows.isEmpty() -> Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "暂无收藏的短剧\\n在播放页 ⋯ 菜单里点收藏就能收到这里",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+""",
+"""                    collectRows.isEmpty() -> DramaEmptyState(
+                        text = "暂无收藏的短剧\\n在播放页 ⋯ 菜单里点收藏就能收到这里",
+                        onOpenLibrary = onOpenLibrary,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    )
+"""),
+("""// [49v21] 行显示数据""",
+"""// [49v32] 历史/收藏空状态：图标＋文案＋去剧库逛逛真实跳转（无独立搜索页，不编搜索空状态）。
+@Composable
+private fun DramaEmptyState(
+    text: String,
+    onOpenLibrary: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                painter = painterResource(R.drawable.ic_empty_record),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(64.dp),
+            )
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.padding(top = 12.dp, bottom = 8.dp),
+            )
+            TextButton(onClick = onOpenLibrary) {
+                Text("去剧库逛逛")
+            }
+        }
+    }
+}
+
+// [49v21] 行显示数据"""),
+("""                val watchedLabel = data.playedPercent?.let { stringResource(R.string.history_see_percent, it) }
+                val episodeLine = listOf(episodeLabel, watchedLabel.orEmpty())
+                    .filter { it.isNotEmpty() }
+                    .joinToString(" · ")
+""",
+"""                // [49v32] 历史信息去重：集数与百分比只在这一行出现一次（第N集 · 37%），进度条右端不再重复集数分数。
+                val watchedLabel = data.playedPercent?.let { it.toString() + "%" }
+                val episodeLine = listOf(episodeLabel, watchedLabel.orEmpty())
+                    .filter { it.isNotEmpty() }
+                    .joinToString(" · ")
+"""),
+("""                    if (eps != null) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(
+                                R.string.history_episode_progress,
+                                ((data.episodeIndex ?: 0) + 1).coerceIn(1, eps),
+                                eps,
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = barColor,
+                        )
+                    } else if (data.playedPercent != null) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.history_watched_percent, (barProgress * 100).roundToInt()),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = barColor,
+                        )
+                    }
+""",
+"""                    // [49v32] 右端只在没有百分比时补总集数，不与上一行重复。
+                    if (eps != null && data.playedPercent == null) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "共" + eps + "集",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = barColor,
+                        )
+                    }
+"""),
+])
+
+edit(PAGE, [
+("""import com.github.avbox.osc.ui.components.AppTopBarScaffold
+""",
+"""import com.github.avbox.osc.ui.components.AppTopBarScaffold
+import com.github.avbox.osc.ui.components.SkeletonBox
+import com.github.avbox.osc.ui.theme.filterChipColors
+"""),
+("""                            label = { Text(src.displayName) },
+                            shape = RoundedCornerShape(20.dp),
+                        )
+""",
+"""                            label = { Text(src.displayName) },
+                            shape = RoundedCornerShape(20.dp),
+                            // [49v32] Chip 全局统一一套选中/未选中样式（filterChipColors）。
+                            colors = MaterialTheme.colorScheme.filterChipColors(),
+                        )
+"""),
+("""                            label = { Text("推荐") },
+                            shape = RoundedCornerShape(20.dp),
+                        )
+""",
+"""                            label = { Text("推荐") },
+                            shape = RoundedCornerShape(20.dp),
+                            colors = MaterialTheme.colorScheme.filterChipColors(),
+                        )
+"""),
+("""                            label = { Text(cls.name) },
+                            shape = RoundedCornerShape(20.dp),
+                        )
+""",
+"""                            label = { Text(cls.name) },
+                            shape = RoundedCornerShape(20.dp),
+                            colors = MaterialTheme.colorScheme.filterChipColors(),
+                        )
+"""),
+("""                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+""",
+"""                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            // [49v32] 筛选行左缘对齐：补 navStart，与源/分类行和网格左缘一致（16dp＋导航占位）。
+                            .padding(start = 16.dp + navStart, end = 16.dp),
+"""),
+("""                !loaded || loading -> Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "加载中…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+""",
+"""                // [49v32] 剧库骨架屏替代转圈/文字（主体 SkeletonBox 闪烁，海报 3:4＋标题行占位撑开布局）。
+                !loaded || loading -> LazyVerticalGrid(
+                    columns = GridCells.Adaptive(88.dp),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 16.dp + navStart,
+                        end = 16.dp,
+                        top = 12.dp,
+                        bottom = 24.dp + navBottom,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                    userScrollEnabled = false,
+                ) {
+                    items(9) {
+                        Column {
+                            SkeletonBox(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(3f / 4f),
+                                shape = MaterialTheme.shapes.medium,
+                            )
+                            Spacer(modifier = Modifier.height(7.dp))
+                            SkeletonBox(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.8f)
+                                    .height(14.dp),
+                                shape = RoundedCornerShape(4.dp),
+                            )
+                        }
+                    }
+                }
+"""),
+("""            .background(if (selected) colors.primaryContainer else Color.Transparent)
+            .border(1.dp, if (selected) colors.primaryContainer else colors.outline, RoundedCornerShape(13.dp))
+""",
+"""            .background(if (selected) colors.primaryContainer else Color.Transparent)
+            .border(1.dp, if (selected) colors.primaryContainer else colors.outline, RoundedCornerShape(13.dp))
+            // [49v32] 小分类 chip 与全局 Chip 同一套选中语义（选中 primaryContainer 底＋onPrimaryContainer 字，见下方 Text）。
+"""),
+("""        Text(
+            text = label,
+            fontSize = 12.sp,
+            color = colors.onSurfaceVariant,
+            maxLines = 1,
+        )
+""",
+"""        Text(
+            text = label,
+            fontSize = 12.sp,
+            color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+            maxLines = 1,
+        )
+"""),
+])
+
+edit(CLS, [
+("""import androidx.compose.foundation.layout.padding
+""",
+"""import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+"""),
+("""import androidx.compose.material3.Checkbox
+""",
+"""import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+"""),
+("""import androidx.compose.ui.Modifier
+""",
+"""import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+"""),
+("""import com.github.avbox.osc.ui.SubDramaBridge
+""",
+"""import com.github.avbox.osc.R
+import com.github.avbox.osc.ui.SubDramaBridge
+"""),
+("""            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "短剧源归类",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+""",
+"""            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .padding(16.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // [49v32] 归类页补返回钮（左上角标准返回，真实关闭 Dialog；不再只能靠系统返回键）。
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_arrow_left),
+                            contentDescription = "返回",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    Text(
+                        text = "短剧源归类",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+"""),
+])
+print("[49v32] 全部文件已改")
+PYEOF49V32
+fi
+
+# === 49 v32 收尾断言 ===
+grep -q '49v32' "$FEED_PAGE" || die "[49v32] 收尾：feed 页无 49v32 标记"
+grep -q 'DramaPlaybackUi' "$FEED_VM" || die "[49v32] 收尾：VM 无播放 UI 态拆分"
+grep -q 'fun retryLoad()' "$FEED_VM" || die "[49v32] 收尾：VM 无真实重试"
+grep -q 'tapShowPause' "$FEED_PAGE" || die "[49v32] 收尾：点按反馈图标缺失"
+grep -q 'host.playFeedItem()' "$FEED_PAGE" || die "[49v32] 收尾：失败重试未接 playFeedItem"
+grep -q 'containerColor = Color.Black.copy(alpha = 0.8f)' "$FEED_PAGE" || die "[49v32] 收尾：菜单未半透明"
+[ "$(grep -c 'else -> "完本 "' "$FEED_PAGE")" = "0" ] || die "[49v32] 收尾：假完本还在"
+grep -q 'onImmersiveChange' "$HOME_PAGE" || die "[49v32] 收尾：底栏沉浸淡出未接线"
+grep -q 'DramaEmptyState' "$HISTORY_PAGE" || die "[49v32] 收尾：空状态缺失"
+grep -q 'SkeletonBox' "$PAGE" || die "[49v32] 收尾：剧库骨架屏缺失"
+grep -q 'filterChipColors' "$PAGE" || die "[49v32] 收尾：Chip 未统一"
+grep -q 'ic_arrow_left' "$CLASSIFY" || die "[49v32] 收尾：归类返回钮缺失"
+info "[49v32] 短剧最终清单完成"
