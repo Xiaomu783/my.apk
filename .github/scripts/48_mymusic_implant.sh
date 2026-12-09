@@ -1,4 +1,6 @@
 #!/bin/bash
+# [48v30] pin 升上游 a7dbb288（Fork 已同步）：启动自动播放上次进度、最近播放
+#   Apple 整曲卡死修；移植卡文案同步新 SHA。
 # [48v29] 审计建议项：音质降档顺位全景声、换源按音质 8s 截止、预取不依赖淡化、
 #   控制台队列入口、播放岛前台隐藏、音乐 tab 一步直达、QuickJS 文案对齐+漂移断言、
 #   人声分离模型固定提交+SHA-256/ORT CRC、迷你播放器文案清理。启动屏跟随主题做不到未动。
@@ -62,7 +64,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 AVBOX_DIR="${REPO_ROOT}/avbox"
 MYMUSIC_SRC="${REPO_ROOT}/mymusic-src"
-MYMUSIC_SHA="452edb8023cd389abddef5fbed03371b88961d6f"
+MYMUSIC_SHA="a7dbb28812ee1f60492efe99a0de642da5e7f009" # [48v30] pin 升上游最新（启动自动续播+Apple 卡死修）
 MYMUSIC_TARBALL="https://github.com/Xiaomu783/myMusic/archive/${MYMUSIC_SHA}.tar.gz" # [48v26] 自有 Fork，上游删库不影响构建
 
 die() { echo "[48] ERROR: $*" >&2; exit 1; }
@@ -3817,16 +3819,23 @@ def load(rel):
 rel = "app/src/main/java/com/github/mytv/music/ui/settings/AboutScreen.kt"
 p, s = load(rel)
 if "[48v28]" in s:
-    if "myMusic v1.1.156 @ 452edb80" not in s: die("AboutScreen 已有 v28 标记但移植卡新文案缺失")
+    if "myMusic @ a7dbb288" not in s:
+        # [48v30] 已打 v28 的树升 pin：旧 SHA 文案换新
+        for o, n in [("myMusic v1.1.156 @ 452edb80", "myMusic @ a7dbb288"),
+                     ("源码 Xiaomu783/myMusic Fork，v1.1.156 @ 452edb80", "源码 Xiaomu783/myMusic Fork，@ a7dbb288（v1.1.156 后 2 提交）")]:
+            if s.count(o) != 1: die("AboutScreen 旧移植卡文案出现次数 != 1：" + o[:40])
+            s = s.replace(o, n)
+        p.write_text(s, encoding="utf-8")
+        print("[48v30] AboutScreen 移植卡已升新 SHA")
     if 'title = "GitHub 镜像源",' in s: die("AboutScreen 已有 v28 标记但镜像源行仍在")
     print("[48v28] AboutScreen 已修，跳过")
 else:
     pairs = [
         ('/** [48v2] 移植说明静态卡片', '/** [48v2][48v28] 移植说明静态卡片'),
         ('"myMusic @ 1c14ca28 · 植入 my.apk"',
-         '"myMusic v1.1.156 @ 452edb80 · 植入 HarBox"'),
+         '"myMusic @ a7dbb288 · 植入 HarBox"'),
         ('Text("· 本页 myMusic 由 HarBox 主体植入（源码 mytv-android/myMusic @ 1c14ca28），与原有音乐专区并存，互不影响。", style = MaterialTheme.typography.bodyMedium, color = content)',
-         'Text("· 本页 myMusic 由 HarBox 主体植入（源码 Xiaomu783/myMusic Fork，v1.1.156 @ 452edb80）。", style = MaterialTheme.typography.bodyMedium, color = content)'),
+         'Text("· 本页 myMusic 由 HarBox 主体植入（源码 Xiaomu783/myMusic Fork，@ a7dbb288（v1.1.156 后 2 提交））。", style = MaterialTheme.typography.bodyMedium, color = content)'),
     ]
     for old, new in pairs:
         if s.count(old) != 1: die("AboutScreen 锚点出现次数 != 1：" + old[:40])
