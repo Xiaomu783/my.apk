@@ -20459,3 +20459,379 @@ grep -q "49v38" "$BRIDGE" || die "[49v38] 收尾：桥接标记缺失"
 grep -q "49v38" "$FEED_VM" || die "[49v38] 收尾：VM标记缺失"
 grep -q "49v38" "$FEED_PAGE" || die "[49v38] 收尾：feed页标记缺失"
 info "[49v38] 短剧复检整改完成"
+
+# === 49 v39 短剧复查整改（2026-12-09 用户定修，8 项必须整改）：type4真超时预算/收集清理invokeOnCompletion同锁/预热不劫持会话/hasMore同锁/换线路真有界/手动暂停主路径守卫/收藏destroy全取消/选剧点卡hostResume配对 ===
+python3 <<'PYEOF49V39'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v39] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+FILES = {
+    "bridge": "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt",
+    "vm": "app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt",
+    "page": "app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt",
+    "host": "app/src/main/java/com/github/avbox/osc/ui/DramaFeedHost.kt",
+    "feedact": "app/src/main/java/com/github/avbox/osc/ui/DramaFeedActivity.kt",
+}
+texts = {}
+for key, rel in FILES.items():
+    p = pathlib.Path(rel)
+    if not p.is_file():
+        fail("missing " + rel)
+    texts[key] = p.read_text(encoding="utf-8")
+
+already = {key: "[49v39]" in text for key, text in texts.items()}
+
+def rep(key, old, new, label):
+    if already[key]:
+        return
+    if texts[key].count(old) != 1:
+        fail(label + " anchor count=" + str(texts[key].count(old)) + " != 1")
+    texts[key] = texts[key].replace(old, new, 1)
+
+# ===== 1) type4 真超时预算：预算秒数传 getFixUrl + BoundedCall 有界等待 =====
+rep("bridge", '''    // [49v38] type4 extend 解包加超时：getFixUrl 是阻塞调用，超时先放行调用方（底层线程自行收尾），
+    // 不让慢 extend 把 home/category 整段挂死在预算之外。
+    private suspend fun resolveExtend(
+        bean: com.github.avbox.osc.bean.SourceBean,
+        timeoutMs: Long,
+    ): String? = withTimeoutOrNull(timeoutMs.coerceAtLeast(1L)) {
+        withContext(Dispatchers.IO) {
+            SourceHelper.getFixUrl(extendCache, gsonForExtend, bean.ext, bean.playTimeoutSeconds().toLong())
+        }
+    }
+''', '''    // [49v39] type4 extend 真超时：预算秒数传给 getFixUrl（原传播放超时默认 15s、钳 5-60s，
+    // 远超 feed 预算，withTimeoutOrNull 包阻塞 future.get 也放不走调用方）；整调用再走
+    // BoundedCall 有界等待，超时返回 null 放行调用方，不把 home/category 挂死在预算之外。
+    private suspend fun resolveExtend(
+        bean: com.github.avbox.osc.bean.SourceBean,
+        timeoutMs: Long,
+    ): String? = withContext(Dispatchers.IO) {
+        val budgetSec = ((timeoutMs + 999L) / 1000L).coerceAtLeast(1L)
+        BoundedCall.call(Callable<String?> {
+            SourceHelper.getFixUrl(extendCache, gsonForExtend, bean.ext, budgetSec)
+        }, timeoutMs.coerceAtLeast(1L), "drama-extend-" + (bean.key ?: ""))
+    }
+''', "1 resolveExtend budget")
+
+# ===== 3) 预热不劫持会话：drainedGen==gen 单独即拦 + 拉取前复查 =====
+rep("bridge", '''    @Synchronized
+    fun prewarmFeed() {
+''', '''    // [49v39] feed 会话判定：本代次池已被 append 吃过（drainedGen==gen）单独即算会话进行中，
+    // 不再要求池内有货/收集在途——池吃空、收集收尾的会话同样不能被预热换代清池劫持，
+    // 否则 VM 下一次 append 吃到预热溢出（重复/错位、游标对不上）。
+    private fun feedSessionActive(): Boolean = synchronized(feedOverflowLock) {
+        feedOverflowDrainedGen == feedOverflowGen
+    }
+
+    @Synchronized
+    fun prewarmFeed() {
+''', "3 feedSessionActive helper")
+rep("bridge", '''        // [49v38] feed 会话进行中（本代次池已被 append 吃过且仍有存货/收集在途）不预热：
+        // 预热重拉首批会清池作废续拉；脱节缓存等进页时走正常加载重拉重建池。
+        val sessionActive = synchronized(feedOverflowLock) {
+            feedOverflowDrainedGen == feedOverflowGen &&
+                (feedOverflow.isNotEmpty() || (feedOverflowPendingByGen[feedOverflowGen] ?: 0) > 0)
+        }
+        if (sessionActive) return
+''', '''        // [49v38][49v39] feed 会话进行中不预热：预热重拉首批会清池作废续拉；
+        // 脱节缓存等进页时走正常加载重拉重建池。
+        if (feedSessionActive()) return
+''', "3 prewarm guard")
+rep("bridge", '''                withTimeoutOrNull(3000L) { gate.await() }
+                val feed = loadFeedDramasInternal(0, 6)
+''', '''                withTimeoutOrNull(3000L) { gate.await() }
+                // [49v39] 拉取前复查：3s 延迟门内开始的会话同样不劫持（守卫在门前查不够）。
+                if (feedSessionActive()) return@launch
+                val feed = loadFeedDramasInternal(0, 6)
+''', "3 prewarm recheck")
+
+# ===== 2) 收集清理 invokeOnCompletion + 登记同锁；4) received 入池同锁 =====
+rep("bridge", '''                synchronized(feedOverflowLock) {
+                    feedOverflowPendingByGen[gen] = (feedOverflowPendingByGen[gen] ?: 0) + 1
+                }
+                val job = feedScope.launch {
+                    try {
+                        // [49v38] 后台收集总时限 15s：超时即停并取消生产者，
+                        // 不让慢/挂死生产者把 pending 与 hasMore 永久挂住。
+                        withTimeoutOrNull(15000L) {
+                            for (batch in channel) {
+                                windowState.received.incrementAndGet()
+                                synchronized(feedOverflowLock) {
+                                    if (feedOverflowGen == gen && feedOverflowFingerprint == fingerprint) {
+                                        for (item in batch) {
+                                            if (seen.add(item.sourceKey + "|" + item.id)) {
+                                                feedOverflow.addLast(item)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        // [49v38] 代次作废/取消即停，池内已有部分仍可吃。
+                    } finally {
+                        windowState.collectorDone = true
+                        producers.forEach { it.cancel() }
+                        closer.cancel()
+                        synchronized(feedOverflowLock) {
+                            val left = (feedOverflowPendingByGen[gen] ?: 1) - 1
+                            if (left <= 0) feedOverflowPendingByGen.remove(gen)
+                            else feedOverflowPendingByGen[gen] = left
+                        }
+                    }
+                }
+                // [49v38] 多槽位登记：每窗一个收集 job 按代次入表，不再单槽覆盖丢等。
+                synchronized(feedOverflowLock) {
+                    if (job.isActive) {
+                        feedOverflowJobsByGen.getOrPut(gen) { mutableListOf() }.add(job)
+                    }
+                }
+''', '''                // [49v39] pending 递增、job 登记、清理挂载全在同一把锁内：换代取消赶在
+                // 协程首次执行前时，finally 不会跑，清理改挂 invokeOnCompletion（取消/完成
+                // 都触发），pending 不再永不递减、生产者不再永不取消、hasMore 不再永久 true。
+                synchronized(feedOverflowLock) {
+                    feedOverflowPendingByGen[gen] = (feedOverflowPendingByGen[gen] ?: 0) + 1
+                    val job = feedScope.launch {
+                        try {
+                            // [49v38] 后台收集总时限 15s：超时即停并取消生产者，
+                            // 不让慢/挂死生产者把 pending 与 hasMore 永久挂住。
+                            withTimeoutOrNull(15000L) {
+                                for (batch in channel) {
+                                    synchronized(feedOverflowLock) {
+                                        // [49v39] received 与入池同锁：hasMore 取锁判窗时
+                                        // 不再有 received 已增、剧未入池的间隙误判到底。
+                                        windowState.received.incrementAndGet()
+                                        if (feedOverflowGen == gen && feedOverflowFingerprint == fingerprint) {
+                                            for (item in batch) {
+                                                if (seen.add(item.sourceKey + "|" + item.id)) {
+                                                    feedOverflow.addLast(item)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (e: CancellationException) {
+                            // [49v38] 代次作废/取消即停，池内已有部分仍可吃。
+                        }
+                    }
+                    // [49v38] 多槽位登记：每窗一个收集 job 按代次入表，不再单槽覆盖丢等。
+                    feedOverflowJobsByGen.getOrPut(gen) { mutableListOf() }.add(job)
+                    job.invokeOnCompletion {
+                        windowState.collectorDone = true
+                        producers.forEach { it.cancel() }
+                        closer.cancel()
+                        synchronized(feedOverflowLock) {
+                            val left = (feedOverflowPendingByGen[gen] ?: 1) - 1
+                            if (left <= 0) feedOverflowPendingByGen.remove(gen)
+                            else feedOverflowPendingByGen[gen] = left
+                            feedOverflowJobsByGen[gen]?.remove(job)
+                            if (feedOverflowJobsByGen[gen]?.isEmpty() == true) {
+                                feedOverflowJobsByGen.remove(gen)
+                            }
+                        }
+                    }
+                }
+''', "2 collector cleanup")
+
+# ===== 4) 前台 received 在 batch 落地后才增 =====
+rep("bridge", '''                            windowLoop@ for (batch in channel) {
+                                windowState.received.incrementAndGet()
+                                var batchIndex = 0
+''', '''                            windowLoop@ for (batch in channel) {
+                                var batchIndex = 0
+''', "4 foreground received defer")
+rep("bridge", '''                                        break@windowLoop
+                                    }
+                                }
+                            }
+                            windowDrained = !limitReached
+''', '''                                        // [49v39] batch 全部落地（进 out 或入池）后才计 received，
+                                        // hasMore 不在间隙误判本窗到底、池中剧不搁浅。
+                                        windowState.received.incrementAndGet()
+                                        break@windowLoop
+                                    }
+                                }
+                                windowState.received.incrementAndGet()
+                            }
+                            windowDrained = !limitReached
+''', "4 foreground received after batch")
+
+# ===== 5) 换线路真有界：adopt/一帧 PLAYING 不清账，持续播 5s 才清 =====
+rep("vm", '''    private val lineExhaustedRounds = mutableMapOf<String, Int>()
+''', '''    private val lineExhaustedRounds = mutableMapOf<String, Int>()
+    // [49v39] 条目5：持续 PLAYING 起始时刻（roundKey -> ms），满 5s 才清耗尽轮次。
+    private val linePlayingSinceMs = mutableMapOf<String, Long>()
+''', "5 playing since field")
+rep("vm", '''        resolved[page.dramaKey] = adopted
+        currentVod = adopted
+        lineExhaustedRounds.remove(page.dramaKey + "|" + _liveEpisodeIndex.value)
+        recordedKey = null
+''', '''        resolved[page.dramaKey] = adopted
+        currentVod = adopted
+        // [49v39] 条目5：收养不清耗尽轮次。引擎自动逐线换线每线都被收养清账时，
+        // VM 换线轮次永远到不了上限、无限循环换线；清账只认持续播放满 5s（poll 内）。
+        recordedKey = null
+''', "5 adopt no clear")
+rep("vm", '''        // [49v38] 条目10：真播起来清线路耗尽轮次，下次失败可再换一轮。
+        if (state == PlayState.PLAYING) lineExhaustedRounds.remove(page.dramaKey + "|" + liveEp)
+''', '''        // [49v39] 条目5：持续 PLAYING 满 5s 才清线路耗尽轮次（播一帧就清账会让
+        // 换线有界一轮不成立）；非 PLAYING 即断开持续计时。
+        val roundKey = page.dramaKey + "|" + liveEp
+        if (state == PlayState.PLAYING) {
+            val since = linePlayingSinceMs.getOrPut(roundKey) { System.currentTimeMillis() }
+            if (System.currentTimeMillis() - since >= 5000L) {
+                lineExhaustedRounds.remove(roundKey)
+                linePlayingSinceMs.remove(roundKey)
+            }
+        } else {
+            linePlayingSinceMs.remove(roundKey)
+        }
+''', "5 sustained playing clear")
+
+# ===== 6) 手动暂停主路径守卫：detail 解出不无条件 emitPlay =====
+rep("vm", '''        val page = _pages.value.getOrNull(_currentIndex.value)
+        if (page != null && page.dramaKey == key) {
+            emitPlay() // [49v38] 条目11：带代次+当前剧身份，旧回包的播放命令不误播新剧
+        }
+''', '''        val page = _pages.value.getOrNull(_currentIndex.value)
+        // [49v39] 条目6：手动暂停主路径守卫。推荐暂停后跳独立页，detail 解出原先
+        // 无条件 emitPlay 直接出声（ensurePlaying 守卫拦不到这条）；同剧同集手动
+        // 暂停标记在时不发播放命令，用户点播放/换集清标记后照常。
+        if (page != null && page.dramaKey == key && !isManuallyPausedForCurrent()) {
+            emitPlay() // [49v38] 条目11：带代次+当前剧身份，旧回包的播放命令不误播新剧
+        }
+''', "6 manual pause guard")
+
+# ===== 7) 收藏 destroy 全取消 + 入队守卫 =====
+rep("vm", '''    private var collectTail: Job? = null
+    private val collectQueueLock = Any()
+''', '''    private var collectTail: Job? = null
+    private val collectQueueLock = Any()
+    // [49v39] 条目7：收藏链全部在途 job 登记表，destroy 整表取消（原先只取消链尾，
+    // 前驱是兄弟 job 非链尾子 job，排队旧写照常落盘）。
+    private val collectJobs = mutableSetOf<Job>()
+''', "7 collect jobs field")
+rep("vm", '''    private fun enqueueCollect(block: suspend () -> Unit) {
+        synchronized(collectQueueLock) {
+            val prev = collectTail
+            collectTail = viewModelScope.launch(Dispatchers.IO) {
+                prev?.join()
+                block()
+            }
+        }
+    }
+''', '''    private fun enqueueCollect(block: suspend () -> Unit) {
+        synchronized(collectQueueLock) {
+            // [49v39] 条目7：destroy 后入队直接丢弃，不再落盘/回写状态/弹 toast；
+            // destroy 后复用（start/jump/retry 置 destroyed=false）新链与旧链不并行。
+            if (destroyed) return
+            val prev = collectTail
+            val job = viewModelScope.launch(Dispatchers.IO) {
+                prev?.join()
+                block()
+            }
+            collectTail = job
+            collectJobs.add(job)
+            job.invokeOnCompletion {
+                synchronized(collectQueueLock) { collectJobs.remove(job) }
+            }
+        }
+    }
+''', "7 enqueue guard")
+rep("vm", '''        collectGen++
+        synchronized(collectQueueLock) {
+            collectTail?.cancel()
+            collectTail = null
+        }
+''', '''        collectGen++
+        synchronized(collectQueueLock) {
+            // [49v39] 条目7：整表取消全部排队/在途收藏 job，不只链尾。
+            collectJobs.forEach { it.cancel() }
+            collectJobs.clear()
+            collectTail = null
+        }
+''', "7 destroy cancel all")
+
+# ===== 8) 选剧点卡 hostResume 配对 =====
+rep("host", '''    fun onFeedJumpToPlayer(panelTab: Int) {}
+''', '''    fun onFeedJumpToPlayer(panelTab: Int) {}
+    // [49v39] 条目8：选剧列表关闭回调（点卡/返回都走），与打开时 hostPause 配对恢复；
+    // 独立页开列表才 hostPause，默认空实现，推荐页切 tab 不受影响。
+    fun onFeedListClosed() {}
+''', "8 host callback")
+rep("feedact", '''    override fun onFeedSelectDrama() {
+        // [49v38] 13 打开选剧列表先暂停（原先列表盖住 feed 但声音继续）；hostPause 记 lifecyclePaused，关列表 hostResume 只恢复原本在播的。
+        playContainer?.hostPause()
+        vm.setShowList(true)
+    }
+''', '''    override fun onFeedSelectDrama() {
+        // [49v38] 13 打开选剧列表先暂停（原先列表盖住 feed 但声音继续）；hostPause 记 lifecyclePaused，关列表 hostResume 只恢复原本在播的。
+        playContainer?.hostPause()
+        vm.setShowList(true)
+    }
+
+    // [49v39] 条目8：列表点卡关闭也 hostResume 配对（原先只有返回键关列表恢复，
+    // 点卡关列表 lifecyclePaused/hostSuspended 残留，缓冲中开列表关后不恢复）。
+    override fun onFeedListClosed() {
+        playContainer?.hostResume()
+    }
+''', "8 feedact resume")
+rep("page", '''                onEnterFeed = { item ->
+                    if (item != null) {
+                        vm.jumpToDrama(item)
+                    }
+                    vm.setShowList(false)
+                },
+''', '''                onEnterFeed = { item ->
+                    if (item != null) {
+                        vm.jumpToDrama(item)
+                    }
+                    vm.setShowList(false)
+                    // [49v39] 条目8：点卡关列表通知宿主 hostResume，与打开时 hostPause 配对。
+                    host.onFeedListClosed()
+                },
+''', "8 page notify")
+
+checks = [
+    ("bridge", "BoundedCall.call(Callable<String?>", "1 bounded extend"),
+    ("bridge", "budgetSec", "1 budget seconds"),
+    ("bridge", "feedSessionActive", "3 session helper"),
+    ("bridge", "job.invokeOnCompletion", "2 invokeOnCompletion"),
+    ("vm", "linePlayingSinceMs", "5 sustained"),
+    ("vm", "!isManuallyPausedForCurrent()", "6 pause guard"),
+    ("vm", "collectJobs.forEach", "7 cancel all"),
+    ("host", "onFeedListClosed", "8 host"),
+    ("feedact", "override fun onFeedListClosed", "8 act"),
+    ("page", "host.onFeedListClosed()", "8 page"),
+]
+for key, needle, label in checks:
+    if needle not in texts[key]:
+        fail("post-assert missing: " + label)
+for key, text in texts.items():
+    if "[49v39]" not in text:
+        fail("post-assert missing marker: " + key)
+    for a, b in [("(", ")"), ("{", "}"), ("[", "]")]:
+        if text.count(a) != text.count(b):
+            fail("bracket imbalance " + key + " " + a + b)
+    for line in text.splitlines():
+        if "//" in line:
+            after = line.split("//", 1)[1]
+            # 注释后出现代码分隔符即疑似注释吃代码（字符串内 // 已知形态除外）
+            if "49v39" in after and (after.rstrip().endswith(",") or after.rstrip().endswith(")")):
+                fail("comment eats delimiter: " + line.strip()[:120])
+
+for key, rel in FILES.items():
+    p = pathlib.Path(rel)
+    if p.read_text(encoding="utf-8") != texts[key]:
+        p.write_text(texts[key], encoding="utf-8", newline="\n")
+print("[49v39] applied to " + str(len(FILES)) + " files")
+PYEOF49V39
+grep -q "49v39" "$BRIDGE" || die "[49v39] 收尾：桥接标记缺失"
+grep -q "49v39" "$FEED_VM" || die "[49v39] 收尾：VM标记缺失"
+grep -q "49v39" "$FEED_PAGE" || die "[49v39] 收尾：feed页标记缺失"
+info "[49v39] 短剧复查整改完成"
