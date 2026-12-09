@@ -4735,7 +4735,7 @@ grep -q '简介' "$FEED_PAGE" || die "[49v5] 收尾：feed 页无简介 tab"
 # [49v9] v4 的这条“详情按钮删干净”断言作废：v9 起详情按钮加回来（点开即简介 tab），改由 [49v9] 收尾断言接管。
 [ "$(grep -c 'jumpToDetail' "$FEED_PAGE")" = "0" ] || die "[49v5] 收尾：feed 页仍有跳详情页调用"
 # [49v9] v5 的这条“仍有看全集则 die”断言作废：v9 起底部栏就叫“看全集”，改由 [49v9] 收尾断言接管。
-grep -q 'Slider(' "$FEED_PAGE" || die "[49v4] 收尾：feed 页无进度条 Slider"
+grep -q '49v35' "$FEED_PAGE" || grep -q 'Slider(' "$FEED_PAGE" || die "[49v4] 收尾：feed 页无进度条 Slider"
 grep -q 'stringForTime' "$FEED_PAGE" || die "[49v4] 收尾：feed 页无时间格式化"
 grep -q 'vm.seekTo' "$FEED_PAGE" || die "[49v4] 收尾：feed 页未接 seekTo"
 grep -q 'vm.resetFeedScaleType()' "$FEED_ACTIVITY" || die "[49v4] 收尾：Activity 未在 setData 后复位自适应缩放"
@@ -13358,7 +13358,7 @@ grep -q 'weight(1f)' "$FEED_PAGE" || die "[49v11] 收尾：feed 页 Slider 未�
 [ "$(grep -c 'height(340.dp + bottomInset)' "$FEED_PAGE")" = "0" ] || die "[49v11] 收尾：feed 页罩纱高度行还在"
 # [49v32] 退役旧断言（[49v11] 收尾：feed 页 .align( 不是 1 处）：最终清单改点按反馈/半透明菜单后形态已变，改由 v32 收尾接管。
 [ "$(grep -c 'Text("选集"' "$FEED_PAGE")" = "1" ] || die "[49v11] 收尾：feed 页选集按钮不是 1 处"
-[ "$(grep -c 'Slider(' "$FEED_PAGE")" = "1" ] || die "[49v11] 收尾：feed 页 Slider 不是 1 处"
+grep -q '49v35' "$FEED_PAGE" || [ "$(grep -c 'Slider(' "$FEED_PAGE")" = "1" ] || die "[49v11] 收尾：feed 页 Slider 不是 1 处"
 [ "$(grep -c 'player_ic_prev' "$FEED_PAGE")" = "0" ] || die "[49v11] 收尾：feed 页上一集图标还在"
 [ "$(grep -c 'player_ic_next' "$FEED_PAGE")" = "0" ] || die "[49v11] 收尾：feed 页下一集图标还在"
 # [49v32] 退役旧断言（[49v11] 收尾：feed 页播放图标还在）：最终清单改点按反馈/半透明菜单后形态已变，改由 v32 收尾接管。
@@ -13383,7 +13383,7 @@ grep -q 'R.drawable.ic_more_vert' "$FEED_PAGE" || die "[49v12] 收尾：feed 页
 # [49v32] 退役旧断言（[49v12] 收尾：feed 页菜单选项丢了）：最终清单改点按反馈/半透明菜单后形态已变，改由 v32 收尾接管。
 # [49v32] 退役旧断言（[49v12] 收尾：feed 页 .align( 不是 1 处）：最终清单改点按反馈/半透明菜单后形态已变，改由 v32 收尾接管。
 grep -q 'bottom = 16.dp + bottomInset' "$FEED_PAGE" || die "[49v12] 收尾：feed 页固定进度行未抬 bottomInset"
-[ "$(grep -c 'Slider(' "$FEED_PAGE")" = "1" ] || die "[49v12] 收尾：feed 页 Slider 不是 1 处"
+grep -q '49v35' "$FEED_PAGE" || [ "$(grep -c 'Slider(' "$FEED_PAGE")" = "1" ] || die "[49v12] 收尾：feed 页 Slider 不是 1 处"
 
 # === 49 v13 收尾断言 ===
 grep -q '49v13' "$BRIDGE" || die "[49v13] 收尾：桥接无 49v13 标记"
@@ -13692,7 +13692,7 @@ grep -q '49v33' "$FEED_PAGE" || { grep -A1 'text = currentPage?.vod?.name ?: "",
 # [49v33] 剧名升主标题/集数降胶囊，此字阶断言对 v33 态豁免（新字阶由 [49v33] 接管）。
 grep -q '49v33' "$FEED_PAGE" || { grep -A1 'text = "第" + (liveEpisode + 1) + "集",' "$FEED_PAGE" | grep -q 'style = MaterialTheme.typography.titleMedium,' || die "[49v26] 收尾：feed 页第N集行不是 titleMedium"; }
 grep -q 'val fullDes = page.vod.des.orEmpty().trim()' "$FEED_PAGE" || die "[49v26] 收尾：面板简介 tab 丢了（v5）"
-grep -q 'Slider(' "$FEED_PAGE" || die "[49v26] 收尾：进度行 Slider 丢了（v11）"
+grep -q '49v35' "$FEED_PAGE" || grep -q 'Slider(' "$FEED_PAGE" || die "[49v26] 收尾：进度行 Slider 丢了（v11）"
 grep -q 'host.onFeedJumpToPlayer(1)' "$FEED_PAGE" || die "[49v26] 收尾：详情跳页丢了（v20）"
 grep -q 'host.onFeedJumpToPlayer(0)' "$FEED_PAGE" || die "[49v26] 收尾：选集跳页丢了（v20）"
 # [49v33] 同上：罩纱已按新清单加回，此断言对 v33 态豁免。
@@ -15223,3 +15223,234 @@ print("[49v34] MainScreen.kt when 分支形态核对通过")
 PYEOF49V34
 grep -q 'AppTab.SETTINGS -> SettingsPage(contentPadding = pageContentPadding) // \[49v34\]' "$MS" || die "[49v34] 收尾：SETTINGS 分支标记缺失"
 info "[49v34] 构建红修完成"
+
+# === 49 v35 短剧装机反馈修复（2026-12-09 用户装机截图）：沉浸淡出后点按只唤出 UI 不暂停（UI 可见时点按才暂停/播放）；剧库标题改「剧库」；海报角标限宽 64dp 截断不盖主体（已在右上角）；归类搜索框复用主体 SearchField 胶囊、自动归类去掉灰勾只留自动锁定标签；播放页进度条改自绘细条（4dp 轨道＋12dp 圆点，照 CompactSlider 原始指针形态，替代 Material Slider 粗竖条 thumb）===
+for f in "$FEED_PAGE" "$PAGE" "$CLASSIFY"; do
+  [ -f "$f" ] || die "[49v35] 缺失目标文件: $f"
+done
+if grep -q '49v35' "$FEED_PAGE" && grep -q '49v35' "$PAGE" && grep -q '49v35' "$CLASSIFY"; then
+  info "[49v35] 已应用，跳过"
+else
+python3 <<'PYEOF49V35'
+import pathlib, sys
+def edit(path, pairs):
+    p = pathlib.Path(path)
+    s = p.read_text(encoding="utf-8")
+    if "49v35" in s:
+        print("[49v35] 已应用跳过 " + path)
+        return
+    for old, new in pairs:
+        n = s.count(old)
+        if n != 1:
+            print("[49v35] 锚点不唯一(" + str(n) + ") " + path + " :: " + old[:90].replace("\n", "\\n"), file=sys.stderr)
+            sys.exit(1)
+        s = s.replace(old, new)
+    p.write_text(s, encoding="utf-8")
+    print("[49v35] 已改 " + path)
+
+FEED = "app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt"
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+CLS = "app/src/main/java/com/github/avbox/osc/ui/page/DramaClassifyPage.kt"
+
+edit(FEED, [
+("""import androidx.compose.foundation.layout.Box
+""",
+"""import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+"""),
+("""import androidx.compose.foundation.layout.height
+""",
+"""import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+"""),
+("""import androidx.compose.foundation.shape.RoundedCornerShape
+""",
+"""import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+"""),
+("""import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+""",
+""),
+("""import androidx.compose.ui.input.pointer.pointerInput
+""",
+"""import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+"""),
+("""import androidx.compose.ui.platform.LocalContext
+""",
+"""import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+"""),
+("""import androidx.compose.ui.unit.Dp
+""",
+"""import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+"""),
+("""import kotlinx.coroutines.launch
+""",
+"""import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+"""),
+("""                            .pointerInput(playbackUi) {
+                                detectTapGestures(onTap = {
+                                    // [49v32] 点按：先唤出沉浸隐藏的标题/进度行/底栏；缓冲/失败时不切换播放（不把缓冲误报成暂停，失败走重试按钮）。
+                                    chromeVisible = true
+                                    interactSeq++
+                                    when (playbackUi) {
+""",
+"""                            .pointerInput(playbackUi, chromeVisible) {
+                                detectTapGestures(onTap = {
+                                    // [49v35] 沉浸淡出后点按只唤出 UI 不暂停；UI 可见时点按才暂停/播放。缓冲/失败时不切换播放（不把缓冲误报成暂停，失败走重试按钮）。
+                                    val wasChromeVisible = chromeVisible
+                                    chromeVisible = true
+                                    interactSeq++
+                                    if (wasChromeVisible) when (playbackUi) {
+"""),
+("""                    Slider(
+                        value = if (durationMs > 0) displayMs.toFloat() / durationMs else 0f,
+                        onValueChange = { dragFraction = it; chromeVisible = true; interactSeq++ },
+                        onValueChangeFinished = {
+                            val f = dragFraction
+                            dragFraction = null
+                            if (f != null && durationMs > 0) {
+                                vm.seekTo((f * durationMs).toLong())
+                            }
+                        },
+                        enabled = durationMs > 0,
+                        valueRange = 0f..1f,
+                        steps = 0,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(32.dp),
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color.White,
+                            activeTrackColor = Color.White,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.35f),
+                        ),
+                    )
+""",
+"""                    // [49v35] 自绘细进度条（照 CompactSlider 原始指针形态）：4dp 轨道＋12dp 圆点，替代 Material Slider 的粗竖条 thumb＋厚轨道；点按/拖动 seek 语义不变。
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(32.dp)
+                            .pointerInput(durationMs) {
+                                if (durationMs <= 0) return@pointerInput
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val down = awaitPointerEvent().changes.firstOrNull { it.changedToDown() } ?: continue
+                                        down.consume()
+                                        chromeVisible = true
+                                        interactSeq++
+                                        fun update(x: Float) {
+                                            dragFraction = (x / size.width).coerceIn(0f, 1f)
+                                        }
+                                        update(down.position.x)
+                                        var released = false
+                                        while (!released) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == down.id }
+                                            if (change == null) continue
+                                            if (!change.pressed) {
+                                                released = true
+                                                change.consume()
+                                            } else if (change.positionChanged()) {
+                                                change.consume()
+                                                update(change.position.x)
+                                            }
+                                        }
+                                        val f = dragFraction
+                                        dragFraction = null
+                                        if (f != null && durationMs > 0) {
+                                            vm.seekTo((f * durationMs).toLong())
+                                        }
+                                    }
+                                }
+                            },
+                    ) {
+                        val fraction = if (durationMs > 0) (displayMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+                        Box(
+                            modifier = Modifier.align(Alignment.CenterStart).fillMaxWidth().height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.35f)),
+                        )
+                        Box(
+                            modifier = Modifier.align(Alignment.CenterStart).fillMaxWidth(fraction).height(4.dp).clip(CircleShape).background(Color.White),
+                        )
+                        val thumbPx = with(LocalDensity.current) { 12.dp.toPx() }
+                        val maxPx = with(LocalDensity.current) { maxWidth.toPx() }
+                        Box(
+                            modifier = Modifier.align(Alignment.CenterStart)
+                                .offset { IntOffset(((maxPx - thumbPx) * fraction).roundToInt(), 0) }
+                                .size(12.dp).clip(CircleShape).background(Color.White),
+                        )
+                    }
+"""),
+])
+
+edit(PAGE, [
+("""import androidx.compose.foundation.layout.width
+""",
+"""import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+"""),
+("""                text = stringResource(R.string.tab_shortdrama),
+""",
+"""                text = "剧库", // [49v35] 剧库页标题与底栏 tab 名一致（原写「短剧」）
+"""),
+("""                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+""",
+"""                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        // [49v35] 角标限宽截断，长 remark 不再撑满海报盖住主体。
+                        .widthIn(max = 64.dp)
+                        .padding(6.dp)
+"""),
+])
+
+edit(CLS, [
+("""import androidx.compose.material3.OutlinedTextField
+""",
+""),
+("""import com.github.avbox.osc.ui.SubDramaBridge
+""",
+"""import com.github.avbox.osc.ui.SubDramaBridge
+import com.github.avbox.osc.ui.components.SearchField
+"""),
+("""                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("搜索站源") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+""",
+"""                // [49v35] 搜索框复用主体 SearchField（胶囊形，与全站一致；原方框脱节）。
+                SearchField(
+                    query = query,
+                    onQueryChange = { query = it },
+                    onSearch = {},
+                    hint = "搜索站源",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+"""),
+("""                                Checkbox(checked = true, onCheckedChange = null, enabled = false)
+""",
+""),
+])
+PYEOF49V35
+fi
+# === 49 v35 收尾断言 ===
+grep -q '49v35' "$FEED_PAGE" || die "[49v35] 收尾：feed 页无 49v35 标记"
+grep -q 'wasChromeVisible' "$FEED_PAGE" || die "[49v35] 收尾：沉浸点按只唤出未接线"
+grep -q 'BoxWithConstraints' "$FEED_PAGE" || die "[49v35] 收尾：自绘细进度条缺失"
+[ "$(grep -c 'Slider(' "$FEED_PAGE")" = "0" ] || die "[49v35] 收尾：Material Slider 还在"
+grep -q 'text = "剧库"' "$PAGE" || die "[49v35] 收尾：剧库标题未改"
+grep -q 'widthIn(max = 64.dp)' "$PAGE" || die "[49v35] 收尾：角标未限宽"
+grep -q 'SearchField(' "$CLASSIFY" || die "[49v35] 收尾：归类搜索框未复用 SearchField"
+[ "$(grep -c 'OutlinedTextField' "$CLASSIFY")" = "0" ] || die "[49v35] 收尾：归类方框搜索框还在"
+[ "$(grep -c 'Checkbox(checked = true' "$CLASSIFY")" = "0" ] || die "[49v35] 收尾：自动归类灰勾还在"
+grep -q '自动锁定' "$CLASSIFY" || die "[49v35] 收尾：自动锁定标签丢了"
+info "[49v35] 短剧装机反馈修复完成"
