@@ -28566,3 +28566,274 @@ grep -q 'classifyHomeVideos(' "$BRIDGE" || die "[49v48] 收尾：桥接未接结
 grep -q 'SearchSourcesState' "$BRIDGE" || die "[49v48] 收尾：桥接未接主页源表"
 grep -q 'withTimeoutOrNull(40000L)' "$PAGE" || die "[49v48] 收尾：剧库页兜底未改 40 秒"
 info "[49v48] 复用主页搜索完成"
+
+# === 49 v49 搜索加载态改主体波浪进度条（2026-12-10 用户定：搜“重生”时一屏灰色占位卡、感觉像卡住；跟随主体——按主体现有搜索页的加载样式来，颜色走主体主题 Token，排版照主体规范，不自成一页）：主体搜索页（SearchListScreens.kt:68 / SearchScreens.kt:298）加载态是列表顶部 LinearWavyProgressIndicator（主题 primary 默认色，不传颜色参数），结果边搜边出、搜完才出空态，无骨架屏、无圆圈转圈、无“正在搜索”文字；49v49 照搬该件——桥接 searchAllDrama 加 onProgress 回调（DramaSearchProgress：已搜源数/源总数/已出数/已出条目快照，每源完回调一次＋起搜先发一次 0/总数，回调一律切主线程再调），页面 searching 不再进骨架分支（只留 !loaded/loading 出骨架），网格首项改顶部波浪条＋“正在全源搜索…”（bodyMedium/onSurface）＋“已出 X 部 · 已搜 A/B 源”（bodySmall/onSurfaceVariant），已出条目边搜边出，搜中藏旧空态与旧提示行（旧 serverOutcome 不谎称搜完）；v45 的 searching 出骨架屏退役，v46–v48 的结果包/疑似区/未搜完提示/40 秒兜底一字不动 ===
+
+python3 <<'PYEOF49V49'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v49] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+
+# ===== 49 bridge: search progress packet =====
+rep(BRIDGE, '''        val perSourceHits: Map<String, Int> = emptyMap(),
+        val droppedTotal: Int = 0,
+    )
+''', '''        val perSourceHits: Map<String, Int> = emptyMap(),
+        val droppedTotal: Int = 0,
+    )
+
+    // [49v49] 全源搜索中途进度：已搜源数/源总数/已出数/已出条目快照（确定＋疑似），页面边搜边出、搜中显进度。
+    data class DramaSearchProgress(
+        val doneSources: Int = 0,
+        val totalSources: Int = 0,
+        val foundCount: Int = 0,
+        val items: List<DramaItem> = emptyList(),
+        val maybeItems: List<DramaItem> = emptyList(),
+    )
+''', "49 bridge progress packet")
+
+# ===== 49 bridge: searchAllDrama takes onProgress =====
+rep(BRIDGE, '''    suspend fun searchAllDrama(keyword: String, timeoutMs: Long = HOME_SEARCH_TIMEOUT_MS): DramaSearchOutcome {
+''', '''    suspend fun searchAllDrama(keyword: String, timeoutMs: Long = HOME_SEARCH_TIMEOUT_MS, onProgress: ((DramaSearchProgress) -> Unit)? = null): DramaSearchOutcome {
+''', "49 bridge onProgress param")
+
+# ===== 49 bridge: emit progress (initial 0/total + helper) =====
+rep(BRIDGE, '''        val sem = Semaphore(SearchSettingsState.config.searchThreads.coerceAtLeast(1))
+        withTimeoutOrNull(HOME_SEARCH_BATCH_MS) {
+''', '''        val sem = Semaphore(SearchSettingsState.config.searchThreads.coerceAtLeast(1))
+        // [49v49] 搜索进度上报：每源完回调一次，回调一律切主线程再调，页面直接写自己的 remember 状态
+        // （不经过桥接共享状态）；快照加锁取、去重，与终包口径一致；起搜先发一次 0/总数，页面不等首源回包就有总数可显。
+        suspend fun emitSearchProgress() {
+            val snapshot = DramaSearchProgress(
+                doneSources = finished.size,
+                totalSources = beans.size,
+                foundCount = synchronized(found) { found.size } + synchronized(foundMaybe) { foundMaybe.size },
+                items = synchronized(found) { found.toList() }.distinctBy { it.sourceKey + "_" + it.id },
+                maybeItems = synchronized(foundMaybe) { foundMaybe.toList() }.distinctBy { it.sourceKey + "_" + it.id },
+            )
+            val cb = onProgress
+            if (cb != null) {
+                withContext(Dispatchers.Main) { cb(snapshot) }
+            }
+        }
+        emitSearchProgress()
+        withTimeoutOrNull(HOME_SEARCH_BATCH_MS) {
+''', "49 bridge emit progress helper")
+
+# ===== 49 bridge: emit after each source finishes =====
+rep(BRIDGE, '''                            } catch (_: Exception) {
+                                finished.add(key)
+                                failed.add(displayName(bean.name ?: ""))
+                            }
+''', '''                            } catch (_: Exception) {
+                                finished.add(key)
+                                failed.add(displayName(bean.name ?: ""))
+                            }
+                            emitSearchProgress() // [49v49] 该源完（命中/超时/空回包/失败都算完），推一次进度
+''', "49 bridge emit per source")
+
+# ===== 49 page: import wavy indicator (same symbol, same no-OptIn use as SearchListScreens.kt) =====
+rep(PAGE, '''import androidx.compose.material3.IconButton
+''', '''import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearWavyProgressIndicator // [49v49] 主体搜索页同款加载条（SearchListScreens.kt:68 同款调用，无 OptIn）
+''', "49 page import wavy indicator")
+
+# ===== 49 page: search progress state =====
+rep(PAGE, '''    var searching by remember { mutableStateOf(false) } // [49v45] 服务端搜索进行中，出骨架屏
+''', '''    var searching by remember { mutableStateOf(false) } // [49v45] 服务端搜索进行中
+    var searchProgress by remember { mutableStateOf<SubDramaBridge.DramaSearchProgress?>(null) } // [49v49] 搜索中进度（已搜源/已出数/已出条目，桥接每源完回调推，主线程写）
+''', "49 page progress state")
+
+# ===== 49 page: visible items stream partials while searching =====
+rep(PAGE, '''    // [49v46] 可见列表：空关键词回完整列表；服务端确定结果优先；确定为空但有疑似时出疑似（带提示行）；
+    // 确定和疑似都空才回落本地过滤。
+    val visibleItems = remember(dramaItems, searchKeyword, serverOutcome) {
+        val outcome = serverOutcome
+        when {
+            searchKeyword.isBlank() -> dramaItems
+            outcome == null -> localFiltered
+            outcome.items.isNotEmpty() -> outcome.items
+            outcome.maybeItems.isNotEmpty() -> outcome.maybeItems
+            else -> localFiltered
+        }
+    }
+''', '''    // [49v46] 可见列表：空关键词回完整列表；服务端确定结果优先；确定为空但有疑似时出疑似（带提示行）；
+    // 确定和疑似都空才回落本地过滤。
+    // [49v49] 搜索中改走桥接进度里的已出条目（边搜边出，照搬主体搜索页流式结果）；搜中无已出条目时网格只剩顶部加载头，不回落本地、不出空态。
+    val visibleItems = remember(dramaItems, searchKeyword, serverOutcome, searchProgress, searching) {
+        val outcome = serverOutcome
+        when {
+            searchKeyword.isBlank() -> dramaItems
+            searching -> searchProgress?.items.orEmpty() + searchProgress?.maybeItems.orEmpty() // [49v49] 流式已出条目
+            outcome == null -> localFiltered
+            outcome.items.isNotEmpty() -> outcome.items
+            outcome.maybeItems.isNotEmpty() -> outcome.maybeItems
+            else -> localFiltered
+        }
+    }
+''', "49 page stream partials")
+
+# ===== 49 page: effect passes onProgress, resets progress =====
+rep(PAGE, '''    // [49v45] 全源服务端搜索：关键词变后防抖 500ms 再搜（边输边搜不冲源站）；代次守卫拦旧回包；
+    // 空关键词清服务端结果回本地列表；搜的过程中出骨架屏；单批 30 秒兜底。
+    LaunchedEffect(searchKeyword) {
+        if (searchKeyword.isBlank()) {
+            searchGen++
+            serverOutcome = null
+            searching = false
+            return@LaunchedEffect
+        }
+        delay(500)
+        val gen = ++searchGen
+        searching = true
+        val outcome = withTimeoutOrNull(40000L) { SubDramaBridge.searchAllDrama(searchKeyword) } // [49v48] 页面兜底 40 秒，须大于桥接整批 30 秒（主页链路单源 30 秒预算）
+        if (gen == searchGen) {
+            serverOutcome = outcome ?: SubDramaBridge.DramaSearchOutcome(searchTimedOut = true) // [49v46] 页面级超时：结果包只记超时，不谎称搜完
+            searching = false
+        }
+    }
+''', '''    // [49v45] 全源服务端搜索：关键词变后防抖 500ms 再搜（边输边搜不冲源站）；代次守卫拦旧回包；
+    // 空关键词清服务端结果回本地列表；搜的过程中出顶部波浪进度条＋流式结果（v49，不再出骨架屏）；单批 30 秒兜底。
+    LaunchedEffect(searchKeyword) {
+        if (searchKeyword.isBlank()) {
+            searchGen++
+            serverOutcome = null
+            searching = false
+            searchProgress = null
+            return@LaunchedEffect
+        }
+        delay(500)
+        val gen = ++searchGen
+        searching = true
+        searchProgress = null
+        val outcome = withTimeoutOrNull(40000L) { SubDramaBridge.searchAllDrama(searchKeyword, onProgress = { progress -> if (gen == searchGen) { searchProgress = progress } }) } // [49v48] 页面兜底 40 秒，须大于桥接整批 30 秒（主页链路单源 30 秒预算）
+        if (gen == searchGen) {
+            serverOutcome = outcome ?: SubDramaBridge.DramaSearchOutcome(searchTimedOut = true) // [49v46] 页面级超时：结果包只记超时，不谎称搜完
+            searching = false
+        }
+    }
+''', "49 page effect onProgress")
+
+# ===== 49 page: skeleton comment retires searching =====
+rep(PAGE, '''                // [49v45] 服务端搜索中也出骨架屏。
+''', '''                // [49v49] 搜索中不再出骨架屏：改走主体搜索页同款顶部波浪进度条＋流式结果（见网格首项）。
+''', "49 page skeleton comment")
+
+# ===== 49 page: skeleton only for load states =====
+rep(PAGE, '''                !loaded || loading || searching -> LazyVerticalGrid(
+''', '''                !loaded || loading -> LazyVerticalGrid(
+''', "49 page skeleton condition")
+
+# ===== 49 page: empty state only after search finishes =====
+rep(PAGE, '''                searchKeyword.isNotBlank() && serverOutcome != null && visibleItems.isEmpty() -> Box(
+''', '''                searchKeyword.isNotBlank() && !searching && serverOutcome != null && visibleItems.isEmpty() -> Box(
+''', "49 page empty state guard")
+
+# ===== 49 page: no-content state only when not searching =====
+rep(PAGE, '''                dramaItems.isEmpty() -> Box(
+''', '''                dramaItems.isEmpty() && !searching -> Box(
+''', "49 page no-content guard")
+
+# ===== 49 page: loading header as first grid item (main search page style) =====
+rep(PAGE, '''                    // [49v45] 服务端没找到、回落本地已加载列表时顶上给一行提示（不是服务端结果）。
+''', '''                    // [49v49] 搜索中加载头：照搬主体搜索页（SearchListScreens.kt:68）——顶部 LinearWavyProgressIndicator
+                    // （主题 primary 默认色，不传颜色参数）＋“正在全源搜索…”＋已出结果数/源进度；结果边搜边出，
+                    // 不再满屏灰骨架；搜完才出空态，搜中不谎称无结果。
+                    if (searching) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Column {
+                                LinearWavyProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                )
+                                Text(
+                                    text = "正在全源搜索…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(top = 8.dp),
+                                )
+                                Text(
+                                    text = "已出 " + (searchProgress?.foundCount ?: 0).toString() + " 部 · 已搜 " + (searchProgress?.doneSources ?: 0).toString() + "/" + (searchProgress?.totalSources ?: 0).toString() + " 源",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                    // [49v45] 服务端没找到、回落本地已加载列表时顶上给一行提示（不是服务端结果）。
+''', "49 page loading header")
+
+# ===== 49 page: stale hint rows hidden while searching =====
+rep(PAGE, '''                    if (searchFallbackLocal) {
+''', '''                    if (!searching && searchFallbackLocal) {
+''', "49 page fallback hint guard")
+rep(PAGE, '''                    if (showMaybeBanner) {
+''', '''                    if (!searching && showMaybeBanner) {
+''', "49 page maybe hint guard")
+rep(PAGE, '''                    if (searchKeyword.isNotBlank() && searchIncompleteNames.isNotEmpty() && visibleItems.isNotEmpty()) {
+''', '''                    if (!searching && searchKeyword.isNotBlank() && searchIncompleteNames.isNotEmpty() && visibleItems.isNotEmpty()) {
+''', "49 page incomplete hint guard")
+
+# ===== post-asserts =====
+if "[49v49]" not in texts[BRIDGE]:
+    fail("post-assert bridge v49 marker missing")
+if "[49v49]" not in texts[PAGE]:
+    fail("post-assert page v49 marker missing")
+if "DramaSearchProgress(" not in texts[BRIDGE]:
+    fail("post-assert progress packet missing")
+if "onProgress: ((DramaSearchProgress) -> Unit)? = null" not in texts[BRIDGE]:
+    fail("post-assert onProgress param missing")
+if texts[BRIDGE].count("emitSearchProgress()") < 3:
+    fail("post-assert emit calls < 3")
+if "withContext(Dispatchers.Main)" not in texts[BRIDGE]:
+    fail("post-assert progress Main dispatch missing")
+if "LinearWavyProgressIndicator(" not in texts[PAGE]:
+    fail("post-assert wavy indicator missing")
+if "正在全源搜索" not in texts[PAGE]:
+    fail("post-assert searching header text missing")
+if "!loaded || loading || searching" in texts[PAGE]:
+    fail("post-assert stale skeleton-while-searching present")
+if "CircularProgressIndicator" in texts[PAGE]:
+    fail("post-assert circular spinner present (main style is wavy, not circular)")
+if "!!" in texts[BRIDGE] or "!!" in texts[PAGE]:
+    fail("post-assert bare !! present")
+
+for key, text in texts.items():
+    p = pathlib.Path(key)
+    if p.read_text(encoding="utf-8") != text:
+        p.write_text(text, encoding="utf-8", newline="\n")
+print("[49v49] applied to " + str(len(texts)) + " files")
+PYEOF49V49
+grep -q "49v49" "$BRIDGE" || die "[49v49] 收尾：桥接标记缺失"
+grep -q "49v49" "$PAGE" || die "[49v49] 收尾：剧库页标记缺失"
+grep -q 'LinearWavyProgressIndicator' "$PAGE" || die "[49v49] 收尾：剧库页未接主体波浪进度条"
+grep -q '正在全源搜索' "$PAGE" || die "[49v49] 收尾：搜索中头文案缺失"
+grep -q 'DramaSearchProgress' "$BRIDGE" || die "[49v49] 收尾：桥接进度包缺失"
+grep -q 'onProgress' "$BRIDGE" || die "[49v49] 收尾：桥接进度回调缺失"
+if grep -q '!loaded || loading || searching' "$PAGE"; then die "[49v49] 收尾：搜索中仍出骨架屏"; fi
+info "[49v49] 搜索加载态改主体波浪进度条完成"
