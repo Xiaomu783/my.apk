@@ -58,6 +58,7 @@
 # [59v57] 已约弹窗取消建房按钮、到时间看提示进房（2026-12-10 用户定稿）：已约弹窗只剩详情加关闭，appointmentBuild（变量、公开开关锁、入口建房约定房传参）随建房按钮一起撤掉；到时间彩蛋/提醒的“进入播放”才是进房入口——已在房内直接进播放，未进房时发起人当场建约定房（强制私密只容两人、被约人昵称占席，本机正在看同一部才带当前集与位置起播，否则空房进大厅去选剧），被约人没有房码时不建重复房、只提示等房主分享房码；入口页也挂彩蛋弹屏，大厅到时间提醒卡加“进入播放”按钮；大厅主体已约卡也撤掉，改右上角“已约”入口点开弹窗（卡片原文案与进入播放/取消约定按钮都在弹窗里），入口页和大厅两处已约都不占页面主体；后端不动。
 # [59v58] 大厅内容多了滑不动修复（2026-12-10 用户报）：大厅外层 Column 一直没 verticalScroll，v32/v33 定稿的“一页看完”假设已被 v47 人数卡、v49/v50 被约人/轮换凭证行、v43/v57 提醒卡撑破，底部进入播放/退出/解散按钮被顶出屏且滑不到；外层加 verticalScroll（已 import），聊天卡 weight(1f) 改固定高 420dp（滚动列里 weight 无界会量错，内层 LazyColumn 自己滑），入口页早已有 verticalScroll 不动；后端不动。
 # [59v59] 长按头像操作卡收小（2026-12-10 用户报卡太大、字太小）：旧 AlertDialog 默认宽（屏宽-48dp，360dp 屏上 312dp）、行文字 14sp 居中、关闭缩右下角；改 Dialog + 264dp 窄卡、圆角 16dp 与大厅列表卡一致、行高 48dp、标题 titleMedium 16sp SemiBold、行 bodyLarge 16sp、图标+文字左对齐、关闭放底部通栏 Button（48dp 高，与大厅底部按钮同高）；拍一拍/静音/勿扰/约看/转房主行与本人不带拍一拍的规则不变；后端不动。
+# [59v60] 点自己头像不弹临时小卡片（2026-12-10 用户报“圈的地方怎么还在”）：半屏成员条点自己头像会弹 selectedMember 小卡片（只有“关闭”一个按钮，拍一拍/静音/约看全被本人守卫挡掉，昵称/房主/已暂停在头像条与房间卡上已有，纯重复）；半屏头像 onClick 加本人守卫，memberId == state.selfId 时不打开，他人点开照常；长按操作卡、成员列表行、全屏头像行为不变；后端不动。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -11392,3 +11393,47 @@ else:
 print("[59v59] ui OK")
 print("[59v59] OK")
 PYEOF59
+
+
+python3 - <<'PYEOF60'
+import pathlib, sys
+def die60(m):
+    print("[59v60] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load60(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die60("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep60(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die60(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save60(path, text, required, absent):
+    for token in required:
+        if token not in text:
+            die60("写入后缺 " + token + " in " + str(path))
+    for token in absent:
+        if token in text:
+            die60("写入后仍有 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+q60, u60 = load60(UI)
+if "[59v60]" in u60:
+    for tok60 in ["if (member.memberId != state.selfId) selectedMember = member }, // [59v43][59v60]"]:
+        if tok60 not in u60:
+            die60("已有 [59v60] 但缺 " + tok60)
+    for gone60 in ["onClick = { selectedMember = member }, // [59v43]"]:
+        if gone60 in u60:
+            die60("已有 [59v60] 但仍有 " + gone60)
+    print("[59v60] 已应用，跳过 " + UI)
+else:
+    u60 = rep60(u60, "点自己头像不弹小卡片",
+        "                                        onClick = { selectedMember = member }, // [59v43] 点头像开底部小卡片\n",
+        "                                        onClick = { if (member.memberId != state.selfId) selectedMember = member }, // [59v43][59v60] 点自己头像不弹小卡片，他人点开照常\n")
+    save60(q60, u60, ["[59v60]", "if (member.memberId != state.selfId) selectedMember = member }, // [59v43][59v60]"], ["onClick = { selectedMember = member }, // [59v43]"])
+    print("[59v60] patched ui " + UI)
+print("[59v60] ui OK")
+print("[59v60] OK")
+PYEOF60
