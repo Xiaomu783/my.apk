@@ -1,3 +1,4 @@
+# [48v34] 构建红修（CI 实证）：KaraokeSources 的 limitedParallelism 未解析改单线程执行器串行；singNow 两处默认回调 {} 改显式三参；WidePlayer 的 FocusDock 补 song 参数
 #!/bin/bash
 # [48v33] K歌复查14项整改：伴奏串行代次/声道绑mediaId/切歌核对回滚/淡化尾巴收尾保留倍速/guideOff有效档/偏移迁移清旧键/重唱清旧分/删组件写锁/话筒重启重试/直播电视守卫/录音写失败提示
 # [48v32] K歌审计18项整改：切歌回滚/禁交叉淡化/关伴唱取消/档位提示/声道判定/伴奏并发/偏移统一/分数不清零/录音间隙与队列/运行时自记哈希/删组件与话筒竞态/权限提示/打分整首分母/面板边界对比/直播守卫
@@ -4621,6 +4622,35 @@ for rel, pairs in PATCHES.items():
     print("[48v33] " + rel + " 已修")
 print("[48v33] 补丁完成")
 PYEOF48V33
+
+
+# ============ 9i. [48v34] K歌构建红修 ============
+info "== 9i. [48v34] K歌构建红修 =="
+python3 - <<'PYEOF48V34'
+import pathlib, sys
+from collections import OrderedDict
+def die(msg):
+    print("[48v34] ERROR " + msg, file=sys.stderr); sys.exit(1)
+PATCHES = OrderedDict({'app/src/main/java/com/github/mytv/music/playback/karaoke/KaraokeSources.kt': [('import kotlinx.coroutines.limitedParallelism // [48v33]', 'import kotlinx.coroutines.asCoroutineDispatcher // [48v34]'), ('import java.security.MessageDigest', 'import java.security.MessageDigest\nimport java.util.concurrent.Executors // [48v34]'), ('    private val workScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))', '    // [48v34] v33 的 limitedParallelism(1) 在此 coroutines 版本未解析，改单线程执行器串行（与 LocalLibrary.kt 的 scanDispatcher 同款写法）；串行语义不变\n    private val workScope = CoroutineScope(SupervisorJob() + Executors.newSingleThreadExecutor { Thread(it, "karaoke-sources") }.asCoroutineDispatcher())')], 'app/src/main/java/com/github/mytv/music/ui/AppUi.kt': [('    fun singNow(song: Song, onResult: (Boolean, String, Long) -> Unit = {}) = model.singNow(song, onResult) // [48v32][48v33] 回调带身份代次', '    fun singNow(song: Song, onResult: (Boolean, String, Long) -> Unit = { _, _, _ -> }) = model.singNow(song, onResult) // [48v32][48v33][48v34] 默认回调须显式三参（{} 在默认值处推断为 () -> Unit，CI 报类型不匹配）')], 'app/src/main/java/com/github/mytv/music/ui/MusicViewModel.kt': [('    fun singNow(song: Song, onResult: (Boolean, String, Long) -> Unit = {}) { // [48v32][48v33] 回调带歌身份+请求代次', '    fun singNow(song: Song, onResult: (Boolean, String, Long) -> Unit = { _, _, _ -> }) { // [48v32][48v33][48v34] 默认回调须显式三参（{} 在默认值处推断为 () -> Unit，CI 报类型不匹配）')], 'app/src/main/java/com/github/mytv/music/ui/player/WidePlayer.kt': [('    onOpenQueue: () -> Unit,\n    onOpenSheet: () -> Unit,\n    coverSpace: Boolean = true,\n) {', '    onOpenQueue: () -> Unit,\n    onOpenSheet: () -> Unit,\n    coverSpace: Boolean = true,\n    song: Song, // [48v34] FocusDock 内用 song.isLive 判直播；v32 只加了行内引用、没加参数，CI 报 song 未解析\n) {'), ('FocusDock(playing, actions, idle, !lyricsMode, focusChrome, onLyricsMode, onOpenQueue, stage.onOpenSheet, coverSpace = column == null)', 'FocusDock(playing, actions, idle, !lyricsMode, focusChrome, onLyricsMode, onOpenQueue, stage.onOpenSheet, coverSpace = column == null, song = song) // [48v34]')]})
+VERIFY = {'app/src/main/java/com/github/mytv/music/playback/karaoke/KaraokeSources.kt': ['import kotlinx.coroutines.asCoroutineDispatcher // [48v34]', 'import java.util.concurrent.Executors // [48v34]', 'Executors.newSingleThreadExecutor', '.asCoroutineDispatcher())', 'limitedParallelism(1)'], 'app/src/main/java/com/github/mytv/music/ui/AppUi.kt': ['= { _, _, _ -> }) = model.singNow'], 'app/src/main/java/com/github/mytv/music/ui/MusicViewModel.kt': ['= { _, _, _ -> }) { // [48v32][48v33][48v34]'], 'app/src/main/java/com/github/mytv/music/ui/player/WidePlayer.kt': ['song: Song, // [48v34]', 'song = song) // [48v34]']}
+for rel, pairs in PATCHES.items():
+    p = pathlib.Path(rel)
+    if not p.exists(): die(rel + " 不存在")
+    s = p.read_text(encoding="utf-8")
+    if "[48v34]" in s:
+        for v in VERIFY.get(rel, []):
+            if v not in s: die(rel + " 已有 v34 标记但关键行缺失：" + v[:60])
+        print("[48v34] " + rel + " 已修，跳过")
+        continue
+    for old, new in pairs:
+        if s.count(old) != 1: die(rel + " 锚点出现次数 != 1：" + old[:60])
+        s = s.replace(old, new)
+    for v in VERIFY.get(rel, []):
+        if v not in s: die(rel + " 补丁后关键行缺失：" + v[:60])
+    p.write_text(s, encoding="utf-8")
+    print("[48v34] " + rel + " 已修")
+print("[48v34] 补丁完成")
+PYEOF48V34
 
 # ============ 10. 收尾断言与汇总 ============
 info "== 10. 收尾断言 =="
