@@ -25981,7 +25981,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text:
+    if new in text or "[49v45]" in text:
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -26127,3 +26127,354 @@ grep -q "49v44" "$PAGE" || die "[49v44] 收尾：剧库页标记缺失"
 grep -q 'SearchField(' "$PAGE" || die "[49v44] 收尾：剧库页未接 SearchField"
 grep -q 'visibleItems' "$PAGE" || die "[49v44] 收尾：剧库页无 visibleItems"
 info "[49v44] 剧库内搜索完成"
+
+# === 49 v45 全源搜短剧（2026-12-10 用户定：全源指整个订阅源，全部订阅源一起搜，只出短剧、不出长剧）：桥接新增 searchResult/searchAllDrama——每源走主体 SearchLoader 同款分流（3 蜘蛛 searchContent / 0,1 wd / 4 extend+wd+ac=detail），可见订阅源并行 6 路、单源 10 秒、整批 20 秒兜底；只留短剧的判定：回包 type_name 点名“短剧”即留、点名其它分类即丢，type_name 为空时才按源规则放行短剧源命中、非短剧源须 vod_class 含“短剧”才留，含“非短剧”一律丢；页面关键词防抖 500ms 调服务端搜索，服务端空结果回落 v44 本地已加载过滤并给提示行，空态文案改全源口径 ===
+python3 <<'PYEOF49V45'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v45] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+
+# ===== 桥接 import：同步列表（并行搜索结果收集）=====
+rep(BRIDGE, '''import java.util.concurrent.atomic.AtomicInteger // [49v38]
+''', '''import java.util.concurrent.atomic.AtomicInteger // [49v38]
+import java.util.Collections // [49v45] 全源搜索并行结果收集用同步列表
+''', "45 import collections")
+
+# ===== 桥接：单源搜索 + 全源搜短剧（接在 category() 之后）=====
+rep(BRIDGE, '''    ): List<DramaItem> = categoryResult(sourceKey, tid, page, extend).items
+''', '''    ): List<DramaItem> = categoryResult(sourceKey, tid, page, extend).items
+
+    // [49v45] 全源搜短剧：整个订阅源一起按剧名搜，只出短剧、不出长剧。
+    // 搜源 = 全部订阅源（switchSourceBeanList，可见源；已隐藏的源不搜，与浏览口径一致），
+    // 不是只搜短剧源/当前源；每源走主体 SearchLoader 同款分流（3 蜘蛛 searchContent /
+    // 0,1 wd（1 再加 ac=detail）/ 4 extend+wd+ac=detail），回包解析复用分类解析字段。
+    // 只留短剧的判定（列表层唯一可查的信号就是源站自己给的分类）：回包 type_name 点名
+    // “短剧”即留、点名其它分类（电视剧/电影…）即丢，type_name 为空时才按源规则放行
+    // 短剧源的命中，非短剧源的命中须 vod_class 含“短剧”才留，含“非短剧”一律丢；
+    // 两条都不沾的命中直接丢掉——列表层认不出是不是短剧的，宁可漏、不错放。
+    // 并发 6 路、单源 10 秒、整批 20 秒兜底（超时只取已回来的部分结果，不空手而归）；
+    // 去重后按源表顺序、上限 100 部。搜不到/全失败时页面回落 v44 本地已加载过滤。
+    private fun isShortDramaHit(typeName: String, vodClass: String, fromDramaSource: Boolean): Boolean {
+        val type = typeName.trim()
+        val cls = vodClass.trim()
+        if (type.contains("非短剧") || cls.contains("非短剧")) return false
+        if (type.contains("短剧")) return true
+        if (type.isNotEmpty()) return false
+        if (fromDramaSource) return true
+        return cls.contains("短剧")
+    }
+
+    private fun parseSearchJson(body: String, sourceKey: String, sourceName: String, fromDramaSource: Boolean): List<DramaItem>? {
+        return try {
+            val arr = JSONObject(body).optJSONArray("list") ?: return emptyList()
+            val out = mutableListOf<DramaItem>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("vod_id")
+                val title = o.optString("vod_name")
+                if (id.isBlank() || title.isBlank()) continue
+                if (!isShortDramaHit(o.optString("type_name"), o.optString("vod_class"), fromDramaSource)) continue // [49v45] 只留短剧
+                out.add(DramaItem(sourceKey, sourceName, id, title, o.optString("vod_pic"), o.optString("vod_remarks")))
+            }
+            out.distinctBy { it.id }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun parseSearchXmlItems(body: String, sourceKey: String, sourceName: String, fromDramaSource: Boolean): List<DramaItem> {
+        val out = mutableListOf<DramaItem>()
+        for (m in Regex("<video>(.*?)</video>", RegexOption.DOT_MATCHES_ALL).findAll(body)) {
+            val block = m.groupValues[1]
+            val id = xmlField(block, "id")
+            val title = xmlField(block, "name")
+            if (id.isBlank() || title.isBlank()) continue
+            if (!isShortDramaHit(xmlField(block, "type"), "", fromDramaSource)) continue // [49v45] 只留短剧
+            val remark = xmlField(block, "note").ifBlank { xmlField(block, "state") }
+            out.add(DramaItem(sourceKey, sourceName, id, title, xmlField(block, "pic"), remark))
+        }
+        return out.distinctBy { it.id }
+    }
+
+    // [49v45] 单源搜索取包分流（照主体 SearchLoader.getSearch）：3 蜘蛛 searchContent / 0,1 wd（1 再加 ac=detail）/
+    // 4 extend 预算内解包后 wd+ac=detail+quick=false；extend 过长时丢 extend 只搜关键词，不拿无 wd 的 post 顶替。
+    private suspend fun fetchSearchBody(
+        bean: com.github.avbox.osc.bean.SourceBean,
+        keyword: String,
+        timeoutMs: Long,
+    ): BodyResult {
+        return when (bean.type) {
+            3 -> spiderBounded(bean, timeoutMs) { sp -> sp.searchContent(keyword, false) }
+            0, 1 -> siteGetBounded(bean, timeoutMs) {
+                params("wd", keyword)
+                if (bean.type == 1) params("ac", "detail")
+            }
+            4 -> {
+                val startedAtMs = System.currentTimeMillis()
+                val fixExtend = resolveExtend(bean, timeoutMs)
+                val remainingMs = timeoutMs - (System.currentTimeMillis() - startedAtMs)
+                if (remainingMs <= 0L) {
+                    BodyResult(null, DramaError.TIMEOUT)
+                } else {
+                    siteGetBounded(bean, remainingMs) {
+                        params("wd", keyword)
+                        params("ac", "detail")
+                        params("quick", "false")
+                        if (!fixExtend.isNullOrEmpty() && URLEncoder.encode(fixExtend, "UTF-8").length < 1000) params("extend", fixExtend)
+                    }
+                }
+            }
+            else -> BodyResult(null, DramaError.UNSUPPORTED_TYPE)
+        }
+    }
+
+    suspend fun searchResult(
+        sourceKey: String,
+        keyword: String,
+        timeoutMs: Long = 10000L,
+    ): DramaCategoryResult = withContext(Dispatchers.IO) {
+        try {
+            val bean = ApiConfig.get().getSource(sourceKey)
+                ?: return@withContext DramaCategoryResult(emptyList(), DramaError.SOURCE_MISSING)
+            val fromDramaSource = isDramaSource(bean)
+            val bodyResult = fetchSearchBody(bean, keyword, timeoutMs)
+            if (bodyResult.error != DramaError.NONE) {
+                return@withContext DramaCategoryResult(emptyList(), bodyResult.error)
+            }
+            val body = bodyResult.body
+            if (body.isNullOrBlank()) {
+                return@withContext DramaCategoryResult(emptyList(), DramaError.EMPTY_RESPONSE)
+            }
+            val sourceName = displayName(bean.name ?: "")
+            if (bean.type == 0) {
+                if (!looksLikeXmlList(body)) {
+                    DramaCategoryResult(emptyList(), DramaError.PARSE_FAILED)
+                } else {
+                    DramaCategoryResult(parseSearchXmlItems(body, sourceKey, sourceName, fromDramaSource), DramaError.NONE)
+                }
+            } else {
+                val parsed = parseSearchJson(body, sourceKey, sourceName, fromDramaSource)
+                    ?: if (looksLikeXmlList(body)) parseSearchXmlItems(body, sourceKey, sourceName, fromDramaSource) else null
+                if (parsed == null) {
+                    DramaCategoryResult(emptyList(), DramaError.PARSE_FAILED)
+                } else {
+                    DramaCategoryResult(parsed, DramaError.NONE)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            DramaCategoryResult(emptyList(), DramaError.FAILED)
+        }
+    }
+
+    // [49v45] 全源搜短剧：订阅源表（可见源）并行 6 路搜，单源 10 秒、整批 20 秒兜底；
+    // 超时/失败的源只丢自己，已回来的部分结果照常出；去重后按源表顺序、上限 100 部。
+    suspend fun searchAllDrama(keyword: String, timeoutMs: Long = 10000L): List<DramaItem> {
+        val beans = try {
+            ApiConfig.get().switchSourceBeanList().filter { (it.key ?: "").isNotBlank() }.distinctBy { it.key }
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        if (beans.isEmpty() || keyword.isBlank()) return emptyList()
+        val order = beans.mapIndexed { idx, bean -> bean.key to idx }.toMap()
+        val found = Collections.synchronizedList(mutableListOf<DramaItem>())
+        val sem = Semaphore(6)
+        withTimeoutOrNull(20000L) {
+            coroutineScope {
+                beans.map { bean ->
+                    async {
+                        sem.withPermit {
+                            try {
+                                val result = searchResult(bean.key ?: "", keyword, timeoutMs)
+                                if (result.error == DramaError.NONE) found.addAll(result.items)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                // 单源搜失败只丢自己，不拦整批（与 feed 续供同款防御）。
+                            }
+                        }
+                    }
+                }.joinAll()
+            }
+        }
+        return found.distinctBy { it.sourceKey + "_" + it.id }
+            .sortedBy { order[it.sourceKey] ?: Int.MAX_VALUE }
+            .take(100)
+    }
+''', "45 bridge search")
+
+# ===== 页面：服务端搜索状态 + 可见列表改走服务端结果（v44 本地过滤降为回落）=====
+rep(PAGE, '''    // [49v44] 剧库内搜索：只在已加载的短剧列表里按剧名过滤，不调新接口、不搜全站、不搜长剧；
+    // 关键词用 rememberSaveable 切源/切分类/转屏不丢，清空即回完整列表。
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val focusManager = LocalFocusManager.current
+    // [49v44] 可见列表：标题含关键词（忽略大小写）即命中；空关键词回完整列表。
+    val searchKeyword = searchQuery.trim()
+    val visibleItems = remember(dramaItems, searchKeyword) {
+        if (searchKeyword.isBlank()) dramaItems
+        else dramaItems.filter { it.title.contains(searchKeyword, ignoreCase = true) }
+    }
+''', '''    // [49v44] 剧库内搜索：关键词用 rememberSaveable 切源/切分类/转屏不丢，清空即回完整列表。
+    // [49v45] 全源服务端搜索取代 v44 纯本地过滤：关键词先调桥接 searchAllDrama 搜整个订阅源（只留短剧），
+    // 服务端空结果时回落 v44 本地已加载过滤；serverResults=null 表示未搜/关键词为空。
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val focusManager = LocalFocusManager.current
+    var serverResults by remember { mutableStateOf<List<SubDramaBridge.DramaItem>?>(null) } // [49v45] 服务端搜索结果
+    var searching by remember { mutableStateOf(false) } // [49v45] 服务端搜索进行中，出骨架屏
+    var searchGen by remember { mutableStateOf(0) } // [49v45] 搜索代次，旧回包丢弃
+    // [49v44] 本地过滤（v45 回落用）：标题含关键词（忽略大小写）即命中；空关键词回完整列表。
+    val searchKeyword = searchQuery.trim()
+    val localFiltered = remember(dramaItems, searchKeyword) {
+        if (searchKeyword.isBlank()) dramaItems
+        else dramaItems.filter { it.title.contains(searchKeyword, ignoreCase = true) }
+    }
+    // [49v45] 可见列表：空关键词回完整列表；服务端有结果用服务端；服务端空结果回落本地过滤。
+    val visibleItems = remember(dramaItems, searchKeyword, serverResults) {
+        val server = serverResults
+        when {
+            searchKeyword.isBlank() -> dramaItems
+            server == null -> localFiltered
+            server.isNotEmpty() -> server
+            else -> localFiltered // [49v45] 服务端搜不到，回落本地已加载过滤
+        }
+    }
+    val searchFallbackLocal = searchKeyword.isNotBlank() && serverResults?.isEmpty() == true && localFiltered.isNotEmpty() // [49v45] 回落提示行开关
+''', "45 search state")
+
+# ===== 页面：关键词防抖 500ms 调全源服务端搜索（插在回顶 effect 之前）=====
+rep(PAGE, '''    // [49v36] 切源/切分类/切筛选加载成功后回顶。
+    LaunchedEffect(scrollTopToken) {
+''', '''    // [49v45] 全源服务端搜索：关键词变后防抖 500ms 再搜（边输边搜不冲源站）；代次守卫拦旧回包；
+    // 空关键词清服务端结果回本地列表；搜的过程中出骨架屏；单批 25 秒兜底。
+    LaunchedEffect(searchKeyword) {
+        if (searchKeyword.isBlank()) {
+            searchGen++
+            serverResults = null
+            searching = false
+            return@LaunchedEffect
+        }
+        delay(500)
+        val gen = ++searchGen
+        searching = true
+        val results = withTimeoutOrNull(25000L) { SubDramaBridge.searchAllDrama(searchKeyword) }
+        if (gen == searchGen) {
+            serverResults = results ?: emptyList()
+            searching = false
+        }
+    }
+    // [49v36] 切源/切分类/切筛选加载成功后回顶。
+    LaunchedEffect(scrollTopToken) {
+''', "45 search effect")
+
+# ===== 页面：搜索栏注释改全源口径 =====
+rep(PAGE, '''            // [49v44] 剧库搜索栏：复用主体 SearchField（胶囊、搜索图标、清空叉、回车收键盘），
+            // 只搜当前剧库已加载的短剧；切源/切分类不清空关键词，搜不到给空态。
+''', '''            // [49v44] 剧库搜索栏：复用主体 SearchField（胶囊、搜索图标、清空叉、回车收键盘），
+            // [49v45] 全源搜短剧：整个订阅源一起按剧名搜，只留短剧；切源/切分类不清空关键词，搜不到给空态。
+''', "45 search bar comment")
+
+# ===== 页面：搜索中也出骨架屏 =====
+rep(PAGE, '''                !loaded || loading -> LazyVerticalGrid(
+''', '''                // [49v45] 服务端搜索中也出骨架屏。
+                !loaded || loading || searching -> LazyVerticalGrid(
+''', "45 skeleton while searching")
+
+# ===== 页面：空态改全源口径（服务端搜完＋本地回落都无命中才出现）=====
+rep(PAGE, '''                // [49v44] 搜不到空态：只在有内容但关键词无命中时出现，给出清搜索与换源提示。
+                dramaItems.isNotEmpty() && searchKeyword.isNotBlank() && visibleItems.isEmpty() -> Box(
+''', '''                // [49v44] 搜不到空态：服务端搜完＋本地回落都无命中时出现，给出清搜索与换关键词提示。
+                // [49v45] 全源口径：整个订阅源都搜过了，只搜短剧。
+                searchKeyword.isNotBlank() && serverResults != null && visibleItems.isEmpty() -> Box(
+''', "45 empty state condition")
+
+rep(PAGE, '''                        Text(
+                            text = "在当前剧库里没找到「" + searchKeyword + "」",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "换个关键词，或切换源 / 分类试试",
+''', '''                        Text(
+                            text = "在全部订阅源里没找到「" + searchKeyword + "」",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "只搜短剧：换个关键词试试",
+''', "45 empty state text")
+
+# ===== 页面：回落本地时网格顶给一行提示 =====
+rep(PAGE, '''                    items(visibleItems, key = { it.sourceKey + "_" + it.id }) { item -> // [49v44] 网格走搜索过滤
+''', '''                    // [49v45] 服务端没找到、回落本地已加载列表时顶上给一行提示（不是服务端结果）。
+                    if (searchFallbackLocal) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Text(
+                                text = "全源没搜到，以下是当前已加载列表里的结果",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 4.dp),
+                            )
+                        }
+                    }
+                    items(visibleItems, key = { it.sourceKey + "_" + it.id }) { item -> // [49v44] 网格走搜索过滤
+''', "45 fallback banner")
+
+# ===== v45 收尾断言 =====
+for key, text in texts.items():
+    if "[49v45]" not in text:
+        fail("post-assert missing marker: " + key)
+    if key.endswith(".kt"):
+        for a, b in [("(", ")"), ("{", "}"), ("[", "]")]:
+            if text.count(a) != text.count(b):
+                fail("bracket imbalance " + key + " " + a + b)
+        for line in text.splitlines():
+            if "//" in line and line.split("//", 1)[0].strip():
+                after = line.split("//", 1)[1]
+                if "49v45" in after and (after.rstrip().endswith(",") or after.rstrip().endswith(")")):
+                    fail("comment eats delimiter: " + line.strip()[:120])
+if "searchAllDrama(" not in texts[BRIDGE]:
+    fail("post-assert searchAllDrama missing")
+if "serverResults" not in texts[PAGE]:
+    fail("post-assert serverResults missing")
+if texts[PAGE].count("items(dramaItems,") != 0:
+    fail("post-assert grid still uses dramaItems")
+if "!!" in texts[BRIDGE].split("[49v45]")[-1] or "!!" in texts[PAGE].split("[49v45]")[-1]:
+    fail("post-assert bare !! in v45 section")
+
+for key, text in texts.items():
+    p = pathlib.Path(key)
+    if p.read_text(encoding="utf-8") != text:
+        p.write_text(text, encoding="utf-8", newline="\n")
+print("[49v45] applied to " + str(len(texts)) + " files")
+PYEOF49V45
+grep -q "49v45" "$BRIDGE" || die "[49v45] 收尾：桥接标记缺失"
+grep -q "49v45" "$PAGE" || die "[49v45] 收尾：剧库页标记缺失"
+grep -q 'searchAllDrama(' "$BRIDGE" || die "[49v45] 收尾：桥接未接全源搜索"
+grep -q 'serverResults' "$PAGE" || die "[49v45] 收尾：剧库页未接服务端结果"
+info "[49v45] 全源搜短剧完成"
