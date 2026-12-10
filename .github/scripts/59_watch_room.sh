@@ -56,6 +56,7 @@
 # [59v55] 拍一拍接收方没震动感觉修复（2026-12-10 用户报）：接收方 vibrateForNudge 由 EFFECT_TICK/35ms 轻点改双震（API26+ createWaveform [0,150,80,150]ms 满幅 255、不重复；26 以下同 pattern 兜底），勿扰/静音压住时仍只留红点不震；离线待领拍一拍进房补震一次（快照里有未被压住的待领才震）；发送方 ack 后轻点一下确认已送达（EFFECT_TICK/35ms，自己的勿扰不拦）；取震动器抽成 nudgeVibrator helper；VIBRATE 权限 v43 已有；后端不动。
 # [59v56] 入口页已约卡片改弹窗（2026-12-10 用户定稿）：入口页主体撤掉 v46 已约卡片，顶栏右上角加“已约”入口（已选约定建房时显示“已约·已选”），点开 AlertDialog 看已约详情（对方、剧名·集数、时间、约定房强制私密说明）+“为这次约定建房”按钮（点后 appointmentBuild=true、切创建页、关弹窗；已选时按钮只关弹窗，弹窗内“取消选择”可反选）；appointmentBuild 锁公开开关与建房 appointment 传参逻辑不动；后端不动。
 # [59v57] 已约弹窗取消建房按钮、到时间看提示进房（2026-12-10 用户定稿）：已约弹窗只剩详情加关闭，appointmentBuild（变量、公开开关锁、入口建房约定房传参）随建房按钮一起撤掉；到时间彩蛋/提醒的“进入播放”才是进房入口——已在房内直接进播放，未进房时发起人当场建约定房（强制私密只容两人、被约人昵称占席，本机正在看同一部才带当前集与位置起播，否则空房进大厅去选剧），被约人没有房码时不建重复房、只提示等房主分享房码；入口页也挂彩蛋弹屏，大厅到时间提醒卡加“进入播放”按钮；大厅主体已约卡也撤掉，改右上角“已约”入口点开弹窗（卡片原文案与进入播放/取消约定按钮都在弹窗里），入口页和大厅两处已约都不占页面主体；后端不动。
+# [59v58] 大厅内容多了滑不动修复（2026-12-10 用户报）：大厅外层 Column 一直没 verticalScroll，v32/v33 定稿的“一页看完”假设已被 v47 人数卡、v49/v50 被约人/轮换凭证行、v43/v57 提醒卡撑破，底部进入播放/退出/解散按钮被顶出屏且滑不到；外层加 verticalScroll（已 import），聊天卡 weight(1f) 改固定高 420dp（滚动列里 weight 无界会量错，内层 LazyColumn 自己滑），入口页早已有 verticalScroll 不动；后端不动。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -11287,3 +11288,53 @@ print("[59v57] manager OK")
 print("[59v57] ui OK")
 print("[59v57] OK")
 PYEOF57
+
+
+python3 - <<'PYEOF58'
+import pathlib, sys
+def die58(m):
+    print("[59v58] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load58(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die58("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep58(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die58(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save58(path, text, required, absent):
+    for token in required:
+        if token not in text:
+            die58("写入后缺 " + token + " in " + str(path))
+    for token in absent:
+        if token in text:
+            die58("写入后仍有 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+q58, u58 = load58(UI)
+if "[59v58]" in u58:
+    for tok58 in ["verticalScroll(rememberScrollState()) // [59v58]", ".height(420.dp), // [59v58]", "内容多了可上下滑"]:
+        if tok58 not in u58:
+            die58("已有 [59v58] 但缺 " + tok58)
+    for gone58 in ["聊天卡 weight 填满，不滚动"]:
+        if gone58 in u58:
+            die58("已有 [59v58] 但仍有 " + gone58)
+    print("[59v58] 已应用，跳过 " + UI)
+else:
+    u58 = rep58(u58, "大厅外层可滚动",
+        "    Column(\n        modifier = Modifier\n            .fillMaxSize()\n            .imePadding()\n            .padding(start = 16.dp, end = 16.dp, top = topPad + 4.dp, bottom = 10.dp), // [59v35] 上下收紧给聊天让高\n    ) {\n",
+        "    Column(\n        modifier = Modifier\n            .fillMaxSize()\n            .verticalScroll(rememberScrollState()) // [59v58] 大厅内容多了滑不动：外层可上下滑，底部按钮滑到底可见\n            .imePadding()\n            .padding(start = 16.dp, end = 16.dp, top = topPad + 4.dp, bottom = 10.dp), // [59v35] 上下收紧给聊天让高\n    ) {\n")
+    u58 = rep58(u58, "聊天卡固定高",
+        "        WatchRoomPanel(\n            state = state,\n            modifier = Modifier\n                .fillMaxWidth()\n                .weight(1f),\n            onClose = null,\n            lobbyStyle = true, // [59v32] 大厅毛玻璃卡 + 胶囊输入框\n        )\n",
+        "        WatchRoomPanel(\n            state = state,\n            modifier = Modifier\n                .fillMaxWidth()\n                .height(420.dp), // [59v58] 外层已滚动：聊天卡固定高，内层 LazyColumn 自己滑，weight 在滚动列里无界会量错\n            onClose = null,\n            lobbyStyle = true, // [59v32] 大厅毛玻璃卡 + 胶囊输入框\n        )\n")
+    u58 = rep58(u58, "一页看完旧注释",
+        "    // [59v32][59v33] 大厅光晕底调淡 + 统一顶栏/卡片规范，一页看完（聊天卡 weight 填满，不滚动）。\n",
+        "    // [59v58] 大厅光晕底调淡 + 统一顶栏/卡片规范，内容多了可上下滑：外层 verticalScroll，聊天卡固定高、内层自己滑，底部按钮滑到底可见。\n")
+    save58(q58, u58, ["[59v58]", "verticalScroll(rememberScrollState()) // [59v58]", ".height(420.dp), // [59v58]", "内容多了可上下滑"], ["聊天卡 weight 填满，不滚动"])
+    print("[59v58] patched ui " + UI)
+print("[59v58] ui OK")
+print("[59v58] OK")
+PYEOF58
