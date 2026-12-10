@@ -63,6 +63,7 @@
 # [59v62] 大厅键盘弹起输入框被顶掉修复（2026-12-10 用户报：大厅聊天页键盘弹着、看不到文字输入框，只剩上面一排图标）：根因是 [59v58] 回归——外层 Column 加 verticalScroll 后滚位恒停顶部、聊天卡改固定高 420dp，键盘弹起 adjustResize 缩窗后内容（房间卡+420dp 聊天卡）远超缩窗后视口，胶囊输入在聊天卡最底部、被顶到键盘下看不见，v38 的藏按钮+imePadding 在不可滚布局下才够用；修法只动大厅：外层滚位提为命名 lobbyScrollState，LaunchedEffect(imeVisible) 键盘一弹就等可滚范围落定（连续两次读数一致，防读到旧 maxValue）再 scrollTo(maxValue)，胶囊输入贴键盘上方；键盘收起不滚，v58 滑到底看按钮不变；半屏/抽屉/全屏与后端不动。
 # [59v63] 已约详情弹窗加取消约定（2026-12-10 用户定：已约只能关闭、不能取消；补充：点取消约定先弹二次确认，点“确认取消”才真取消，点“取消”留着不取消）：入口页与大厅两处已约弹窗都加“取消约定”按钮，放 dismissButton 槽、与“关闭”并列在左侧次要样式；二次确认弹窗点“确认取消”才调 Manager 新公开的 cancelAppointment（复用 v43 cancelSchedule 发服务端 + v46 clearAppointmentSchedule 清本机持久化 + v43 cancelReminder 撤本地提醒 + v50 同约定彩蛋收起，未进房时 send 本就是空操作、本地照样清），点“取消”只关确认弹窗、约定留着；确认取消后关两层弹窗、Toast“已取消约定”；大厅弹窗卡片内原有取消约定按钮保留（WatchScheduleCard 与半屏胶囊详情共用）；后端不动。
 # [59v64] 自定义约看时间精确到分（2026-12-10 用户定：自定义时间改一下，可以自己设置时间到分）：自定义区 6 档整点按钮（8/12/15/18/20/21 点、分钟恒 0）换成“时间 HH:MM”按钮，点开 M3 TimePicker（24 小时制，转盘/键盘输入都能选到任意分钟 0-59），确定才写回时/分并算出约看时间点，取消不改已选时间；新增 atTime(day, hour, minute)，atHour 不动（快捷项今晚/明晚/周末照旧走整点）；日期切换保留已选分钟；分钟两位数显示；7 天内未来时间校验（Manager.createSchedule）与 formatScheduleTime（已带 HH:mm）都不动；后端不动。
+# [59v65] 自定义约看时间改手动输入（2026-12-10 用户定：不要小转盘，自定义约看时间直接改成手动输入，像音乐专区睡眠定时那样）：撤掉 59v64 的 TimePicker 转盘与两行 import、showTimePicker 状态与选择器弹窗，不留死代码；自定义区改两格 HH:MM 手动输入框（时/分各 OutlinedTextField，中间冒号，右侧确定按钮），样式照睡眠定时输入框结构（横向 12dp/纵向 4dp 内边距、单行、数字键盘、12dp 圆角、确定按钮，颜色走 MaterialTheme.colorScheme）；输入只收数字且各最多 2 位，点确定才校验 0-23 时/0-59 分，合法写回 customHour/customMinute 并算出约看时间点，非法不写回并 Toast 加红字提示“时 0-23，分 0-59”；atTime/atHour、日期切换保留分钟、7 天内未来时间校验与 formatScheduleTime、发送约定/取消按钮都不动；后端不动。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -11631,7 +11632,7 @@ def save64(path, text, required, absent):
 UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
 q64, u64 = load64(UI)
 if "[59v64]" in u64:
-    for tok64 in ["import androidx.compose.material3.TimePicker // [59v64]", "var customMinute by remember { mutableStateOf(0) } // [59v64]", "fun atTime(dayOffset: Int, hour: Int, minute: Int): Long { // [59v64]", "TimePicker(state = timePickerState)", "selectedSlot = atTime(customDay, customHour, customMinute)"]:
+    for tok64 in ["var customMinute by remember { mutableStateOf(0) } // [59v64]", "fun atTime(dayOffset: Int, hour: Int, minute: Int): Long { // [59v64]", "selectedSlot = atTime(customDay, customHour, customMinute)"]: # [59v65] v65 撤掉 TimePicker 两行 import 与弹窗，v64 跳过检查不再要求这两个已删 token
         if tok64 not in u64:
             die64("已有 [59v64] 但缺 " + tok64)
     print("[59v64] 已应用，跳过 " + UI)
@@ -11659,3 +11660,53 @@ else:
 print("[59v64] ui OK")
 print("[59v64] OK")
 PYEOF64
+
+
+python3 - <<'PYEOF65'
+import pathlib, sys
+def die65(m):
+    print("[59v65] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load65(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die65("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep65(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die65(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save65(path, text, required, absent):
+    for token in required:
+        if token not in text:
+            die65("写入后缺 " + token + " in " + str(path))
+    for token in absent:
+        if token in text:
+            die65("写入后仍有 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+q65, u65 = load65(UI)
+if "[59v65]" in u65:
+    for tok65 in ["var hourText by remember { mutableStateOf(customHour.toString()) } // [59v65]", "var minuteText by remember { mutableStateOf(if (customMinute < 10) \"0\" + customMinute else customMinute.toString()) } // [59v65]", "var timeInputError by remember { mutableStateOf<String?>(null) } // [59v65]", "if (h != null && m != null && h in 0..23 && m in 0..59) {"]:
+        if tok65 not in u65:
+            die65("已有 [59v65] 但缺 " + tok65)
+    print("[59v65] 已应用，跳过 " + UI)
+else:
+    u65 = rep65(u65, "TimePicker import 撤掉",
+        "import androidx.compose.material3.Text\nimport androidx.compose.material3.TextButton\nimport androidx.compose.material3.TimePicker // [59v64] 自定义约看时间精确到分：M3 TimePicker 转盘/键盘选时分\nimport androidx.compose.material3.rememberTimePickerState // [59v64] 同上：TimePicker 状态（时/分、24 小时制）\n",
+        "import androidx.compose.material3.Text\nimport androidx.compose.material3.TextButton\n")
+    u65 = rep65(u65, "手动输入时分状态",
+        "    var customMinute by remember { mutableStateOf(0) } // [59v64] 自定义时间精确到分：分钟默认 0，时/分选择器确定后写回\n    var showTimePicker by remember { mutableStateOf(false) } // [59v64] 时/分选择器弹窗开关\n",
+        "    var customMinute by remember { mutableStateOf(0) } // [59v64][59v65] 自定义时间精确到分：分钟默认 0，转盘已撤，手动输入确定后才写回\n    var hourText by remember { mutableStateOf(customHour.toString()) } // [59v65] 手动输入时：初值与 customHour 一致，非法不写回\n    var minuteText by remember { mutableStateOf(if (customMinute < 10) \"0\" + customMinute else customMinute.toString()) } // [59v65] 手动输入分：初值与 customMinute 一致，非法不写回\n    var timeInputError by remember { mutableStateOf<String?>(null) } // [59v65] 非法输入提示：只提示，不写回时分与 selectedSlot\n")
+    u65 = rep65(u65, "转盘入口换手动输入行",
+        "                    val minuteText = if (customMinute < 10) \"0\" + customMinute else customMinute.toString() // [59v64] 分钟两位数显示（20:05 不写成 20:5）\n                    OutlinedButton(\n                        onClick = { showTimePicker = true },\n                        modifier = Modifier.fillMaxWidth().height(44.dp),\n                    ) { Text(\"时间 \" + customHour.toString() + \":\" + minuteText) } // [59v64] 时/分选择器入口：点开转盘/键盘选时分，替代旧的 6 档整点按钮（8/12/15/18/20/21 点）；取消不改已选时间\n",
+        "                    Row( // [59v65] 手动输入时分，照睡眠定时输入框结构，颜色走主题色\n                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),\n                        verticalAlignment = Alignment.CenterVertically,\n                    ) {\n                        Text(\n                            text = \"时间\",\n                            style = MaterialTheme.typography.bodyMedium,\n                            color = MaterialTheme.colorScheme.onSurfaceVariant,\n                        )\n                        Spacer(modifier = Modifier.width(8.dp))\n                        OutlinedTextField(\n                            value = hourText,\n                            onValueChange = { v ->\n                                if (v.length <= 2 && v.all { it.isDigit() }) hourText = v\n                            },\n                            modifier = Modifier.weight(1f),\n                            placeholder = { Text(\"时\", color = MaterialTheme.colorScheme.onSurfaceVariant) },\n                            singleLine = true,\n                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),\n                            shape = RoundedCornerShape(12.dp),\n                            colors = OutlinedTextFieldDefaults.colors(\n                                focusedTextColor = MaterialTheme.colorScheme.onSurface,\n                                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,\n                                cursorColor = MaterialTheme.colorScheme.primary,\n                                focusedIndicatorColor = MaterialTheme.colorScheme.primary,\n                                unfocusedIndicatorColor = MaterialTheme.colorScheme.onSurfaceVariant,\n                                focusedContainerColor = Color.Transparent,\n                                unfocusedContainerColor = Color.Transparent,\n                            ),\n                        )\n                        Spacer(modifier = Modifier.width(8.dp))\n                        Text(\n                            text = \":\",\n                            style = MaterialTheme.typography.titleMedium,\n                            color = MaterialTheme.colorScheme.onSurface,\n                        )\n                        Spacer(modifier = Modifier.width(8.dp))\n                        OutlinedTextField(\n                            value = minuteText,\n                            onValueChange = { v ->\n                                if (v.length <= 2 && v.all { it.isDigit() }) minuteText = v\n                            },\n                            modifier = Modifier.weight(1f),\n                            placeholder = { Text(\"分\", color = MaterialTheme.colorScheme.onSurfaceVariant) },\n                            singleLine = true,\n                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),\n                            shape = RoundedCornerShape(12.dp),\n                            colors = OutlinedTextFieldDefaults.colors(\n                                focusedTextColor = MaterialTheme.colorScheme.onSurface,\n                                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,\n                                cursorColor = MaterialTheme.colorScheme.primary,\n                                focusedIndicatorColor = MaterialTheme.colorScheme.primary,\n                                unfocusedIndicatorColor = MaterialTheme.colorScheme.onSurfaceVariant,\n                                focusedContainerColor = Color.Transparent,\n                                unfocusedContainerColor = Color.Transparent,\n                            ),\n                        )\n                        Spacer(modifier = Modifier.width(8.dp))\n                        TextButton(\n                            onClick = {\n                                val h = hourText.toIntOrNull()\n                                val m = minuteText.toIntOrNull()\n                                if (h != null && m != null && h in 0..23 && m in 0..59) {\n                                    customHour = h\n                                    customMinute = m\n                                    selectedSlot = atTime(customDay, customHour, customMinute)\n                                    timeInputError = null\n                                } else {\n                                    timeInputError = \"时 0-23，分 0-59\"\n                                    Toast.makeText(context, \"请输入正确的时间：时 0-23，分 0-59\", Toast.LENGTH_SHORT).show()\n                                }\n                            },\n                        ) {\n                            Text(\"确定\", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)\n                        }\n                    }\n                    val timeErrorText = timeInputError // [59v65] 非法提示行：委托属性不能 smart cast，先取局部值再判空\n                    if (timeErrorText != null) {\n                        Text(\n                            text = timeErrorText,\n                            style = MaterialTheme.typography.bodySmall,\n                            color = MaterialTheme.colorScheme.error,\n                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),\n                        )\n                    }\n")
+    u65 = rep65(u65, "时分选择器弹窗整段撤掉",
+        "    if (showTimePicker) { // [59v64] 时/分选择器：M3 TimePicker 转盘 + 键盘输入都能精确到分，24 小时制\n        val timePickerState = rememberTimePickerState(initialHour = customHour, initialMinute = customMinute, is24Hour = true)\n        AlertDialog(\n            onDismissRequest = { showTimePicker = false },\n            title = { Text(\"选择时间\") },\n            text = { TimePicker(state = timePickerState) },\n            confirmButton = {\n                TextButton(onClick = {\n                    customHour = timePickerState.hour\n                    customMinute = timePickerState.minute\n                    selectedSlot = atTime(customDay, customHour, customMinute)\n                    showTimePicker = false\n                }) { Text(\"确定\") } // [59v64] 确定才写回时/分并算出约看时间点\n            },\n            dismissButton = {\n                TextButton(onClick = { showTimePicker = false }) { Text(\"取消\") } // [59v64] 取消不改已选时间\n            },\n        )\n    }\n}\n\n@Composable\nprivate fun WatchMemberList(\n",
+        "}\n\n@Composable\nprivate fun WatchMemberList(\n")
+    save65(q65, u65, ["[59v65]", "var hourText by remember { mutableStateOf(customHour.toString()) } // [59v65]", "var minuteText by remember { mutableStateOf(if (customMinute < 10) \"0\" + customMinute else customMinute.toString()) } // [59v65]", "var timeInputError by remember { mutableStateOf<String?>(null) } // [59v65]", "if (h != null && m != null && h in 0..23 && m in 0..59) {", "Toast.makeText(context, \"请输入正确的时间：时 0-23，分 0-59\", Toast.LENGTH_SHORT).show()"], ["TimePicker", "showTimePicker", "timePickerState"])
+    print("[59v65] patched ui " + UI)
+print("[59v65] ui OK")
+print("[59v65] OK")
+PYEOF65
