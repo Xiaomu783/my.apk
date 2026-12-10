@@ -27806,3 +27806,763 @@ grep -q 'probeDramaSource(' "$BRIDGE" || die "[49v47] 收尾：桥接未接单�
 grep -q 'emptyResponseNames' "$PAGE" || die "[49v47] 收尾：剧库页未接空回包字段"
 grep -q 'logSearchDiag(' "$BRIDGE" || die "[49v47] 收尾：桥接未接诊断日志"
 info "[49v47] 全源空搜修完成"
+
+# === 49 v48 复用主页搜索（2026-12-10 用户问：短剧很多搜不出来而且很慢，能不能借助主页搜索那里）：桥接搜索改走主页同一条链路——同源表（getSourceBeanList + isSearchable + 已勾选，home 源排第一）、同分流（SourceViewModel.getSearch → SearchLoader）、同解析（SourceResultParser → AbsXml），桥接只在结果层按 Video.type/note/标题过滤短剧；自研 fetchSearchBody/parseSearchJson/parseSearchXmlItems/extractSearchJsonArray 退役；单源 30 秒（主页 SEARCH_TIMEOUT_MS，自研 10 秒退役）、并发取设置线程数（默认 32，自研固定 6 路退役）、整批 30 秒兜底、页面兜底 40 秒；v47 诊断/超时提示/疑似区/识别搜索/单源探针保留（诊断行改记 movie 为空还是零命中，回包体区分见 logcat echo 行；Movie.Video 无 vod_class 字段，vod_class 信号丢了、这类命中可能只进疑似）；注意：v47 守安不加 [49v48] 短路——实测 v1–v44 重放会 strip 掉全部后版标记，短路只会在 v48 新代码存活时让 v47 块跳过、其尾断言在缺 extractSearchJsonArray 的 v46 态上 exit 1 ===
+
+python3 <<'PYEOF49V48'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v48] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+
+# ===== 48 import search-sources =====
+rep(BRIDGE, '''import com.github.avbox.osc.api.TmdbPoster
+''', '''import com.github.avbox.osc.api.TmdbPoster
+import com.github.avbox.osc.api.SearchSourcesState // [49v48] 复用主页搜索：同源表（可搜＋已勾选）
+''', "48 import search-sources")
+
+# ===== 48 import movie =====
+rep(BRIDGE, '''import com.github.avbox.osc.bean.AbsXml
+''', '''import com.github.avbox.osc.bean.AbsXml
+import com.github.avbox.osc.bean.Movie // [49v48] 复用主页搜索：结果层只读 Movie.Video
+''', "48 import movie")
+
+# ===== 48 import search-settings =====
+rep(BRIDGE, '''import com.github.avbox.osc.util.KVKeys
+''', '''import com.github.avbox.osc.util.KVKeys
+import com.github.avbox.osc.util.SearchSettingsState // [49v48] 复用主页搜索：并发线程数与主页一致
+''', "48 import search-settings")
+
+# ===== 48 header comment =====
+rep(BRIDGE, '''    // [49v45] 全源搜短剧：整个订阅源一起按剧名搜，只出短剧、不出长剧。
+    // 搜源 = 全部订阅源（switchSourceBeanList，可见源；已隐藏的源不搜，与浏览口径一致），
+    // 不是只搜短剧源/当前源；每源走主体 SearchLoader 同款分流（3 蜘蛛 searchContent /
+    // 0,1 wd（1 再加 ac=detail）/ 4 extend+wd+ac=detail），回包解析复用分类解析字段。
+    // 只留短剧的判定（列表层唯一可查的信号就是源站自己给的分类）：[49v46] 分两档——
+    // 确定短剧进主结果；分类没写清（电视剧/国产剧）但带短剧信号的进“疑似”结果，页面另区展示；
+    // 两条都不沾的命中直接丢掉——列表层认不出是不是短剧的，宁可漏、不错放。
+    // 并发 6 路、单源 10 秒、整批 25 秒兜底（超时只取已回来的部分结果，不空手而归）；
+    // 去重后按源表顺序、上限 100 部。搜不到/全失败时页面回落 v44 本地已加载过滤。
+''', '''    // [49v48] 全源搜短剧改走主页搜索（用户问“能不能借助主页搜索那里”）：桥接不再自研取包/解析，
+    // 同源表（getSourceBeanList + isSearchable + 已勾选，home 源排第一）、同分流（SearchLoader）、
+    // 同解析（SourceResultParser → AbsXml），只在结果层过滤短剧（classifyHomeVideos）。
+    // 慢与搜不出的根因对照：自研链路单源只给 10 秒（主页给 30 秒）、整批 25 秒截断、固定 6 路、
+    // 源表不认 searchable 与已勾选、解析只读 list 里的 vod_id/vod_name/type_name/vod_class；
+    // 主页链路单源 30 秒、并发取设置线程数（默认 32）、Gson/XStream 全量解析。只留短剧的判定
+    // （短剧判定分两档，[49v46] 口实不变）：确定短剧进主结果；分类没写清但带短剧信号的进“疑似”
+    // 结果，页面另区展示；两条都不沾的命中直接丢掉——认不出是不是短剧的，宁可漏、不错放。
+    // 并发取设置线程数、单源 30 秒、整批 30 秒兜底（超时只取已回来的部分结果，不空手而归）；
+    // 去重后按源表顺序、上限 100 部。搜不到/全失败时页面回落 v44 本地已加载过滤。
+''', "48 header comment")
+
+# ===== 48 parse-result comment =====
+rep(BRIDGE, '''    // [49v47] 搜索解析结果：确定＋疑似＋计数（rawCount 回包原始条数、dropped 判定丢弃数、jsonNoList 表示 JSON 能解析但无 list/data.list）。
+''', '''    // [49v47] 搜索解析结果：确定＋疑似＋计数（rawCount 回包原始条数、dropped 判定丢弃数、jsonNoList 表示 JSON 能解析但无 list/data.list）。 [49v48] 主页链路下 jsonNoList 恒 false（AbsXml 区分不出 JSON 无 list，诊断见 logcat echo 行）。
+''', "48 parse-result comment")
+
+# ===== 48 retire parse-search-json =====
+rep(BRIDGE, '''    // [49v47] JSON 解析：兼容 list / data.list / 顶层数组三种形态；回 DramaParseResult（确定＋疑似＋计数）。
+    // JSON 能解析但既无 list 又无 data.list 时记 jsonNoList=true（不算解析失败，日志里可区分“JSON 无 list”）。
+    private fun parseSearchJson(body: String, sourceKey: String, sourceName: String, fromDramaSource: Boolean): DramaParseResult? {
+        return try {
+            val arr = extractSearchJsonArray(body)
+            if (arr == null) {
+                if (jsonHasNoSearchList(body)) return DramaParseResult(emptyList(), emptyList(), 0, 0, true)
+                return null
+            }
+            val out = mutableListOf<DramaItem>()
+            val maybe = mutableListOf<DramaItem>()
+            var dropped = 0
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("vod_id")
+                val title = o.optString("vod_name")
+                if (id.isBlank() || title.isBlank()) {
+                    dropped++
+                    continue
+                }
+                val remarks = o.optString("vod_remarks")
+                val item = DramaItem(sourceKey, sourceName, id, title, o.optString("vod_pic"), remarks)
+                when (shortDramaTier(o.optString("type_name"), o.optString("vod_class"), title, remarks, fromDramaSource)) {
+                    1 -> out.add(item)
+                    0 -> maybe.add(item)
+                    else -> dropped++
+                }
+            }
+            DramaParseResult(out.distinctBy { it.id }, maybe.distinctBy { it.id }, arr.length(), dropped, false)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+''', '''    // [49v48] 自研搜索 JSON 解析退役：改走主页 SourceResultParser（Gson AbsJson），见 classifyHomeVideos。
+''', "48 retire parse-search-json")
+
+# ===== 48 retire json-array helpers =====
+rep(BRIDGE, '''    // [49v47] 搜索 JSON 取数组：顶层数组直接取；对象取 list，取不到再取 data.list。
+    private fun extractSearchJsonArray(body: String): JSONArray? {
+        val trimmed = body.trim()
+        if (trimmed.isNotEmpty() && trimmed[0].code == 91) { // [49v47] 91 即左方括号：顶层数组直接取（不用字面量写法，免括号计数误报）
+            return try {
+                JSONArray(trimmed)
+            } catch (_: Exception) {
+                null
+            }
+        }
+        return try {
+            val root = JSONObject(trimmed)
+            root.optJSONArray("list") ?: root.optJSONObject("data")?.optJSONArray("list")
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    // [49v47] JSON 对象能解析、但既无 list 又无 data.list。
+    private fun jsonHasNoSearchList(body: String): Boolean {
+        return try {
+            val root = JSONObject(body.trim())
+            root.optJSONArray("list") == null && root.optJSONObject("data")?.optJSONArray("list") == null
+        } catch (_: Exception) {
+            false
+        }
+    }
+''', '''    // [49v48] 自研搜索 JSON 取数组退役：同上，list / data.list / 顶层数组形态由主页解析兜底。
+''', "48 retire json-array helpers")
+
+# ===== 48 retire parse-search-xml =====
+rep(BRIDGE, '''    // [49v47] XML 解析：<video …> 带属性也能匹配；回 DramaParseResult（确定＋疑似＋计数）。
+    private fun parseSearchXmlItems(body: String, sourceKey: String, sourceName: String, fromDramaSource: Boolean): DramaParseResult {
+        val out = mutableListOf<DramaItem>()
+        val maybe = mutableListOf<DramaItem>()
+        var dropped = 0
+        var rawCount = 0
+        for (m in Regex("<video[^>]*>(.*?)</video>", RegexOption.DOT_MATCHES_ALL).findAll(body)) {
+            rawCount++
+            val block = m.groupValues[1]
+            val id = xmlField(block, "id")
+            val title = xmlField(block, "name")
+            if (id.isBlank() || title.isBlank()) {
+                dropped++
+                continue
+            }
+            val remark = xmlField(block, "note").ifBlank { xmlField(block, "state") }
+            val item = DramaItem(sourceKey, sourceName, id, title, xmlField(block, "pic"), remark)
+            when (shortDramaTier(xmlField(block, "type"), xmlField(block, "class"), title, remark, fromDramaSource)) {
+                1 -> out.add(item)
+                0 -> maybe.add(item)
+                else -> dropped++
+            }
+        }
+        return DramaParseResult(out.distinctBy { it.id }, maybe.distinctBy { it.id }, rawCount, dropped, false)
+    }
+''', '''    // [49v48] 自研搜索 XML 解析退役：改走主页 SourceResultParser（XStream AbsXml）。
+''', "48 retire parse-search-xml")
+
+# ===== 48 retire fetch-search-body =====
+rep(BRIDGE, '''    // [49v45] 单源搜索取包分流（照主体 SearchLoader.getSearch）：3 蜘蛛 searchContent / 0,1 wd（1 再加 ac=detail）/
+    // 4 extend 预算内解包后 wd+ac=detail+quick=false；extend 过长时丢 extend 只搜关键词，不拿无 wd 的 post 顶替。
+    private suspend fun fetchSearchBody(
+        bean: com.github.avbox.osc.bean.SourceBean,
+        keyword: String,
+        timeoutMs: Long,
+    ): BodyResult {
+        return when (bean.type) {
+            3 -> spiderBounded(bean, timeoutMs) { sp -> sp.searchContent(keyword, false) }
+            0, 1 -> siteGetBounded(bean, timeoutMs) {
+                params("wd", keyword)
+                if (bean.type == 1) params("ac", "detail")
+            }
+            4 -> {
+                val startedAtMs = System.currentTimeMillis()
+                val fixExtend = resolveExtend(bean, timeoutMs)
+                val remainingMs = timeoutMs - (System.currentTimeMillis() - startedAtMs)
+                if (remainingMs <= 0L) {
+                    BodyResult(null, DramaError.TIMEOUT)
+                } else {
+                    siteGetBounded(bean, remainingMs) {
+                        params("wd", keyword)
+                        params("ac", "detail")
+                        params("quick", "false")
+                        if (!fixExtend.isNullOrEmpty() && URLEncoder.encode(fixExtend, "UTF-8").length < 1000) params("extend", fixExtend)
+                    }
+                }
+            }
+            else -> BodyResult(null, DramaError.UNSUPPORTED_TYPE)
+        }
+    }
+''', '''    // [49v48] 自研搜索取包分流退役：改走主页 SearchLoader（SourceViewModel.getSearch）。
+''', "48 retire fetch-search-body")
+
+# ===== 48 logdiag + home infra =====
+rep(BRIDGE, '''    // [49v47] 回包摘要：前 200 字，换行/制表压成空格（日志一行一条）。
+    private fun bodyHead(body: String): String {
+        return body.replace(13.toChar(), ' ').replace(10.toChar(), ' ').replace(9.toChar(), ' ').take(200)
+    }
+
+    private fun logSearchDiag(sourceName: String, type: Int, error: DramaError, body: String?, rawCount: Int, hitCount: Int, maybeCount: Int, dropped: Int, jsonNoList: Boolean) {
+        val noListMark = if (jsonNoList) " json无list" else ""
+        val head = if (body.isNullOrBlank()) "" else " head=" + bodyHead(body)
+        val line = "[49v47] 搜源=" + sourceName + " type=" + type + " err=" + error +
+            " bodyLen=" + (body?.length ?: 0) + head +
+            " raw=" + rawCount + " 命中=" + hitCount + " 疑似=" + maybeCount + " 丢弃=" + dropped + noListMark
+        logDiagLine(line)
+    }
+''', '''    // [49v48] P0 诊断（v47 行改写：回包体不再经桥接之手，无 body/head 可记；movie 为空即没回出内容，
+    // 空回包与解析失败的区分只剩 logcat 里 SourceResultParser 的 echo--parse-empty-body /
+    // echo--parse-fail-* 行——机内抽屉这行只记分类结果）。
+    private fun logSearchDiag(sourceName: String, type: Int, error: DramaError, rawCount: Int, hitCount: Int, maybeCount: Int, dropped: Int) {
+        val line = "[49v48] 搜源=" + sourceName + " type=" + type + " err=" + error +
+            " raw=" + rawCount + " 命中=" + hitCount + " 疑似=" + maybeCount + " 丢弃=" + dropped
+        logDiagLine(line)
+    }
+
+    // [49v48] 复用主页搜索：桥接不再自研取包/解析，改走主页同一条链路。
+    // 同源表：ApiConfig.getSourceBeanList + isSearchable + SearchSourcesState 已勾选，home 源排第一
+    // （照抄 SearchViewModel.search；自研 switchSourceBeanList 口实退役——它不认 searchable=0，
+    // 也不认主页已取消勾选的源）；同分流：SourceViewModel.getSearch → SearchLoader
+    // （3 蜘蛛 searchContent / 0,1 wd / 4 extend+wd+ac=detail）；同解析：SourceResultParser
+    // （Gson AbsJson / XStream AbsXml）→ AbsXml.movie.videoList；桥接只在结果层过滤短剧。
+    // 单例调用方与 SearchViewModel.searchCaller 同款用法（new SourceViewModel，读它 searchResult
+    // 通道）；桥接不 new SearchViewModel 页面级对象——它会写搜索历史、
+    // 停全部 JS 蜘蛛 JsLoader.stopAll、拉豆瓣热搜，短剧页搜不需要这些副作用。
+    private val homeSearchCaller = SourceViewModel()
+    private val homeSearchSeq = AtomicInteger(0)
+    // [49v48] 单源 30 秒：同主页 SearchViewModel.SEARCH_TIMEOUT_MS；自研 10 秒截掉了慢源，
+    // 是“搜不出来”的主因之一。整批 30 秒：同单源预算；页面 40 秒兜底须大于它。
+    private const val HOME_SEARCH_TIMEOUT_MS = 30000L
+    private const val HOME_SEARCH_BATCH_MS = 30000L
+
+    // [49v48] 主页链路单源入口：发 getSearch（fire-and-forget，进 SourceViewModel.requestScope），
+    // 等 searchResult 通道里 token 与 sourceKey 都对得上的 AbsXml；超时回 null（记 TIMEOUT），
+    // 通道里没等到回包也一样。先挂 first 再发请求（照 prewarmFirstDetail 的顺序），
+    // replay=1 的通道不会把旧批次的回包误当本次的——token 每批唯一。
+    private suspend fun homeSearchOne(sourceKey: String, keyword: String, timeoutMs: Long): AbsXml? {
+        val token = homeSearchSeq.incrementAndGet().toString()
+        return try {
+            withTimeoutOrNull(timeoutMs.coerceAtLeast(1L)) {
+                coroutineScope {
+                    val deferred = async { homeSearchCaller.searchResult.flow.first { it != null && it.searchToken == token && it.sourceKey == sourceKey } }
+                    homeSearchCaller.getSearch(sourceKey, keyword, token)
+                    deferred.await()
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    // [49v48] 主页结果分类（结果层唯一过滤点）：AbsXml.movie 为空 = 主页链路没回出内容
+    // （源缺失/不支持/空回包/解析失败——SourceResultParser 在这几种情况都 post 空 AbsXml，
+    // 对应 v47 的 EMPTY_RESPONSE，进 emptyResponseNames）；有 movie 但 videoList 为空 = 解析成功、
+    // 零命中（不计入未搜完，只进 zeroHitKeys 供探针选源）。
+    // Video.type 即 type_name（AbsJson.toXmlVideo 搬运），note 即 vod_remarks；
+    // Movie.Video 没有 vod_class 字段（toXmlVideo 不搬 vod_class），vod_class 含“短剧”的信号丢了，
+    // 只剩 type_name/备注/标题/集数信号——这类命中原来进确定，现在可能只进疑似
+    // （短剧源分类未知默认疑似的兜底仍在，不会直接丢）。
+    private fun classifyHomeVideos(data: AbsXml, sourceKey: String, sourceName: String, fromDramaSource: Boolean): DramaParseResult {
+        val videos = data.movie?.videoList.orEmpty()
+        var dropped = 0
+        val out = mutableListOf<DramaItem>()
+        val maybe = mutableListOf<DramaItem>()
+        for (v: Movie.Video in videos) {  // [49v48] 显式 Movie.Video：Movie import 不是摆设
+            val id = v.id.orEmpty()
+            val title = v.name.orEmpty()
+            if (id.isBlank() || title.isBlank()) {
+                dropped++
+                continue
+            }
+            val remark = v.note.orEmpty().ifBlank { v.state.orEmpty() }
+            val item = DramaItem(sourceKey, sourceName, id, title, v.pic.orEmpty(), remark)
+            when (shortDramaTier(v.type.orEmpty(), "", title, remark, fromDramaSource)) {
+                1 -> out.add(item)
+                0 -> maybe.add(item)
+                else -> dropped++
+            }
+        }
+        return DramaParseResult(out.distinctBy { it.id }, maybe.distinctBy { it.id }, videos.size, dropped, false)
+    }
+''', "48 logdiag + home infra")
+
+# ===== 48 searchResult home path =====
+rep(BRIDGE, '''    suspend fun searchResult(
+        sourceKey: String,
+        keyword: String,
+        timeoutMs: Long = 10000L,
+    ): DramaCategoryResult = withContext(Dispatchers.IO) {
+        try {
+            val bean = ApiConfig.get().getSource(sourceKey)
+            if (bean == null) {
+                logSearchDiag(sourceKey, -1, DramaError.SOURCE_MISSING, null, 0, 0, 0, 0, false)
+                return@withContext DramaCategoryResult(emptyList(), DramaError.SOURCE_MISSING)
+            }
+            val fromDramaSource = isDramaSource(bean)
+            val sourceName = displayName(bean.name ?: "")
+            val bodyResult = fetchSearchBody(bean, keyword, timeoutMs)
+            if (bodyResult.error != DramaError.NONE) {
+                logSearchDiag(sourceName, bean.type, bodyResult.error, null, 0, 0, 0, 0, false)
+                return@withContext DramaCategoryResult(emptyList(), bodyResult.error)
+            }
+            val body = bodyResult.body
+            if (body.isNullOrBlank()) {
+                logSearchDiag(sourceName, bean.type, DramaError.EMPTY_RESPONSE, body, 0, 0, 0, 0, false)
+                return@withContext DramaCategoryResult(emptyList(), DramaError.EMPTY_RESPONSE)
+            }
+            if (bean.type == 0) {
+                if (!looksLikeXmlList(body)) {
+                    logSearchDiag(sourceName, bean.type, DramaError.PARSE_FAILED, body, 0, 0, 0, 0, false)
+                    DramaCategoryResult(emptyList(), DramaError.PARSE_FAILED)
+                } else {
+                    val parsed = parseSearchXmlItems(body, sourceKey, sourceName, fromDramaSource)
+                    logSearchDiag(sourceName, bean.type, DramaError.NONE, body, parsed.rawCount, parsed.items.size, parsed.maybeItems.size, parsed.dropped, false)
+                    DramaCategoryResult(items = parsed.items, error = DramaError.NONE, maybeItems = parsed.maybeItems, rawCount = parsed.rawCount, dropped = parsed.dropped, jsonNoList = false)
+                }
+            } else {
+                val parsed = parseSearchJson(body, sourceKey, sourceName, fromDramaSource)
+                    ?: if (looksLikeXmlList(body)) parseSearchXmlItems(body, sourceKey, sourceName, fromDramaSource) else null
+                if (parsed == null) {
+                    logSearchDiag(sourceName, bean.type, DramaError.PARSE_FAILED, body, 0, 0, 0, 0, false)
+                    DramaCategoryResult(emptyList(), DramaError.PARSE_FAILED)
+                } else {
+                    logSearchDiag(sourceName, bean.type, DramaError.NONE, body, parsed.rawCount, parsed.items.size, parsed.maybeItems.size, parsed.dropped, parsed.jsonNoList)
+                    DramaCategoryResult(items = parsed.items, error = DramaError.NONE, maybeItems = parsed.maybeItems, rawCount = parsed.rawCount, dropped = parsed.dropped, jsonNoList = parsed.jsonNoList)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logSearchDiag(sourceKey, -1, DramaError.FAILED, null, 0, 0, 0, 0, false)
+            DramaCategoryResult(emptyList(), DramaError.FAILED)
+        }
+    }
+''', '''    // [49v48] 单源搜索改走主页链路：homeSearchOne（SourceViewModel.getSearch + 等 searchResult
+    // 通道回 AbsXml），再在结果层分类（classifyHomeVideos）。自研 fetchSearchBody /
+    // parseSearchJson / parseSearchXmlItems 在此退役（feed 的 home/category 取包不受影响，
+    // 仍走各自的 BoundedCall 分流）；movie 为空即主页链路没回出内容（EMPTY_RESPONSE），
+    // 有 movie 即解析成功。jsonNoList 恒 false：主页链路下无法区分 JSON 无 list。
+    suspend fun searchResult(
+        sourceKey: String,
+        keyword: String,
+        timeoutMs: Long = HOME_SEARCH_TIMEOUT_MS,
+    ): DramaCategoryResult = withContext(Dispatchers.IO) {
+        try {
+            val bean = ApiConfig.get().getSource(sourceKey)
+            if (bean == null) {
+                logSearchDiag(sourceKey, -1, DramaError.SOURCE_MISSING, 0, 0, 0, 0)
+                return@withContext DramaCategoryResult(emptyList(), DramaError.SOURCE_MISSING)
+            }
+            val fromDramaSource = isDramaSource(bean)
+            val sourceName = displayName(bean.name ?: "")
+            val data = homeSearchOne(sourceKey, keyword, timeoutMs)
+            if (data == null) {
+                logSearchDiag(sourceName, bean.type, DramaError.TIMEOUT, 0, 0, 0, 0)
+                return@withContext DramaCategoryResult(emptyList(), DramaError.TIMEOUT)
+            }
+            if (data.movie == null) {
+                logSearchDiag(sourceName, bean.type, DramaError.EMPTY_RESPONSE, 0, 0, 0, 0)
+                return@withContext DramaCategoryResult(emptyList(), DramaError.EMPTY_RESPONSE)
+            }
+            val parsed = classifyHomeVideos(data, sourceKey, sourceName, fromDramaSource)
+            logSearchDiag(sourceName, bean.type, DramaError.NONE, parsed.rawCount, parsed.items.size, parsed.maybeItems.size, parsed.dropped)
+            DramaCategoryResult(items = parsed.items, error = DramaError.NONE, maybeItems = parsed.maybeItems, rawCount = parsed.rawCount, dropped = parsed.dropped, jsonNoList = false)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logSearchDiag(sourceKey, -1, DramaError.FAILED, 0, 0, 0, 0)
+            DramaCategoryResult(emptyList(), DramaError.FAILED)
+        }
+    }
+''', "48 searchResult home path")
+
+# ===== 48 searchAllDrama home path =====
+rep(BRIDGE, '''    // [49v46] 全源搜短剧：订阅源表（可见源）并行 6 路搜，单源 10 秒、整批 25 秒兜底（P1-3：
+    // 21 个源 4 波跑完要时间，20 秒会截掉慢源；超时/失败的源名记下来，页面提示“没搜全”而不是谎称搜完了）。
+    // 确定短剧按识别档位重排（前缀/包含/拼音首字母/子序列在前），疑似短剧另列、上限 30 部。
+    // [49v47] P0：空回包计入未搜完（EMPTY_RESPONSE 进 emptyResponseNames，不再排除在失败之外）；
+    // 每源命中数与判定丢弃总数回结果包；全源零结果时对首选源跑一次单源探针（仍在 25 秒兜底内，只跑一次）。
+    suspend fun searchAllDrama(keyword: String, timeoutMs: Long = 10000L): DramaSearchOutcome {
+        val beans = try {
+            ApiConfig.get().switchSourceBeanList().filter { (it.key ?: "").isNotBlank() }.distinctBy { it.key }
+        } catch (_: Exception) {
+            return DramaSearchOutcome()
+        }
+        if (beans.isEmpty() || keyword.isBlank()) return DramaSearchOutcome()
+        val order = beans.mapIndexed { idx, bean -> bean.key to idx }.toMap()
+        val found = Collections.synchronizedList(mutableListOf<DramaItem>())
+        val foundMaybe = Collections.synchronizedList(mutableListOf<DramaItem>())
+        val finished = Collections.synchronizedSet(mutableSetOf<String>())
+        val timedOut = Collections.synchronizedList(mutableListOf<String>())
+        val failed = Collections.synchronizedList(mutableListOf<String>())
+        val emptyNames = Collections.synchronizedList(mutableListOf<String>())
+        val zeroHitKeys = Collections.synchronizedList(mutableListOf<String>())
+        val perSourceHits = Collections.synchronizedMap(mutableMapOf<String, Int>())
+        val droppedTotal = AtomicInteger(0)
+        val sem = Semaphore(6)
+        withTimeoutOrNull(25000L) {
+            coroutineScope {
+                beans.map { bean ->
+                    async {
+                        sem.withPermit {
+                            val key = bean.key ?: ""
+                            try {
+                                val result = searchResult(key, keyword, timeoutMs)
+                                finished.add(key)
+                                val name = displayName(bean.name ?: "")
+                                if (result.error == DramaError.NONE) {
+                                    found.addAll(result.items)
+                                    foundMaybe.addAll(result.maybeItems)
+                                    perSourceHits[name] = result.items.size + result.maybeItems.size
+                                    droppedTotal.addAndGet(result.dropped)
+                                    if (result.items.isEmpty() && result.maybeItems.isEmpty()) zeroHitKeys.add(key)
+                                } else if (result.error == DramaError.TIMEOUT) {
+                                    timedOut.add(name)
+                                } else if (result.error == DramaError.EMPTY_RESPONSE) {
+                                    emptyNames.add(name)
+                                } else {
+                                    failed.add(name)
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                finished.add(key)
+                                failed.add(displayName(bean.name ?: ""))
+                            }
+                        }
+                    }
+                }.joinAll()
+            }
+            // [49v47] 单源探针：确定＋疑似都空、且有源空回包/判定丢弃/零命中时，对首选源重调一次并记日志；
+            // 首选名字含“围观”的空回包源（用户报的“围观短剧”），没有则取第一个空回包源，再没有取第一个零命中源。
+            if (found.isEmpty() && foundMaybe.isEmpty() && (emptyNames.isNotEmpty() || droppedTotal.get() > 0 || zeroHitKeys.isNotEmpty())) {
+                val probeBean = beans.firstOrNull { bean -> emptyNames.contains(displayName(bean.name ?: "")) && (bean.name ?: "").contains("围观") }
+                    ?: beans.firstOrNull { bean -> emptyNames.contains(displayName(bean.name ?: "")) }
+                    ?: beans.firstOrNull { bean -> zeroHitKeys.contains(bean.key) }
+                if (probeBean != null) {
+                    try {
+                        probeDramaSource(probeBean.key ?: "", keyword)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // 探针失败不影响主结果（诊断已记日志，主结果照常回）。
+                    }
+                }
+            }
+        }
+        for (bean in beans) {
+            val key = bean.key ?: ""
+            if (!finished.contains(key)) timedOut.add(displayName(bean.name ?: ""))
+        }
+        val rankOf = { item: DramaItem ->
+            matchRecognized(item.title, keyword).let { if (it < 0) 99 else it }
+        }
+        val items = found.distinctBy { it.sourceKey + "_" + it.id }
+            .sortedWith(compareBy(rankOf, { order[it.sourceKey] ?: Int.MAX_VALUE }))
+            .take(100)
+        val maybeItems = foundMaybe.distinctBy { it.sourceKey + "_" + it.id }
+            .filter { m -> items.none { it.sourceKey == m.sourceKey && it.id == m.id } }
+            .sortedWith(compareBy(rankOf, { order[it.sourceKey] ?: Int.MAX_VALUE }))
+            .take(30)
+        val summary = "[49v47] 全源搜“" + keyword + "” 源=" + beans.size + " 确定=" + items.size + " 疑似=" + maybeItems.size +
+            " 丢弃=" + droppedTotal.get() + " 空回包=" + emptyNames.size + " 超时=" + timedOut.distinct().size + " 失败=" + failed.distinct().size + " 零命中=" + zeroHitKeys.size
+        logDiagLine(summary)
+        return DramaSearchOutcome(items = items, maybeItems = maybeItems, timedOutNames = timedOut.distinct(), failedNames = failed.distinct(), searchTimedOut = false, emptyResponseNames = emptyNames.distinct(), perSourceHits = perSourceHits.toMap(), droppedTotal = droppedTotal.get())
+    }
+''', '''    // [49v48] 全源搜短剧改走主页搜索：同源表（getSourceBeanList + isSearchable + 已勾选，
+    // home 源排第一，照抄 SearchViewModel.search 的取表与排序；自研 switchSourceBeanList 口实退役——
+    // 它不认 searchable=0 与主页已取消勾选的源）、同并发（Semaphore 取
+    // SearchSettingsState.config.searchThreads，默认 32，主页同款；自研固定 6 路退役）、
+    // 同单源预算（30 秒，主页 SEARCH_TIMEOUT_MS；自研 10 秒退役）、整批 30 秒兜底
+    // （自研 25 秒退役）。每源只调 searchResult（主页链路单源入口），结果层过滤短剧；
+    // 确定短剧按识别档位重排（前缀/包含/拼音首字母/子序列在前），疑似短剧另列、上限 30 部。
+    // [49v47] 口径保留：空回包（movie 为空）计入未搜完；每源命中数与判定丢弃总数回结果包；
+    // 全源零结果时对首选源跑一次单源探针（仍在 30 秒兜底内，只跑一次）。
+    suspend fun searchAllDrama(keyword: String, timeoutMs: Long = HOME_SEARCH_TIMEOUT_MS): DramaSearchOutcome {
+        val beans = try {
+            val home = ApiConfig.get().homeSourceBean()
+            val picked = SearchSourcesState.state.value.pickedKeys
+            ApiConfig.get().getSourceBeanList()
+                .filter { it.isSearchable() && picked.contains(it.key) }
+                .sortedBy { it.key != home.key }
+                .filter { (it.key ?: "").isNotBlank() }.distinctBy { it.key }
+        } catch (_: Exception) {
+            return DramaSearchOutcome()
+        }
+        if (beans.isEmpty() || keyword.isBlank()) return DramaSearchOutcome()
+        try {
+            homeSearchCaller.cancelSearch()
+        } catch (_: Exception) {
+            // [49v48] 同主页：新搜先停上一批在途蜘蛛；停失败不拦新搜。
+        }
+        val order = beans.mapIndexed { idx, bean -> bean.key to idx }.toMap()
+        val found = Collections.synchronizedList(mutableListOf<DramaItem>())
+        val foundMaybe = Collections.synchronizedList(mutableListOf<DramaItem>())
+        val finished = Collections.synchronizedSet(mutableSetOf<String>())
+        val timedOut = Collections.synchronizedList(mutableListOf<String>())
+        val failed = Collections.synchronizedList(mutableListOf<String>())
+        val emptyNames = Collections.synchronizedList(mutableListOf<String>())
+        val zeroHitKeys = Collections.synchronizedList(mutableListOf<String>())
+        val perSourceHits = Collections.synchronizedMap(mutableMapOf<String, Int>())
+        val droppedTotal = AtomicInteger(0)
+        val sem = Semaphore(SearchSettingsState.config.searchThreads.coerceAtLeast(1))
+        withTimeoutOrNull(HOME_SEARCH_BATCH_MS) {
+            coroutineScope {
+                beans.map { bean ->
+                    async {
+                        sem.withPermit {
+                            val key = bean.key ?: ""
+                            try {
+                                val result = searchResult(key, keyword, timeoutMs)
+                                finished.add(key)
+                                val name = displayName(bean.name ?: "")
+                                if (result.error == DramaError.NONE) {
+                                    found.addAll(result.items)
+                                    foundMaybe.addAll(result.maybeItems)
+                                    perSourceHits[name] = result.items.size + result.maybeItems.size
+                                    droppedTotal.addAndGet(result.dropped)
+                                    if (result.items.isEmpty() && result.maybeItems.isEmpty()) zeroHitKeys.add(key)
+                                } else if (result.error == DramaError.TIMEOUT) {
+                                    timedOut.add(name)
+                                } else if (result.error == DramaError.EMPTY_RESPONSE) {
+                                    emptyNames.add(name)
+                                } else {
+                                    failed.add(name)
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                finished.add(key)
+                                failed.add(displayName(bean.name ?: ""))
+                            }
+                        }
+                    }
+                }.joinAll()
+            }
+            // [49v47] 单源探针：确定＋疑似都空、且有源空回包/判定丢弃/零命中时，对首选源重调一次并记日志；
+            // 首选名字含“围观”的空回包源（用户报的“围观短剧”），没有则取第一个空回包源，再没有取第一个零命中源。
+            if (found.isEmpty() && foundMaybe.isEmpty() && (emptyNames.isNotEmpty() || droppedTotal.get() > 0 || zeroHitKeys.isNotEmpty())) {
+                val probeBean = beans.firstOrNull { bean -> emptyNames.contains(displayName(bean.name ?: "")) && (bean.name ?: "").contains("围观") }
+                    ?: beans.firstOrNull { bean -> emptyNames.contains(displayName(bean.name ?: "")) }
+                    ?: beans.firstOrNull { bean -> zeroHitKeys.contains(bean.key) }
+                if (probeBean != null) {
+                    try {
+                        probeDramaSource(probeBean.key ?: "", keyword)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // 探针失败不影响主结果（诊断已记日志，主结果照常回）。
+                    }
+                }
+            }
+        }
+        for (bean in beans) {
+            val key = bean.key ?: ""
+            if (!finished.contains(key)) timedOut.add(displayName(bean.name ?: ""))
+        }
+        val rankOf = { item: DramaItem ->
+            matchRecognized(item.title, keyword).let { if (it < 0) 99 else it }
+        }
+        val items = found.distinctBy { it.sourceKey + "_" + it.id }
+            .sortedWith(compareBy(rankOf, { order[it.sourceKey] ?: Int.MAX_VALUE }))
+            .take(100)
+        val maybeItems = foundMaybe.distinctBy { it.sourceKey + "_" + it.id }
+            .filter { m -> items.none { it.sourceKey == m.sourceKey && it.id == m.id } }
+            .sortedWith(compareBy(rankOf, { order[it.sourceKey] ?: Int.MAX_VALUE }))
+            .take(30)
+        val summary = "[49v48] 全源搜“" + keyword + "” 源=" + beans.size + " 确定=" + items.size + " 疑似=" + maybeItems.size +
+            " 丢弃=" + droppedTotal.get() + " 空回包=" + emptyNames.size + " 超时=" + timedOut.distinct().size + " 失败=" + failed.distinct().size + " 零命中=" + zeroHitKeys.size
+        logDiagLine(summary)
+        return DramaSearchOutcome(items = items, maybeItems = maybeItems, timedOutNames = timedOut.distinct(), failedNames = failed.distinct(), searchTimedOut = false, emptyResponseNames = emptyNames.distinct(), perSourceHits = perSourceHits.toMap(), droppedTotal = droppedTotal.get())
+    }
+''', "48 searchAllDrama home path")
+
+# ===== 48 probe home path =====
+rep(BRIDGE, '''    // [49v47] 单源探针：对指定源重调一次取包＋解析，逐行记日志，定位取包空 / JSON 无 list / 判定丢三态。
+    // 只由 searchAllDrama 在全源零结果时调一次（首选名字含“围观”的空回包源），平时不跑、不多耗流量；
+    // 真机联网才能看到真实回包，仿真只能验接线（见 check47 探针接线项）。
+    suspend fun probeDramaSource(sourceKey: String, keyword: String): String {
+        val bean = try {
+            ApiConfig.get().getSource(sourceKey)
+        } catch (_: Exception) {
+            null
+        } ?: return "探针：源不存在 key=" + sourceKey
+        val name = displayName(bean.name ?: sourceKey)
+        val fromDramaSource = isDramaSource(bean)
+        val bodyResult = try {
+            fetchSearchBody(bean, keyword, 10000L)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            BodyResult(null, DramaError.FAILED)
+        }
+        if (bodyResult.error != DramaError.NONE) {
+            val line = "[49v47] 探针 源=" + name + " type=" + bean.type + " 取包失败 err=" + bodyResult.error
+            logDiagLine(line)
+            return line
+        }
+        val body = bodyResult.body
+        if (body.isNullOrBlank()) {
+            val line = "[49v47] 探针 源=" + name + " type=" + bean.type + " 取包空 bodyLen=0（空回包）"
+            logDiagLine(line)
+            return line
+        }
+        val head = bodyHead(body)
+        if (bean.type == 0) {
+            val parsed = parseSearchXmlItems(body, sourceKey, name, fromDramaSource)
+            val line = "[49v47] 探针 源=" + name + " type=0 XML bodyLen=" + body.length + " head=" + head +
+                " raw=" + parsed.rawCount + " 命中=" + parsed.items.size + " 疑似=" + parsed.maybeItems.size + " 丢弃=" + parsed.dropped
+            logDiagLine(line)
+            return line
+        }
+        val parsed = parseSearchJson(body, sourceKey, name, fromDramaSource)
+        if (parsed == null) {
+            val line = "[49v47] 探针 源=" + name + " type=" + bean.type + " JSON解析失败 bodyLen=" + body.length + " head=" + head
+            logDiagLine(line)
+            return line
+        }
+        val noListMark = if (parsed.jsonNoList) " json无list" else ""
+        val line = "[49v47] 探针 源=" + name + " type=" + bean.type + " bodyLen=" + body.length + " head=" + head +
+            " raw=" + parsed.rawCount + " 命中=" + parsed.items.size + " 疑似=" + parsed.maybeItems.size + " 丢弃=" + parsed.dropped + noListMark
+        logDiagLine(line)
+        return line
+    }
+''', '''    // [49v48] 单源探针改走主页链路：单源调 searchResult（主页单源入口），逐行记日志，
+    // 定位取包空（movie 为空）/ 判定丢（raw 有、命中 0）两态；JSON 解析失败已无法从 AbsXml 区分，
+    // 见 logcat echo--parse-fail-*。只由 searchAllDrama 在全源零结果时调一次（首选名字含“围观”的空回包源），平时不跑、不多耗流量；
+    // 真机联网才能看到真实回包，仿真只能验接线（见 check48 探针接线项）。
+    suspend fun probeDramaSource(sourceKey: String, keyword: String): String {
+        val bean = try {
+            ApiConfig.get().getSource(sourceKey)
+        } catch (_: Exception) {
+            null
+        } ?: return "探针：源不存在 key=" + sourceKey
+        val name = displayName(bean.name ?: sourceKey)
+        val result = try {
+            searchResult(sourceKey, keyword, HOME_SEARCH_TIMEOUT_MS)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            DramaCategoryResult(emptyList(), DramaError.FAILED)
+        }
+        val line = "[49v48] 探针 源=" + name + " type=" + bean.type + " err=" + result.error +
+            " raw=" + result.rawCount + " 命中=" + result.items.size + " 疑似=" + result.maybeItems.size + " 丢弃=" + result.dropped
+        logDiagLine(line)
+        return line
+    }
+''', "48 probe home path")
+
+# ===== 48 page cap 40s =====
+rep(PAGE, '''        val outcome = withTimeoutOrNull(30000L) { SubDramaBridge.searchAllDrama(searchKeyword) } // [49v46] 页面兜底 30 秒，须大于桥接整批 25 秒
+''', '''        val outcome = withTimeoutOrNull(40000L) { SubDramaBridge.searchAllDrama(searchKeyword) } // [49v48] 页面兜底 40 秒，须大于桥接整批 30 秒（主页链路单源 30 秒预算）
+''', "48 page cap 40s")
+
+# ===== v48 收尾断言 =====
+for key, text in texts.items():
+    if "[49v48]" not in text:
+        fail("post-assert missing marker: " + key)
+    if key.endswith(".kt"):
+        for a, b in [("(", ")"), ("{", "}"), ("[", "]")]:
+            if text.count(a) != text.count(b):
+                fail("bracket imbalance " + key + " " + a + b)
+        for line in text.splitlines():
+            if "//" in line and line.split("//", 1)[0].strip():
+                after = line.split("//", 1)[1]
+                if "49v48" in after and (after.rstrip().endswith(",") or after.rstrip().endswith(")")):
+                    fail("comment eats delimiter: " + line.strip()[:120])
+if "homeSearchCaller" not in texts[BRIDGE]:
+    fail("post-assert homeSearchCaller missing")
+if "homeSearchOne(" not in texts[BRIDGE]:
+    fail("post-assert homeSearchOne missing")
+if "classifyHomeVideos(" not in texts[BRIDGE]:
+    fail("post-assert classifyHomeVideos missing")
+if "SearchSourcesState" not in texts[BRIDGE]:
+    fail("post-assert SearchSourcesState missing")
+if "SearchSettingsState" not in texts[BRIDGE]:
+    fail("post-assert SearchSettingsState missing")
+if "getSourceBeanList()" not in texts[BRIDGE]:
+    fail("post-assert home source table missing")
+if "isSearchable()" not in texts[BRIDGE]:
+    fail("post-assert isSearchable filter missing")
+if "pickedKeys" not in texts[BRIDGE]:
+    fail("post-assert pickedKeys filter missing")
+if "HOME_SEARCH_TIMEOUT_MS" not in texts[BRIDGE]:
+    fail("post-assert home timeout const missing")
+if "withTimeoutOrNull(HOME_SEARCH_BATCH_MS)" not in texts[BRIDGE]:
+    fail("post-assert batch 30s guard missing")
+if "searchAllDrama(" not in texts[BRIDGE]:
+    fail("post-assert searchAllDrama missing")
+if "probeDramaSource(" not in texts[BRIDGE]:
+    fail("post-assert probeDramaSource missing")
+if "emptyResponseNames" not in texts[BRIDGE]:
+    fail("post-assert emptyResponseNames missing in bridge")
+if "emptyResponseNames" not in texts[PAGE]:
+    fail("post-assert emptyResponseNames missing in page")
+if "matchRecognized" not in texts[BRIDGE]:
+    fail("post-assert matchRecognized missing")
+if "shortDramaTier(" not in texts[BRIDGE]:
+    fail("post-assert shortDramaTier missing")
+if "fetchHomeBody" not in texts[BRIDGE]:
+    fail("post-assert feed fetchHomeBody missing")
+if "fun parseSearchJson(" in texts[BRIDGE]:
+    fail("post-assert stale parseSearchJson present")
+if "fun extractSearchJsonArray(" in texts[BRIDGE]:
+    fail("post-assert stale extractSearchJsonArray present")
+if "fun jsonHasNoSearchList(" in texts[BRIDGE]:
+    fail("post-assert stale jsonHasNoSearchList present")
+if "fun parseSearchXmlItems(" in texts[BRIDGE]:
+    fail("post-assert stale parseSearchXmlItems present")
+if "fun fetchSearchBody(" in texts[BRIDGE]:
+    fail("post-assert stale fetchSearchBody present")
+if "fun bodyHead(" in texts[BRIDGE]:
+    fail("post-assert stale bodyHead present")
+if "ApiConfig.get().switchSourceBeanList().filter" in texts[BRIDGE]:
+    fail("post-assert stale switchSourceBeanList search table present")
+if "Semaphore(6)" in texts[BRIDGE]:
+    fail("post-assert stale fixed Semaphore(6) present")
+if "withTimeoutOrNull(25000L)" in texts[BRIDGE]:
+    fail("post-assert stale 25s batch guard present")
+if "timeoutMs: Long = 10000L" in texts[BRIDGE]:
+    fail("post-assert stale 10s search default present")
+if "withTimeoutOrNull(40000L)" not in texts[PAGE]:
+    fail("post-assert page cap 40s missing")
+if "withTimeoutOrNull(30000L) { SubDramaBridge.searchAllDrama" in texts[PAGE]:
+    fail("post-assert stale page cap 30s present")
+if "!!" in texts[BRIDGE] or "!!" in texts[PAGE]:
+    fail("post-assert bare !! present")
+
+for key, text in texts.items():
+    p = pathlib.Path(key)
+    if p.read_text(encoding="utf-8") != text:
+        p.write_text(text, encoding="utf-8", newline="\n")
+print("[49v48] applied to " + str(len(texts)) + " files")
+PYEOF49V48
+grep -q "49v48" "$BRIDGE" || die "[49v48] 收尾：桥接标记缺失"
+grep -q "49v48" "$PAGE" || die "[49v48] 收尾：剧库页标记缺失"
+grep -q 'homeSearchOne(' "$BRIDGE" || die "[49v48] 收尾：桥接未接主页单源入口"
+grep -q 'classifyHomeVideos(' "$BRIDGE" || die "[49v48] 收尾：桥接未接结果层分类"
+grep -q 'SearchSourcesState' "$BRIDGE" || die "[49v48] 收尾：桥接未接主页源表"
+grep -q 'withTimeoutOrNull(40000L)' "$PAGE" || die "[49v48] 收尾：剧库页兜底未改 40 秒"
+info "[49v48] 复用主页搜索完成"
