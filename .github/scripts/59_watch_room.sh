@@ -43,6 +43,7 @@
 # [59v42] 修 v41 守卫误伤：halfScreen 进全屏不清零致全屏浮层永不组合，恢复 halfActive。
 # [59v43] 拍一拍 + 约看：成员面板拍一拍/静音/勿扰、邀请链接带密码、约胶囊、本地提醒、最后停播位置起播。
 # [59v44] 拍一拍双向留着（删顶部胶囊/2 秒定时，收发都进聊天列表系统消息）+ 全屏成员卡 220x200dp、黑底 0.55。
+# [59v45] 约定房审计 12 项整改：约定房强制私密只容 2 人、深链去 pwd 与自动进房、邀请凭证只放内存、拍一拍回显只认服务端 ack、快照待领拍一拍遵勿扰/静音、过期约定不挡新约定与不置顶、过期卡保留删除钮、胶囊文案方向修、全屏成员卡白字分支+280dp、半屏聊天头加约胶囊、全屏系统气泡加深到 0.45；后端 room.password 房主改密/撤销、旧 SHA-256 密码成功加入后静默升 PBKDF2。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -9430,3 +9431,515 @@ else:
 print("[59v44] ui OK")
 print("[59v44] OK")
 PYEOF44
+# [59v45] 约定房审计 12 项整改：约定房强制私密只容 2 人（服务端 appointmentRoom）、深链去 pwd 与自动进房、
+# 邀请凭证只放内存、拍一拍回显只认服务端 ack、快照待领拍一拍遵勿扰/静音、过期约定不挡新约定与不置顶、
+# 过期卡保留删除钮、胶囊文案方向修、全屏成员卡白字分支+280dp、半屏聊天头加约胶囊、全屏系统气泡加深到 0.45；
+# 后端 room.password 房主改密/撤销、旧 SHA-256 密码成功加入后静默升 PBKDF2（后端已改、需重部署）。
+python3 - <<'PYEOF45'
+import pathlib, sys
+def die45(m):
+    print("[59v45] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load45(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die45("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep45(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die45(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save45(path, text, required, absent):
+    for token in required:
+        if token not in text:
+            die45("写入后缺 " + token + " in " + str(path))
+    for token in absent:
+        if token in text:
+            die45("写入后仍有 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+MGR = "app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt"
+p45, m45 = load45(MGR)
+if "[59v45]" in m45:
+    for tok45 in ["appointmentRoom", "inviteCredentials", "pendingNudgeRequests", "setRoomPassword", "harbox://watch-room?server="]:
+        if tok45 not in m45:
+            die45(MGR + " 已有 [59v45] 但缺 " + tok45)
+    for gone45 in ["getQueryParameter(\"pwd\")", "watchInvitePassword", "KEY_INVITE_CRED", "appendNudgeEcho(targetMemberId, nowMs)"]:
+        if gone45 in m45:
+            die45(MGR + " 已有 [59v45] 但仍有 " + gone45)
+    print("[59v45] 已应用，跳过 " + MGR)
+else:
+    m45 = rep45(m45, "Uri import",
+        "import android.content.Intent\n",
+        "import android.content.Intent\nimport android.net.Uri // [59v45] 邀请链接编解码\n")
+    m45 = rep45(m45, "邀请凭证常量改内存说明",
+        "    private const val KEY_INVITE_CRED = \"invite_cred_\" // [59v43] 本机存的邀请凭证（房码 -> 密码）\n",
+        "    // [59v45] 邀请凭证只放内存（inviteCredentials），绝不写 SharedPreferences；退出/解散即清。\n")
+    m45 = rep45(m45, "内存凭证字段",
+        "    @Volatile private var invitePassword = \"\" // [59v43] 邀请链接带入的密码，只进加入框\n",
+        "    @Volatile private var invitePassword = \"\" // [59v43] 邀请链接带入的密码，只进加入框\n"
+        "    private val inviteCredentials = mutableMapOf<String, String>() // [59v45] 邀请凭证只放内存\n")
+    m45 = rep45(m45, "待 ack 拍一拍字段",
+        "    private val nudgeSentAt = mutableMapOf<String, Long>() // [59v43] 本地拍一拍 5 秒节流\n",
+        "    private val nudgeSentAt = mutableMapOf<String, Long>() // [59v43] 本地拍一拍 5 秒节流\n"
+        "    private val pendingNudgeRequests = mutableMapOf<String, Pair<String, Long>>() // [59v45] 待 ack 的拍一拍：requestId 映射目标与发送时间\n")
+    m45 = rep45(m45, "createRoom 加 appointment 参数",
+        "        initialPlayback: WatchPlaybackInput?,\n"
+        "        isPublic: Boolean = true,\n"
+        "        showTitle: Boolean = false,\n"
+        "        description: String = \"\",\n"
+        "    ) {\n",
+        "        initialPlayback: WatchPlaybackInput?,\n"
+        "        isPublic: Boolean = true,\n"
+        "        showTitle: Boolean = false,\n"
+        "        description: String = \"\",\n"
+        "        appointment: Boolean = false, // [59v45] 约定房：强制私密、只容 2 人\n"
+        "    ) {\n")
+    m45 = rep45(m45, "建房体强制私密",
+        "                    val body = JSONObject()\n"
+        "                        .put(\"nickname\", cleanNickname)\n"
+        "                        .put(\"isPublic\", isPublic)\n"
+        "                        .put(\"showTitle\", showTitle)\n",
+        "                    val body = JSONObject()\n"
+        "                        .put(\"nickname\", cleanNickname)\n"
+        "                        .put(\"isPublic\", if (appointment) false else isPublic) // [59v45] 约定房强制私密\n"
+        "                        .put(\"appointmentRoom\", appointment) // [59v45]\n"
+        "                        .put(\"showTitle\", showTitle)\n")
+    m45 = rep45(m45, "建房回包强制私密",
+        "                        isPublic = json.optBoolean(\"isPublic\", isPublic),\n",
+        "                        isPublic = if (appointment) false else json.optBoolean(\"isPublic\", isPublic), // [59v45]\n")
+    m45 = rep45(m45, "过期约定不置顶",
+        "            .filter { it.isActive && (it.proposerId == selfId || it.targetId == selfId) }\n",
+        "            .filter { it.isActive && (it.proposerId == selfId || it.targetId == selfId) && System.currentTimeMillis() - it.scheduledAtMs <= 24L * 60L * 60L * 1000L } // [59v45] 超 24 小时过期约定不置顶\n")
+    m45 = rep45(m45, "胶囊文案方向",
+        "        return Pair(\"约你 \" + other + \"·\" + time + \"·待确认\", true)\n",
+        "        return Pair(other + \"约你 · \" + time + \" · 待确认\", true) // [59v45] 被约人读“<发起人>约你”\n")
+    m45 = rep45(m45, "邀请文案去密码加真链接",
+        "    fun buildInviteText(): String { // [59v43] 邀请链接含谁/什么时候/房码/密码（用户明示）\n"
+        "        val current = _state.value\n"
+        "        val who = if (current.nickname.isEmpty()) \"我\" else current.nickname\n"
+        "        val title = current.playback?.title.orEmpty()\n"
+        "        val what = if (title.isEmpty()) \"一起看\" else \"一起看《\" + title + \"》\"\n"
+        "        val passwordText = if (roomPassword.isEmpty()) \"无密码\" else \"密码 \" + roomPassword\n"
+        "        return who + \"在 \" + formatDateTime(System.currentTimeMillis()) + \" 邀请你\" + what +\n"
+        "            \"，房间码 \" + current.roomCode + \"，\" + passwordText +\n"
+        "            \"。打开 HarBox 一起看，输入房间码进房。\"\n"
+        "    }\n",
+        "    fun buildInviteText(): String { // [59v45] 邀请链接只带房码（不带密码）；密码走本机内存凭证或手动输入\n"
+        "        val current = _state.value\n"
+        "        val who = if (current.nickname.isEmpty()) \"我\" else current.nickname\n"
+        "        val title = current.playback?.title.orEmpty()\n"
+        "        val what = if (title.isEmpty()) \"一起看\" else \"一起看《\" + title + \"》\"\n"
+        "        val link = \"harbox://watch-room?server=\" + Uri.encode(current.serverUrl) +\n"
+        "            \"&code=\" + current.roomCode + \"&from=\" + Uri.encode(who)\n"
+        "        return who + \"在 \" + formatDateTime(System.currentTimeMillis()) + \" 邀请你\" + what +\n"
+        "            \"，房间码 \" + current.roomCode + \"。点链接打开 HarBox 一起看，确认后点加入进房。\\n\" + link\n"
+        "    }\n")
+    m45 = rep45(m45, "深链只预填房码",
+        "    fun applyInvite(intent: Intent?) { // [59v43] 通知/邀请先进大厅，不直接起播\n"
+        "        if (intent == null) return\n"
+        "        val data = intent.data\n"
+        "        val code = intent.getStringExtra(\"watchInviteCode\").orEmpty()\n"
+        "            .ifEmpty { data?.getQueryParameter(\"code\").orEmpty() }\n"
+        "            .trim().uppercase()\n"
+        "        if (!code.matches(Regex(\"[0-9]{6}\"))) return\n"
+        "        val password = intent.getStringExtra(\"watchInvitePassword\").orEmpty()\n"
+        "            .ifEmpty { data?.getQueryParameter(\"pwd\").orEmpty() }\n"
+        "        val inviter = intent.getStringExtra(\"watchInviter\").orEmpty()\n"
+        "            .ifEmpty { data?.getQueryParameter(\"from\").orEmpty() }\n"
+        "        val appContext = AppContextHolder.context() ?: return\n"
+        "        ensureInit(appContext)\n"
+        "        invitePassword = password.take(64)\n"
+        "        val autoJoin = hasStoredInviteCredential(code)\n"
+        "        _state.update {\n"
+        "            it.copy(inviteCode = code, inviteAutoJoin = autoJoin, inviterNickname = inviter.take(24))\n"
+        "        }\n"
+        "    }\n",
+        "    fun applyInvite(intent: Intent?) { // [59v45] 邀请链接只预填房码，绝不自动进房、不读 pwd 参数；密码只走本机内存凭证或手动输入\n"
+        "        if (intent == null) return\n"
+        "        val data = intent.data\n"
+        "        val code = intent.getStringExtra(\"watchInviteCode\").orEmpty()\n"
+        "            .ifEmpty { data?.getQueryParameter(\"code\").orEmpty() }\n"
+        "            .trim().uppercase()\n"
+        "        if (!code.matches(Regex(\"[0-9]{6}\"))) return\n"
+        "        val inviter = intent.getStringExtra(\"watchInviter\").orEmpty()\n"
+        "            .ifEmpty { data?.getQueryParameter(\"from\").orEmpty() }\n"
+        "        val appContext = AppContextHolder.context() ?: return\n"
+        "        ensureInit(appContext)\n"
+        "        _state.update {\n"
+        "            it.copy(inviteCode = code, inviteAutoJoin = false, inviterNickname = inviter.take(24))\n"
+        "        }\n"
+        "    }\n")
+    m45 = rep45(m45, "凭证函数改内存",
+        "    fun hasStoredInviteCredential(roomCode: String): Boolean { // [59v43] 本机已有凭证才自动进房\n"
+        "        val ctx = AppContextHolder.context() ?: return false\n"
+        "        return prefs(ctx).getString(KEY_INVITE_CRED + roomCode, \"\").orEmpty().isNotEmpty()\n"
+        "    }\n"
+        "\n"
+        "    fun storedInvitePassword(roomCode: String): String {\n"
+        "        val ctx = AppContextHolder.context() ?: return \"\"\n"
+        "        return prefs(ctx).getString(KEY_INVITE_CRED + roomCode, \"\").orEmpty()\n"
+        "    }\n"
+        "\n"
+        "    private fun saveInviteCredential(context: Context, roomCode: String, password: String) {\n"
+        "        if (roomCode.isEmpty() || password.isEmpty()) return\n"
+        "        prefs(context).edit().putString(KEY_INVITE_CRED + roomCode, password).apply()\n"
+        "    }\n",
+        "    fun hasStoredInviteCredential(roomCode: String): Boolean { // [59v45] 只认本会话内存凭证，重启即失\n"
+        "        return inviteCredentials[roomCode].orEmpty().isNotEmpty()\n"
+        "    }\n"
+        "\n"
+        "    fun storedInvitePassword(roomCode: String): String { // [59v45] 只读内存，不读盘\n"
+        "        return inviteCredentials[roomCode].orEmpty()\n"
+        "    }\n"
+        "\n"
+        "    private fun saveInviteCredential(context: Context, roomCode: String, password: String) { // [59v45] 凭证只放内存；不写盘，不留痕\n"
+        "        if (roomCode.isEmpty() || password.isEmpty()) return\n"
+        "        inviteCredentials[roomCode] = password.take(64)\n"
+        "    }\n"
+        "\n"
+        "    fun clearInviteCredential(roomCode: String) { // [59v45] 用后即清\n"
+        "        if (roomCode.isEmpty()) inviteCredentials.clear() else inviteCredentials.remove(roomCode)\n"
+        "    }\n")
+    m45 = rep45(m45, "退出清内存凭证",
+        "        roomPassword = \"\" // [59v43]\n"
+        "        invitePassword = \"\" // [59v43]\n",
+        "        roomPassword = \"\" // [59v43]\n"
+        "        invitePassword = \"\" // [59v43]\n"
+        "        inviteCredentials.clear() // [59v45] 退出/解散/过期清内存凭证\n")
+    m45 = rep45(m45, "拍一拍回显改签名",
+        "    private fun appendNudgeEcho(targetMemberId: String, nowMs: Long) { // [59v44] 发送方回显：你拍了拍 <昵称>\n"
+        "        val target = _state.value.members.firstOrNull { it.memberId == targetMemberId }\n"
+        "        val echo = WatchNudge(\n"
+        "            id = \"self-\" + nowMs,\n",
+        "    private fun appendNudgeEcho(targetMemberId: String, nowMs: Long, nudgeId: String = \"\") { // [59v45] 只在服务端 ack 后追加回显\n"
+        "        val target = _state.value.members.firstOrNull { it.memberId == targetMemberId }\n"
+        "        val echo = WatchNudge(\n"
+        "            id = if (nudgeId.isEmpty()) \"self-\" + nowMs else nudgeId,\n")
+    m45 = rep45(m45, "拍一拍只发不回显",
+        "    // [59v43] 拍一拍：本人头像不带拍一拍由 UI 拦；这里只拦自己与 5 秒节流。\n"
+        "    fun sendNudge(targetMemberId: String): Boolean {\n"
+        "        if (targetMemberId.isEmpty() || targetMemberId == _state.value.selfId) return false\n"
+        "        if (!_state.value.connected) return false\n"
+        "        val nowMs = System.currentTimeMillis()\n"
+        "        val last = nudgeSentAt[targetMemberId] ?: 0L\n"
+        "        if (nowMs - last < 5000L) {\n"
+        "            _state.update { it.copy(chatError = \"拍一拍太快了，5 秒后再试\") }\n"
+        "            return false\n"
+        "        }\n"
+        "        nudgeSentAt[targetMemberId] = nowMs\n"
+        "        send(JSONObject().put(\"type\", \"room.nudge\").put(\"targetMemberId\", targetMemberId))\n"
+        "        appendNudgeEcho(targetMemberId, nowMs) // [59v44] 发送方本地回显，不等服务端回包；5 秒节流与本人拦截不变\n"
+        "        return true\n"
+        "    }\n",
+        "    // [59v45] 拍一拍回显只在服务端 ack 后追加（requestId/nudgeId 关联），失败/限流不留假回显。\n"
+        "    fun sendNudge(targetMemberId: String): Boolean {\n"
+        "        if (targetMemberId.isEmpty() || targetMemberId == _state.value.selfId) return false\n"
+        "        if (!_state.value.connected) return false\n"
+        "        val nowMs = System.currentTimeMillis()\n"
+        "        val last = nudgeSentAt[targetMemberId] ?: 0L\n"
+        "        if (nowMs - last < 5000L) {\n"
+        "            _state.update { it.copy(chatError = \"拍一拍太快了，5 秒后再试\") }\n"
+        "            return false\n"
+        "        }\n"
+        "        nudgeSentAt[targetMemberId] = nowMs\n"
+        "        val requestId = nextRequestId(\"nudge\")\n"
+        "        pendingNudgeRequests[requestId] = Pair(targetMemberId, nowMs)\n"
+        "        send(JSONObject().put(\"type\", \"room.nudge\").put(\"targetMemberId\", targetMemberId).put(\"requestId\", requestId))\n"
+        "        return true\n"
+        "    }\n")
+    m45 = rep45(m45, "房主改密码入口",
+        "    fun clearPendingNudges() { // [59v43] 打开成员列表即清待领拍一拍\n"
+        "        if (_state.value.pendingNudges.isEmpty()) return\n"
+        "        _state.update { it.copy(pendingNudges = emptyList()) }\n"
+        "        send(JSONObject().put(\"type\", \"room.nudges_read\"))\n"
+        "    }\n",
+        "    fun clearPendingNudges() { // [59v43] 打开成员列表即清待领拍一拍\n"
+        "        if (_state.value.pendingNudges.isEmpty()) return\n"
+        "        _state.update { it.copy(pendingNudges = emptyList()) }\n"
+        "        send(JSONObject().put(\"type\", \"room.nudges_read\"))\n"
+        "    }\n"
+        "\n"
+        "    fun setRoomPassword(password: String) { // [59v45] 房主改密码/撤销：空密码即撤销；走服务端 room.password，UI 入口待接\n"
+        "        if (!_state.value.isOwner || !_state.value.connected) return\n"
+        "        val message = JSONObject().put(\"type\", \"room.password\")\n"
+        "        if (password.isEmpty()) message.put(\"revoke\", true) else message.put(\"password\", password.take(64))\n"
+        "        send(message)\n"
+        "    }\n")
+    m45 = rep45(m45, "ack 关联拍一拍",
+        "            \"ack\" -> {\n"
+        "                val playback = parsePlayback(json.optJSONObject(\"playback\"), serverTime)\n",
+        "            \"ack\" -> {\n"
+        "                val ackRequestId = json.optStringClean(\"requestId\") // [59v45] 拍一拍 ack 关联\n"
+        "                val pendingNudge = pendingNudgeRequests.remove(ackRequestId)\n"
+        "                val ackNudgeId = json.optStringClean(\"nudgeId\")\n"
+        "                if (pendingNudge != null && ackNudgeId.isNotEmpty()) {\n"
+        "                    appendNudgeEcho(pendingNudge.first, pendingNudge.second, ackNudgeId)\n"
+        "                }\n"
+        "                val playback = parsePlayback(json.optJSONObject(\"playback\"), serverTime)\n")
+    m45 = rep45(m45, "错误清待 ack 拍一拍",
+        "    private fun handleError(context: Context, json: JSONObject) {\n"
+        "        val code = json.optStringClean(\"code\")\n",
+        "    private fun handleError(context: Context, json: JSONObject) {\n"
+        "        val code = json.optStringClean(\"code\")\n"
+        "        val failedNudgeRequestId = json.optStringClean(\"requestId\") // [59v45] 拍一拍被拒：清待 ack，不留回显\n"
+        "        if (failedNudgeRequestId.isNotEmpty()) pendingNudgeRequests.remove(failedNudgeRequestId)\n")
+    m45 = rep45(m45, "快照待领拍一拍遵勿扰",
+        "        for (pending in parseNudges(json.optJSONArray(\"pendingNudges\"))) { // [59v44] 离线待领拍一拍进房后也按接收方文案进聊天列表，不只留红点\n"
+        "            appendNudgeChat(pending, pending.fromNickname + \" 拍了拍你\", countUnread = false)\n"
+        "        }\n",
+        "        for (pending in parseNudges(json.optJSONArray(\"pendingNudges\"))) { // [59v45] 离线待领拍一拍：勿扰/静音只记红点，不进聊天；否则按接收方文案进聊天列表\n"
+        "            if (!isNudgeSuppressed(pending.fromMemberId)) {\n"
+        "                appendNudgeChat(pending, pending.fromNickname + \" 拍了拍你\", countUnread = false)\n"
+        "            }\n"
+        "        }\n")
+    save45(p45, m45, ["[59v45]", "appointmentRoom", "inviteCredentials", "pendingNudgeRequests", "setRoomPassword", "harbox://watch-room?server=", "clearInviteCredential"], ["getQueryParameter(\"pwd\")", "watchInvitePassword", "KEY_INVITE_CRED", "appendNudgeEcho(targetMemberId, nowMs)", "\"约你 \" + other"])
+    print("[59v45] patched manager " + MGR)
+print("[59v45] manager OK")
+
+UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+p45, u45 = load45(UI)
+if "[59v45]" in u45:
+    for tok45 in ["height(280.dp)", "overlay = true", "Color.Black.copy(alpha = 0.45f)", "删除约定"]:
+        if tok45 not in u45:
+            die45(UI + " 已有 [59v45] 但缺 " + tok45)
+    for gone45 in ["inviteAutoJoined", "height(200.dp)", "Color.Black.copy(alpha = 0.18f)"]:
+        if gone45 in u45:
+            die45(UI + " 已有 [59v45] 但仍有 " + gone45)
+    print("[59v45] 已应用，跳过 " + UI)
+else:
+    u45 = rep45(u45, "邀请只预填不自动进房",
+        "    var inviteAutoJoined by remember { mutableStateOf(false) } // [59v43]\n"
+        "    LaunchedEffect(state.inviteCode) { // [59v43] 邀请链接：本机已有凭证自动进房，不用输密码；否则只预填密码，等用户点加入\n"
+        "        if (state.inviteCode.isEmpty() || inviteAutoJoined) return@LaunchedEffect\n"
+        "        mode = 1\n"
+        "        roomCode = state.inviteCode\n"
+        "        password = WatchRoomManager.takeInvitePassword()\n"
+        "        if (password.isEmpty()) password = WatchRoomManager.storedInvitePassword(state.inviteCode)\n"
+        "        val name = nickname.ifEmpty { state.nickname }\n"
+        "        if (state.inviteAutoJoin && name.isNotEmpty()) {\n"
+        "            inviteAutoJoined = true\n"
+        "            WatchRoomManager.joinRoom(context, state.inviteCode, name, password)\n"
+        "        }\n"
+        "    }\n",
+        "    LaunchedEffect(state.inviteCode) { // [59v45] 邀请链接只预填房码与本会话内存凭证密码，绝不自动进房，等用户点加入确认\n"
+        "        if (state.inviteCode.isEmpty()) return@LaunchedEffect\n"
+        "        mode = 1\n"
+        "        roomCode = state.inviteCode\n"
+        "        if (password.isEmpty()) password = WatchRoomManager.storedInvitePassword(state.inviteCode)\n"
+        "    }\n")
+    u45 = rep45(u45, "建房传约定标志",
+        "                            WatchRoomManager.createRoom(\n"
+        "                                context,\n"
+        "                                nickname,\n"
+        "                                password,\n"
+        "                                initialPlayback,\n"
+        "                                isPublic,\n"
+        "                                showTitle,\n"
+        "                                description,\n"
+        "                            )\n",
+        "                            WatchRoomManager.createRoom(\n"
+        "                                context,\n"
+        "                                nickname,\n"
+        "                                password,\n"
+        "                                initialPlayback,\n"
+        "                                isPublic,\n"
+        "                                showTitle,\n"
+        "                                description,\n"
+        "                                appointment = WatchRoomManager.activeScheduleForSelf()?.status == \"confirmed\", // [59v45] 已确认约定建房即约定房：强制私密、只容 2 人\n"
+        "                            )\n")
+    u45 = rep45(u45, "成员列表加 overlay 参数",
+        "private fun WatchMemberList(\n"
+        "    state: WatchRoomState,\n"
+        "    modifier: Modifier = Modifier,\n"
+        "    enabled: Boolean = true, // [59v41]\n"
+        "    onSchedule: ((WatchMember) -> Unit)? = null, // [59v43]\n"
+        ") {\n",
+        "private fun WatchMemberList(\n"
+        "    state: WatchRoomState,\n"
+        "    modifier: Modifier = Modifier,\n"
+        "    enabled: Boolean = true, // [59v41]\n"
+        "    onSchedule: ((WatchMember) -> Unit)? = null, // [59v43]\n"
+        "    overlay: Boolean = false, // [59v45] 全屏黑卡白字分支\n"
+        ") {\n")
+    u45 = rep45(u45, "成员列表黑卡收紧边距",
+        "        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),\n"
+        "        verticalArrangement = Arrangement.spacedBy(10.dp),\n",
+        "        contentPadding = androidx.compose.foundation.layout.PaddingValues(if (overlay) 8.dp else 16.dp), // [59v45] 黑卡内边距收小，首位成员按钮不被腰斩\n"
+        "        verticalArrangement = Arrangement.spacedBy(if (overlay) 6.dp else 10.dp),\n")
+    u45 = rep45(u45, "成员列表传 overlay",
+        "            WatchMemberRow(state = state, member = member, enabled = enabled, onSchedule = onSchedule) // [59v41][59v43]\n",
+        "            WatchMemberRow(state = state, member = member, enabled = enabled, onSchedule = onSchedule, overlay = overlay) // [59v41][59v43][59v45]\n")
+    u45 = rep45(u45, "成员行加 overlay 参数",
+        "private fun WatchMemberRow(\n"
+        "    state: WatchRoomState,\n"
+        "    member: WatchMember,\n"
+        "    enabled: Boolean = true, // [59v41]\n"
+        "    onSchedule: ((WatchMember) -> Unit)? = null, // [59v43]\n"
+        ") {\n",
+        "private fun WatchMemberRow(\n"
+        "    state: WatchRoomState,\n"
+        "    member: WatchMember,\n"
+        "    enabled: Boolean = true, // [59v41]\n"
+        "    onSchedule: ((WatchMember) -> Unit)? = null, // [59v43]\n"
+        "    overlay: Boolean = false, // [59v45] 全屏黑卡白字分支\n"
+        ") {\n")
+    u45 = rep45(u45, "成员行昵称白字",
+        "            Text(\n"
+        "                text = member.nickname +\n"
+        "                    if (member.memberId == state.selfId) \"（我）\" else \"\" +\n"
+        "                    if (member.isOwner) \" · 房主\" else \"\",\n"
+        "                style = MaterialTheme.typography.bodyLarge,\n"
+        "                color = MaterialTheme.colorScheme.onSurface,\n",
+        "            Text(\n"
+        "                text = member.nickname +\n"
+        "                    if (member.memberId == state.selfId) \"（我）\" else \"\" +\n"
+        "                    if (member.isOwner) \" · 房主\" else \"\",\n"
+        "                style = MaterialTheme.typography.bodyLarge,\n"
+        "                color = if (overlay) Color.White else MaterialTheme.colorScheme.onSurface, // [59v45] 全屏黑卡白字\n")
+    u45 = rep45(u45, "成员行待领红字",
+        "                Text(\n"
+        "                    text = \"拍一拍待查看\",\n"
+        "                    style = MaterialTheme.typography.bodySmall,\n"
+        "                    color = MaterialTheme.colorScheme.error,\n"
+        "                )\n",
+        "                Text(\n"
+        "                    text = \"拍一拍待查看\",\n"
+        "                    style = MaterialTheme.typography.bodySmall,\n"
+        "                    color = if (overlay) Color(0xFFFF8A80) else MaterialTheme.colorScheme.error, // [59v45]\n"
+        "                )\n")
+    u45 = rep45(u45, "成员行状态白字",
+        "                color = if (member.error.isNullOrEmpty()) {\n"
+        "                    MaterialTheme.colorScheme.onSurfaceVariant\n"
+        "                } else {\n"
+        "                    MaterialTheme.colorScheme.error\n"
+        "                },\n",
+        "                color = if (overlay) Color.White.copy(alpha = 0.72f) else if (member.error.isNullOrEmpty()) { // [59v45] 全屏黑卡白字\n"
+        "                    MaterialTheme.colorScheme.onSurfaceVariant\n"
+        "                } else {\n"
+        "                    MaterialTheme.colorScheme.error\n"
+        "                },\n")
+    u45 = rep45(u45, "成员行拍一拍白字",
+        "                TextButton(\n"
+        "                    onClick = { WatchRoomManager.sendNudge(member.memberId) },\n"
+        "                    enabled = enabled,\n"
+        "                ) { Text(\"拍一拍\") }\n",
+        "                TextButton(\n"
+        "                    onClick = { WatchRoomManager.sendNudge(member.memberId) },\n"
+        "                    enabled = enabled,\n"
+        "                ) { Text(\"拍一拍\", color = if (overlay) Color.White else Color.Unspecified) } // [59v45]\n")
+    u45 = rep45(u45, "成员行静音白字",
+        "                TextButton(\n"
+        "                    onClick = { WatchRoomManager.toggleMuteMember(member.memberId) },\n"
+        "                    enabled = enabled,\n"
+        "                ) { Text(if (WatchRoomManager.isMemberMuted(member.memberId)) \"已静音\" else \"静音\") }\n",
+        "                TextButton(\n"
+        "                    onClick = { WatchRoomManager.toggleMuteMember(member.memberId) },\n"
+        "                    enabled = enabled,\n"
+        "                ) { Text(if (WatchRoomManager.isMemberMuted(member.memberId)) \"已静音\" else \"静音\", color = if (overlay) Color.White else Color.Unspecified) } // [59v45]\n")
+    u45 = rep45(u45, "成员行约看白字",
+        "                if (onSchedule != null) {\n"
+        "                    TextButton(\n"
+        "                        onClick = { onSchedule(member) },\n"
+        "                        enabled = enabled,\n"
+        "                    ) { Text(\"约看\") }\n"
+        "                }\n",
+        "                if (onSchedule != null) {\n"
+        "                    TextButton(\n"
+        "                        onClick = { onSchedule(member) },\n"
+        "                        enabled = enabled,\n"
+        "                    ) { Text(\"约看\", color = if (overlay) Color.White else Color.Unspecified) } // [59v45]\n"
+        "                }\n")
+    u45 = rep45(u45, "成员行转房主白字",
+        "                TextButton(\n"
+        "                    onClick = { WatchRoomManager.transferOwner(member.memberId) },\n"
+        "                    enabled = enabled, // [59v41]\n"
+        "                ) {\n"
+        "                    Text(\"转房主\")\n"
+        "                }\n",
+        "                TextButton(\n"
+        "                    onClick = { WatchRoomManager.transferOwner(member.memberId) },\n"
+        "                    enabled = enabled, // [59v41]\n"
+        "                ) {\n"
+        "                    Text(\"转房主\", color = if (overlay) Color.White else Color.Unspecified) // [59v45]\n"
+        "                }\n")
+    u45 = rep45(u45, "全屏成员卡加高",
+        "                    .width(220.dp)\n"
+        "                    .height(200.dp),\n",
+        "                    .width(220.dp)\n"
+        "                    .height(280.dp), // [59v45] 200dp 太矮、首位成员按钮被腰斩\n")
+    u45 = rep45(u45, "全屏成员列表走白字分支",
+        "                        onSchedule = { scheduleTarget = it }, // [59v43][59v44] 全屏复用右侧 220dp 黑卡区域\n",
+        "                        overlay = true, // [59v45] 黑卡白字\n"
+        "                        onSchedule = { scheduleTarget = it }, // [59v43][59v44] 全屏复用右侧 220dp 黑卡区域\n")
+    u45 = rep45(u45, "半屏约胶囊状态",
+        "    var selectedMember by remember { mutableStateOf<WatchMember?>(null) } // [59v43] 半屏点头像开底部小卡片\n"
+        "    var scheduleTarget by remember { mutableStateOf<WatchMember?>(null) } // [59v43]\n",
+        "    var selectedMember by remember { mutableStateOf<WatchMember?>(null) } // [59v43] 半屏点头像开底部小卡片\n"
+        "    var scheduleTarget by remember { mutableStateOf<WatchMember?>(null) } // [59v43]\n"
+        "    var showScheduleDetail by remember { mutableStateOf(false) } // [59v45] 半屏约胶囊详情弹窗\n")
+    u45 = rep45(u45, "半屏聊天头行加约胶囊",
+        "                    Text(\n"
+        "                        text = \"${state.onlineCount} 人一起看\",\n"
+        "                        style = MaterialTheme.typography.bodySmall,\n"
+        "                        color = MaterialTheme.colorScheme.onSurfaceVariant,\n"
+        "                    )\n"
+        "                }\n",
+        "                    Text(\n"
+        "                        text = \"${state.onlineCount} 人一起看\",\n"
+        "                        style = MaterialTheme.typography.bodySmall,\n"
+        "                        color = MaterialTheme.colorScheme.onSurfaceVariant,\n"
+        "                    )\n"
+        "                    Spacer(Modifier.weight(1f)) // [59v45] 半屏约胶囊放聊天头行右侧，与大厅同口径\n"
+        "                    WatchRoomManager.activeScheduleForSelf()?.let { schedule ->\n"
+        "                        WatchScheduleCapsule(state = state, schedule = schedule, onClick = { showScheduleDetail = true })\n"
+        "                    }\n"
+        "                }\n"
+        "                if (showScheduleDetail) { // [59v45]\n"
+        "                    WatchRoomManager.activeScheduleForSelf()?.let { schedule ->\n"
+        "                        AlertDialog(\n"
+        "                            onDismissRequest = { showScheduleDetail = false },\n"
+        "                            title = { Text(\"约看\") },\n"
+        "                            text = { WatchScheduleCard(state = state, schedule = schedule) },\n"
+        "                            confirmButton = {\n"
+        "                                TextButton(onClick = { showScheduleDetail = false }) { Text(\"关闭\") }\n"
+        "                            },\n"
+        "                        )\n"
+        "                    }\n"
+        "                }\n")
+    u45 = rep45(u45, "过期约定卡保留删除钮",
+        "                    } else if (schedule.status == \"pending\") {\n"
+        "                        OutlinedButton(\n"
+        "                            onClick = { WatchRoomManager.cancelSchedule(schedule.id) },\n"
+        "                            modifier = Modifier.weight(1f).height(44.dp),\n"
+        "                        ) { Text(\"取消约定\") }\n"
+        "                    }\n"
+        "                }\n"
+        "            }\n",
+        "                    } else if (schedule.status == \"pending\") {\n"
+        "                        OutlinedButton(\n"
+        "                            onClick = { WatchRoomManager.cancelSchedule(schedule.id) },\n"
+        "                            modifier = Modifier.weight(1f).height(44.dp),\n"
+        "                        ) { Text(\"取消约定\") }\n"
+        "                    }\n"
+        "                }\n"
+        "            } else { // [59v45] 已过期约定仍保留取消/删除按钮，不死锁\n"
+        "                Spacer(Modifier.height(8.dp))\n"
+        "                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {\n"
+        "                    OutlinedButton(\n"
+        "                        onClick = { WatchRoomManager.cancelSchedule(schedule.id) },\n"
+        "                        modifier = Modifier.weight(1f).height(44.dp),\n"
+        "                    ) { Text(\"删除约定\") }\n"
+        "                }\n"
+        "            }\n")
+    u45 = rep45(u45, "全屏系统气泡加深",
+        "                overlay -> Color.Black.copy(alpha = 0.18f)\n",
+        "                overlay -> Color.Black.copy(alpha = 0.45f) // [59v45] 全屏亮视频上系统气泡加深，含拍一拍行\n")
+    u45 = rep45(u45, "全屏气泡描边加粗",
+        "                    border = if (overlay) BorderStroke(1.dp, Color.White.copy(alpha = 0.55f)) else null,\n",
+        "                    border = if (overlay) BorderStroke(1.dp, Color.White.copy(alpha = 0.70f)) else null, // [59v45]\n")
+    save45(p45, u45, ["[59v45]", "height(280.dp)", "overlay = true", "Color.Black.copy(alpha = 0.45f)", "删除约定", "appointment = WatchRoomManager.activeScheduleForSelf()"], ["inviteAutoJoined", "height(200.dp)", "Color.Black.copy(alpha = 0.18f)"])
+    print("[59v45] patched ui " + UI)
+print("[59v45] ui OK")
+print("[59v45] OK")
+PYEOF45
