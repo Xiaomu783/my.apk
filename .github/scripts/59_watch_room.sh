@@ -45,6 +45,7 @@
 # [59v44] 拍一拍双向留着（删顶部胶囊/2 秒定时，收发都进聊天列表系统消息）+ 全屏成员卡 220x200dp、黑底 0.55。
 # [59v45] 约定房审计 12 项整改：约定房强制私密只容 2 人、深链去 pwd 与自动进房、邀请凭证只放内存、拍一拍回显只认服务端 ack、快照待领拍一拍遵勿扰/静音、过期约定不挡新约定与不置顶、过期卡保留删除钮、胶囊文案方向修、全屏成员卡白字分支+280dp、半屏聊天头加约胶囊、全屏系统气泡加深到 0.45；后端 room.password 房主改密/撤销、旧 SHA-256 密码成功加入后静默升 PBKDF2。
 # [59v46] 59v45 复查 4 项整改：M1 约定持久化到本机、入口页“为这次约定建房”直达；M2 约定房身份白名单（被约人昵称首次绑定 memberId，满员/昵称不符 APPOINTMENT_ONLY）；M3 邀请凭证 24 小时 TTL + 房主改密/撤销 UI 入口（ack 后旧凭证失效）+ 清旧版 invite_cred_* 落盘键；M4 全屏系统气泡 0.45→0.55；后端 room.js 约定房昵称白名单（需重部署 Worker）。
+# [59v47] 约定房上限保留、房内房主可调 2-8 人：默认上限仍为 2；房内大厅房主调上限（room.capacity，仅房主、仅约定房，2-8 整数、不得小于当前人数）；昵称白名单只占约定席位，上限调大后知密码者可作普通成员进房；公开开关与密码进房照旧不封死。后端 room.js 同步改，需重部署 Worker。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -10334,3 +10335,167 @@ else:
 print("[59v46] ui OK")
 print("[59v46] OK")
 PYEOF46
+# [59v47] 约定房上限保留、房内房主可调 2-8 人：M1 约定房默认上限仍为 2；M2 房内大厅房主调上限（room.capacity，仅房主、仅约定房，2-8 整数、不得小于当前人数，调后服务端广播 room.updated）；M3 昵称白名单只占约定席位，上限调大后知密码者可作普通成员进房（不占约定席位、被约人未到时先进来的路人不占席位）；M4 公开开关与密码进房照旧不封死。需重部署 Worker。
+python3 - <<'PYEOF47'
+import pathlib, sys
+def die47(m):
+    print("[59v47] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load47(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die47("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep47(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die47(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save47(path, text, required, absent):
+    for token in required:
+        if token not in text:
+            die47("写入后缺 " + token + " in " + str(path))
+    for token in absent:
+        if token in text:
+            die47("写入后仍有 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+MGR = "app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt"
+p47, m47 = load47(MGR)
+if "[59v47]" in m47:
+    for tok47 in ["setRoomCapacity", "room.capacity", "appointmentRoom", "pendingCapacityRequests"]:
+        if tok47 not in m47:
+            die47(MGR + " 已有 [59v47] 但缺 " + tok47)
+    print("[59v47] 已应用，跳过 " + MGR)
+else:
+    m47 = rep47(m47, "state 加约定房标记",
+        "    val hasPassword: Boolean = false, // [59v46] 大厅房主改密卡显示用，快照回填\n",
+        "    val hasPassword: Boolean = false, // [59v46] 大厅房主改密卡显示用，快照回填\n"
+        "    val appointmentRoom: Boolean = false, // [59v47] 约定房：大厅据此显示可调上限\n")
+    m47 = rep47(m47, "待 ack 调上限请求集",
+        "    private val pendingPasswordRequests = mutableSetOf<String>() // [59v46] 待 ack 的房主改密请求\n",
+        "    private val pendingPasswordRequests = mutableSetOf<String>() // [59v46] 待 ack 的房主改密请求\n"
+        "    private val pendingCapacityRequests = mutableSetOf<String>() // [59v47] 待 ack 的房主调上限请求\n")
+    m47 = rep47(m47, "调上限函数",
+        "    fun setRoomPassword(password: String) { // [59v46] 房主改密码/撤销：空密码即撤销；ack 后旧邀请凭证失效\n"
+        "        if (!_state.value.isOwner || !_state.value.connected) return\n"
+        "        val requestId = nextRequestId(\"roompw\")\n"
+        "        pendingPasswordRequests.add(requestId)\n"
+        "        val message = JSONObject().put(\"type\", \"room.password\").put(\"requestId\", requestId)\n"
+        "        if (password.isEmpty()) message.put(\"revoke\", true) else message.put(\"password\", password.take(64))\n"
+        "        send(message)\n"
+        "    }\n",
+        "    fun setRoomPassword(password: String) { // [59v46] 房主改密码/撤销：空密码即撤销；ack 后旧邀请凭证失效\n"
+        "        if (!_state.value.isOwner || !_state.value.connected) return\n"
+        "        val requestId = nextRequestId(\"roompw\")\n"
+        "        pendingPasswordRequests.add(requestId)\n"
+        "        val message = JSONObject().put(\"type\", \"room.password\").put(\"requestId\", requestId)\n"
+        "        if (password.isEmpty()) message.put(\"revoke\", true) else message.put(\"password\", password.take(64))\n"
+        "        send(message)\n"
+        "    }\n"
+        "\n"
+        "    fun setRoomCapacity(capacity: Int) { // [59v47] 约定房房主调人数上限 2-8；只发服务端校验过的值，越界/低于现有人数本地直接拦\n"
+        "        if (!_state.value.isOwner || !_state.value.connected || !_state.value.appointmentRoom) return\n"
+        "        if (capacity !in 2..8) return\n"
+        "        if (capacity < _state.value.members.size) return\n"
+        "        val requestId = nextRequestId(\"roomcap\")\n"
+        "        pendingCapacityRequests.add(requestId)\n"
+        "        send(JSONObject().put(\"type\", \"room.capacity\").put(\"capacity\", capacity).put(\"requestId\", requestId))\n"
+        "    }\n")
+    m47 = rep47(m47, "调上限 ack",
+        "                if (pendingPasswordRequests.remove(ackRequestId)) { // [59v46] 房主改密 ack：旧邀请凭证失效\n"
+        "                    clearInviteCredential(_state.value.roomCode)\n"
+        "                    _state.update { it.copy(chatError = \"房间密码已更新，旧邀请凭证已失效\") }\n"
+        "                }\n",
+        "                if (pendingPasswordRequests.remove(ackRequestId)) { // [59v46] 房主改密 ack：旧邀请凭证失效\n"
+        "                    clearInviteCredential(_state.value.roomCode)\n"
+        "                    _state.update { it.copy(chatError = \"房间密码已更新，旧邀请凭证已失效\") }\n"
+        "                }\n"
+        "                if (pendingCapacityRequests.remove(ackRequestId)) { // [59v47] 调上限 ack：快照/广播随后回填新上限\n"
+        "                    val ackCapacity = json.optInt(\"capacity\", 0)\n"
+        "                    if (ackCapacity > 0) {\n"
+        "                        _state.update { it.copy(chatError = \"人数上限已改为 \" + ackCapacity + \" 人\") }\n"
+        "                    }\n"
+        "                }\n")
+    m47 = rep47(m47, "调上限被拒清待 ack",
+        "        if (failedNudgeRequestId.isNotEmpty()) pendingPasswordRequests.remove(failedNudgeRequestId) // [59v46] 改密被拒清待 ack\n",
+        "        if (failedNudgeRequestId.isNotEmpty()) pendingPasswordRequests.remove(failedNudgeRequestId) // [59v46] 改密被拒清待 ack\n"
+        "        if (failedNudgeRequestId.isNotEmpty()) pendingCapacityRequests.remove(failedNudgeRequestId) // [59v47] 调上限被拒清待 ack\n")
+    m47 = rep47(m47, "快照回填约定房标记",
+        "                hasPassword = room?.optBoolean(\"hasPassword\", current.hasPassword) ?: current.hasPassword, // [59v46]\n",
+        "                hasPassword = room?.optBoolean(\"hasPassword\", current.hasPassword) ?: current.hasPassword, // [59v46]\n"
+        "                appointmentRoom = room?.optBoolean(\"appointmentRoom\", current.appointmentRoom) ?: current.appointmentRoom, // [59v47]\n")
+    m47 = rep47(m47, "room.updated 回填约定房标记",
+        "                capacity = room?.optInt(\"capacity\", current.capacity) ?: current.capacity,\n"
+        "                isPublic = room?.optBoolean(\"isPublic\", current.isPublic) ?: current.isPublic,\n",
+        "                capacity = room?.optInt(\"capacity\", current.capacity) ?: current.capacity,\n"
+        "                appointmentRoom = room?.optBoolean(\"appointmentRoom\", current.appointmentRoom) ?: current.appointmentRoom, // [59v47]\n"
+        "                isPublic = room?.optBoolean(\"isPublic\", current.isPublic) ?: current.isPublic,\n")
+    save47(p47, m47, ["[59v47]", "setRoomCapacity", "room.capacity", "appointmentRoom", "pendingCapacityRequests"], [])
+    print("[59v47] patched manager " + MGR)
+print("[59v47] manager OK")
+
+UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+p47, u47 = load47(UI)
+if "[59v47]" in u47:
+    for tok47 in ["setRoomCapacity", "人数上限", "约定房默认 2 人"]:
+        if tok47 not in u47:
+            die47(UI + " 已有 [59v47] 但缺 " + tok47)
+    print("[59v47] 已应用，跳过 " + UI)
+else:
+    u47 = rep47(u47, "大厅约定房调上限卡",
+        "                            ) { Text(\"撤销密码\") }\n"
+        "                        }\n"
+        "                    }\n"
+        "                }\n"
+        "            }\n"
+        "        }\n"
+        "        Spacer(Modifier.height(10.dp)) // [59v35]\n",
+        "                            ) { Text(\"撤销密码\") }\n"
+        "                        }\n"
+        "                    }\n"
+        "                }\n"
+        "            }\n"
+        "        }\n"
+        "        if (state.isOwner && state.appointmentRoom) { // [59v47] 约定房房内调人数上限：默认 2，可调 2-8；公开开关与密码进房照旧不封死\n"
+        "            Spacer(Modifier.height(10.dp))\n"
+        "            Card(\n"
+        "                colors = CardDefaults.cardColors(\n"
+        "                    containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f),\n"
+        "                ),\n"
+        "                shape = RoundedCornerShape(16.dp),\n"
+        "                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),\n"
+        "                modifier = Modifier.fillMaxWidth(),\n"
+        "            ) {\n"
+        "                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {\n"
+        "                    Row(verticalAlignment = Alignment.CenterVertically) {\n"
+        "                        Column(Modifier.weight(1f)) {\n"
+        "                            Text(\"人数上限\", style = MaterialTheme.typography.titleMedium)\n"
+        "                            Text(\n"
+        "                                \"约定房默认 2 人，房主可调到 8 人；调大后知道密码的人也能进来一起看\",\n"
+        "                                style = MaterialTheme.typography.bodySmall,\n"
+        "                                color = MaterialTheme.colorScheme.onSurfaceVariant,\n"
+        "                            )\n"
+        "                        }\n"
+        "                        TextButton(\n"
+        "                            onClick = { WatchRoomManager.setRoomCapacity(state.capacity - 1) },\n"
+        "                            enabled = state.connected && state.capacity > maxOf(2, state.members.size),\n"
+        "                        ) { Text(\"－\") }\n"
+        "                        Text(\n"
+        "                            text = state.capacity.toString() + \" 人\",\n"
+        "                            style = MaterialTheme.typography.titleMedium,\n"
+        "                            color = MaterialTheme.colorScheme.onSurface,\n"
+        "                        )\n"
+        "                        TextButton(\n"
+        "                            onClick = { WatchRoomManager.setRoomCapacity(state.capacity + 1) },\n"
+        "                            enabled = state.connected && state.capacity < 8,\n"
+        "                        ) { Text(\"＋\") }\n"
+        "                    }\n"
+        "                }\n"
+        "            }\n"
+        "        }\n"
+        "        Spacer(Modifier.height(10.dp)) // [59v35]\n")
+    save47(p47, u47, ["[59v47]", "setRoomCapacity", "人数上限", "约定房默认 2 人"], [])
+    print("[59v47] patched ui " + UI)
+print("[59v47] ui OK")
+print("[59v47] OK")
+PYEOF47
