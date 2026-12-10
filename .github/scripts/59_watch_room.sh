@@ -61,6 +61,7 @@
 # [59v60] 点自己头像不弹临时小卡片（2026-12-10 用户报“圈的地方怎么还在”）：半屏成员条点自己头像会弹 selectedMember 小卡片（只有“关闭”一个按钮，拍一拍/静音/约看全被本人守卫挡掉，昵称/房主/已暂停在头像条与房间卡上已有，纯重复）；半屏头像 onClick 加本人守卫，memberId == state.selfId 时不打开，他人点开照常；长按操作卡、成员列表行、全屏头像行为不变；后端不动。
 # [59v61] 构建红修复（2026-12-10 CI 报 WatchRoomUi.kt:739-766）：入口页已约详情弹窗是全文件唯一没有 confirmButton 的 AlertDialog——v57 撤掉“为这次约定建房”确认按钮后只剩 dismissButton，而 M3 AlertDialog 的 confirmButton 无默认值，重载解析失败（None of the following candidates），连带 .let 无法推断 R、title/text/dismissButton 的 @Composable 调用全报；把“关闭”从 dismissButton 改放 confirmButton 槽，弹窗仍只剩详情加关闭、行为不变；其余 8 个 AlertDialog 本来就有 confirmButton，不动；后端不动。
 # [59v62] 大厅键盘弹起输入框被顶掉修复（2026-12-10 用户报：大厅聊天页键盘弹着、看不到文字输入框，只剩上面一排图标）：根因是 [59v58] 回归——外层 Column 加 verticalScroll 后滚位恒停顶部、聊天卡改固定高 420dp，键盘弹起 adjustResize 缩窗后内容（房间卡+420dp 聊天卡）远超缩窗后视口，胶囊输入在聊天卡最底部、被顶到键盘下看不见，v38 的藏按钮+imePadding 在不可滚布局下才够用；修法只动大厅：外层滚位提为命名 lobbyScrollState，LaunchedEffect(imeVisible) 键盘一弹就等可滚范围落定（连续两次读数一致，防读到旧 maxValue）再 scrollTo(maxValue)，胶囊输入贴键盘上方；键盘收起不滚，v58 滑到底看按钮不变；半屏/抽屉/全屏与后端不动。
+# [59v63] 已约详情弹窗加取消约定（2026-12-10 用户定：已约只能关闭、不能取消；补充：点取消约定先弹二次确认，点“确认取消”才真取消，点“取消”留着不取消）：入口页与大厅两处已约弹窗都加“取消约定”按钮，放 dismissButton 槽、与“关闭”并列在左侧次要样式；二次确认弹窗点“确认取消”才调 Manager 新公开的 cancelAppointment（复用 v43 cancelSchedule 发服务端 + v46 clearAppointmentSchedule 清本机持久化 + v43 cancelReminder 撤本地提醒 + v50 同约定彩蛋收起，未进房时 send 本就是空操作、本地照样清），点“取消”只关确认弹窗、约定留着；确认取消后关两层弹窗、Toast“已取消约定”；大厅弹窗卡片内原有取消约定按钮保留（WatchScheduleCard 与半屏胶囊详情共用）；后端不动。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -11528,3 +11529,76 @@ else:
 print("[59v62] ui OK")
 print("[59v62] OK")
 PYEOF62
+
+
+python3 - <<'PYEOF63'
+import pathlib, sys
+def die63(m):
+    print("[59v63] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load63(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die63("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep63(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die63(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save63(path, text, required, absent):
+    for token in required:
+        if token not in text:
+            die63("写入后缺 " + token + " in " + str(path))
+    for token in absent:
+        if token in text:
+            die63("写入后仍有 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+MGR = "app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt"
+UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+p63, m63 = load63(MGR)
+if "[59v63]" in m63:
+    for tok63 in ["fun cancelAppointment(context: Context, scheduleId: String) { // [59v63]", "if (scheduleId == _state.value.appointmentSchedule?.id) clearAppointmentSchedule(appContext)"]:
+        if tok63 not in m63:
+            die63("已有 [59v63] 但缺 " + tok63)
+    print("[59v63] 已应用，跳过 " + MGR)
+else:
+    m63 = rep63(m63, "爽约入口复用取消+清持久化+撤提醒",
+        "    fun cancelSchedule(scheduleId: String) {\n        if (scheduleId.isEmpty()) return\n        send(JSONObject().put(\"type\", \"room.schedule_cancel\").put(\"scheduleId\", scheduleId))\n    }\n",
+        "    fun cancelSchedule(scheduleId: String) {\n        if (scheduleId.isEmpty()) return\n        send(JSONObject().put(\"type\", \"room.schedule_cancel\").put(\"scheduleId\", scheduleId))\n    }\n\n    fun cancelAppointment(context: Context, scheduleId: String) { // [59v63] 已约弹窗爽约：复用 v43 cancelSchedule 发服务端 + v46 clearAppointmentSchedule 清本机持久化 + v43 cancelReminder 撤本地提醒；未进房时 socket 为空、send 本就是空操作，本地照样清、提醒照样撤\n        if (scheduleId.isEmpty()) return\n        cancelSchedule(scheduleId)\n        val appContext = context.applicationContext\n        if (scheduleId == _state.value.appointmentSchedule?.id) clearAppointmentSchedule(appContext)\n        cancelReminder(appContext, scheduleId)\n        if (_state.value.easterEgg?.scheduleId == scheduleId) _state.update { it.copy(easterEgg = null, pendingEasterEggs = it.pendingEasterEggs.filter { queued -> queued.scheduleId != scheduleId }) } // [59v50] 同约定彩蛋收起，广播到了同逻辑再跑一次、幂等\n    }\n")
+    save63(p63, m63, ["[59v63]", "fun cancelAppointment(context: Context, scheduleId: String) { // [59v63]", "clearAppointmentSchedule(appContext)", "cancelReminder(appContext, scheduleId)"], [])
+    print("[59v63] patched manager " + MGR)
+q63, u63 = load63(UI)
+if "[59v63]" in u63:
+    for tok63 in ["import android.widget.Toast // [59v63]", "confirmCancelAppointment", "confirmCancelSchedule", "确认取消"]:
+        if tok63 not in u63:
+            die63("已有 [59v63] 但缺 " + tok63)
+    print("[59v63] 已应用，跳过 " + UI)
+else:
+    u63 = rep63(u63, "Toast import",
+        "import android.util.Base64\nimport androidx.activity.compose.rememberLauncherForActivityResult\n",
+        "import android.util.Base64\nimport android.widget.Toast // [59v63] 取消约定二次确认后 Toast 提示“已取消约定”\nimport androidx.activity.compose.rememberLauncherForActivityResult\n")
+    u63 = rep63(u63, "入口页爽约确认状态",
+        "    var showAppointmentDialog by rememberSaveable { mutableStateOf(false) } // [59v56] 已约详情弹窗\n",
+        "    var showAppointmentDialog by rememberSaveable { mutableStateOf(false) } // [59v56] 已约详情弹窗\n    var confirmCancelAppointment by rememberSaveable { mutableStateOf(false) } // [59v63] 取消约定二次确认弹窗：点取消约定先弹确认，确认取消才真取消\n")
+    u63 = rep63(u63, "入口页已约弹窗加取消约定",
+        "                confirmButton = {\n                    TextButton(onClick = { showAppointmentDialog = false }) { Text(\"关闭\") } // [59v61] 关闭放 confirmButton 槽（M3 AlertDialog confirmButton 必填、无默认值）\n                },\n",
+        "                confirmButton = {\n                    TextButton(onClick = { showAppointmentDialog = false }) { Text(\"关闭\") } // [59v61] 关闭放 confirmButton 槽（M3 AlertDialog confirmButton 必填、无默认值）\n                },\n                dismissButton = {\n                    TextButton(onClick = { confirmCancelAppointment = true }) { Text(\"取消约定\") } // [59v63] 爽约放 dismissButton 槽、与关闭并列在左侧次要样式；点后先弹二次确认，不直接取消\n                },\n")
+    u63 = rep63(u63, "入口页取消约定二次确认弹窗",
+        "            )\n        }\n    }\n    state.easterEgg?.let { egg -> WatchEasterEggDialog(egg = egg) } // [59v57] 入口页也挂彩蛋：未进房时到时间提示在这里弹，点进入播放进房\n",
+        "            )\n        if (confirmCancelAppointment) { // [59v63] 取消约定二次确认：确认取消才真取消，取消就留着\n            AlertDialog(\n                onDismissRequest = { confirmCancelAppointment = false },\n                title = { Text(\"取消约定\") },\n                text = { Text(\"确定要取消这场约定吗？\") },\n                confirmButton = {\n                    TextButton(onClick = {\n                        WatchRoomManager.cancelAppointment(context, appointment.id)\n                        confirmCancelAppointment = false\n                        showAppointmentDialog = false\n                        Toast.makeText(context, \"已取消约定\", Toast.LENGTH_SHORT).show()\n                    }) { Text(\"确认取消\") } // [59v63] 真取消：复用 v43/v46 同一取消路径，关两层弹窗、给提示\n                },\n                dismissButton = {\n                    TextButton(onClick = { confirmCancelAppointment = false }) { Text(\"取消\") } // [59v63] 留着不取消，只关确认弹窗\n                },\n            )\n        }\n        }\n    }\n    state.easterEgg?.let { egg -> WatchEasterEggDialog(egg = egg) } // [59v57] 入口页也挂彩蛋：未进房时到时间提示在这里弹，点进入播放进房\n")
+    u63 = rep63(u63, "大厅爽约确认状态",
+        "    var showScheduleDialog by remember { mutableStateOf(false) } // [59v57] 大厅已约弹窗：右上角点开，不占页面主体\n",
+        "    var showScheduleDialog by remember { mutableStateOf(false) } // [59v57] 大厅已约弹窗：右上角点开，不占页面主体\n    var confirmCancelSchedule by remember { mutableStateOf(false) } // [59v63] 大厅取消约定二次确认弹窗：点取消约定先弹确认，确认取消才真取消\n")
+    u63 = rep63(u63, "大厅已约弹窗加取消约定",
+        "                confirmButton = {\n                    TextButton(onClick = { showScheduleDialog = false }) { Text(\"关闭\") }\n                },\n",
+        "                confirmButton = {\n                    TextButton(onClick = { showScheduleDialog = false }) { Text(\"关闭\") }\n                },\n                dismissButton = {\n                    TextButton(onClick = { confirmCancelSchedule = true }) { Text(\"取消约定\") } // [59v63] 爽约放 dismissButton 槽、与关闭并列在左侧次要样式；点后先弹二次确认，不直接取消\n                },\n")
+    u63 = rep63(u63, "大厅取消约定二次确认弹窗",
+        "            )\n        }\n    }\n    state.easterEgg?.let { egg -> WatchEasterEggDialog(egg = egg) } // [59v48] 约看彩蛋弹屏：确认/到时间各弹一次\n",
+        "            )\n        if (confirmCancelSchedule) { // [59v63] 取消约定二次确认：确认取消才真取消，取消就留着\n            AlertDialog(\n                onDismissRequest = { confirmCancelSchedule = false },\n                title = { Text(\"取消约定\") },\n                text = { Text(\"确定要取消这场约定吗？\") },\n                confirmButton = {\n                    TextButton(onClick = {\n                        WatchRoomManager.cancelAppointment(context, schedule.id)\n                        confirmCancelSchedule = false\n                        showScheduleDialog = false\n                        Toast.makeText(context, \"已取消约定\", Toast.LENGTH_SHORT).show()\n                    }) { Text(\"确认取消\") } // [59v63] 真取消：复用 v43/v46 同一取消路径，关两层弹窗、给提示\n                },\n                dismissButton = {\n                    TextButton(onClick = { confirmCancelSchedule = false }) { Text(\"取消\") } // [59v63] 留着不取消，只关确认弹窗\n                },\n            )\n        }\n        }\n    }\n    state.easterEgg?.let { egg -> WatchEasterEggDialog(egg = egg) } // [59v48] 约看彩蛋弹屏：确认/到时间各弹一次\n")
+    save63(q63, u63, ["[59v63]", "import android.widget.Toast // [59v63]", "confirmCancelAppointment", "confirmCancelSchedule", "确认取消", "已取消约定"], [])
+    print("[59v63] patched ui " + UI)
+print("[59v63] manager OK")
+print("[59v63] ui OK")
+print("[59v63] OK")
+PYEOF63
