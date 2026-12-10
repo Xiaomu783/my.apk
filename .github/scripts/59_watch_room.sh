@@ -54,6 +54,7 @@
 # [59v53] 勿扰只自己可见，不广播给对方（2026-12-10 用户定稿）：Manager sendMemberStatus 不再带 dnd、parseMember 不再解析对方 dnd（恒 false，旧版发来的也忽略），WatchMember.dnd 字段保留恒 false；Ui memberStatusText 不再加“· 勿扰”后缀；自己这边 setDnd/dndEnabled/isNudgeSuppressed 与各处月亮按钮“勿扰开”全保留，拍一拍/消息仍只留红点不震动不亮屏不出声；后端不动（服务端 dnd 中继已无发送方，自然失效）。
 # [59v54] 大厅取消勿扰入口（2026-12-10 用户指大厅截图定稿）：WatchRoomLobby 顶栏 actions 删“勿扰/勿扰开”月亮按钮（大厅页右上角），WatchRoomPanel 头部删“勿扰/勿扰开”月亮按钮（房间卡，“一起看 <房码>”行；面板为大厅与全屏抽屉共用，两处同去），面板内因此闲置的 val context = LocalContext.current // [59v43] 一并删；半屏面板月亮、全屏成员面板月亮、长按头像操作卡月亮全保留（操作卡是唯一入口），selfDnd/dndEnabled/setDnd/isNudgeSuppressed 与拍一拍/消息只留红点逻辑全保留；后端不动。
 # [59v55] 拍一拍接收方没震动感觉修复（2026-12-10 用户报）：接收方 vibrateForNudge 由 EFFECT_TICK/35ms 轻点改双震（API26+ createWaveform [0,150,80,150]ms 满幅 255、不重复；26 以下同 pattern 兜底），勿扰/静音压住时仍只留红点不震；离线待领拍一拍进房补震一次（快照里有未被压住的待领才震）；发送方 ack 后轻点一下确认已送达（EFFECT_TICK/35ms，自己的勿扰不拦）；取震动器抽成 nudgeVibrator helper；VIBRATE 权限 v43 已有；后端不动。
+# [59v56] 入口页已约卡片改弹窗（2026-12-10 用户定稿）：入口页主体撤掉 v46 已约卡片，顶栏右上角加“已约”入口（已选约定建房时显示“已约·已选”），点开 AlertDialog 看已约详情（对方、剧名·集数、时间、约定房强制私密说明）+“为这次约定建房”按钮（点后 appointmentBuild=true、切创建页、关弹窗；已选时按钮只关弹窗，弹窗内“取消选择”可反选）；appointmentBuild 锁公开开关与建房 appointment 传参逻辑不动；后端不动。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -11135,3 +11136,56 @@ else:
 print("[59v55] manager OK")
 print("[59v55] OK")
 PYEOF55
+
+
+python3 - <<'PYEOF56'
+import pathlib, sys
+def die56(m):
+    print("[59v56] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load56(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die56("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep56(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die56(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save56(path, text, required, absent):
+    for token in required:
+        if token not in text:
+            die56("写入后缺 " + token + " in " + str(path))
+    for token in absent:
+        if token in text:
+            die56("写入后仍有 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+p56, u56 = load56(UI)
+if "[59v56]" in u56:
+    for tok56 in ["showAppointmentDialog", "已约详情", "为这次约定建房", "已选约定建房", "取消选择", "已约·已选"]:
+        if tok56 not in u56:
+            die56("已有 [59v56] 但缺 " + tok56)
+    for gone56 in ["入口页为已确认约定建约定房，房内 schedules 退出即空、不可作触发条件"]:
+        if gone56 in u56:
+            die56("已有 [59v56] 但仍有 " + gone56)
+    print("[59v56] 已应用，跳过 " + UI)
+else:
+    u56 = rep56(u56, "已约弹窗状态",
+        "    var appointmentBuild by rememberSaveable { mutableStateOf(false) } // [59v46] 为已确认约定建约定房\n",
+        "    var appointmentBuild by rememberSaveable { mutableStateOf(false) } // [59v46] 为已确认约定建约定房\n    var showAppointmentDialog by rememberSaveable { mutableStateOf(false) } // [59v56] 已约详情弹窗\n")
+    u56 = rep56(u56, "右上角已约入口",
+        "        actions = {\n            if (state.connecting) {\n                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)\n            }\n        },\n",
+        "        actions = {\n            WatchRoomManager.persistedAppointment()?.let { // [59v56] 右上角已约入口：点开弹窗看详情、为这次约定建房，不占页面主体\n                TextButton(onClick = { showAppointmentDialog = true }) {\n                    Text(if (appointmentBuild) \"已约·已选\" else \"已约\")\n                }\n            }\n            if (state.connecting) {\n                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)\n            }\n        },\n")
+    u56 = rep56(u56, "入口已约卡片撤掉",
+        "        WatchRoomManager.persistedAppointment()?.let { appointment -> // [59v46] 入口页为已确认约定建约定房，房内 schedules 退出即空、不可作触发条件\n            Spacer(Modifier.height(16.dp))\n            Card(\n                colors = CardDefaults.cardColors(\n                    containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f),\n                ),\n                shape = RoundedCornerShape(16.dp),\n                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),\n                modifier = Modifier.fillMaxWidth(),\n            ) {\n                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {\n                    Text(\n                        text = \"已约 \" + WatchRoomManager.appointmentOtherName(appointment) + \" · \" + WatchRoomManager.formatScheduleTime(appointment.scheduledAtMs),\n                        style = MaterialTheme.typography.titleMedium,\n                        color = MaterialTheme.colorScheme.onSurface,\n                    )\n                    Spacer(Modifier.height(4.dp))\n                    Text(\n                        text = \"约定房强制私密、只容两人，只放被约人进房（有密码时还需密码）。\",\n                        style = MaterialTheme.typography.bodySmall,\n                        color = MaterialTheme.colorScheme.onSurfaceVariant,\n                    )\n                    Spacer(Modifier.height(8.dp))\n                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {\n                        Button(\n                            onClick = { appointmentBuild = true; mode = 0 },\n                            modifier = Modifier.weight(1f).height(44.dp),\n                        ) { Text(if (appointmentBuild) \"已选约定建房\" else \"为这次约定建房\") }\n                        if (appointmentBuild) {\n                            OutlinedButton(\n                                onClick = { appointmentBuild = false },\n                                modifier = Modifier.weight(1f).height(44.dp),\n                            ) { Text(\"取消\") }\n                        }\n                    }\n                }\n            }\n        }\n        if (initialPlayback != null) {\n",
+        "        if (initialPlayback != null) {\n")
+    u56 = rep56(u56, "已约详情弹窗",
+        "    }\n    }\n    }\n}\n@Composable\nprivate fun WatchRoomLobby(\n",
+        "    }\n    }\n    }\n    if (showAppointmentDialog) { // [59v56] 已约详情弹窗：右上角入口点开，主体不留卡片\n        WatchRoomManager.persistedAppointment()?.let { appointment ->\n            AlertDialog(\n                onDismissRequest = { showAppointmentDialog = false },\n                title = { Text(\"已约详情\") },\n                text = {\n                    Column {\n                        Text(\n                            text = \"已约 \" + WatchRoomManager.appointmentOtherName(appointment) + \" · \" + WatchRoomManager.formatScheduleTime(appointment.scheduledAtMs),\n                            style = MaterialTheme.typography.titleMedium,\n                            fontWeight = FontWeight.SemiBold,\n                            color = MaterialTheme.colorScheme.onSurface,\n                        )\n                        Spacer(Modifier.height(4.dp))\n                        Text(\n                            text = appointment.title.ifEmpty { \"当前剧\" } + \" · 第\" + (appointment.episodeIndex + 1) + \"集\",\n                            style = MaterialTheme.typography.bodyMedium,\n                            color = MaterialTheme.colorScheme.onSurfaceVariant,\n                        )\n                        Spacer(Modifier.height(4.dp))\n                        Text(\n                            text = \"约定房强制私密、只容两人，只放被约人进房（有密码时还需密码）。\",\n                            style = MaterialTheme.typography.bodySmall,\n                            color = MaterialTheme.colorScheme.onSurfaceVariant,\n                        )\n                    }\n                },\n                confirmButton = {\n                    Button(\n                        onClick = {\n                            if (!appointmentBuild) {\n                                appointmentBuild = true\n                                mode = 0\n                            }\n                            showAppointmentDialog = false\n                        },\n                    ) { Text(if (appointmentBuild) \"已选约定建房\" else \"为这次约定建房\") }\n                },\n                dismissButton = {\n                    Row {\n                        if (appointmentBuild) {\n                            TextButton(\n                                onClick = {\n                                    appointmentBuild = false\n                                    showAppointmentDialog = false\n                                },\n                            ) { Text(\"取消选择\") }\n                        }\n                        TextButton(onClick = { showAppointmentDialog = false }) { Text(\"关闭\") }\n                    }\n                },\n            )\n        }\n    }\n}\n@Composable\nprivate fun WatchRoomLobby(\n")
+    save56(p56, u56, ["[59v56]", "showAppointmentDialog", "已约详情", "为这次约定建房", "已选约定建房", "取消选择", "已约·已选"], ["入口页为已确认约定建约定房，房内 schedules 退出即空、不可作触发条件"])
+    print("[59v56] patched ui " + UI)
+print("[59v56] ui OK")
+print("[59v56] OK")
+PYEOF56
