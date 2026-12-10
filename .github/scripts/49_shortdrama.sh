@@ -25960,3 +25960,170 @@ PYEOF49V43
 grep -q "49v43" "$BRIDGE" || die "[49v43] 收尾：桥接标记缺失"
 grep -q "49v43" "$CLASSIFY" || die "[49v43] 收尾：归类页标记缺失"
 info "[49v43] 短剧归类自动锁定取消完成"
+
+# === 49 v44 剧库内搜索（2026-12-10 用户定：剧库页加搜索，只搜短剧里面）：顶栏下加搜索栏，复用主体 SearchField 胶囊（与归类页 v35 同款）；关键词只在当前剧库已加载的短剧列表里按剧名过滤（本地过滤，不调新接口、不搜全站、不搜长剧）；搜到点卡片照常进 feed；搜不到给空态（清搜索/换源提示）；搜索时停分页追加、藏加载更多页脚 ===
+python3 <<'PYEOF49V44'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v44] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+
+# ===== import：LocalFocusManager（回车收键盘）+ 主体 SearchField（归类页 v35 同款复用）=====
+rep(PAGE, '''import androidx.compose.ui.platform.LocalContext
+''', '''import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager // [49v44] 回车收键盘
+''', "44 import focus")
+
+rep(PAGE, '''import com.github.avbox.osc.ui.components.SkeletonBox
+''', '''import com.github.avbox.osc.ui.components.SearchField // [49v44] 复用主体搜索框（归类页 v35 同款）
+import com.github.avbox.osc.ui.components.SkeletonBox
+''', "44 import searchfield")
+
+# ===== 状态：关键词（切源/切分类不清空）+ 可见列表（标题含关键词即命中）=====
+rep(PAGE, '''    var showClassify by remember { mutableStateOf(false) }
+''', '''    var showClassify by remember { mutableStateOf(false) }
+    // [49v44] 剧库内搜索：只在已加载的短剧列表里按剧名过滤，不调新接口、不搜全站、不搜长剧；
+    // 关键词用 rememberSaveable 切源/切分类/转屏不丢，清空即回完整列表。
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val focusManager = LocalFocusManager.current
+    // [49v44] 可见列表：标题含关键词（忽略大小写）即命中；空关键词回完整列表。
+    val searchKeyword = searchQuery.trim()
+    val visibleItems = remember(dramaItems, searchKeyword) {
+        if (searchKeyword.isBlank()) dramaItems
+        else dramaItems.filter { it.title.contains(searchKeyword, ignoreCase = true) }
+    }
+''', "44 search state")
+
+# ===== 搜索时停分页追加（只搜已加载内容，不因滑到底混进未搜过的页）=====
+rep(PAGE, '''        if (active && endReached) loadMore()
+''', '''        if (active && endReached && searchQuery.isBlank()) loadMore() // [49v44] 搜索时停分页
+''', "44 pause paging")
+
+# ===== 搜索栏：顶栏下、源 pill 上，全宽 48dp 高，hint 写明只搜剧库短剧 =====
+rep(PAGE, '''    ) { topPad, _ ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = topPad),
+        ) {
+            if (sources.isNotEmpty()) {
+''', '''    ) { topPad, _ ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = topPad),
+        ) {
+            // [49v44] 剧库搜索栏：复用主体 SearchField（胶囊、搜索图标、清空叉、回车收键盘），
+            // 只搜当前剧库已加载的短剧；切源/切分类不清空关键词，搜不到给空态。
+            SearchField(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                onSearch = { focusManager.clearFocus() },
+                hint = "在剧库里搜短剧",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .padding(start = 16.dp + navStart, end = 16.dp, top = 12.dp),
+            )
+            if (sources.isNotEmpty()) {
+''', "44 search bar")
+
+# ===== 搜不到空态：有内容但关键词无命中时出现，给清搜索与换源提示 =====
+rep(PAGE, '''                dramaItems.isEmpty() -> Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "该源暂无内容",
+''', '''                // [49v44] 搜不到空态：只在有内容但关键词无命中时出现，给出清搜索与换源提示。
+                dramaItems.isNotEmpty() && searchKeyword.isNotBlank() && visibleItems.isEmpty() -> Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "在当前剧库里没找到「" + searchKeyword + "」",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "换个关键词，或切换源 / 分类试试",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                        TextButton(onClick = { searchQuery = "" }) {
+                            Text("清除搜索")
+                        }
+                    }
+                }
+
+                dramaItems.isEmpty() -> Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "该源暂无内容",
+''', "44 empty state")
+
+# ===== 网格改走过滤后的可见列表 =====
+rep(PAGE, '''                    items(dramaItems, key = { it.sourceKey + "_" + it.id }) { item ->
+''', '''                    items(visibleItems, key = { it.sourceKey + "_" + it.id }) { item -> // [49v44] 网格走搜索过滤
+''', "44 grid items")
+
+# ===== 搜索时藏加载更多页脚（分页已停，旧失败文案不混进搜索结果）=====
+rep(PAGE, '''                    if (loadingMore || loadMoreError != null) {
+''', '''                    if (searchQuery.isBlank() && (loadingMore || loadMoreError != null)) { // [49v44] 搜索时藏页脚
+''', "44 hide footer")
+
+# ===== v44 收尾断言 =====
+for key, text in texts.items():
+    if "[49v44]" not in text:
+        fail("post-assert missing marker: " + key)
+    if key.endswith(".kt"):
+        for a, b in [("(", ")"), ("{", "}"), ("[", "]")]:
+            if text.count(a) != text.count(b):
+                fail("bracket imbalance " + key + " " + a + b)
+        for line in text.splitlines():
+            if "//" in line and line.split("//", 1)[0].strip():
+                after = line.split("//", 1)[1]
+                if "49v44" in after and (after.rstrip().endswith(",") or after.rstrip().endswith(")")):
+                    fail("comment eats delimiter: " + line.strip()[:120])
+if "SearchField(" not in texts[PAGE]:
+    fail("post-assert SearchField call missing")
+if "visibleItems" not in texts[PAGE]:
+    fail("post-assert visibleItems missing")
+if texts[PAGE].count("items(dramaItems,") != 0:
+    fail("post-assert grid still uses dramaItems")
+
+for key, text in texts.items():
+    p = pathlib.Path(key)
+    if p.read_text(encoding="utf-8") != text:
+        p.write_text(text, encoding="utf-8", newline="\n")
+print("[49v44] applied to " + str(len(texts)) + " files")
+PYEOF49V44
+grep -q "49v44" "$PAGE" || die "[49v44] 收尾：剧库页标记缺失"
+grep -q 'SearchField(' "$PAGE" || die "[49v44] 收尾：剧库页未接 SearchField"
+grep -q 'visibleItems' "$PAGE" || die "[49v44] 收尾：剧库页无 visibleItems"
+info "[49v44] 剧库内搜索完成"
