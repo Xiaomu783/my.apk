@@ -28837,3 +28837,187 @@ grep -q 'DramaSearchProgress' "$BRIDGE" || die "[49v49] 收尾：桥接进度包
 grep -q 'onProgress' "$BRIDGE" || die "[49v49] 收尾：桥接进度回调缺失"
 if grep -q '!loaded || loading || searching' "$PAGE"; then die "[49v49] 收尾：搜索中仍出骨架屏"; fi
 info "[49v49] 搜索加载态改主体波浪进度条完成"
+
+# === 49 v50 边搜边出与终包过滤不一致修（2026-12-10 用户报：搜“老牛”89 个源跑完就出现“该源暂无内容”，防不住电视剧进来；搜索中已出 111 部里混大量电视剧（70集、35集等），跑完却全没了）：根因三处（均已逐字核对 v47/v48/v49 块原文）——①判定口径：v47 的 shortDramaTier 对分类已点名“电视剧/国产剧”的命中，只要备注/标题带集数信号（“更新至70集/全70集/第X集”）就进疑似，classifyHomeVideos 全数送进 foundMaybe，流式快照原样放进网格，电视剧就这么进来；②组合口径：流式 visibleItems 是确定＋疑似合并，终包却是“确定优先、否则疑似”二选一，有 ≥1 部确定时搜中出现的全部疑似跑完即消失；③整形口径：流式快照是 found/foundMaybe 去重后原样（无识别重排、无 take(100)/take(30) 上限），终包是整形后的，同一批数据两边集合/顺序/数量全不同，“已出 111 部”头数也是未整形总数。修法三处最小改动，全程同一短剧判定、已出结果不回滚：桥接 shortDramaTier 加电视剧 veto（分类已点名是电视剧时集数信号也不进疑似，v47 注释行与短剧源默认疑似口径原样保留）；桥接新增 shapeFound() 共用整形（去重＋识别档位重排＋上限确定 100/疑似 30），流式快照与终包终包同调同一次整形，已出数即整形后已出条目数；页面终包改确定＋疑似合并（与流式同一组合、同一顺序），搜完不再回滚。疑似提示行只在确定为空时出，此时列表本就全是疑似，文案不错位；空态三分/未搜完提示/40 秒兜底/波浪进度条一字不动 ===
+
+python3 <<'PYEOF49V50'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v50] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+
+# ===== 50 bridge: TV-drama veto in shortDramaTier (episode signal no longer admits explicit TV dramas) =====
+rep(BRIDGE, '''        if (title.contains("短剧") || title.contains("微短剧") || title.contains("竖屏") || remarks.contains("短剧")) return 0
+        // [49v47] P0 放宽不彻底补漏：分类写“电视剧/国产剧”等、未点名短剧也不是已知非短剧时，
+        // 备注/标题带集数信号即进疑似；短剧源命中分类未知时默认疑似（下行原有口径）。
+        if (hasEpisodeSignal(remarks, title)) return 0
+''', '''        if (title.contains("短剧") || title.contains("微短剧") || title.contains("竖屏") || remarks.contains("短剧")) return 0
+        // [49v47] P0 放宽不彻底补漏：分类写“电视剧/国产剧”等、未点名短剧也不是已知非短剧时，
+        // 备注/标题带集数信号即进疑似；短剧源命中分类未知时默认疑似（下行原有口径）。
+        // [49v50] 电视剧 veto：分类已点名是电视剧（下行所列）时，集数信号也不进疑似——“70集/35集”电视剧就是长剧，
+        // v47 的集数放宽把它错放进来（搜“老牛”流式 111 部里混大量电视剧的根因）；短剧源默认疑似口径不变（下行），
+        // 真短剧被源站错标成电视剧的按 v46“宁可漏、不错放”处理。
+        if (type.contains("电视剧") || type.contains("国产剧") || type.contains("港剧") || type.contains("台剧") ||
+            type.contains("日剧") || type.contains("韩剧") || type.contains("欧美剧") || type.contains("泰剧") ||
+            type.contains("英剧") || type.contains("美剧") || type.contains("剧集") || type.contains("连续剧")
+        ) return -1
+        if (hasEpisodeSignal(remarks, title)) return 0
+''', "50 bridge tv veto")
+
+# ===== 50 bridge: shared shaping helper (final packet and progress snapshot shape once, together) =====
+rep(BRIDGE, '''        val sem = Semaphore(SearchSettingsState.config.searchThreads.coerceAtLeast(1))
+        // [49v49] 搜索进度上报：每源完回调一次，回调一律切主线程再调，页面直接写自己的 remember 状态
+        // （不经过桥接共享状态）；快照加锁取、去重，与终包口径一致；起搜先发一次 0/总数，页面不等首源回包就有总数可显。
+        suspend fun emitSearchProgress() {
+''', '''        val sem = Semaphore(SearchSettingsState.config.searchThreads.coerceAtLeast(1))
+        // [49v50] 终包与流式同一整形：去重＋识别档位重排＋上限（确定 100 / 疑似 30），两处共用同一函数——
+        // v49 流式快照是未整形的 found/foundMaybe 原样（无排序、无上限），终包是整形后的，两边集合/顺序/数量全都不一样，
+        // 搜中 111 部、跑完只剩整形后的子集，是“已出结果回滚消失”的根因之一。
+        fun shapeFound(): Pair<List<DramaItem>, List<DramaItem>> {
+            val rankOf = { item: DramaItem ->
+                matchRecognized(item.title, keyword).let { if (it < 0) 99 else it }
+            }
+            val shapedItems = synchronized(found) { found.toList() }.distinctBy { it.sourceKey + "_" + it.id }
+                .sortedWith(compareBy(rankOf, { order[it.sourceKey] ?: Int.MAX_VALUE }))
+                .take(100)
+            val shapedMaybe = synchronized(foundMaybe) { foundMaybe.toList() }.distinctBy { it.sourceKey + "_" + it.id }
+                .filter { m -> shapedItems.none { it.sourceKey == m.sourceKey && it.id == m.id } }
+                .sortedWith(compareBy(rankOf, { order[it.sourceKey] ?: Int.MAX_VALUE }))
+                .take(30)
+            return shapedItems to shapedMaybe
+        }
+        // [49v49] 搜索进度上报：每源完回调一次，回调一律切主线程再调，页面直接写自己的 remember 状态
+        // （不经过桥接共享状态）；快照取 shapeFound() 整形结果，与终包口径一致；起搜先发一次 0/总数，页面不等首源回包就有总数可显。
+        suspend fun emitSearchProgress() {
+''', "50 bridge shape helper")
+
+# ===== 50 bridge: progress snapshot uses the shared shaping =====
+rep(BRIDGE, '''        suspend fun emitSearchProgress() {
+            val snapshot = DramaSearchProgress(
+                doneSources = finished.size,
+                totalSources = beans.size,
+                foundCount = synchronized(found) { found.size } + synchronized(foundMaybe) { foundMaybe.size },
+                items = synchronized(found) { found.toList() }.distinctBy { it.sourceKey + "_" + it.id },
+                maybeItems = synchronized(foundMaybe) { foundMaybe.toList() }.distinctBy { it.sourceKey + "_" + it.id },
+            )
+''', '''        suspend fun emitSearchProgress() {
+            val shaped = shapeFound() // [49v50] 流式快照与终包同一整形（去重＋重排＋上限），已出数即已出条目数
+            val snapshot = DramaSearchProgress(
+                doneSources = finished.size,
+                totalSources = beans.size,
+                foundCount = shaped.first.size + shaped.second.size,
+                items = shaped.first,
+                maybeItems = shaped.second,
+            )
+''', "50 bridge snapshot shaped")
+
+# ===== 50 bridge: final packet uses the shared shaping (no second shaping pass) =====
+rep(BRIDGE, '''        val rankOf = { item: DramaItem ->
+            matchRecognized(item.title, keyword).let { if (it < 0) 99 else it }
+        }
+        val items = found.distinctBy { it.sourceKey + "_" + it.id }
+            .sortedWith(compareBy(rankOf, { order[it.sourceKey] ?: Int.MAX_VALUE }))
+            .take(100)
+        val maybeItems = foundMaybe.distinctBy { it.sourceKey + "_" + it.id }
+            .filter { m -> items.none { it.sourceKey == m.sourceKey && it.id == m.id } }
+            .sortedWith(compareBy(rankOf, { order[it.sourceKey] ?: Int.MAX_VALUE }))
+            .take(30)
+''', '''        val shapedFinal = shapeFound() // [49v50] 终包与流式共用同一整形，不再各算一套
+        val items = shapedFinal.first
+        val maybeItems = shapedFinal.second
+''', "50 bridge final shaped")
+
+# ===== 50 page: final packet merges confirmed + maybe (same composition as streaming) =====
+rep(PAGE, '''    // [49v46] 可见列表：空关键词回完整列表；服务端确定结果优先；确定为空但有疑似时出疑似（带提示行）；
+    // 确定和疑似都空才回落本地过滤。
+    // [49v49] 搜索中改走桥接进度里的已出条目（边搜边出，照搬主体搜索页流式结果）；搜中无已出条目时网格只剩顶部加载头，不回落本地、不出空态。
+    val visibleItems = remember(dramaItems, searchKeyword, serverOutcome, searchProgress, searching) {
+        val outcome = serverOutcome
+        when {
+            searchKeyword.isBlank() -> dramaItems
+            searching -> searchProgress?.items.orEmpty() + searchProgress?.maybeItems.orEmpty() // [49v49] 流式已出条目
+            outcome == null -> localFiltered
+            outcome.items.isNotEmpty() -> outcome.items
+            outcome.maybeItems.isNotEmpty() -> outcome.maybeItems
+            else -> localFiltered
+        }
+    }
+''', '''    // [49v46] 可见列表：空关键词回完整列表；服务端确定结果优先；确定为空但有疑似时出疑似（带提示行）；
+    // 确定和疑似都空才回落本地过滤。
+    // [49v49] 搜索中改走桥接进度里的已出条目（边搜边出，照搬主体搜索页流式结果）；搜中无已出条目时网格只剩顶部加载头，不回落本地、不出空态。
+    // [49v50] 搜中与搜完同一组合：终包也出确定＋疑似合并（与流式同一顺序、同一上限，桥接 shapeFound 共用整形）——
+    // v46/v49 终包是“确定优先、否则疑似”（二选一），流式是“确定＋疑似合并”，搜中 111 部里疑似占大头时，
+    // 一跑完疑似整批消失，是“跑完全没了”的根因；合并后已出条目只增不减，搜完不再回滚。疑似提示行（showMaybeBanner）
+    // 只在确定为空时出，此时列表本就全是疑似，文案不错位。
+    val visibleItems = remember(dramaItems, searchKeyword, serverOutcome, searchProgress, searching) {
+        val outcome = serverOutcome
+        when {
+            searchKeyword.isBlank() -> dramaItems
+            searching -> searchProgress?.items.orEmpty() + searchProgress?.maybeItems.orEmpty() // [49v49] 流式已出条目
+            outcome == null -> localFiltered
+            outcome.items.isEmpty() && outcome.maybeItems.isEmpty() -> localFiltered
+            else -> outcome.items + outcome.maybeItems // [49v50] 终包合并，与流式同一组合
+        }
+    }
+''', "50 page final merges")
+
+# ===== post-asserts =====
+if "[49v50]" not in texts[BRIDGE]:
+    fail("post-assert bridge v50 marker missing")
+if "[49v50]" not in texts[PAGE]:
+    fail("post-assert page v50 marker missing")
+if "fun shapeFound()" not in texts[BRIDGE]:
+    fail("post-assert shapeFound helper missing")
+if texts[BRIDGE].count("shapeFound()") < 3:
+    fail("post-assert shapeFound call sites < 3 (def + snapshot + final)")
+if 'type.contains("电视剧")' not in texts[BRIDGE]:
+    fail("post-assert tv veto missing")
+if "foundCount = shaped.first.size + shaped.second.size" not in texts[BRIDGE]:
+    fail("post-assert shaped foundCount missing")
+if "outcome.items + outcome.maybeItems" not in texts[PAGE]:
+    fail("post-assert final merge missing")
+if "outcome.items.isNotEmpty() -> outcome.items" in texts[PAGE]:
+    fail("post-assert stale final items-first branch present")
+if "foundCount = synchronized(found) { found.size }" in texts[BRIDGE]:
+    fail("post-assert stale unshaped foundCount present")
+if "val items = found.distinctBy" in texts[BRIDGE]:
+    fail("post-assert stale final items shaping present (shaping now lives in shapeFound)")
+if "val maybeItems = foundMaybe.distinctBy" in texts[BRIDGE]:
+    fail("post-assert stale final maybe shaping present (shaping now lives in shapeFound)")
+if "!!" in texts[BRIDGE] or "!!" in texts[PAGE]:
+    fail("post-assert bare !! present")
+
+for key, text in texts.items():
+    p = pathlib.Path(key)
+    if p.read_text(encoding="utf-8") != text:
+        p.write_text(text, encoding="utf-8", newline="\n")
+print("[49v50] applied to " + str(len(texts)) + " files")
+PYEOF49V50
+grep -q "49v50" "$BRIDGE" || die "[49v50] 收尾：桥接标记缺失"
+grep -q "49v50" "$PAGE" || die "[49v50] 收尾：剧库页标记缺失"
+grep -q 'shapeFound' "$BRIDGE" || die "[49v50] 收尾：桥接共用整形缺失"
+grep -q 'type.contains("电视剧")' "$BRIDGE" || die "[49v50] 收尾：桥接电视剧 veto 缺失"
+grep -q 'outcome.items + outcome.maybeItems' "$PAGE" || die "[49v50] 收尾：剧库页终包合并缺失"
+info "[49v50] 边搜边出与终包过滤不一致修完成"
