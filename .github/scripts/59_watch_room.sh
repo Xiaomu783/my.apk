@@ -44,6 +44,7 @@
 # [59v43] 拍一拍 + 约看：成员面板拍一拍/静音/勿扰、邀请链接带密码、约胶囊、本地提醒、最后停播位置起播。
 # [59v44] 拍一拍双向留着（删顶部胶囊/2 秒定时，收发都进聊天列表系统消息）+ 全屏成员卡 220x200dp、黑底 0.55。
 # [59v45] 约定房审计 12 项整改：约定房强制私密只容 2 人、深链去 pwd 与自动进房、邀请凭证只放内存、拍一拍回显只认服务端 ack、快照待领拍一拍遵勿扰/静音、过期约定不挡新约定与不置顶、过期卡保留删除钮、胶囊文案方向修、全屏成员卡白字分支+280dp、半屏聊天头加约胶囊、全屏系统气泡加深到 0.45；后端 room.password 房主改密/撤销、旧 SHA-256 密码成功加入后静默升 PBKDF2。
+# [59v46] 59v45 复查 4 项整改：M1 约定持久化到本机、入口页“为这次约定建房”直达；M2 约定房身份白名单（被约人昵称首次绑定 memberId，满员/昵称不符 APPOINTMENT_ONLY）；M3 邀请凭证 24 小时 TTL + 房主改密/撤销 UI 入口（ack 后旧凭证失效）+ 清旧版 invite_cred_* 落盘键；M4 全屏系统气泡 0.45→0.55；后端 room.js 约定房昵称白名单（需重部署 Worker）。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -9943,3 +9944,393 @@ else:
 print("[59v45] ui OK")
 print("[59v45] OK")
 PYEOF45
+
+# [59v46] 59v45 复查 4 项整改：M1 约定持久化到本机（已确认约定落盘，入口页“为这次约定建房”直达，房内 schedules 退出即空不再作触发条件）；
+# M2 约定房身份白名单（建房传被约人昵称，服务端只放该昵称首次加入并绑定 memberId，满员/昵称不符回 APPOINTMENT_ONLY；未传昵称的老约定房只按两人上限拦）；
+# M3 邀请凭证 24 小时 TTL（内存 Pair<密码,过期>，过期即清）+ 房主改密/撤销 UI 入口（ack 后旧凭证失效）+ 初始化清理旧版 invite_cred_* 落盘键；
+# M4 全屏系统气泡黑底 0.45→0.55（实算对比度 4.74 达标）。后端 room.js 同步改（见 backend_patch.py 说明），需重部署 Worker。
+python3 - <<'PYEOF46'
+import pathlib, sys
+def die46(m):
+    print("[59v46] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load46(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die46("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep46(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die46(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save46(path, text, required, absent):
+    for token in required:
+        if token not in text:
+            die46("写入后缺 " + token + " in " + str(path))
+    for token in absent:
+        if token in text:
+            die46("写入后仍有 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+MGR = "app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt"
+p46, m46 = load46(MGR)
+if "[59v46]" in m46:
+    for tok46 in ["appointmentSchedule", "appointmentInviteeNickname", "pendingPasswordRequests", "KEY_APPOINTMENT", "INVITE_CRED_PREFIX"]:
+        if tok46 not in m46:
+            die46(MGR + " 已有 [59v46] 但缺 " + tok46)
+    print("[59v46] 已应用，跳过 " + MGR)
+else:
+    m46 = rep46(m46, "state 加持久化约定",
+        "    val schedules: List<WatchSchedule> = emptyList(), // [59v43] 约看，只含与本人有关的\n",
+        "    val schedules: List<WatchSchedule> = emptyList(), // [59v43] 约看，只含与本人有关的\n"
+        "    val appointmentSchedule: WatchSchedule? = null, // [59v46] 本机持久化的已确认约定，退出房间后仍可为它建约定房\n")
+    m46 = rep46(m46, "state 加 hasPassword",
+        "    val showTitle: Boolean = false,\n",
+        "    val showTitle: Boolean = false,\n"
+        "    val hasPassword: Boolean = false, // [59v46] 大厅房主改密卡显示用，快照回填\n")
+    m46 = rep46(m46, "约定持久化常量",
+        "    private const val KEY_REMINDED = \"reminded_\" // [59v43] 已提醒过的约定\n",
+        "    private const val KEY_REMINDED = \"reminded_\" // [59v43] 已提醒过的约定\n"
+        "    private const val KEY_APPOINTMENT = \"appointment_schedule_json\" // [59v46] 已确认约定本机持久化\n"
+        "    private const val INVITE_CRED_PREFIX = \"invite_cred_\" // [59v46] 旧版落盘凭证前缀，初始化时清理\n")
+    m46 = rep46(m46, "凭证 TTL 字段",
+        "    private val inviteCredentials = mutableMapOf<String, String>() // [59v45] 邀请凭证只放内存\n",
+        "    private val inviteCredentials = mutableMapOf<String, Pair<String, Long>>() // [59v46] 邀请凭证只放内存，带 24 小时过期\n"
+        "    private val pendingPasswordRequests = mutableSetOf<String>() // [59v46] 待 ack 的房主改密请求\n")
+    m46 = rep46(m46, "初始化读约定清旧键",
+        "            startPeriodic()\n"
+        "            scanSchedulesOnEntry(ctx) // [59v43] 进 App 扫一次约定提醒\n"
+        "        }\n"
+        "        val current = _state.value\n",
+        "            startPeriodic()\n"
+        "            loadAppointmentSchedule(ctx) // [59v46] 读回已确认约定，入口页可为它建约定房\n"
+        "            scanSchedulesOnEntry(ctx) // [59v43] 进 App 扫一次约定提醒\n"
+        "        }\n"
+        "        clearLegacyInviteCredentials(ctx) // [59v46] 旧版 invite_cred_* 落盘凭证只清不读\n"
+        "        expireAppointmentSchedule(ctx) // [59v46] 过期约定不留建房入口\n"
+        "        val current = _state.value\n")
+    m46 = rep46(m46, "createRoom 加被约人昵称参数",
+        "        description: String = \"\",\n"
+        "        appointment: Boolean = false, // [59v45] 约定房：强制私密、只容 2 人\n"
+        "    ) {\n",
+        "        description: String = \"\",\n"
+        "        appointment: Boolean = false, // [59v45] 约定房：强制私密、只容 2 人\n"
+        "        appointmentTargetNickname: String = \"\", // [59v46] 约定对方昵称，服务端只放该昵称进房\n"
+        "    ) {\n")
+    m46 = rep46(m46, "建房体传被约人昵称",
+        "                        .put(\"appointmentRoom\", appointment) // [59v45]\n",
+        "                        .put(\"appointmentRoom\", appointment) // [59v45]\n"
+        "                        .put(\"appointmentInviteeNickname\", appointmentTargetNickname.take(24)) // [59v46]\n")
+    m46 = rep46(m46, "凭证函数加 TTL",
+        "    fun hasStoredInviteCredential(roomCode: String): Boolean { // [59v45] 只认本会话内存凭证，重启即失\n"
+        "        return inviteCredentials[roomCode].orEmpty().isNotEmpty()\n"
+        "    }\n"
+        "\n"
+        "    fun storedInvitePassword(roomCode: String): String { // [59v45] 只读内存，不读盘\n"
+        "        return inviteCredentials[roomCode].orEmpty()\n"
+        "    }\n"
+        "\n"
+        "    private fun saveInviteCredential(context: Context, roomCode: String, password: String) { // [59v45] 凭证只放内存；不写盘，不留痕\n"
+        "        if (roomCode.isEmpty() || password.isEmpty()) return\n"
+        "        inviteCredentials[roomCode] = password.take(64)\n"
+        "    }\n",
+        "    fun hasStoredInviteCredential(roomCode: String): Boolean { // [59v46] 只认未过期的内存凭证，24 小时后失效\n"
+        "        return storedInvitePassword(roomCode).isNotEmpty()\n"
+        "    }\n"
+        "\n"
+        "    fun storedInvitePassword(roomCode: String): String { // [59v46] 只读内存不读盘；过期即清即失\n"
+        "        val entry = inviteCredentials[roomCode] ?: return \"\"\n"
+        "        if (System.currentTimeMillis() > entry.second) {\n"
+        "            inviteCredentials.remove(roomCode)\n"
+        "            return \"\"\n"
+        "        }\n"
+        "        return entry.first\n"
+        "    }\n"
+        "\n"
+        "    private fun saveInviteCredential(context: Context, roomCode: String, password: String) { // [59v46] 凭证只放内存，24 小时过期；不写盘，不留痕\n"
+        "        if (roomCode.isEmpty() || password.isEmpty()) return\n"
+        "        inviteCredentials[roomCode] = Pair(password.take(64), System.currentTimeMillis() + 24L * 60L * 60L * 1000L)\n"
+        "    }\n")
+    m46 = rep46(m46, "约定持久化函数",
+        "    fun clearScheduleNotice() { // [59v43] 站内卡手动关闭\n",
+        "    fun persistedAppointment(): WatchSchedule? { // [59v46] 入口页可建房的已确认约定；过期返回 null\n"
+        "        val schedule = _state.value.appointmentSchedule ?: return null\n"
+        "        if (schedule.status != \"confirmed\") return null\n"
+        "        if (System.currentTimeMillis() - schedule.scheduledAtMs > 24L * 60L * 60L * 1000L) return null\n"
+        "        return schedule\n"
+        "    }\n"
+        "\n"
+        "    fun appointmentOtherName(schedule: WatchSchedule): String { // [59v46] 对方昵称按本机昵称比对，旧房间 memberId 跨房失效不用\n"
+        "        val me = _state.value.nickname.trim()\n"
+        "        return if (me.isNotEmpty() && me == schedule.proposerNickname) schedule.targetNickname else schedule.proposerNickname\n"
+        "    }\n"
+        "\n"
+        "    private fun saveAppointmentSchedule(context: Context, schedule: WatchSchedule) { // [59v46] 已确认约定落本机，退出房间后仍可建约定房\n"
+        "        if (schedule.status != \"confirmed\") return\n"
+        "        val json = JSONObject()\n"
+        "            .put(\"id\", schedule.id)\n"
+        "            .put(\"proposerId\", schedule.proposerId)\n"
+        "            .put(\"proposerNickname\", schedule.proposerNickname)\n"
+        "            .put(\"targetId\", schedule.targetId)\n"
+        "            .put(\"targetNickname\", schedule.targetNickname)\n"
+        "            .put(\"scheduledAtMs\", schedule.scheduledAtMs)\n"
+        "            .put(\"episodeIndex\", schedule.episodeIndex)\n"
+        "            .put(\"title\", schedule.title)\n"
+        "            .put(\"vodId\", schedule.vodId)\n"
+        "            .put(\"status\", schedule.status)\n"
+        "            .put(\"createdAt\", schedule.createdAt)\n"
+        "        prefs(context).edit().putString(KEY_APPOINTMENT, json.toString()).apply()\n"
+        "        _state.update { it.copy(appointmentSchedule = schedule) }\n"
+        "    }\n"
+        "\n"
+        "    private fun loadAppointmentSchedule(context: Context) { // [59v46] 进 App 读回已确认约定\n"
+        "        val raw = prefs(context).getString(KEY_APPOINTMENT, \"\").orEmpty()\n"
+        "        if (raw.isEmpty()) return\n"
+        "        val schedule = runCatching { parseSchedule(JSONObject(raw)) }.getOrNull() ?: return\n"
+        "        if (schedule.status != \"confirmed\" || System.currentTimeMillis() - schedule.scheduledAtMs > 24L * 60L * 60L * 1000L) {\n"
+        "            clearAppointmentSchedule(context)\n"
+        "            return\n"
+        "        }\n"
+        "        _state.update { it.copy(appointmentSchedule = schedule) }\n"
+        "    }\n"
+        "\n"
+        "    private fun clearAppointmentSchedule(context: Context) { // [59v46] 约定取消/拒绝/过期即清本机持久化\n"
+        "        prefs(context).edit().remove(KEY_APPOINTMENT).apply()\n"
+        "        _state.update { it.copy(appointmentSchedule = null) }\n"
+        "    }\n"
+        "\n"
+        "    private fun expireAppointmentSchedule(context: Context) { // [59v46] 过期约定不留建房入口\n"
+        "        val schedule = _state.value.appointmentSchedule ?: return\n"
+        "        if (System.currentTimeMillis() - schedule.scheduledAtMs > 24L * 60L * 60L * 1000L) clearAppointmentSchedule(context)\n"
+        "    }\n"
+        "\n"
+        "    private fun clearLegacyInviteCredentials(context: Context) { // [59v46] 旧版 invite_cred_* 落盘凭证只清不读\n"
+        "        val editor = prefs(context).edit()\n"
+        "        var removed = false\n"
+        "        for (key in prefs(context).all.keys) {\n"
+        "            if (key.startsWith(INVITE_CRED_PREFIX)) {\n"
+        "                editor.remove(key)\n"
+        "                removed = true\n"
+        "            }\n"
+        "        }\n"
+        "        if (removed) editor.apply()\n"
+        "    }\n"
+        "\n"
+        "    fun clearScheduleNotice() { // [59v43] 站内卡手动关闭\n")
+    m46 = rep46(m46, "改密走 ack 关联",
+        "    fun setRoomPassword(password: String) { // [59v45] 房主改密码/撤销：空密码即撤销；走服务端 room.password，UI 入口待接\n"
+        "        if (!_state.value.isOwner || !_state.value.connected) return\n"
+        "        val message = JSONObject().put(\"type\", \"room.password\")\n"
+        "        if (password.isEmpty()) message.put(\"revoke\", true) else message.put(\"password\", password.take(64))\n"
+        "        send(message)\n"
+        "    }\n",
+        "    fun setRoomPassword(password: String) { // [59v46] 房主改密码/撤销：空密码即撤销；ack 后旧邀请凭证失效\n"
+        "        if (!_state.value.isOwner || !_state.value.connected) return\n"
+        "        val requestId = nextRequestId(\"roompw\")\n"
+        "        pendingPasswordRequests.add(requestId)\n"
+        "        val message = JSONObject().put(\"type\", \"room.password\").put(\"requestId\", requestId)\n"
+        "        if (password.isEmpty()) message.put(\"revoke\", true) else message.put(\"password\", password.take(64))\n"
+        "        send(message)\n"
+        "    }\n")
+    m46 = rep46(m46, "约定确认即持久化",
+        "                    refreshScheduleReminders(context) // [59v43] 确认后排本地提醒，取消/拒绝清提醒\n"
+        "                }\n"
+        "            }\n",
+        "                    refreshScheduleReminders(context) // [59v43] 确认后排本地提醒，取消/拒绝清提醒\n"
+        "                    if (schedule.status == \"confirmed\") saveAppointmentSchedule(context, schedule) else if (schedule.id == _state.value.appointmentSchedule?.id) clearAppointmentSchedule(context) // [59v46] 约定确认即持久化，取消/拒绝即清\n"
+        "                }\n"
+        "            }\n")
+    m46 = rep46(m46, "快照带回约定即持久化",
+        "        refreshScheduleReminders(context) // [59v43] 快照带回约定时补排本地提醒\n"
+        "        scanSchedulesOnEntry(context) // [59v43] 进房也扫一次过期约定\n",
+        "        _state.value.schedules.filter { it.status == \"confirmed\" }.maxByOrNull { it.scheduledAtMs }?.let { saveAppointmentSchedule(context, it) } // [59v46] 快照带回已确认约定即持久化\n"
+        "        refreshScheduleReminders(context) // [59v43] 快照带回约定时补排本地提醒\n"
+        "        scanSchedulesOnEntry(context) // [59v43] 进房也扫一次过期约定\n")
+    m46 = rep46(m46, "改密 ack 清旧凭证",
+        "                if (pendingNudge != null && ackNudgeId.isNotEmpty()) {\n"
+        "                    appendNudgeEcho(pendingNudge.first, pendingNudge.second, ackNudgeId)\n"
+        "                }\n",
+        "                if (pendingNudge != null && ackNudgeId.isNotEmpty()) {\n"
+        "                    appendNudgeEcho(pendingNudge.first, pendingNudge.second, ackNudgeId)\n"
+        "                }\n"
+        "                if (pendingPasswordRequests.remove(ackRequestId)) { // [59v46] 房主改密 ack：旧邀请凭证失效\n"
+        "                    clearInviteCredential(_state.value.roomCode)\n"
+        "                    _state.update { it.copy(chatError = \"房间密码已更新，旧邀请凭证已失效\") }\n"
+        "                }\n")
+    m46 = rep46(m46, "改密被拒清待 ack",
+        "        val failedNudgeRequestId = json.optStringClean(\"requestId\") // [59v45] 拍一拍被拒：清待 ack，不留回显\n"
+        "        if (failedNudgeRequestId.isNotEmpty()) pendingNudgeRequests.remove(failedNudgeRequestId)\n",
+        "        val failedNudgeRequestId = json.optStringClean(\"requestId\") // [59v45] 拍一拍被拒：清待 ack，不留回显\n"
+        "        if (failedNudgeRequestId.isNotEmpty()) pendingNudgeRequests.remove(failedNudgeRequestId)\n"
+        "        if (failedNudgeRequestId.isNotEmpty()) pendingPasswordRequests.remove(failedNudgeRequestId) // [59v46] 改密被拒清待 ack\n")
+    m46 = rep46(m46, "APPOINTMENT_ONLY 文案 handleError",
+        "            \"PASSWORD_WRONG\" -> \"房间密码错误\"\n"
+        "            \"RATE_LIMITED\" -> \"操作太频繁，请稍后再试\"\n"
+        "            \"FORBIDDEN\" -> \"只有房主可以这样操作\"\n",
+        "            \"PASSWORD_WRONG\" -> \"房间密码错误\"\n"
+        "            \"APPOINTMENT_ONLY\" -> \"约定房只接受被约人加入\" // [59v46]\n"
+        "            \"RATE_LIMITED\" -> \"操作太频繁，请稍后再试\"\n"
+        "            \"FORBIDDEN\" -> \"只有房主可以这样操作\"\n")
+    m46 = rep46(m46, "APPOINTMENT_ONLY 文案 errorMessage",
+        "            \"PASSWORD_WRONG\" -> \"房间密码错误\"\n"
+        "            \"RATE_LIMITED\" -> \"操作太频繁，请稍后再试\"\n"
+        "            else -> json.optStringClean(\"message\").ifEmpty { fallback }\n",
+        "            \"PASSWORD_WRONG\" -> \"房间密码错误\"\n"
+        "            \"APPOINTMENT_ONLY\" -> \"约定房只接受被约人加入\" // [59v46]\n"
+        "            \"RATE_LIMITED\" -> \"操作太频繁，请稍后再试\"\n"
+        "            else -> json.optStringClean(\"message\").ifEmpty { fallback }\n")
+    m46 = rep46(m46, "快照回填 hasPassword",
+        "                isOwner = self?.optBoolean(\"isOwner\", current.isOwner) ?: current.isOwner,\n"
+        "                isPublic = room?.optBoolean(\"isPublic\", current.isPublic) ?: current.isPublic,\n",
+        "                isOwner = self?.optBoolean(\"isOwner\", current.isOwner) ?: current.isOwner,\n"
+        "                isPublic = room?.optBoolean(\"isPublic\", current.isPublic) ?: current.isPublic,\n"
+        "                hasPassword = room?.optBoolean(\"hasPassword\", current.hasPassword) ?: current.hasPassword, // [59v46]\n")
+    m46 = rep46(m46, "退出清 hasPassword",
+        "                roomCode = \"\",\n"
+        "                selfId = \"\",\n"
+        "                isOwner = false,\n",
+        "                roomCode = \"\",\n"
+        "                selfId = \"\",\n"
+        "                isOwner = false,\n"
+        "                hasPassword = false, // [59v46]\n")
+    save46(p46, m46, ["[59v46]", "appointmentSchedule", "appointmentInviteeNickname", "pendingPasswordRequests", "KEY_APPOINTMENT", "INVITE_CRED_PREFIX", "APPOINTMENT_ONLY", "persistedAppointment"], ["inviteCredentials[roomCode].orEmpty()", "UI 入口待接"])
+    print("[59v46] patched manager " + MGR)
+print("[59v46] manager OK")
+
+UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+p46, u46 = load46(UI)
+if "[59v46]" in u46:
+    for tok46 in ["appointmentBuild", "persistedAppointment", "editingPassword", "Color.Black.copy(alpha = 0.55f)"]:
+        if tok46 not in u46:
+            die46(UI + " 已有 [59v46] 但缺 " + tok46)
+    for gone46 in ["Color.Black.copy(alpha = 0.45f)", "activeScheduleForSelf()?.status == \"confirmed\""]:
+        if gone46 in u46:
+            die46(UI + " 已有 [59v46] 但仍有 " + gone46)
+    print("[59v46] 已应用，跳过 " + UI)
+else:
+    u46 = rep46(u46, "入口约定建房开关",
+        "    var description by rememberSaveable { mutableStateOf(\"\") } // [59v5] 房间简介\n",
+        "    var description by rememberSaveable { mutableStateOf(\"\") } // [59v5] 房间简介\n"
+        "    var appointmentBuild by rememberSaveable { mutableStateOf(false) } // [59v46] 为已确认约定建约定房\n")
+    u46 = rep46(u46, "入口约定建房卡",
+        "        if (initialPlayback != null) {\n",
+        "        WatchRoomManager.persistedAppointment()?.let { appointment -> // [59v46] 入口页为已确认约定建约定房，房内 schedules 退出即空、不可作触发条件\n"
+        "            Spacer(Modifier.height(16.dp))\n"
+        "            Card(\n"
+        "                colors = CardDefaults.cardColors(\n"
+        "                    containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f),\n"
+        "                ),\n"
+        "                shape = RoundedCornerShape(16.dp),\n"
+        "                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),\n"
+        "                modifier = Modifier.fillMaxWidth(),\n"
+        "            ) {\n"
+        "                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {\n"
+        "                    Text(\n"
+        "                        text = \"已约 \" + WatchRoomManager.appointmentOtherName(appointment) + \" · \" + WatchRoomManager.formatScheduleTime(appointment.scheduledAtMs),\n"
+        "                        style = MaterialTheme.typography.titleMedium,\n"
+        "                        color = MaterialTheme.colorScheme.onSurface,\n"
+        "                    )\n"
+        "                    Spacer(Modifier.height(4.dp))\n"
+        "                    Text(\n"
+        "                        text = \"约定房强制私密、只容两人，只放被约人进房（有密码时还需密码）。\",\n"
+        "                        style = MaterialTheme.typography.bodySmall,\n"
+        "                        color = MaterialTheme.colorScheme.onSurfaceVariant,\n"
+        "                    )\n"
+        "                    Spacer(Modifier.height(8.dp))\n"
+        "                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {\n"
+        "                        Button(\n"
+        "                            onClick = { appointmentBuild = true; mode = 0 },\n"
+        "                            modifier = Modifier.weight(1f).height(44.dp),\n"
+        "                        ) { Text(if (appointmentBuild) \"已选约定建房\" else \"为这次约定建房\") }\n"
+        "                        if (appointmentBuild) {\n"
+        "                            OutlinedButton(\n"
+        "                                onClick = { appointmentBuild = false },\n"
+        "                                modifier = Modifier.weight(1f).height(44.dp),\n"
+        "                            ) { Text(\"取消\") }\n"
+        "                        }\n"
+        "                    }\n"
+        "                }\n"
+        "            }\n"
+        "        }\n"
+        "        if (initialPlayback != null) {\n")
+    u46 = rep46(u46, "约定建房锁公开开关",
+        "                Switch(checked = isPublic, onCheckedChange = { isPublic = it })\n",
+        "                Switch(checked = if (appointmentBuild) false else isPublic, onCheckedChange = { if (!appointmentBuild) isPublic = it }, enabled = !appointmentBuild) // [59v46] 约定建房强制私密\n")
+    u46 = rep46(u46, "建房走持久化约定",
+        "                                appointment = WatchRoomManager.activeScheduleForSelf()?.status == \"confirmed\", // [59v45] 已确认约定建房即约定房：强制私密、只容 2 人\n",
+        "                                appointment = appointmentBuild && WatchRoomManager.persistedAppointment() != null, // [59v46] 入口约定卡建房才是约定房，房内 schedules 退出即空、不可作触发条件\n"
+        "                                appointmentTargetNickname = if (appointmentBuild) WatchRoomManager.persistedAppointment()?.let { WatchRoomManager.appointmentOtherName(it) }.orEmpty() else \"\", // [59v46] 约定对方昵称，服务端只放该昵称进房\n")
+    u46 = rep46(u46, "大厅改密状态",
+        "    var confirmLeave by remember { mutableStateOf(false) }\n"
+        "    var confirmDissolve by remember { mutableStateOf(false) }\n"
+        "    var editingDescription by rememberSaveable(state.roomCode) { mutableStateOf(false) }\n",
+        "    var confirmLeave by remember { mutableStateOf(false) }\n"
+        "    var confirmDissolve by remember { mutableStateOf(false) }\n"
+        "    var editingPassword by rememberSaveable(state.roomCode) { mutableStateOf(false) } // [59v46] 房主改密入口\n"
+        "    var passwordDraft by rememberSaveable(state.roomCode) { mutableStateOf(\"\") } // [59v46]\n"
+        "    var editingDescription by rememberSaveable(state.roomCode) { mutableStateOf(false) }\n")
+    u46 = rep46(u46, "大厅房主改密卡",
+        "        OutlinedButton( // [59v43] 邀请链接：谁/什么时候/房码/密码，走系统分享\n"
+        "            onClick = { WatchRoomManager.shareInvite(context) },\n"
+        "            modifier = Modifier.fillMaxWidth().height(44.dp),\n"
+        "        ) { Text(\"邀请朋友一起看\") }\n",
+        "        OutlinedButton( // [59v43] 邀请链接：谁/什么时候/房码/密码，走系统分享\n"
+        "            onClick = { WatchRoomManager.shareInvite(context) },\n"
+        "            modifier = Modifier.fillMaxWidth().height(44.dp),\n"
+        "        ) { Text(\"邀请朋友一起看\") }\n"
+        "        if (state.isOwner) { // [59v46] 房主改密码/撤销入口，ack 后旧邀请凭证失效\n"
+        "            Spacer(Modifier.height(10.dp))\n"
+        "            Card(\n"
+        "                colors = CardDefaults.cardColors(\n"
+        "                    containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f),\n"
+        "                ),\n"
+        "                shape = RoundedCornerShape(16.dp),\n"
+        "                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),\n"
+        "                modifier = Modifier.fillMaxWidth(),\n"
+        "            ) {\n"
+        "                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {\n"
+        "                    Row(verticalAlignment = Alignment.CenterVertically) {\n"
+        "                        Column(Modifier.weight(1f)) {\n"
+        "                            Text(\"房间密码\", style = MaterialTheme.typography.titleMedium)\n"
+        "                            Text(\n"
+        "                                if (state.hasPassword) \"已设密码，改密后旧邀请凭证失效\" else \"未设密码\",\n"
+        "                                style = MaterialTheme.typography.bodySmall,\n"
+        "                                color = MaterialTheme.colorScheme.onSurfaceVariant,\n"
+        "                            )\n"
+        "                        }\n"
+        "                        TextButton(onClick = { editingPassword = !editingPassword }) { Text(if (editingPassword) \"取消\" else \"改密码\") }\n"
+        "                    }\n"
+        "                    if (editingPassword) {\n"
+        "                        Spacer(Modifier.height(8.dp))\n"
+        "                        OutlinedTextField(\n"
+        "                            value = passwordDraft,\n"
+        "                            onValueChange = { passwordDraft = it.take(64) },\n"
+        "                            label = { Text(\"新密码（至少 4 位）\") },\n"
+        "                            singleLine = true,\n"
+        "                            visualTransformation = PasswordVisualTransformation(),\n"
+        "                            modifier = Modifier.fillMaxWidth(),\n"
+        "                        )\n"
+        "                        Spacer(Modifier.height(8.dp))\n"
+        "                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {\n"
+        "                            Button(\n"
+        "                                onClick = { WatchRoomManager.setRoomPassword(passwordDraft); passwordDraft = \"\"; editingPassword = false },\n"
+        "                                enabled = passwordDraft.length >= 4,\n"
+        "                                modifier = Modifier.weight(1f).height(44.dp),\n"
+        "                            ) { Text(\"保存新密码\") }\n"
+        "                            OutlinedButton(\n"
+        "                                onClick = { WatchRoomManager.setRoomPassword(\"\"); passwordDraft = \"\"; editingPassword = false },\n"
+        "                                modifier = Modifier.weight(1f).height(44.dp),\n"
+        "                            ) { Text(\"撤销密码\") }\n"
+        "                        }\n"
+        "                    }\n"
+        "                }\n"
+        "            }\n"
+        "        }\n")
+    u46 = rep46(u46, "全屏系统气泡提到 0.55",
+        "                overlay -> Color.Black.copy(alpha = 0.45f) // [59v45] 全屏亮视频上系统气泡加深，含拍一拍行\n",
+        "                overlay -> Color.Black.copy(alpha = 0.55f) // [59v46] 全屏亮视频上系统气泡再加深，白字对比度 4.74 达标\n")
+    save46(p46, u46, ["[59v46]", "appointmentBuild", "persistedAppointment", "editingPassword", "Color.Black.copy(alpha = 0.55f)", "为这次约定建房"], ["Color.Black.copy(alpha = 0.45f)", "activeScheduleForSelf()?.status == \"confirmed\""])
+    print("[59v46] patched ui " + UI)
+print("[59v46] ui OK")
+print("[59v46] OK")
+PYEOF46
