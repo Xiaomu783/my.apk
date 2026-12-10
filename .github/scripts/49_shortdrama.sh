@@ -29579,3 +29579,245 @@ grep -q 'if (!fromDramaSource && hasEpisodeSignal(remarks, title)) return 0' "$B
 grep -q 'outcome.droppedTotal > 0' "$PAGE" || die "[49v54] 收尾：剧库页干净空包不再回落缺失"
 grep -q 'parsed.types.joinToString' "$BRIDGE" || die "[49v54] 收尾：桥接诊断分类采样缺失"
 info "[49v54] 电视剧还能进来修完成"
+
+# === 49 v55 再检查审计 P1/P2-1 修（2026-12-10 用户定“修”，再检查审计逐字核对 v54 态 shortDramaTier＋整条搜索链，共 6 个漏）：P1-1 标题/备注含“短剧”在 veto 之前，长剧标题一带“短剧”二字就绕过 veto 进疑似；P1-2 vod_class 在主页链路下是死代码——classifyHomeVideos 固定传 cls=""，Movie.Video 无 vod_class 字段（AbsJson.toXmlVideo 不搬它），只有 type_name 一个信号在起作用；P1-3 不带“剧”字的长剧分类（古装/年代/都市/悬疑）照样进疑似；P2-1 干净空包“不再回落”只在全干净时生效，任一源超时/失败/空回包仍回落未过判定的本地列表，电视剧复活。修法：①veto 优先——cls 与标题/备注的短剧信号一律移到长剧 veto 之后，type 点名长剧时谁喊短剧也不进；空 type 时 cls 点名短剧进确定；②Movie.Video 加 vodClass 字段（@XStreamAlias("class")，AbsSortXml 同款别名先例；JSON 路 toXmlVideo 搬 vod_class，XML 路同名标签进同一字段），classifyHomeVideos 改传 v.vodClass；③不带“剧”字的长剧分类表（古装/年代/都市/悬疑/爱情/武侠/仙侠/玄幻/宫廷/民国/抗战/谍战/刑侦/职场/校园/家庭/言情/神话/历史），放在 cls 短剧判定之后、标题/备注判定之前；④DramaItem 带上 type/vodClass 字段（默认空，旧构造点不受影响），桥接加 localTier()，页面 localFiltered 也过 tier——标题匹配且判定不丢才留。已知取舍（宁可漏、不错放）：type 点名长剧＋cls 点名短剧的矛盾字段按长剧丢；裸词表分类的真短剧被丢；短剧源空分类仍按原口径确定；源站整库标 type_name＝“短剧”字段本身说谎，凭诊断分类行定性后走源级处理。v47–v54 口径一字不动 ===
+
+python3 <<'PYEOF49V55'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v55] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+MOVIE = "app/src/main/java/com/github/avbox/osc/bean/Movie.kt"
+ABSJSON = "app/src/main/java/com/github/avbox/osc/bean/AbsJson.kt"
+
+# ===== 55 bridge P1-1/P1-2: cls 短剧判定从第 3 步移到 veto 之后 =====
+rep(BRIDGE, '''        if (type.contains("短剧") || type.contains("微剧") || type.contains("竖屏剧") || type.contains("小程序剧")) return 1
+        if (cls.contains("短剧") || cls.contains("微剧") || cls.contains("竖屏")) return 1''', '''        if (type.contains("短剧") || type.contains("微剧") || type.contains("竖屏剧") || type.contains("小程序剧")) return 1
+        // [49v55] cls 的短剧判定移到长剧 veto 之后（见下行）：type 已点名长剧时，cls 再喊短剧也不进确定——P1-1 同类绕过。''', "55 move cls check after veto")
+
+# ===== 55 bridge P1-2: 空 type 时 cls 点名短剧进确定 =====
+rep(BRIDGE, '''            if (title.contains("短剧") || title.contains("微短剧") || title.contains("竖屏") || remarks.contains("短剧")) return 0
+            return if (fromDramaSource) 1 else -1''', '''            if (cls.contains("短剧") || cls.contains("微剧") || cls.contains("竖屏")) return 1 // [49v55] 空 type 时 cls 是唯一分类信号，点名短剧进确定（P1-2）
+            if (title.contains("短剧") || title.contains("微短剧") || title.contains("竖屏") || remarks.contains("短剧")) return 0
+            return if (fromDramaSource) 1 else -1''', "55 empty-type cls check")
+
+# ===== 55 bridge P1-1: 删掉 veto 之前的标题/备注短剧放行 =====
+rep(BRIDGE, '''            type.contains("演唱会")
+        ) return -1
+        if (title.contains("短剧") || title.contains("微短剧") || title.contains("竖屏") || remarks.contains("短剧")) return 0''', '''            type.contains("演唱会")
+        ) return -1
+        // [49v55] veto 之前的标题/备注短剧放行已删（移到 veto 之后，见下行）：长剧标题带“短剧”二字就绕过 veto 的根因（P1-1）。''', "55 remove pre-veto title admission")
+
+# ===== 55 bridge P1-1/P1-2/P1-3: veto 之后补 cls 判定＋裸词长剧表＋标题/备注判定 =====
+rep(BRIDGE, '''        if (type.contains("电视剧") || type.contains("国产剧") || type.contains("港剧") || type.contains("台剧") ||
+            type.contains("日剧") || type.contains("韩剧") || type.contains("欧美剧") || type.contains("泰剧") ||
+            type.contains("英剧") || type.contains("美剧") || type.contains("剧集") || type.contains("连续剧") ||
+            type.endsWith("剧") || type.contains("剧情")
+        ) return -1
+        if (hasEpisodeSignal(remarks, title)) return 0''', '''        if (type.contains("电视剧") || type.contains("国产剧") || type.contains("港剧") || type.contains("台剧") ||
+            type.contains("日剧") || type.contains("韩剧") || type.contains("欧美剧") || type.contains("泰剧") ||
+            type.contains("英剧") || type.contains("美剧") || type.contains("剧集") || type.contains("连续剧") ||
+            type.endsWith("剧") || type.contains("剧情")
+        ) return -1
+        // [49v55] veto 优先：cls 与标题/备注的短剧信号一律在 veto 之后才算——type 已点名长剧（上行）时谁喊短剧也不进（P1-1）；
+        // cls 点名短剧仍进确定（P1-2 修通后 cls 不再是死代码），但只在 type 没点名长剧时才算。
+        if (cls.contains("短剧") || cls.contains("微剧") || cls.contains("竖屏")) return 1
+        // [49v55] 不带“剧”字的长剧分类表（P1-3：源站分类只写“古装/年代/都市/悬疑”不写“古装剧”，集数信号照样进疑似）——
+        // type 本身含“短剧”的上行早返回 1，cls 点名短剧的上行也已返回 1，到这里的都是没点名短剧的长剧分类，直接丢；宁可漏、不错放。
+        if (type.contains("古装") || type.contains("年代") || type.contains("都市") || type.contains("悬疑") ||
+            type.contains("爱情") || type.contains("武侠") || type.contains("仙侠") || type.contains("玄幻") ||
+            type.contains("宫廷") || type.contains("民国") || type.contains("抗战") || type.contains("谍战") ||
+            type.contains("刑侦") || type.contains("职场") || type.contains("校园") || type.contains("家庭") ||
+            type.contains("言情") || type.contains("神话") || type.contains("历史")
+        ) return -1
+        if (title.contains("短剧") || title.contains("微短剧") || title.contains("竖屏") || remarks.contains("短剧")) return 0
+        if (hasEpisodeSignal(remarks, title)) return 0''', "55 post-veto cls + bare-word table + title admission")
+
+# ===== 55 bridge P2-1: DramaItem 带上分类字段 =====
+rep(BRIDGE, '''    data class DramaItem(
+        val sourceKey: String,
+        val sourceName: String,
+        val id: String,
+        val title: String,
+        val pic: String,
+        val remark: String
+    )''', '''    data class DramaItem(
+        val sourceKey: String,
+        val sourceName: String,
+        val id: String,
+        val title: String,
+        val pic: String,
+        val remark: String,
+        val type: String = "", // [49v55] 分类字段（type_name），本地回落过 tier 用；默认空，旧构造点不受影响
+        val vodClass: String = "" // [49v55] vod_class，同上
+    )''', "55 DramaItem type fields")
+
+rep(BRIDGE, '''            out.add(
+                DramaItem(
+                    sourceKey,
+                    sourceName,
+                    id,
+                    title,
+                    o.optString("vod_pic"),
+                    o.optString("vod_remarks")
+                )
+            )''', '''            out.add(
+                DramaItem(
+                    sourceKey,
+                    sourceName,
+                    id,
+                    title,
+                    o.optString("vod_pic"),
+                    o.optString("vod_remarks"),
+                    o.optString("type_name"), // [49v55] JSON 条目带分类字段
+                    o.optString("vod_class") // [49v55] 同上
+                )
+            )''', "55 parseItemList type fields")
+
+rep(BRIDGE, '''            out.add(DramaItem(sourceKey, sourceName, id, title, xmlField(block, "pic"), remark))''', '''            out.add(DramaItem(sourceKey, sourceName, id, title, xmlField(block, "pic"), remark, xmlField(block, "type"), xmlField(block, "class"))) // [49v55] XML 条目也带分类字段''', "55 parseXmlItems type fields")
+
+# ===== 55 bridge P2-1: 本地回落用判定 helper，挂在 shortDramaTier 之后 =====
+rep(BRIDGE, '''        if (hasEpisodeSignal(remarks, title)) return 0
+        if (fromDramaSource) return 0
+        return -1
+    }''', '''        if (hasEpisodeSignal(remarks, title)) return 0
+        if (fromDramaSource) return 0
+        return -1
+    }
+
+    // [49v55] 本地回落用判定：DramaItem 自带分类字段，本地列表也按同一 tier 过一遍（P2-1）——
+    // 服务端丢掉的电视剧不再靠“标题匹配”从本地复活；fromDramaSource 按源名现算（isDramaSource 同口径）。
+    fun localTier(item: DramaItem): Int =
+        shortDramaTier(item.type, item.vodClass, item.title, item.remark, isDramaSource(item.sourceName))''', "55 localTier helper")
+
+# ===== 55 bridge P1-2: classifyHomeVideos 改传 vod_class，注释与诊断采样同步 =====
+rep(BRIDGE, '''    // Video.type 即 type_name（AbsJson.toXmlVideo 搬运），note 即 vod_remarks；
+    // Movie.Video 没有 vod_class 字段（toXmlVideo 不搬 vod_class），vod_class 含“短剧”的信号丢了，
+    // 只剩 type_name/备注/标题/集数信号——这类命中原来进确定，现在可能只进疑似
+    // （短剧源分类未知默认疑似的兜底仍在，不会直接丢）。''', '''    // Video.type 即 type_name（AbsJson.toXmlVideo 搬运），note 即 vod_remarks；
+    // [49v55] Movie.Video 已有 vodClass 字段（toXmlVideo 搬 vod_class，XML 回包同名 <class> 标签进同一字段），
+    // vod_class 含“短剧”的信号不再丢——cls 判定见 shortDramaTier（P1-2）。
+    // （短剧源分类未知默认疑似的兜底仍在，不会直接丢）。''', "55 classify vod_class comment")
+
+rep(BRIDGE, '''            val item = DramaItem(sourceKey, sourceName, id, title, v.pic.orEmpty(), remark)
+            when (shortDramaTier(v.type.orEmpty(), "", title, remark, fromDramaSource)) {''', '''            val item = DramaItem(sourceKey, sourceName, id, title, v.pic.orEmpty(), remark, v.type.orEmpty(), v.vodClass.orEmpty()) // [49v55] DramaItem 带上分类字段，供本地回落过 tier（P2-1）
+            when (shortDramaTier(v.type.orEmpty(), v.vodClass.orEmpty(), title, remark, fromDramaSource)) { // [49v55] vod_class 不再传空串（P1-2）''', "55 classify passes vodClass")
+
+rep(BRIDGE, '''        val types = videos.mapNotNull { it.type?.trim().takeIf { s -> !s.isNullOrEmpty() } }.distinct().take(6)''', '''        val types = (videos.mapNotNull { it.type?.trim().takeIf { s -> !s.isNullOrEmpty() } } + videos.mapNotNull { it.vodClass?.trim().takeIf { s -> !s.isNullOrEmpty() } }).distinct().take(6) // [49v55] 诊断采样也含 vod_class''', "55 diag types include vodClass")
+
+# ===== 55 Movie.kt: Video 加 vodClass 字段 =====
+rep(MOVIE, '''        @JvmField
+        @XStreamAlias("type")
+        var type: String? = null''', '''        @JvmField
+        @XStreamAlias("type")
+        var type: String? = null
+
+        @JvmField
+        @XStreamAlias("class") // [49v55] vod_class 透传字段：AbsJson.toXmlVideo 搬 vod_class，XML 回包同名 <class> 标签也进这里（AbsSortXml 同款别名先例）
+        var vodClass: String? = null''', "55 Movie.Video vodClass field")
+
+# ===== 55 AbsJson.kt: toXmlVideo 搬 vod_class =====
+rep(ABSJSON, '''            video.type = type_name''', '''            video.type = type_name
+            video.vodClass = vod_class // [49v55] vod_class 搬进 Video，供短剧判定走 cls 信号（P1-2）''', "55 toXmlVideo vodClass")
+
+# ===== 55 page P2-1: 本地回落也过 tier =====
+rep(PAGE, '''    val localFiltered = remember(dramaItems, searchKeyword) {
+        if (searchKeyword.isBlank()) dramaItems
+        else dramaItems.filter { SubDramaBridge.matchRecognized(it.title, searchKeyword) >= 0 }
+    }''', '''    val localFiltered = remember(dramaItems, searchKeyword) {
+        if (searchKeyword.isBlank()) dramaItems
+        else dramaItems.filter { SubDramaBridge.matchRecognized(it.title, searchKeyword) >= 0 && SubDramaBridge.localTier(it) >= 0 } // [49v55] 本地回落也过 tier（P2-1）：标题匹配且判定不丢才留，服务端丢掉的电视剧不再复活
+    }''', "55 localFiltered tier gate")
+
+# ===== post-asserts =====
+if "[49v55]" not in texts[BRIDGE]:
+    fail("post-assert bridge marker missing")
+if "[49v55]" not in texts[PAGE]:
+    fail("post-assert page marker missing")
+if "[49v55]" not in texts[MOVIE]:
+    fail("post-assert movie marker missing")
+if "[49v55]" not in texts[ABSJSON]:
+    fail("post-assert absjson marker missing")
+if texts[BRIDGE].count('if (cls.contains("短剧") || cls.contains("微剧") || cls.contains("竖屏")) return 1') != 2:
+    fail("post-assert cls check must occur exactly twice (empty-type + post-veto)")
+if texts[BRIDGE].count('if (title.contains("短剧") || title.contains("微短剧") || title.contains("竖屏") || remarks.contains("短剧")) return 0') != 2:
+    fail("post-assert title admission must occur exactly twice (empty-type + post-veto)")
+if 'type.contains("古装")' not in texts[BRIDGE]:
+    fail("post-assert bare-word table missing")
+if 'type.contains("悬疑")' not in texts[BRIDGE]:
+    fail("post-assert bare-word table missing 悬疑")
+if 'fun localTier(item: DramaItem): Int' not in texts[BRIDGE]:
+    fail("post-assert localTier missing")
+if 'when (shortDramaTier(v.type.orEmpty(), "", title, remark, fromDramaSource))' in texts[BRIDGE]:
+    fail("post-assert old empty-cls classify call still present")
+if 'video.vodClass = vod_class' not in texts[ABSJSON]:
+    fail("post-assert toXmlVideo vodClass missing")
+if 'var vodClass: String? = null' not in texts[MOVIE]:
+    fail("post-assert Movie.Video vodClass missing")
+if 'localTier(it) >= 0' not in texts[PAGE]:
+    fail("post-assert page tier gate missing")
+if 'o.optString("vod_class")' not in texts[BRIDGE]:
+    fail("post-assert parseItemList vod_class missing")
+if 'xmlField(block, "class")' not in texts[BRIDGE]:
+    fail("post-assert parseXmlItems class missing")
+if 'type.contains("电视剧")' not in texts[BRIDGE]:
+    fail("post-assert v50 veto list missing")
+if 'type.endsWith("剧")' not in texts[BRIDGE]:
+    fail("post-assert v54 generic veto missing")
+if 'outcome.droppedTotal > 0' not in texts[PAGE]:
+    fail("post-assert v54 clean-empty no-fallback missing")
+if "shapeFound()" not in texts[BRIDGE]:
+    fail("post-assert v50 shapeFound missing")
+if "outcome.items + outcome.maybeItems" not in texts[PAGE]:
+    fail("post-assert v50 merged final package missing")
+if "var searchOpen by rememberSaveable" not in texts[PAGE]:
+    fail("post-assert v53 search layer missing")
+if "searchAllDrama(searchKeyword" not in texts[PAGE]:
+    fail("post-assert search effect call missing")
+for key, text in texts.items():
+    if "!!" in text:
+        fail("post-assert bare !! present in " + key)
+
+for key, text in texts.items():
+    p = pathlib.Path(key)
+    if p.read_text(encoding="utf-8") != text:
+        p.write_text(text, encoding="utf-8", newline="\n")
+print("[49v55] applied to " + str(len(texts)) + " files")
+PYEOF49V55
+BRIDGE="app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+PAGE="app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+MOVIE="app/src/main/java/com/github/avbox/osc/bean/Movie.kt"
+ABSJSON="app/src/main/java/com/github/avbox/osc/bean/AbsJson.kt"
+grep -q "49v55" "$BRIDGE" || die "[49v55] 收尾：桥接标记缺失"
+grep -q "49v55" "$PAGE" || die "[49v55] 收尾：剧库页标记缺失"
+grep -q "49v55" "$MOVIE" || die "[49v55] 收尾：Movie.kt 标记缺失"
+grep -q "49v55" "$ABSJSON" || die "[49v55] 收尾：AbsJson.kt 标记缺失"
+grep -q 'video.vodClass = vod_class' "$ABSJSON" || die "[49v55] 收尾：toXmlVideo 搬 vod_class 缺失"
+grep -q 'var vodClass: String? = null' "$MOVIE" || die "[49v55] 收尾：Movie.Video vodClass 字段缺失"
+grep -q 'fun localTier(item: DramaItem): Int' "$BRIDGE" || die "[49v55] 收尾：桥接 localTier 缺失"
+grep -q 'localTier(it) >= 0' "$PAGE" || die "[49v55] 收尾：剧库页本地回落 tier 门缺失"
+grep -q 'type.contains("古装")' "$BRIDGE" || die "[49v55] 收尾：桥接裸词长剧表缺失"
+grep -q 'when (shortDramaTier(v.type.orEmpty(), "", title, remark, fromDramaSource))' "$BRIDGE" && die "[49v55] 收尾：旧空 cls 分类调用还在"
+info "[49v55] 再检查审计 P1/P2-1 修完成"
