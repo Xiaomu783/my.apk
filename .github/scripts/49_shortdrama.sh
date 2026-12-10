@@ -29021,3 +29021,140 @@ grep -q 'shapeFound' "$BRIDGE" || die "[49v50] 收尾：桥接共用整形缺失
 grep -q 'type.contains("电视剧")' "$BRIDGE" || die "[49v50] 收尾：桥接电视剧 veto 缺失"
 grep -q 'outcome.items + outcome.maybeItems' "$PAGE" || die "[49v50] 收尾：剧库页终包合并缺失"
 info "[49v50] 边搜边出与终包过滤不一致修完成"
+
+# === 49 v51 搜索键/回车/放大镜重搜修（2026-12-10 用户报：剧库搜“老牛”后显示“该源暂无内容”，键盘开着点搜索也没反应，只有加字减字才能搜索）：根因是搜索只靠 LaunchedEffect 关键词变化触发——页面 onSearch 只收键盘不搜，主体 SearchField 的放大镜图标纯装饰不可点；关键词不变时 effect 永不重跑，搜完空态后无法重搜。修法三处最小改动：页面加 searchRequest 触发器，键盘搜索键/回车经 onSearch 递增即跳过 500ms 防抖立刻重搜，边输边搜仍走防抖；主体 SearchField 放大镜改可点调同一 onSearch；防抖/代次守卫/40 秒兜底/空态三分/波浪进度条/终包合并一字不动 ===
+
+python3 <<'PYEOF49V51'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v51] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+FIELD = "app/src/main/java/com/github/avbox/osc/ui/components/SearchField.kt"
+
+# ===== 51 page: explicit re-search trigger state (next to the search generation guard) =====
+rep(PAGE, '''    var searchGen by remember { mutableStateOf(0) } // [49v45] 搜索代次，旧回包丢弃
+''', '''    var searchGen by remember { mutableStateOf(0) } // [49v45] 搜索代次，旧回包丢弃
+    var searchRequest by remember { mutableStateOf(0) } // [49v51] 显式搜索触发器：键盘搜索键/回车/放大镜点一下即加一，effect 立刻重搜
+    var lastSearchRequest by remember { mutableStateOf(0) } // [49v51] effect 已消费的触发器值
+''', "51 page trigger state")
+
+# ===== 51 page: effect keyed on keyword + request, explicit request skips debounce =====
+rep(PAGE, '''    // [49v45] 全源服务端搜索：关键词变后防抖 500ms 再搜（边输边搜不冲源站）；代次守卫拦旧回包；
+    // 空关键词清服务端结果回本地列表；搜的过程中出顶部波浪进度条＋流式结果（v49，不再出骨架屏）；单批 30 秒兜底。
+    LaunchedEffect(searchKeyword) {
+        if (searchKeyword.isBlank()) {
+            searchGen++
+            serverOutcome = null
+            searching = false
+            searchProgress = null
+            return@LaunchedEffect
+        }
+        delay(500)
+        val gen = ++searchGen
+''', '''    // [49v45] 全源服务端搜索：关键词变后防抖 500ms 再搜（边输边搜不冲源站）；代次守卫拦旧回包；
+    // 空关键词清服务端结果回本地列表；搜的过程中出顶部波浪进度条＋流式结果（v49，不再出骨架屏）；单批 30 秒兜底。
+    // [49v51] 显式重搜：只靠关键词变化触发时，点搜索键/回车什么都不发生——
+    // 搜完空态后无法重搜，只能加字减字才触发；effect 键加 searchRequest，onSearch 递增即跳过防抖立刻重搜，边输边搜仍走防抖。
+    LaunchedEffect(searchKeyword, searchRequest) {
+        if (searchKeyword.isBlank()) {
+            searchGen++
+            serverOutcome = null
+            searching = false
+            searchProgress = null
+            lastSearchRequest = searchRequest // [49v51] 空关键词也消费触发器，防下次误判为显式重搜
+            return@LaunchedEffect
+        }
+        val immediate = searchRequest != lastSearchRequest // [49v51] 显式点搜索键/回车/放大镜：跳过 500ms 防抖立刻重搜
+        lastSearchRequest = searchRequest
+        if (!immediate) delay(500)
+        val gen = ++searchGen
+''', "51 page effect key + immediate")
+
+# ===== 51 page: keyboard search key / Enter re-triggers the full-source search =====
+rep(PAGE, '''            SearchField(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                onSearch = { focusManager.clearFocus() },
+''', '''            SearchField(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                onSearch = { if (searchKeyword.isNotBlank()) searchRequest++; focusManager.clearFocus() }, // [49v51] 键盘搜索键/回车：非空即递增触发器立刻重搜，旧实现只收键盘
+''', "51 page onSearch retrigger")
+
+# ===== 51 field: the magnifier in the shared SearchField becomes a search button =====
+rep(FIELD, '''            Icon(
+                imageVector = Icons.Filled.Search,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+''', '''            Icon(
+                imageVector = Icons.Filled.Search,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                // [49v51] 放大镜可点即搜索：旧图标纯装饰，点它什么都不发生；与键盘搜索键/回车同一 onSearch 入口
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable { onSearch() }
+                    .padding(4.dp)
+                    .size(24.dp),
+            )
+''', "51 field magnifier clickable")
+
+# ===== post-asserts =====
+if "[49v51]" not in texts[PAGE]:
+    fail("post-assert page v51 marker missing")
+if "[49v51]" not in texts[FIELD]:
+    fail("post-assert field v51 marker missing")
+if "LaunchedEffect(searchKeyword, searchRequest)" not in texts[PAGE]:
+    fail("post-assert effect key missing")
+if "LaunchedEffect(searchKeyword) {" in texts[PAGE]:
+    fail("post-assert stale single-key effect present")
+if "if (searchKeyword.isNotBlank()) searchRequest++" not in texts[PAGE]:
+    fail("post-assert onSearch trigger bump missing")
+if "onSearch = { focusManager.clearFocus() }," in texts[PAGE]:
+    fail("post-assert stale focus-only onSearch present")
+if "val immediate = searchRequest != lastSearchRequest" not in texts[PAGE]:
+    fail("post-assert immediate path missing")
+if texts[PAGE].count("lastSearchRequest = searchRequest") != 2:
+    fail("post-assert trigger consumed in both branches")
+if ".clickable { onSearch() }" not in texts[FIELD]:
+    fail("post-assert magnifier clickable missing")
+if "keyboardActions = KeyboardActions(onSearch = { onSearch() })" not in texts[FIELD]:
+    fail("post-assert IME search action routing missing")
+if "!!" in texts[PAGE] or "!!" in texts[FIELD]:
+    fail("post-assert bare !! present")
+
+for key, text in texts.items():
+    p = pathlib.Path(key)
+    if p.read_text(encoding="utf-8") != text:
+        p.write_text(text, encoding="utf-8", newline="\n")
+print("[49v51] applied to " + str(len(texts)) + " files")
+PYEOF49V51
+FIELD="app/src/main/java/com/github/avbox/osc/ui/components/SearchField.kt"
+grep -q "49v51" "$PAGE" || die "[49v51] 收尾：剧库页标记缺失"
+grep -q "49v51" "$FIELD" || die "[49v51] 收尾：搜索框标记缺失"
+grep -q 'LaunchedEffect(searchKeyword, searchRequest)' "$PAGE" || die "[49v51] 收尾：剧库页 effect 未挂触发器"
+grep -q 'searchRequest++' "$PAGE" || die "[49v51] 收尾：剧库页 onSearch 未递增触发器"
+grep -q 'clickable { onSearch() }' "$FIELD" || die "[49v51] 收尾：搜索框放大镜未接 onSearch"
+info "[49v51] 搜索键/回车/放大镜重搜修完成"
