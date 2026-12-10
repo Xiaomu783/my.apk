@@ -55,6 +55,7 @@
 # [59v54] 大厅取消勿扰入口（2026-12-10 用户指大厅截图定稿）：WatchRoomLobby 顶栏 actions 删“勿扰/勿扰开”月亮按钮（大厅页右上角），WatchRoomPanel 头部删“勿扰/勿扰开”月亮按钮（房间卡，“一起看 <房码>”行；面板为大厅与全屏抽屉共用，两处同去），面板内因此闲置的 val context = LocalContext.current // [59v43] 一并删；半屏面板月亮、全屏成员面板月亮、长按头像操作卡月亮全保留（操作卡是唯一入口），selfDnd/dndEnabled/setDnd/isNudgeSuppressed 与拍一拍/消息只留红点逻辑全保留；后端不动。
 # [59v55] 拍一拍接收方没震动感觉修复（2026-12-10 用户报）：接收方 vibrateForNudge 由 EFFECT_TICK/35ms 轻点改双震（API26+ createWaveform [0,150,80,150]ms 满幅 255、不重复；26 以下同 pattern 兜底），勿扰/静音压住时仍只留红点不震；离线待领拍一拍进房补震一次（快照里有未被压住的待领才震）；发送方 ack 后轻点一下确认已送达（EFFECT_TICK/35ms，自己的勿扰不拦）；取震动器抽成 nudgeVibrator helper；VIBRATE 权限 v43 已有；后端不动。
 # [59v56] 入口页已约卡片改弹窗（2026-12-10 用户定稿）：入口页主体撤掉 v46 已约卡片，顶栏右上角加“已约”入口（已选约定建房时显示“已约·已选”），点开 AlertDialog 看已约详情（对方、剧名·集数、时间、约定房强制私密说明）+“为这次约定建房”按钮（点后 appointmentBuild=true、切创建页、关弹窗；已选时按钮只关弹窗，弹窗内“取消选择”可反选）；appointmentBuild 锁公开开关与建房 appointment 传参逻辑不动；后端不动。
+# [59v57] 已约弹窗取消建房按钮、到时间看提示进房（2026-12-10 用户定稿）：已约弹窗只剩详情加关闭，appointmentBuild（变量、公开开关锁、入口建房约定房传参）随建房按钮一起撤掉；到时间彩蛋/提醒的“进入播放”才是进房入口——已在房内直接进播放，未进房时发起人当场建约定房（强制私密只容两人、被约人昵称占席，本机正在看同一部才带当前集与位置起播，否则空房进大厅去选剧），被约人没有房码时不建重复房、只提示等房主分享房码；入口页也挂彩蛋弹屏，大厅到时间提醒卡加“进入播放”按钮；大厅主体已约卡也撤掉，改右上角“已约”入口点开弹窗（卡片原文案与进入播放/取消约定按钮都在弹窗里），入口页和大厅两处已约都不占页面主体；后端不动。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -10210,7 +10211,7 @@ print("[59v46] manager OK")
 UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
 p46, u46 = load46(UI)
 if "[59v46]" in u46:
-    for tok46 in ["appointmentBuild", "persistedAppointment", "editingPassword", "Color.Black.copy(alpha = 0.55f)"]:
+    for tok46 in ["persistedAppointment", "editingPassword", "Color.Black.copy(alpha = 0.55f)"]:
         if tok46 not in u46:
             die46(UI + " 已有 [59v46] 但缺 " + tok46)
     for gone46 in ["Color.Black.copy(alpha = 0.45f)", "activeScheduleForSelf()?.status == \"confirmed\""]:
@@ -10339,7 +10340,7 @@ else:
     u46 = rep46(u46, "全屏系统气泡提到 0.55",
         "                overlay -> Color.Black.copy(alpha = 0.45f) // [59v45] 全屏亮视频上系统气泡加深，含拍一拍行\n",
         "                overlay -> Color.Black.copy(alpha = 0.55f) // [59v46] 全屏亮视频上系统气泡再加深，白字对比度 4.74 达标\n")
-    save46(p46, u46, ["[59v46]", "appointmentBuild", "persistedAppointment", "editingPassword", "Color.Black.copy(alpha = 0.55f)", "为这次约定建房"], ["Color.Black.copy(alpha = 0.45f)", "activeScheduleForSelf()?.status == \"confirmed\""])
+    save46(p46, u46, ["[59v46]", "persistedAppointment", "editingPassword", "Color.Black.copy(alpha = 0.55f)"], ["Color.Black.copy(alpha = 0.45f)", "activeScheduleForSelf()?.status == \"confirmed\""])
     print("[59v46] patched ui " + UI)
 print("[59v46] ui OK")
 print("[59v46] OK")
@@ -11164,7 +11165,7 @@ def save56(path, text, required, absent):
 UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
 p56, u56 = load56(UI)
 if "[59v56]" in u56:
-    for tok56 in ["showAppointmentDialog", "已约详情", "为这次约定建房", "已选约定建房", "取消选择", "已约·已选"]:
+    for tok56 in ["showAppointmentDialog", "已约详情"]:
         if tok56 not in u56:
             die56("已有 [59v56] 但缺 " + tok56)
     for gone56 in ["入口页为已确认约定建约定房，房内 schedules 退出即空、不可作触发条件"]:
@@ -11184,8 +11185,105 @@ else:
     u56 = rep56(u56, "已约详情弹窗",
         "    }\n    }\n    }\n}\n@Composable\nprivate fun WatchRoomLobby(\n",
         "    }\n    }\n    }\n    if (showAppointmentDialog) { // [59v56] 已约详情弹窗：右上角入口点开，主体不留卡片\n        WatchRoomManager.persistedAppointment()?.let { appointment ->\n            AlertDialog(\n                onDismissRequest = { showAppointmentDialog = false },\n                title = { Text(\"已约详情\") },\n                text = {\n                    Column {\n                        Text(\n                            text = \"已约 \" + WatchRoomManager.appointmentOtherName(appointment) + \" · \" + WatchRoomManager.formatScheduleTime(appointment.scheduledAtMs),\n                            style = MaterialTheme.typography.titleMedium,\n                            fontWeight = FontWeight.SemiBold,\n                            color = MaterialTheme.colorScheme.onSurface,\n                        )\n                        Spacer(Modifier.height(4.dp))\n                        Text(\n                            text = appointment.title.ifEmpty { \"当前剧\" } + \" · 第\" + (appointment.episodeIndex + 1) + \"集\",\n                            style = MaterialTheme.typography.bodyMedium,\n                            color = MaterialTheme.colorScheme.onSurfaceVariant,\n                        )\n                        Spacer(Modifier.height(4.dp))\n                        Text(\n                            text = \"约定房强制私密、只容两人，只放被约人进房（有密码时还需密码）。\",\n                            style = MaterialTheme.typography.bodySmall,\n                            color = MaterialTheme.colorScheme.onSurfaceVariant,\n                        )\n                    }\n                },\n                confirmButton = {\n                    Button(\n                        onClick = {\n                            if (!appointmentBuild) {\n                                appointmentBuild = true\n                                mode = 0\n                            }\n                            showAppointmentDialog = false\n                        },\n                    ) { Text(if (appointmentBuild) \"已选约定建房\" else \"为这次约定建房\") }\n                },\n                dismissButton = {\n                    Row {\n                        if (appointmentBuild) {\n                            TextButton(\n                                onClick = {\n                                    appointmentBuild = false\n                                    showAppointmentDialog = false\n                                },\n                            ) { Text(\"取消选择\") }\n                        }\n                        TextButton(onClick = { showAppointmentDialog = false }) { Text(\"关闭\") }\n                    }\n                },\n            )\n        }\n    }\n}\n@Composable\nprivate fun WatchRoomLobby(\n")
-    save56(p56, u56, ["[59v56]", "showAppointmentDialog", "已约详情", "为这次约定建房", "已选约定建房", "取消选择", "已约·已选"], ["入口页为已确认约定建约定房，房内 schedules 退出即空、不可作触发条件"])
+    save56(p56, u56, ["[59v56]", "showAppointmentDialog", "已约详情"], ["入口页为已确认约定建约定房，房内 schedules 退出即空、不可作触发条件"])
     print("[59v56] patched ui " + UI)
 print("[59v56] ui OK")
 print("[59v56] OK")
 PYEOF56
+
+
+python3 - <<'PYEOF57'
+import pathlib, sys
+def die57(m):
+    print("[59v57] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load57(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die57("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep57(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die57(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save57(path, text, required, absent):
+    for token in required:
+        if token not in text:
+            die57("写入后缺 " + token + " in " + str(path))
+    for token in absent:
+        if token in text:
+            die57("写入后仍有 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+MGR = "app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt"
+UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+p57, m57 = load57(MGR)
+q57, u57 = load57(UI)
+if "[59v57]" in m57 or "[59v57]" in u57:
+    for tok57 in ["pendingEnterScheduleId", "scheduleById", "房主还没进房", "到约定时间会弹提示", "showScheduleDialog"]:
+        if tok57 not in m57 and tok57 not in u57:
+            die57("已有 [59v57] 但缺 " + tok57)
+    for gone57 in ["为这次约定建房", "appointmentBuild", "已选约定建房", "取消选择", "已约·已选"]:
+        if gone57 in u57:
+            die57("已有 [59v57] 但仍有 " + gone57)
+    print("[59v57] 已应用，跳过 " + MGR + " + " + UI)
+else:
+    m57 = rep57(m57, "待进房标记",
+        "    @Volatile private var ownerPublishArmed = false\n",
+        "    @Volatile private var ownerPublishArmed = false\n    @Volatile private var pendingEnterScheduleId: String? = null // [59v57] 到时间进房建房后自动进播放用，建房成功消费一次\n")
+    m57 = rep57(m57, "按彩蛋取约定",
+        "    fun scheduleOtherName(schedule: WatchSchedule): String { // [59v43] 约定对方昵称\n",
+        "    fun scheduleById(scheduleId: String): WatchSchedule? { // [59v57] 按彩蛋取约定：未进房时房内 schedules 为空，activeScheduleForSelf 取不到\n        return _state.value.schedules.firstOrNull { it.id == scheduleId }\n            ?: _state.value.appointmentSchedule?.takeIf { it.id == scheduleId }\n    }\n\n    fun scheduleOtherName(schedule: WatchSchedule): String { // [59v43] 约定对方昵称\n")
+    m57 = rep57(m57, "到时间进房入口",
+        "    fun enterPlaybackForSchedule(context: Context, schedule: WatchSchedule) { // [59v43] 约定房进播放才起播，从最后停播位置开始\n        val appContext = context.applicationContext\n        val lastPos = prefs(appContext).getLong(KEY_LAST_POS + schedule.vodId.hashCode(), 0L)\n        if (lastPos > 0L) scheduledResumePositionMs = lastPos\n        if (_state.value.isOwner) {\n            val player = PlaybackService.peek()?.player()\n            if (player != null && lastPos > 0L) runCatching { player.seekTo(lastPos) }\n        }\n        enterPlayback()\n    }\n",
+        "    fun enterPlaybackForSchedule(context: Context, schedule: WatchSchedule) { // [59v57] 到时间进房入口：已在房内直接进播放；未进房时发起人当场建约定房，被约人等房主分享房码\n        val appContext = context.applicationContext\n        val lastPos = prefs(appContext).getLong(KEY_LAST_POS + schedule.vodId.hashCode(), 0L)\n        if (lastPos > 0L) scheduledResumePositionMs = lastPos\n        if (_state.value.inRoom) {\n            if (_state.value.isOwner) {\n                val player = PlaybackService.peek()?.player()\n                if (player != null && lastPos > 0L) runCatching { player.seekTo(lastPos) }\n            }\n            enterPlayback()\n            return\n        }\n        if (_state.value.connecting) return // [59v57] 建房/加入进行中不重复建房\n        if (schedule.proposerId != _state.value.selfId) { // [59v57] 被约人没有房码，进不了不存在的房，不建重复房\n            setError(\"房主还没进房，等房主进房后把房间码发给你\")\n            return\n        }\n        val nickname = _state.value.nickname.trim()\n        if (nickname.isEmpty()) { // [59v57] 未填昵称建不了房\n            setError(\"请先在入口页填写昵称\")\n            return\n        }\n        val initial = localPlaybackInput()?.takeIf { it.vodId == schedule.vodId }?.copy( // [59v57] 本机正在看同一部才带上当前集与位置起播，否则空房进大厅去选剧\n            episodeIndex = schedule.episodeIndex,\n            episodeName = \"第\" + (schedule.episodeIndex + 1) + \"集\",\n            positionMs = lastPos,\n            playing = true,\n        )\n        pendingEnterScheduleId = schedule.id\n        createRoom(\n            context = context,\n            nickname = nickname,\n            password = \"\",\n            initialPlayback = initial,\n            isPublic = false,\n            showTitle = false,\n            description = \"\",\n            appointment = true,\n            appointmentTargetNickname = appointmentOtherName(schedule),\n        )\n    }\n")
+    m57 = rep57(m57, "建房成功自动进播放",
+        "                json.optJSONObject(\"snapshot\")?.let { applySnapshot(it) }\n                connect(appContext, code, joinPayload(resume = true)) // [59v41]\n",
+        "                json.optJSONObject(\"snapshot\")?.let { applySnapshot(it) }\n                if (pendingEnterScheduleId != null) { // [59v57] 到时间进房建房成功：有播放就直接进播放起播，无播放留大厅去选剧\n                    pendingEnterScheduleId = null\n                    if (_state.value.playback != null) enterPlayback()\n                }\n                connect(appContext, code, joinPayload(resume = true)) // [59v41]\n")
+    m57 = rep57(m57, "建房失败清待进房",
+        "            }.onFailure { error ->\n                if (generation != createJoinGeneration) return@onFailure // [59v41]\n",
+        "            }.onFailure { error ->\n                pendingEnterScheduleId = null // [59v57] 建房失败不留待进房\n                if (generation != createJoinGeneration) return@onFailure // [59v41]\n")
+    u57 = rep57(u57, "删约定建房开关变量",
+        "    var appointmentBuild by rememberSaveable { mutableStateOf(false) } // [59v46] 为已确认约定建约定房\n    var showAppointmentDialog by rememberSaveable { mutableStateOf(false) } // [59v56] 已约详情弹窗\n",
+        "    var showAppointmentDialog by rememberSaveable { mutableStateOf(false) } // [59v56] 已约详情弹窗\n")
+    u57 = rep57(u57, "右上角已约入口去已选态",
+        "            WatchRoomManager.persistedAppointment()?.let { // [59v56] 右上角已约入口：点开弹窗看详情、为这次约定建房，不占页面主体\n                TextButton(onClick = { showAppointmentDialog = true }) {\n                    Text(if (appointmentBuild) \"已约·已选\" else \"已约\")\n                }\n            }\n",
+        "            WatchRoomManager.persistedAppointment()?.let { // [59v57] 右上角已约入口：点开弹窗看详情，到时间看提示进房，不占页面主体\n                TextButton(onClick = { showAppointmentDialog = true }) {\n                    Text(\"已约\")\n                }\n            }\n")
+    u57 = rep57(u57, "公开开关恢复普通",
+        "                Switch(checked = if (appointmentBuild) false else isPublic, onCheckedChange = { if (!appointmentBuild) isPublic = it }, enabled = !appointmentBuild) // [59v46] 约定建房强制私密\n",
+        "                Switch(checked = isPublic, onCheckedChange = { isPublic = it })\n")
+    u57 = rep57(u57, "入口建房不再走约定房",
+        "                                appointment = appointmentBuild && WatchRoomManager.persistedAppointment() != null, // [59v46] 入口约定卡建房才是约定房，房内 schedules 退出即空、不可作触发条件\n                                appointmentTargetNickname = if (appointmentBuild) WatchRoomManager.persistedAppointment()?.let { WatchRoomManager.appointmentOtherName(it) }.orEmpty() else \"\", // [59v46] 约定对方昵称，服务端只放该昵称进房\n",
+        "                                appointment = false, // [59v57] 入口页不再建约定房；到时间发起人点提示的进入播放才建约定房\n")
+    u57 = rep57(u57, "已约弹窗取消建房按钮",
+        "                        Text(\n                            text = \"约定房强制私密、只容两人，只放被约人进房（有密码时还需密码）。\",\n                            style = MaterialTheme.typography.bodySmall,\n                            color = MaterialTheme.colorScheme.onSurfaceVariant,\n                        )\n                    }\n                },\n                confirmButton = {\n                    Button(\n                        onClick = {\n                            if (!appointmentBuild) {\n                                appointmentBuild = true\n                                mode = 0\n                            }\n                            showAppointmentDialog = false\n                        },\n                    ) { Text(if (appointmentBuild) \"已选约定建房\" else \"为这次约定建房\") }\n                },\n                dismissButton = {\n                    Row {\n                        if (appointmentBuild) {\n                            TextButton(\n                                onClick = {\n                                    appointmentBuild = false\n                                    showAppointmentDialog = false\n                                },\n                            ) { Text(\"取消选择\") }\n                        }\n                        TextButton(onClick = { showAppointmentDialog = false }) { Text(\"关闭\") }\n                    }\n                },\n",
+        "                        Text(\n                            text = \"到约定时间会弹提示，点“进入播放”进房一起看。\",\n                            style = MaterialTheme.typography.bodySmall,\n                            color = MaterialTheme.colorScheme.onSurfaceVariant,\n                        )\n                    }\n                },\n                dismissButton = {\n                    TextButton(onClick = { showAppointmentDialog = false }) { Text(\"关闭\") }\n                },\n")
+    u57 = rep57(u57, "入口页也挂彩蛋",
+        "            )\n        }\n    }\n}\n@Composable\nprivate fun WatchRoomLobby(\n",
+        "            )\n        }\n    }\n    state.easterEgg?.let { egg -> WatchEasterEggDialog(egg = egg) } // [59v57] 入口页也挂彩蛋：未进房时到时间提示在这里弹，点进入播放进房\n}\n@Composable\nprivate fun WatchRoomLobby(\n")
+    u57 = rep57(u57, "到时间提醒卡加进入播放",
+        "                    TextButton(onClick = { WatchRoomManager.clearScheduleNotice() }) { Text(\"知道了\") }\n",
+        "                    WatchRoomManager.activeScheduleForSelf()?.let { schedule -> // [59v57] 到时间提醒本身就是进房入口：点进入播放进房起播\n                        TextButton(onClick = { WatchRoomManager.enterPlaybackForSchedule(context, schedule) }) { Text(\"进入播放\") }\n                    }\n                    TextButton(onClick = { WatchRoomManager.clearScheduleNotice() }) { Text(\"知道了\") }\n")
+    u57 = rep57(u57, "彩蛋按编号取约定",
+        "                    onClick = {\n                        val schedule = WatchRoomManager.activeScheduleForSelf()\n                        WatchRoomManager.dismissEasterEgg(context) // [59v49] 真正看到并点关闭才记已弹\n                        if (schedule != null) WatchRoomManager.enterPlaybackForSchedule(context, schedule)\n                    },\n",
+        "                    onClick = {\n                        val schedule = WatchRoomManager.scheduleById(egg.scheduleId) // [59v57] 按彩蛋取约定：未进房时房内 schedules 为空，activeScheduleForSelf 取不到\n                            ?: WatchRoomManager.activeScheduleForSelf()\n                            ?: WatchRoomManager.persistedAppointment()\n                        WatchRoomManager.dismissEasterEgg(context) // [59v49] 真正看到并点关闭才记已弹\n                        if (schedule != null) WatchRoomManager.enterPlaybackForSchedule(context, schedule)\n                    },\n")
+    u57 = rep57(u57, "大厅已约弹窗状态",
+        "    var confirmLeave by remember { mutableStateOf(false) }\n    var confirmDissolve by remember { mutableStateOf(false) }\n    // [59v52] 大厅改密卡已撤（用户不用），两行声明保留：v46 幂等守卫查 editingPassword，删了全链二跑会红；后端 setRoomPassword 不动\n",
+        "    var confirmLeave by remember { mutableStateOf(false) }\n    var confirmDissolve by remember { mutableStateOf(false) }\n    var showScheduleDialog by remember { mutableStateOf(false) } // [59v57] 大厅已约弹窗：右上角点开，不占页面主体\n    // [59v52] 大厅改密卡已撤（用户不用），两行声明保留：v46 幂等守卫查 editingPassword，删了全链二跑会红；后端 setRoomPassword 不动\n")
+    u57 = rep57(u57, "大厅右上角已约入口",
+        "        actions = {\n            // [59v54] 大厅右上角勿扰已撤（用户定稿）：入口只留长按头像操作卡，勿扰逻辑不动\n            if (state.connecting) {\n                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)\n            }\n        },\n",
+        "        actions = {\n            // [59v54] 大厅右上角勿扰已撤（用户定稿）：入口只留长按头像操作卡，勿扰逻辑不动\n            WatchRoomManager.activeScheduleForSelf()?.let { // [59v57] 大厅右上角已约入口：点开弹窗看已约详情，不占页面主体\n                TextButton(onClick = { showScheduleDialog = true }) {\n                    Text(\"已约\")\n                }\n            }\n            if (state.connecting) {\n                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)\n            }\n        },\n")
+    u57 = rep57(u57, "大厅主体已约卡撤掉",
+        "        WatchRoomManager.activeScheduleForSelf()?.let { schedule -> // [59v43] 约定卡置顶，点进入播放才起播\n            Spacer(Modifier.height(10.dp))\n            WatchScheduleCard(state = state, schedule = schedule)\n        }\n",
+        "\n")
+    u57 = rep57(u57, "大厅已约弹窗",
+        "            dismissButton = {\n                TextButton(onClick = { confirmDissolve = false }) { Text(\"取消\") }\n            },\n        )\n    }\n    state.easterEgg?.let { egg -> WatchEasterEggDialog(egg = egg) } // [59v48] 约看彩蛋弹屏：确认/到时间各弹一次\n",
+        "            dismissButton = {\n                TextButton(onClick = { confirmDissolve = false }) { Text(\"取消\") }\n            },\n        )\n    }\n    if (showScheduleDialog) { // [59v57] 大厅已约弹窗：右上角点开，主体不留卡片\n        WatchRoomManager.activeScheduleForSelf()?.let { schedule ->\n            AlertDialog(\n                onDismissRequest = { showScheduleDialog = false },\n                title = { Text(\"约看\") },\n                text = { WatchScheduleCard(state = state, schedule = schedule) },\n                confirmButton = {\n                    TextButton(onClick = { showScheduleDialog = false }) { Text(\"关闭\") }\n                },\n            )\n        }\n    }\n    state.easterEgg?.let { egg -> WatchEasterEggDialog(egg = egg) } // [59v48] 约看彩蛋弹屏：确认/到时间各弹一次\n")
+    save57(p57, m57, ["[59v57]", "pendingEnterScheduleId", "scheduleById", "房主还没进房"], [])
+    save57(q57, u57, ["[59v57]", "到约定时间会弹提示", "showScheduleDialog", "state.easterEgg?.let { egg -> WatchEasterEggDialog(egg = egg) } // [59v57]"], ["为这次约定建房", "appointmentBuild", "已选约定建房", "取消选择", "已约·已选", "约定卡置顶，点进入播放才起播"])
+    print("[59v57] patched manager " + MGR)
+    print("[59v57] patched ui " + UI)
+print("[59v57] manager OK")
+print("[59v57] ui OK")
+print("[59v57] OK")
+PYEOF57
