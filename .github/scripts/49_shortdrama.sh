@@ -29431,3 +29431,151 @@ grep -q '                dramaItems.isEmpty() && !searching -> Box(' "$PAGE" && 
 grep -q 'searchAllDrama(searchKeyword' "$PAGE" || die "[49v53] 收尾：搜索调用缺失"
 grep -q 'LinearWavyProgressIndicator(' "$PAGE" || die "[49v53] 收尾：波浪进度条缺失"
 info "[49v53] 搜索自成一页（当前页内完成）修完成"
+
+# === 49 v54 电视剧还能进来修（2026-12-10 用户报：搜“八号”“两京”，结果里有《第八号当铺》全40/39/71集、《两京十五日》等明显电视剧）：诊断（逐字核对 v53 态 shortDramaTier＋classifyHomeVideos＋visibleItems，红环 repro54.py 复现）——v50 veto 只拦分类字段逐字点名 12 个词的命中，但 v48 主页链路下分类只剩 Video.type 即 type_name（vod_class 丢了，Movie.Video 无该字段），三条漏网：①分类写古装剧/台湾剧/大陆剧/年代剧/都市剧/剧情等不在 v50 表里的词，集数信号（“全40集/全71集”）照样进疑似，v50 合并后进主网格；②非短剧源分类全空时，集数信号也进疑似；③服务端判定全丢时页面回落本地未过判定的剧库列表（DramaItem 无分类字段），被丢的电视剧原样复活。修法：桥接 shortDramaTier 通用长剧 veto（短剧早返回 1 之后，分类以“剧”结尾或含“剧情”即丢，覆盖古装剧/台湾剧/大陆剧/年代剧/都市剧/剧情等）；非短剧源空分类收紧（只有集数信号不再进疑似，标题/备注点名短剧仍进疑似，真短剧同批多半也在短剧源里有回包）；页面终包空时只在服务端没搜全（超时/失败/空回包）才回落本地，干净空包且判定丢过条时不再回落、走原有三分空态；诊断行加本源回包分类采样（至多 6 个），下次再报凭行定性。已知残留（宁可漏、不错放的边界，修不掉、已明示）：短剧源空分类仍按原口径确定（蜘蛛短剧源常不回 type_name，砍掉会掏空搜索）；源站把整库都标 type_name＝“短剧”时字段本身在说谎，搜结果字段分不出来，凭诊断分类行定性后走源级处理。短剧源默认疑似、v47 注释、v48 主页链路、v49 波浪进度、v50 整形合并、v51 重搜触发器、v53 搜索层一字不动 ===
+
+python3 <<'PYEOF49V54'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v54] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+
+# ===== 54 bridge: generic long-drama veto (v50's fixed list misses X剧 forms) =====
+rep(BRIDGE, '''        if (type.contains("电视剧") || type.contains("国产剧") || type.contains("港剧") || type.contains("台剧") ||
+            type.contains("日剧") || type.contains("韩剧") || type.contains("欧美剧") || type.contains("泰剧") ||
+            type.contains("英剧") || type.contains("美剧") || type.contains("剧集") || type.contains("连续剧")
+        ) return -1''', '''        // [49v54] 通用长剧 veto：v50 只列了 12 个逐字词，源站分类写古装剧/台湾剧/大陆剧/年代剧/
+        // 都市剧/剧情等都不在表里，集数信号（“全40集/全71集”）就把《第八号当铺》《两京十五日》放进疑似；
+        // 短剧类（短剧/微剧/竖屏剧/小程序剧）已在上方早返回 1，此处分类以“剧”结尾或含“剧情”即长剧、直接丢。
+        // 已知取舍：短剧被源站单标“喜剧/话剧”这类裸“X剧”分类的也会丢，宁可漏、不错放。
+        if (type.contains("电视剧") || type.contains("国产剧") || type.contains("港剧") || type.contains("台剧") ||
+            type.contains("日剧") || type.contains("韩剧") || type.contains("欧美剧") || type.contains("泰剧") ||
+            type.contains("英剧") || type.contains("美剧") || type.contains("剧集") || type.contains("连续剧") ||
+            type.endsWith("剧") || type.contains("剧情")
+        ) return -1''', "54 generic tv veto")
+
+# ===== 54 bridge: non-drama source, empty type, episode-signal-only no longer admits =====
+rep(BRIDGE, '''        if (type.isEmpty()) {
+            // [49v47] type 为空时备注/标题带集数信号也进疑似（非短剧源不再只凭空分类一票否决）；短剧源仍按原口径确定。
+            if (!fromDramaSource && hasEpisodeSignal(remarks, title)) return 0
+            return if (fromDramaSource) 1 else -1
+        }''', '''        if (type.isEmpty()) {
+            // [49v47] type 为空时备注/标题带集数信号也进疑似（非短剧源不再只凭空分类一票否决）；短剧源仍按原口径确定。
+            // [49v54] 非短剧源空分类收紧：分类全空、只有集数信号时不再进疑似——“全40集/全71集”长剧与短剧
+            // 同写法，集数分不开；一般源的空分类命中先按长剧丢（宁可漏、不错放），真短剧同批多半也在短剧源
+            // 里有回包；标题/备注点名短剧的仍进疑似；短剧源空分类仍按原口径确定（蜘蛛短剧源常不回 type_name，
+            // 砍掉会掏空搜索）。
+            if (title.contains("短剧") || title.contains("微短剧") || title.contains("竖屏") || remarks.contains("短剧")) return 0
+            return if (fromDramaSource) 1 else -1
+        }''', "54 empty-type non-drama tightening")
+
+# ===== 54 bridge: diagnosis carries the distinct video types seen from this source =====
+rep(BRIDGE, '''    private data class DramaParseResult(
+        val items: List<DramaItem>,
+        val maybeItems: List<DramaItem>,
+        val rawCount: Int,
+        val dropped: Int,
+        val jsonNoList: Boolean = false,
+    )''', '''    private data class DramaParseResult(
+        val items: List<DramaItem>,
+        val maybeItems: List<DramaItem>,
+        val rawCount: Int,
+        val dropped: Int,
+        val jsonNoList: Boolean = false,
+        val types: List<String> = emptyList(), // [49v54] 本源回包里出现过的分类（至多 6 个），供诊断行定性
+    )''', "54 parse result types field")
+
+rep(BRIDGE, '''        return DramaParseResult(out.distinctBy { it.id }, maybe.distinctBy { it.id }, videos.size, dropped, false)''', '''        // [49v54] 诊断：记本源回包里出现过的分类（至多 6 个），下次再报“电视剧进来”时凭这行直接定性
+        // 是分类字段没写电视剧、还是源站把电视剧放进短剧分类、还是集数信号绕过——不用再猜。
+        val types = videos.mapNotNull { it.type?.trim().takeIf { s -> !s.isNullOrEmpty() } }.distinct().take(6)
+        return DramaParseResult(out.distinctBy { it.id }, maybe.distinctBy { it.id }, videos.size, dropped, false, types)''', "54 classify types sample")
+
+rep(BRIDGE, '''    private fun logSearchDiag(sourceName: String, type: Int, error: DramaError, rawCount: Int, hitCount: Int, maybeCount: Int, dropped: Int) {
+        val line = "[49v48] 搜源=" + sourceName + " type=" + type + " err=" + error +
+            " raw=" + rawCount + " 命中=" + hitCount + " 疑似=" + maybeCount + " 丢弃=" + dropped
+        logDiagLine(line)
+    }''', '''    private fun logSearchDiag(sourceName: String, type: Int, error: DramaError, rawCount: Int, hitCount: Int, maybeCount: Int, dropped: Int, types: String = "") {
+        val line = "[49v48] 搜源=" + sourceName + " type=" + type + " err=" + error +
+            " raw=" + rawCount + " 命中=" + hitCount + " 疑似=" + maybeCount + " 丢弃=" + dropped +
+            if (types.isNotEmpty()) " 分类=" + types else ""
+        logDiagLine(line)
+    }''', "54 diag line types param")
+
+rep(BRIDGE, '''            val parsed = classifyHomeVideos(data, sourceKey, sourceName, fromDramaSource)
+            logSearchDiag(sourceName, bean.type, DramaError.NONE, parsed.rawCount, parsed.items.size, parsed.maybeItems.size, parsed.dropped)''', '''            val parsed = classifyHomeVideos(data, sourceKey, sourceName, fromDramaSource)
+            logSearchDiag(sourceName, bean.type, DramaError.NONE, parsed.rawCount, parsed.items.size, parsed.maybeItems.size, parsed.dropped, parsed.types.joinToString("、"))''', "54 diag call passes types")
+
+# ===== 54 page: clean-empty outcome no longer resurrects dropped TV dramas from the library =====
+rep(PAGE, '''            outcome.items.isEmpty() && outcome.maybeItems.isEmpty() -> localFiltered''', '''            outcome.items.isEmpty() && outcome.maybeItems.isEmpty() -> if (outcome.droppedTotal > 0 && outcome.timedOutNames.isEmpty() && outcome.failedNames.isEmpty() && outcome.emptyResponseNames.isEmpty() && !outcome.searchTimedOut) emptyList() else localFiltered // [49v54] 服务端看过回包且全判定丢掉时不再回落本地——本地列表没过短剧判定，被丢的电视剧就是这么复活的，走原有三分空态；有源超时/失败/空回包或页面超时时仍回落（服务端没搜全）''', "54 clean-empty no local fallback")
+
+# ===== post-asserts =====
+if "[49v54]" not in texts[BRIDGE]:
+    fail("post-assert bridge v54 marker missing")
+if "[49v54]" not in texts[PAGE]:
+    fail("post-assert page v54 marker missing")
+if 'type.endsWith("剧")' not in texts[BRIDGE]:
+    fail("post-assert generic tv veto missing")
+if 'type.contains("剧情")' not in texts[BRIDGE]:
+    fail("post-assert plot-genre veto missing")
+if 'type.contains("电视剧")' not in texts[BRIDGE]:
+    fail("post-assert v50 veto list missing")
+if "if (!fromDramaSource && hasEpisodeSignal(remarks, title)) return 0" in texts[BRIDGE]:
+    fail("post-assert old empty-type episode admission still present")
+if "return if (fromDramaSource) 1 else -1" not in texts[BRIDGE]:
+    fail("post-assert drama-source empty-type rule missing")
+if "val types: List<String> = emptyList()" not in texts[BRIDGE]:
+    fail("post-assert parse result types field missing")
+if "parsed.types.joinToString" not in texts[BRIDGE]:
+    fail("post-assert diag types call missing")
+if "outcome.droppedTotal > 0" not in texts[PAGE]:
+    fail("post-assert clean-empty no-fallback arm missing")
+if "outcome.items.isEmpty() && outcome.maybeItems.isEmpty() -> localFiltered" in texts[PAGE]:
+    fail("post-assert old unconditional fallback still present")
+if "shapeFound()" not in texts[BRIDGE]:
+    fail("post-assert v50 shapeFound missing")
+if "outcome.items + outcome.maybeItems" not in texts[PAGE]:
+    fail("post-assert v50 merged final package missing")
+if "var searchOpen by rememberSaveable" not in texts[PAGE]:
+    fail("post-assert v53 search layer missing")
+if "searchAllDrama(searchKeyword" not in texts[PAGE]:
+    fail("post-assert search effect call missing")
+if "!!" in texts[BRIDGE] or "!!" in texts[PAGE]:
+    fail("post-assert bare !! present")
+
+for key, text in texts.items():
+    p = pathlib.Path(key)
+    if p.read_text(encoding="utf-8") != text:
+        p.write_text(text, encoding="utf-8", newline="\n")
+print("[49v54] applied to " + str(len(texts)) + " files")
+PYEOF49V54
+BRIDGE="app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+PAGE="app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+grep -q "49v54" "$BRIDGE" || die "[49v54] 收尾：桥接标记缺失"
+grep -q "49v54" "$PAGE" || die "[49v54] 收尾：剧库页标记缺失"
+grep -q 'type.endsWith("剧")' "$BRIDGE" || die "[49v54] 收尾：桥接通用长剧 veto 缺失"
+grep -q 'if (!fromDramaSource && hasEpisodeSignal(remarks, title)) return 0' "$BRIDGE" && die "[49v54] 收尾：旧空分类集数放行还在"
+grep -q 'outcome.droppedTotal > 0' "$PAGE" || die "[49v54] 收尾：剧库页干净空包不再回落缺失"
+grep -q 'parsed.types.joinToString' "$BRIDGE" || die "[49v54] 收尾：桥接诊断分类采样缺失"
+info "[49v54] 电视剧还能进来修完成"
