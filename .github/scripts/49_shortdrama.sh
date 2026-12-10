@@ -29158,3 +29158,95 @@ grep -q 'LaunchedEffect(searchKeyword, searchRequest)' "$PAGE" || die "[49v51] �
 grep -q 'searchRequest++' "$PAGE" || die "[49v51] 收尾：剧库页 onSearch 未递增触发器"
 grep -q 'clickable { onSearch() }' "$FIELD" || die "[49v51] 收尾：搜索框放大镜未接 onSearch"
 info "[49v51] 搜索键/回车/放大镜重搜修完成"
+
+# === 49 v52 feed 双加载重叠修（2026-12-10 用户报：短剧竖屏 feed 播放页两个加载叠在一起）：截图是 DramaFeedActivity + DramaFeedPage 的 feed 页，不是详情页；留下的主体加载是 PlayContainer 的 PlayerTipLayer（全屏黑底 + ContainedLoadingIndicator + 文案“正在获取播放信息”，PlaybackStarter.kt:158 showTip(player_getting_info)），主体还有第二个加载 PlayerLoadingLayer（loadingVisible 且 tip 不可见时显示，内核 PREPARING/BUFFERING 时接力，tip 消失后它还在）；撤掉的是短剧自加的中央缓冲转圈（BUFFERING 或 IDLE 时 72dp 半透明黑圆底 + 40dp 白 CircularProgressIndicator），它和主体 tip 没有任何互斥——VM 里 _playbackUi 初始就是 IDLE，解析地址期间会话未就绪也是 IDLE，所以 tip 出现的同时它也在转，两者都居中对齐叠在一起。修法：只删这个缓冲转圈块；点按反馈大图标块、失败兜底 ERROR 块、空页转圈、队尾加载占位页、PlayerTipLayer、PlayerLoadingLayer、VM 的 playbackUi 状态机一字不动；CircularProgressIndicator 空页/队尾两处还在用，import 保留 ===
+
+python3 <<'PYEOF49V52'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v52] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+FEED = "app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt"
+
+# ===== 52 feed: remove the feed's own central buffering spinner (it overlaps the host tip) =====
+rep(FEED, '''            // [49v32] 缓冲转圈（与暂停拆开：缓冲时中央转圈，不显示播放图标误报）。
+            // [49v36] 随批 IDLE 态指示：会话未就绪/切页途中同缓冲转圈，不再无指示像假死（暂停走 PAUSED 不转）。
+            if (playbackUi == DramaFeedViewModel.DramaPlaybackUi.BUFFERING ||
+                playbackUi == DramaFeedViewModel.DramaPlaybackUi.IDLE
+            ) {
+                // [49v40] 26 缓冲转圈加半透明黑圆底（与点按反馈同款）：亮画面下白转圈不再隐形。
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(72.dp)
+                        .clip(RoundedCornerShape(36.dp))
+                        .background(Color.Black.copy(alpha = 0.55f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(40.dp),
+                        color = Color.White,
+                    )
+                }
+            }
+''', '''            // [49v52] feed 自加缓冲转圈已撤：它与主体 PlayerTipLayer“正在获取播放信息”无互斥——
+            // VM 初始即 IDLE、解析地址期间会话未就绪也是 IDLE，两者同居中叠在一起；主体 tip 消失后
+            // PlayerLoadingLayer 仍在内核 PREPARING/BUFFERING 时接力，缓冲期不断指示。
+''', "52 feed remove own buffering spinner")
+
+# ===== post-asserts =====
+if "[49v52]" not in texts[FEED]:
+    fail("post-assert feed v52 marker missing")
+if "DramaFeedViewModel.DramaPlaybackUi.BUFFERING" in texts[FEED]:
+    fail("post-assert own buffering condition still present")
+if "[49v40] 26 缓冲转圈加半透明黑圆底" in texts[FEED]:
+    fail("post-assert own spinner black-round comment still present")
+if "[49v32] 缓冲转圈" in texts[FEED]:
+    fail("post-assert own spinner header comment still present")
+if "[49v36] 随批 IDLE 态指示" in texts[FEED]:
+    fail("post-assert own spinner IDLE comment still present")
+if "tapShowPause != null" not in texts[FEED]:
+    fail("post-assert tap feedback block missing")
+if "DramaFeedViewModel.DramaPlaybackUi.ERROR" not in texts[FEED]:
+    fail("post-assert ERROR fallback block missing")
+if texts[FEED].count("CircularProgressIndicator(") != 2:
+    fail("post-assert CircularProgressIndicator count != 2 (empty page + tail only)")
+if "import androidx.compose.material3.CircularProgressIndicator" not in texts[FEED]:
+    fail("post-assert CircularProgressIndicator import missing")
+if "!!" in texts[FEED]:
+    fail("post-assert bare !! present")
+
+for key, text in texts.items():
+    p = pathlib.Path(key)
+    if p.read_text(encoding="utf-8") != text:
+        p.write_text(text, encoding="utf-8", newline="\n")
+print("[49v52] applied to " + str(len(texts)) + " files")
+PYEOF49V52
+FEED="app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt"
+grep -q "49v52" "$FEED" || die "[49v52] 收尾：feed 页标记缺失"
+grep -q 'DramaPlaybackUi.BUFFERING' "$FEED" && die "[49v52] 收尾：feed 自加缓冲条件未删"
+grep -q '49v40] 26 缓冲转圈加半透明黑圆底' "$FEED" && die "[49v52] 收尾：feed 自加缓冲黑圆底注释未删"
+grep -q 'tapShowPause != null' "$FEED" || die "[49v52] 收尾：点按反馈大图标块缺失"
+grep -q 'DramaPlaybackUi.ERROR' "$FEED" || die "[49v52] 收尾：失败兜底 ERROR 块缺失"
+grep -q 'CircularProgressIndicator' "$FEED" || die "[49v52] 收尾：空页/队尾转圈或 import 缺失"
+info "[49v52] feed 双加载重叠修完成"
