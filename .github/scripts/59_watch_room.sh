@@ -41,6 +41,7 @@
 # [59v40] 半屏键盘态胶囊输入被键盘盖住修复：DetailActivity 是 edge-to-edge，adjustResize 不缩 Compose 高度，半屏面板加回 imePadding（外层无 imePadding，非双重），消息区 weight 压缩、胶囊贴键盘上方；大厅不动。
 # [59v41] 一起看审计客户端整改（终端态/代次/可见性确认/聊天保留/真禁用等），排版不动。
 # [59v42] 修 v41 守卫误伤：halfScreen 进全屏不清零致全屏浮层永不组合，恢复 halfActive。
+# [59v43] 拍一拍 + 约看：成员面板拍一拍/静音/勿扰、邀请链接带密码、约胶囊、本地提醒、最后停播位置起播。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -7578,3 +7579,1613 @@ else:
     print("[59v42] patched " + P42)
 print("[59v42] OK")
 PYEOF42
+
+
+# [59v43] 拍一拍 + 约看：全屏右下 + 弹成员面板（拍一拍/静音/勿扰，本人不带拍一拍）；
+# 邀请链接带邀请人/时间/房码/密码，凭证本机存、点通知/邀请先进大厅；约胶囊只约的人可见；
+# 勿扰按房间会话不持久，单人静音 + 全局月亮两层；拍一拍后端定向 5 秒 1 次、接收端短震 +
+# 应用内胶囊 2 秒、待领随快照下发、开成员列表即清；约从最后停播位置起播；本地 WorkManager
+# 提醒 + 一起看提醒渠道，进 App 扫一次、24 小时内过期补发站内卡、超 24 小时标过期。
+# 不做：厂商 Push 保活、精确闹钟、离线拍一拍补发到锁屏、跨房间续约、硬性 2 人上限。
+python3 - <<'PYEOF43'
+import pathlib, sys
+def die43(m):
+    print("[59v43] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load43(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die43("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep43(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die43(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save43(path, text, required):
+    for token in required:
+        if token not in text:
+            die43("写入后缺 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+MGR = "app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt"
+p43, m43 = load43(MGR)
+if "[59v43]" in m43:
+    for tok43 in ["WatchNudge", "WatchSchedule", "sendNudge", "room.nudge", "setDnd", "createSchedule", "WatchRoomReminderWorker", "VIBRATE"]:
+        if tok43 not in m43:
+            die43(MGR + " 已有 [59v43] 但缺 " + tok43)
+    print("[59v43] 已应用，跳过 " + MGR)
+else:
+    m43 = rep43(m43, "Manager imports",
+        "import android.widget.Toast\n",
+        "import android.app.NotificationChannel\n"
+        "import android.app.NotificationManager\n"
+        "import android.app.PendingIntent\n"
+        "import android.os.Build\n"
+        "import android.os.VibrationEffect\n"
+        "import android.os.Vibrator\n"
+        "import android.os.VibratorManager\n"
+        "import android.widget.Toast\n"
+        "import androidx.core.app.NotificationCompat\n"
+        "import androidx.work.CoroutineWorker\n"
+        "import androidx.work.ExistingWorkPolicy\n"
+        "import androidx.work.OneTimeWorkRequestBuilder\n"
+        "import androidx.work.WorkManager\n"
+        "import androidx.work.WorkerParameters\n"
+        "import androidx.work.workDataOf\n"
+        "import java.text.SimpleDateFormat\n"
+        "import java.util.Calendar\n"
+        "import java.util.Date\n"
+        "import java.util.Locale\n")
+    m43 = rep43(m43, "WatchMember dnd",
+        "    val positionMs: Long,\n"
+        "    val durationMs: Long,\n"
+        "    val error: String?,\n"
+        ")\n",
+        "    val positionMs: Long,\n"
+        "    val durationMs: Long,\n"
+        "    val error: String?,\n"
+        "    val dnd: Boolean = false, // [59v43] 勿扰，经 member.status 广播\n"
+        ")\n"
+        "\n"
+        "data class WatchNudge( // [59v43] 拍一拍\n"
+        "    val id: String,\n"
+        "    val fromMemberId: String,\n"
+        "    val fromNickname: String,\n"
+        "    val serverTimeMs: Long,\n"
+        ")\n"
+        "\n"
+        "data class WatchSchedule( // [59v43] 约看\n"
+        "    val id: String,\n"
+        "    val proposerId: String,\n"
+        "    val proposerNickname: String,\n"
+        "    val targetId: String,\n"
+        "    val targetNickname: String,\n"
+        "    val scheduledAtMs: Long,\n"
+        "    val episodeIndex: Int,\n"
+        "    val title: String,\n"
+        "    val vodId: String,\n"
+        "    val status: String,\n"
+        "    val createdAt: Long,\n"
+        ") {\n"
+        "    val isActive: Boolean get() = status == \"pending\" || status == \"confirmed\"\n"
+        "}\n")
+    m43 = rep43(m43, "WatchRoomState v43 fields",
+        "    val chatDraftRestoreSeq: Long = 0L, // [59v41]\n",
+        "    val chatDraftRestoreSeq: Long = 0L, // [59v41]\n"
+        "    val pendingNudges: List<WatchNudge> = emptyList(), // [59v43] 待领拍一拍\n"
+        "    val schedules: List<WatchSchedule> = emptyList(), // [59v43] 约看，只含与本人有关的\n"
+        "    val nudgeBanner: WatchNudge? = null, // [59v43] 顶部应用内胶囊，2 秒\n"
+        "    val dndEnabled: Boolean = false, // [59v43] 本房勿扰，不持久\n"
+        "    val mutedMemberIds: Set<String> = emptySet(), // [59v43] 本房单人静音，不持久\n"
+        "    val scheduleNotice: String? = null, // [59v43] 24 小时内过期未提醒的站内卡\n"
+        "    val inviteCode: String = \"\", // [59v43] 邀请链接带入的房码\n"
+        "    val inviteAutoJoin: Boolean = false, // [59v43] 本机已有凭证才自动进房\n"
+        "    val inviterNickname: String = \"\", // [59v43] 邀请人\n")
+    m43 = rep43(m43, "Manager consts",
+        "    private const val KEY_DESCRIPTION = \"description\" // [59v41]\n",
+        "    private const val KEY_DESCRIPTION = \"description\" // [59v41]\n"
+        "    private const val KEY_LAST_POS = \"last_pos_\" // [59v43] 约看从最后停播位置起播\n"
+        "    private const val KEY_REMINDED = \"reminded_\" // [59v43] 已提醒过的约定\n"
+        "    private const val KEY_INVITE_CRED = \"invite_cred_\" // [59v43] 本机存的邀请凭证（房码 -> 密码）\n")
+    m43 = rep43(m43, "Manager volatile v43",
+        "    @Volatile private var lastBlockToastAt = 0L\n",
+        "    @Volatile private var lastBlockToastAt = 0L\n"
+        "    @Volatile private var selfDnd = false // [59v43] 本房勿扰，退出清零\n"
+        "    @Volatile private var roomPassword = \"\" // [59v43] 本房密码，只放内存，拼邀请链接用\n"
+        "    @Volatile private var invitePassword = \"\" // [59v43] 邀请链接带入的密码，只进加入框\n"
+        "    @Volatile private var scheduledResumePositionMs: Long? = null // [59v43] 约看起播位置\n"
+        "    private val nudgeSentAt = mutableMapOf<String, Long>() // [59v43] 本地拍一拍 5 秒节流\n"
+        "    private var nudgeBannerJob: Job? = null // [59v43]\n")
+    m43 = rep43(m43, "ensureInit scan",
+        "            startPeriodic()\n",
+        "            startPeriodic()\n"
+        "            scanSchedulesOnEntry(ctx) // [59v43] 进 App 扫一次约定提醒\n")
+    m43 = rep43(m43, "createRoom remember password",
+        "                    if (password.isNotEmpty()) body.put(\"password\", password.take(64))\n",
+        "                    if (password.isNotEmpty()) body.put(\"password\", password.take(64))\n"
+        "                    roomPassword = password.take(64) // [59v43] 邀请链接用，本机内存\n")
+    m43 = rep43(m43, "createRoom save invite credential",
+        "                saveSession(appContext) // [59v41]\n"
+        "                json.optJSONObject(\"snapshot\")?.let { applySnapshot(it) }\n",
+        "                saveSession(appContext) // [59v41]\n"
+        "                saveInviteCredential(appContext, code, password.take(64)) // [59v43] 凭证只发约定两人，本机存\n"
+        "                json.optJSONObject(\"snapshot\")?.let { applySnapshot(it) }\n")
+    m43 = rep43(m43, "joinRoom remember password",
+        "        if (password.isNotEmpty()) payload.put(\"password\", password.take(64))\n"
+        "        connect(appContext, code, payload) // [59v41]\n",
+        "        if (password.isNotEmpty()) payload.put(\"password\", password.take(64))\n"
+        "        roomPassword = password.take(64) // [59v43]\n"
+        "        saveInviteCredential(appContext, code, password.take(64)) // [59v43]\n"
+        "        connect(appContext, code, payload) // [59v41]\n")
+    m43 = rep43(m43, "leaveRoom record last position",
+        "    fun leaveRoom() {\n"
+        "        val wasInRoom = _state.value.inRoom\n"
+        "        if (!wasInRoom) return\n",
+        "    fun leaveRoom() {\n"
+        "        val wasInRoom = _state.value.inRoom\n"
+        "        if (!wasInRoom) return\n"
+        "        recordLastPosition() // [59v43] 约看从最后停播位置起播\n")
+    m43 = rep43(m43, "dissolveRoom record last position",
+        "    fun dissolveRoom() {\n"
+        "        if (!_state.value.isOwner) return\n",
+        "    fun dissolveRoom() {\n"
+        "        if (!_state.value.isOwner) return\n"
+        "        recordLastPosition() // [59v43]\n")
+    save43(p43, m43, ["[59v43]", "WatchNudge", "WatchSchedule"])
+    print("[59v43] patched manager part 1 " + MGR)
+print("[59v43] manager part 1 OK")
+PYEOF43
+python3 - <<'PYEOF43B'
+import pathlib, sys
+def die43(m):
+    print("[59v43] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load43(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die43("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep43(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die43(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save43(path, text, required):
+    for token in required:
+        if token not in text:
+            die43("写入后缺 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+MGR = "app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt"
+p43, m43 = load43(MGR)
+if "fun sendNudge(" in m43:
+    print("[59v43] 已应用，跳过 manager part 2 " + MGR)
+else:
+    m43 = rep43(m43, "v43 public api",
+        "    fun requestSnapshot() {\n"
+        "        send(JSONObject().put(\"type\", \"room.snapshot\"))\n"
+        "    }\n",
+        "    fun requestSnapshot() {\n"
+        "        send(JSONObject().put(\"type\", \"room.snapshot\"))\n"
+        "    }\n"
+        "\n"
+        "    // [59v43] 拍一拍：本人头像不带拍一拍由 UI 拦；这里只拦自己与 5 秒节流。\n"
+        "    fun sendNudge(targetMemberId: String): Boolean {\n"
+        "        if (targetMemberId.isEmpty() || targetMemberId == _state.value.selfId) return false\n"
+        "        if (!_state.value.connected) return false\n"
+        "        val nowMs = System.currentTimeMillis()\n"
+        "        val last = nudgeSentAt[targetMemberId] ?: 0L\n"
+        "        if (nowMs - last < 5000L) {\n"
+        "            _state.update { it.copy(chatError = \"拍一拍太快了，5 秒后再试\") }\n"
+        "            return false\n"
+        "        }\n"
+        "        nudgeSentAt[targetMemberId] = nowMs\n"
+        "        send(JSONObject().put(\"type\", \"room.nudge\").put(\"targetMemberId\", targetMemberId))\n"
+        "        return true\n"
+        "    }\n"
+        "\n"
+        "    fun clearPendingNudges() { // [59v43] 打开成员列表即清待领拍一拍\n"
+        "        if (_state.value.pendingNudges.isEmpty()) return\n"
+        "        _state.update { it.copy(pendingNudges = emptyList()) }\n"
+        "        send(JSONObject().put(\"type\", \"room.nudges_read\"))\n"
+        "    }\n"
+        "\n"
+        "    fun setDnd(context: Context, enabled: Boolean) { // [59v43] 勿扰按房间会话，不持久\n"
+        "        ensureInit(context)\n"
+        "        selfDnd = enabled\n"
+        "        _state.update { it.copy(dndEnabled = enabled) }\n"
+        "        sendMemberStatus(error = _state.value.syncError)\n"
+        "    }\n"
+        "\n"
+        "    fun toggleMuteMember(memberId: String) { // [59v43] 单人静音，本房会话内有效\n"
+        "        if (memberId.isEmpty() || memberId == _state.value.selfId) return\n"
+        "        _state.update { current ->\n"
+        "            val muted = current.mutedMemberIds.toMutableSet()\n"
+        "            if (!muted.add(memberId)) muted.remove(memberId)\n"
+        "            current.copy(mutedMemberIds = muted)\n"
+        "        }\n"
+        "    }\n"
+        "\n"
+        "    fun isMemberMuted(memberId: String): Boolean = _state.value.mutedMemberIds.contains(memberId)\n"
+        "\n"
+        "    fun isNudgeSuppressed(fromMemberId: String): Boolean { // [59v43] 勿扰/静音只记红点\n"
+        "        return _state.value.dndEnabled || _state.value.mutedMemberIds.contains(fromMemberId)\n"
+        "    }\n"
+        "\n"
+        "    fun createSchedule(context: Context, targetMemberId: String, scheduledAtMs: Long): Boolean { // [59v43] 约看\n"
+        "        ensureInit(context)\n"
+        "        val nowMs = System.currentTimeMillis()\n"
+        "        if (targetMemberId.isEmpty() || targetMemberId == _state.value.selfId) return false\n"
+        "        if (scheduledAtMs <= nowMs + 60_000L || scheduledAtMs > nowMs + 7L * 24L * 60L * 60L * 1000L) {\n"
+        "            _state.update { it.copy(chatError = \"只能约未来 7 天内的时间\") }\n"
+        "            return false\n"
+        "        }\n"
+        "        if (!_state.value.connected) return false\n"
+        "        send(\n"
+        "            JSONObject()\n"
+        "                .put(\"type\", \"room.schedule_create\")\n"
+        "                .put(\"targetMemberId\", targetMemberId)\n"
+        "                .put(\"scheduledAtMs\", scheduledAtMs),\n"
+        "        )\n"
+        "        return true\n"
+        "    }\n"
+        "\n"
+        "    fun confirmSchedule(scheduleId: String) {\n"
+        "        if (scheduleId.isEmpty()) return\n"
+        "        send(JSONObject().put(\"type\", \"room.schedule_confirm\").put(\"scheduleId\", scheduleId))\n"
+        "    }\n"
+        "\n"
+        "    fun declineSchedule(scheduleId: String) {\n"
+        "        if (scheduleId.isEmpty()) return\n"
+        "        send(JSONObject().put(\"type\", \"room.schedule_decline\").put(\"scheduleId\", scheduleId))\n"
+        "    }\n"
+        "\n"
+        "    fun cancelSchedule(scheduleId: String) {\n"
+        "        if (scheduleId.isEmpty()) return\n"
+        "        send(JSONObject().put(\"type\", \"room.schedule_cancel\").put(\"scheduleId\", scheduleId))\n"
+        "    }\n"
+        "\n"
+        "    fun activeScheduleForSelf(): WatchSchedule? { // [59v43] 与本人有关的最新一条未完成约定\n"
+        "        val selfId = _state.value.selfId\n"
+        "        if (selfId.isEmpty()) return null\n"
+        "        return _state.value.schedules\n"
+        "            .filter { it.isActive && (it.proposerId == selfId || it.targetId == selfId) }\n"
+        "            .maxByOrNull { it.scheduledAtMs }\n"
+        "    }\n"
+        "\n"
+        "    fun scheduleOtherName(schedule: WatchSchedule): String { // [59v43] 约定对方昵称\n"
+        "        return if (schedule.proposerId == _state.value.selfId) schedule.targetNickname else schedule.proposerNickname\n"
+        "    }\n"
+        "\n"
+        "    fun scheduleCapsuleText(schedule: WatchSchedule): Pair<String, Boolean> { // [59v43] 胶囊文案 + 是否待确认红点\n"
+        "        val selfId = _state.value.selfId\n"
+        "        val other = scheduleOtherName(schedule)\n"
+        "        val time = formatScheduleTime(schedule.scheduledAtMs)\n"
+        "        val episode = \"第\" + (schedule.episodeIndex + 1) + \"集\"\n"
+        "        if (schedule.status == \"confirmed\") return Pair(\"已约 \" + other + \"·\" + time + \"·\" + episode, false)\n"
+        "        if (schedule.proposerId == selfId) return Pair(\"已约 \" + other + \"·\" + time + \"·等确认\", false)\n"
+        "        return Pair(\"约你 \" + other + \"·\" + time + \"·待确认\", true)\n"
+        "    }\n"
+        "\n"
+        "    fun formatScheduleTime(atMs: Long): String { // [59v43] 今晚/明晚/日期 + 时分\n"
+        "        val nowCal = Calendar.getInstance()\n"
+        "        val atCal = Calendar.getInstance()\n"
+        "        atCal.timeInMillis = atMs\n"
+        "        val dayDiff = atCal.get(Calendar.DAY_OF_YEAR) - nowCal.get(Calendar.DAY_OF_YEAR)\n"
+        "        val hour = atCal.get(Calendar.HOUR_OF_DAY)\n"
+        "        val minute = atCal.get(Calendar.MINUTE)\n"
+        "        val minuteText = if (minute < 10) \"0\" + minute else minute.toString()\n"
+        "        val hm = hour.toString() + \":\" + minuteText\n"
+        "        val dayText = when {\n"
+        "            dayDiff == 0 && hour < 12 -> \"今天上午\" + hm\n"
+        "            dayDiff == 0 && hour < 18 -> \"今天下午\" + hm\n"
+        "            dayDiff == 0 -> \"今晚\" + hm\n"
+        "            dayDiff == 1 && hour < 12 -> \"明天上午\" + hm\n"
+        "            dayDiff == 1 && hour < 18 -> \"明天下午\" + hm\n"
+        "            dayDiff == 1 -> \"明晚\" + hm\n"
+        "            else -> SimpleDateFormat(\"M月d日\", Locale.CHINA).format(Date(atMs)) + hm\n"
+        "        }\n"
+        "        return dayText\n"
+        "    }\n"
+        "\n"
+        "    fun formatDateTime(atMs: Long): String { // [59v43] 邀请链接里的发出时间\n"
+        "        return SimpleDateFormat(\"M月d日 HH:mm\", Locale.CHINA).format(Date(atMs))\n"
+        "    }\n"
+        "\n"
+        "    fun buildInviteText(): String { // [59v43] 邀请链接含谁/什么时候/房码/密码（用户明示）\n"
+        "        val current = _state.value\n"
+        "        val who = if (current.nickname.isEmpty()) \"我\" else current.nickname\n"
+        "        val title = current.playback?.title.orEmpty()\n"
+        "        val what = if (title.isEmpty()) \"一起看\" else \"一起看《\" + title + \"》\"\n"
+        "        val passwordText = if (roomPassword.isEmpty()) \"无密码\" else \"密码 \" + roomPassword\n"
+        "        return who + \"在 \" + formatDateTime(System.currentTimeMillis()) + \" 邀请你\" + what +\n"
+        "            \"，房间码 \" + current.roomCode + \"，\" + passwordText +\n"
+        "            \"。打开 HarBox 一起看，输入房间码进房。\"\n"
+        "    }\n"
+        "\n"
+        "    fun shareInvite(context: Context) { // [59v43] 邀请链接走系统分享\n"
+        "        val text = buildInviteText()\n"
+        "        val intent = Intent(Intent.ACTION_SEND)\n"
+        "            .setType(\"text/plain\")\n"
+        "            .putExtra(Intent.EXTRA_TEXT, text)\n"
+        "        runCatching {\n"
+        "            context.startActivity(Intent.createChooser(intent, \"邀请朋友一起看\"))\n"
+        "        }\n"
+        "    }\n"
+        "\n"
+        "    fun applyInvite(intent: Intent?) { // [59v43] 通知/邀请先进大厅，不直接起播\n"
+        "        if (intent == null) return\n"
+        "        val data = intent.data\n"
+        "        val code = intent.getStringExtra(\"watchInviteCode\").orEmpty()\n"
+        "            .ifEmpty { data?.getQueryParameter(\"code\").orEmpty() }\n"
+        "            .trim().uppercase()\n"
+        "        if (!code.matches(Regex(\"[0-9]{6}\"))) return\n"
+        "        val password = intent.getStringExtra(\"watchInvitePassword\").orEmpty()\n"
+        "            .ifEmpty { data?.getQueryParameter(\"pwd\").orEmpty() }\n"
+        "        val inviter = intent.getStringExtra(\"watchInviter\").orEmpty()\n"
+        "            .ifEmpty { data?.getQueryParameter(\"from\").orEmpty() }\n"
+        "        val appContext = AppContextHolder.context() ?: return\n"
+        "        ensureInit(appContext)\n"
+        "        invitePassword = password.take(64)\n"
+        "        val autoJoin = hasStoredInviteCredential(code)\n"
+        "        _state.update {\n"
+        "            it.copy(inviteCode = code, inviteAutoJoin = autoJoin, inviterNickname = inviter.take(24))\n"
+        "        }\n"
+        "    }\n"
+        "\n"
+        "    fun takeInvitePassword(): String { // [59v43] 链接密码只进加入框，取一次清一次\n"
+        "        val password = invitePassword\n"
+        "        invitePassword = \"\"\n"
+        "        return password\n"
+        "    }\n"
+        "\n"
+        "    fun hasStoredInviteCredential(roomCode: String): Boolean { // [59v43] 本机已有凭证才自动进房\n"
+        "        val ctx = AppContextHolder.context() ?: return false\n"
+        "        return prefs(ctx).getString(KEY_INVITE_CRED + roomCode, \"\").orEmpty().isNotEmpty()\n"
+        "    }\n"
+        "\n"
+        "    fun storedInvitePassword(roomCode: String): String {\n"
+        "        val ctx = AppContextHolder.context() ?: return \"\"\n"
+        "        return prefs(ctx).getString(KEY_INVITE_CRED + roomCode, \"\").orEmpty()\n"
+        "    }\n"
+        "\n"
+        "    private fun saveInviteCredential(context: Context, roomCode: String, password: String) {\n"
+        "        if (roomCode.isEmpty() || password.isEmpty()) return\n"
+        "        prefs(context).edit().putString(KEY_INVITE_CRED + roomCode, password).apply()\n"
+        "    }\n"
+        "\n"
+        "    fun clearScheduleNotice() { // [59v43] 站内卡手动关闭\n"
+        "        if (_state.value.scheduleNotice != null) _state.update { it.copy(scheduleNotice = null) }\n"
+        "    }\n"
+        "\n"
+        "    fun scanSchedulesOnEntry(context: Context) { // [59v43] 进 App 扫一次：24 小时内过期补发站内卡\n"
+        "        ensureInit(context)\n"
+        "        val appContext = context.applicationContext\n"
+        "        val nowMs = System.currentTimeMillis()\n"
+        "        val selfId = _state.value.selfId\n"
+        "        if (selfId.isEmpty()) return\n"
+        "        for (schedule in _state.value.schedules) {\n"
+        "            if (schedule.status != \"confirmed\") continue\n"
+        "            if (schedule.scheduledAtMs >= nowMs) continue\n"
+        "            if (nowMs - schedule.scheduledAtMs > 24L * 60L * 60L * 1000L) continue\n"
+        "            if (prefs(appContext).getBoolean(KEY_REMINDED + schedule.id, false)) continue\n"
+        "            prefs(appContext).edit().putBoolean(KEY_REMINDED + schedule.id, true).apply()\n"
+        "            val other = scheduleOtherName(schedule)\n"
+        "            val episode = \"第\" + (schedule.episodeIndex + 1) + \"集\"\n"
+        "            _state.update {\n"
+        "                it.copy(scheduleNotice = \"提醒：与\" + other + \"约的《\" + schedule.title + \"》\" + episode + \"已到约定时间，点进入播放从上次位置继续看\")\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "\n"
+        "    fun enterPlaybackForSchedule(context: Context, schedule: WatchSchedule) { // [59v43] 约定房进播放才起播，从最后停播位置开始\n"
+        "        val appContext = context.applicationContext\n"
+        "        val lastPos = prefs(appContext).getLong(KEY_LAST_POS + schedule.vodId.hashCode(), 0L)\n"
+        "        if (lastPos > 0L) scheduledResumePositionMs = lastPos\n"
+        "        if (_state.value.isOwner) {\n"
+        "            val player = PlaybackService.peek()?.player()\n"
+        "            if (player != null && lastPos > 0L) runCatching { player.seekTo(lastPos) }\n"
+        "        }\n"
+        "        enterPlayback()\n"
+        "    }\n"
+        "\n"
+        "    private fun recordLastPosition() { // [59v43] 每 10 秒/退出时记最后停播位置\n"
+        "        val local = localPlaybackInput() ?: return\n"
+        "        if (local.positionMs <= 0L || local.vodId.isEmpty()) return\n"
+        "        val ctx = AppContextHolder.context() ?: return\n"
+        "        prefs(ctx).edit().putLong(KEY_LAST_POS + local.vodId.hashCode(), local.positionMs).apply()\n"
+        "    }\n")
+    m43 = rep43(m43, "handleMessage nudge+schedule",
+        "            \"room.member_updated\" -> {\n",
+        "            \"room.nudge\" -> {\n"
+        "                json.optJSONObject(\"nudge\")?.let { nudgeJson ->\n"
+        "                    val nudge = parseNudge(nudgeJson) ?: return@let\n"
+        "                    _state.update { current ->\n"
+        "                        current.copy(pendingNudges = (current.pendingNudges + nudge).takeLast(3))\n"
+        "                    }\n"
+        "                    if (!isNudgeSuppressed(nudge.fromMemberId)) { // [59v43] 勿扰/静音只记红点\n"
+        "                        vibrateForNudge(context)\n"
+        "                        _state.update { it.copy(nudgeBanner = nudge) }\n"
+        "                        nudgeBannerJob?.cancel()\n"
+        "                        nudgeBannerJob = scope.launch {\n"
+        "                            delay(2000L)\n"
+        "                            _state.update { current ->\n"
+        "                                if (current.nudgeBanner?.id == nudge.id) current.copy(nudgeBanner = null) else current\n"
+        "                            }\n"
+        "                        }\n"
+        "                    }\n"
+        "                }\n"
+        "            }\n"
+        "            \"room.schedule_updated\" -> {\n"
+        "                json.optJSONObject(\"schedule\")?.let { scheduleJson ->\n"
+        "                    val schedule = parseSchedule(scheduleJson) ?: return@let\n"
+        "                    _state.update { current ->\n"
+        "                        val schedules = current.schedules.filter { it.id != schedule.id } + schedule\n"
+        "                        current.copy(schedules = schedules)\n"
+        "                    }\n"
+        "                    refreshScheduleReminders(context) // [59v43] 确认后排本地提醒，取消/拒绝清提醒\n"
+        "                }\n"
+        "            }\n"
+        "            \"room.member_updated\" -> {\n")
+    m43 = rep43(m43, "applySnapshot nudges+schedules",
+        "                visibilityConfirmed = room != null || current.visibilityConfirmed, // [59v41] 以快照为准\n"
+        "                connected = true,\n",
+        "                visibilityConfirmed = room != null || current.visibilityConfirmed, // [59v41] 以快照为准\n"
+        "                pendingNudges = parseNudges(json.optJSONArray(\"pendingNudges\")), // [59v43]\n"
+        "                schedules = parseSchedules(json.optJSONArray(\"schedules\")), // [59v43]\n"
+        "                connected = true,\n")
+    m43 = rep43(m43, "applySnapshot refresh reminders",
+        "        if (acceptSnapshotPlayback && playback == null && !_state.value.isOwner) { // [59v41]\n"
+        "            pauseLocalForClearedPlayback()\n"
+        "        }\n",
+        "        if (acceptSnapshotPlayback && playback == null && !_state.value.isOwner) { // [59v41]\n"
+        "            pauseLocalForClearedPlayback()\n"
+        "        }\n"
+        "        refreshScheduleReminders(context) // [59v43] 快照带回约定时补排本地提醒\n"
+        "        scanSchedulesOnEntry(context) // [59v43] 进房也扫一次过期约定\n")
+    m43 = rep43(m43, "parseMember dnd",
+        "            error = status?.optStringClean(\"error\")?.ifEmpty { null },\n",
+        "            error = status?.optStringClean(\"error\")?.ifEmpty { null },\n"
+        "            dnd = status?.optBoolean(\"dnd\", false) ?: false, // [59v43]\n")
+    m43 = rep43(m43, "sendMemberStatus dnd",
+        "            .put(\"durationMs\", player?.duration ?: 0L)\n",
+        "            .put(\"durationMs\", player?.duration ?: 0L)\n"
+        "            .put(\"dnd\", selfDnd) // [59v43] 勿扰经 member.status 广播\n")
+    m43 = rep43(m43, "correctMemberPlayback resume override",
+        "        var target = playback.positionMs\n",
+        "        var target = playback.positionMs\n"
+        "        val resumeOverride = scheduledResumePositionMs // [59v43] 约看从最后停播位置起播，不是约时记录位置\n"
+        "        if (resumeOverride != null) {\n"
+        "            scheduledResumePositionMs = null\n"
+        "            if (resumeOverride > 0L && (playback.durationMs <= 0L || resumeOverride < playback.durationMs)) {\n"
+        "                target = resumeOverride\n"
+        "            }\n"
+        "        }\n")
+    m43 = rep43(m43, "periodic record last position",
+        "                if (current.isOwner) {\n"
+        "                    if (tick % 2 == 0) publishOwnerIfNeeded(forceIdentity = false)\n",
+        "                if (tick % 10 == 0) recordLastPosition() // [59v43] 每 10 秒记最后停播位置\n"
+        "                if (current.isOwner) {\n"
+        "                    if (tick % 2 == 0) publishOwnerIfNeeded(forceIdentity = false)\n")
+    m43 = rep43(m43, "clearLocalRoom v43 resets",
+        "        preparingIdentity = \"\" // [59v41]\n"
+        "        lastSentChatText = \"\" // [59v41]\n",
+        "        preparingIdentity = \"\" // [59v41]\n"
+        "        lastSentChatText = \"\" // [59v41]\n"
+        "        selfDnd = false // [59v43] 勿扰按房间会话清零\n"
+        "        roomPassword = \"\" // [59v43]\n"
+        "        invitePassword = \"\" // [59v43]\n"
+        "        scheduledResumePositionMs = null // [59v43]\n"
+        "        nudgeBannerJob?.cancel() // [59v43]\n"
+        "        nudgeSentAt.clear() // [59v43]\n")
+    m43 = rep43(m43, "clearLocalRoom v43 state reset",
+        "                connected = false,\n"
+        "                connecting = false,\n"
+        "                members = emptyList(),\n"
+        "                playback = null,\n"
+        "                chats = emptyList(),\n"
+        "                unread = 0,\n"
+        "                error = message,\n"
+        "                syncError = null,\n"
+        "                panelRequested = false,\n",
+        "                connected = false,\n"
+        "                connecting = false,\n"
+        "                members = emptyList(),\n"
+        "                playback = null,\n"
+        "                chats = emptyList(),\n"
+        "                unread = 0,\n"
+        "                error = message,\n"
+        "                syncError = null,\n"
+        "                panelRequested = false,\n"
+        "                pendingNudges = emptyList(), // [59v43]\n"
+        "                schedules = emptyList(), // [59v43]\n"
+        "                nudgeBanner = null, // [59v43]\n"
+        "                dndEnabled = false, // [59v43]\n"
+        "                mutedMemberIds = emptySet(), // [59v43]\n"
+        "                scheduleNotice = null, // [59v43]\n"
+        "                inviteCode = \"\", // [59v43]\n"
+        "                inviteAutoJoin = false, // [59v43]\n"
+        "                inviterNickname = \"\", // [59v43]\n")
+    m43 = rep43(m43, "clearLocalRoom cancel reminders",
+        "                .remove(KEY_DESCRIPTION) // [59v41]\n"
+        "                .apply()\n"
+        "        }\n",
+        "                .remove(KEY_DESCRIPTION) // [59v41]\n"
+        "                .apply()\n"
+        "            cancelAllScheduleReminders(ctx) // [59v43] 退出/解散/过期清提醒任务\n"
+        "        }\n")
+    save43(p43, m43, ["fun sendNudge(", "fun createSchedule(", "room.nudge"])
+    print("[59v43] patched manager part 2 " + MGR)
+print("[59v43] manager part 2 OK")
+PYEOF43B
+python3 - <<'PYEOF43C'
+import pathlib, sys
+def die43(m):
+    print("[59v43] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load43(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die43("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep43(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die43(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save43(path, text, required):
+    for token in required:
+        if token not in text:
+            die43("写入后缺 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+MGR = "app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt"
+p43, m43 = load43(MGR)
+if "fun parseNudge(" in m43:
+    print("[59v43] 已应用，跳过 manager part 3 " + MGR)
+else:
+    m43 = rep43(m43, "parse nudge/schedule helpers",
+        "            audioBase64 = json.optStringClean(\"audioBase64\"),\n"
+        "        )\n"
+        "    }\n",
+        "            audioBase64 = json.optStringClean(\"audioBase64\"),\n"
+        "        )\n"
+        "    }\n"
+        "\n"
+        "    private fun parseNudge(json: JSONObject?): WatchNudge? { // [59v43]\n"
+        "        if (json == null) return null\n"
+        "        return WatchNudge(\n"
+        "            id = json.optStringClean(\"id\"),\n"
+        "            fromMemberId = json.optStringClean(\"fromMemberId\"),\n"
+        "            fromNickname = json.optStringClean(\"fromNickname\").ifEmpty { \"观众\" },\n"
+        "            serverTimeMs = json.optLong(\"serverTimeMs\", 0L),\n"
+        "        )\n"
+        "    }\n"
+        "\n"
+        "    private fun parseNudges(array: JSONArray?): List<WatchNudge> { // [59v43]\n"
+        "        if (array == null) return emptyList()\n"
+        "        val result = ArrayList<WatchNudge>()\n"
+        "        for (i in 0 until array.length()) {\n"
+        "            array.optJSONObject(i)?.let { parseNudge(it)?.let { nudge -> result.add(nudge) } }\n"
+        "        }\n"
+        "        return result\n"
+        "    }\n"
+        "\n"
+        "    private fun parseSchedule(json: JSONObject?): WatchSchedule? { // [59v43]\n"
+        "        if (json == null) return null\n"
+        "        return WatchSchedule(\n"
+        "            id = json.optStringClean(\"id\"),\n"
+        "            proposerId = json.optStringClean(\"proposerId\"),\n"
+        "            proposerNickname = json.optStringClean(\"proposerNickname\").ifEmpty { \"观众\" },\n"
+        "            targetId = json.optStringClean(\"targetId\"),\n"
+        "            targetNickname = json.optStringClean(\"targetNickname\").ifEmpty { \"观众\" },\n"
+        "            scheduledAtMs = json.optLong(\"scheduledAtMs\", 0L),\n"
+        "            episodeIndex = json.optInt(\"episodeIndex\", 0),\n"
+        "            title = json.optStringClean(\"title\"),\n"
+        "            vodId = json.optStringClean(\"vodId\"),\n"
+        "            status = json.optStringClean(\"status\").ifEmpty { \"pending\" },\n"
+        "            createdAt = json.optLong(\"createdAt\", 0L),\n"
+        "        )\n"
+        "    }\n"
+        "\n"
+        "    private fun parseSchedules(array: JSONArray?): List<WatchSchedule> { // [59v43]\n"
+        "        if (array == null) return emptyList()\n"
+        "        val result = ArrayList<WatchSchedule>()\n"
+        "        for (i in 0 until array.length()) {\n"
+        "            array.optJSONObject(i)?.let { parseSchedule(it)?.let { schedule -> result.add(schedule) } }\n"
+        "        }\n"
+        "        return result\n"
+        "    }\n"
+        "\n"
+        "    private fun vibrateForNudge(context: Context) { // [59v43] 短震：API29+ EFFECT_TICK，以下 35ms 兜底\n"
+        "        if (_state.value.dndEnabled) return\n"
+        "        runCatching {\n"
+        "            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {\n"
+        "                val manager = context.applicationContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager\n"
+        "                manager?.defaultVibrator\n"
+        "            } else {\n"
+        "                @Suppress(\"DEPRECATION\")\n"
+        "                context.applicationContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator\n"
+        "            } ?: return\n"
+        "            if (!vibrator.hasVibrator()) return\n"
+        "            if (Build.VERSION.SDK_INT >= 29) {\n"
+        "                vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))\n"
+        "            } else {\n"
+        "                @Suppress(\"DEPRECATION\")\n"
+        "                vibrator.vibrate(35L)\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "\n"
+        "    private fun refreshScheduleReminders(context: Context) { // [59v43] 确认后排本地提醒，取消/拒绝清提醒\n"
+        "        val appContext = context.applicationContext\n"
+        "        for (schedule in _state.value.schedules) {\n"
+        "            if (schedule.status == \"confirmed\" && schedule.scheduledAtMs > System.currentTimeMillis()) {\n"
+        "                scheduleReminder(appContext, schedule)\n"
+        "            } else {\n"
+        "                cancelReminder(appContext, schedule.id)\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "\n"
+        "    private fun scheduleReminder(context: Context, schedule: WatchSchedule) { // [59v43] 本地 WorkManager 提醒\n"
+        "        val delayMs = schedule.scheduledAtMs - System.currentTimeMillis()\n"
+        "        if (delayMs <= 0L) return\n"
+        "        val request = OneTimeWorkRequestBuilder<WatchRoomReminderWorker>()\n"
+        "            .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)\n"
+        "            .setInputData(\n"
+        "                workDataOf(\n"
+        "                    \"scheduleId\" to schedule.id,\n"
+        "                    \"nickname\" to scheduleOtherName(schedule),\n"
+        "                    \"title\" to schedule.title,\n"
+        "                    \"episodeName\" to (\"第\" + (schedule.episodeIndex + 1) + \"集\"),\n"
+        "                ),\n"
+        "            )\n"
+        "            .build()\n"
+        "        runCatching {\n"
+        "            WorkManager.getInstance(context)\n"
+        "                .enqueueUniqueWork(\"watch-remind-\" + schedule.id, ExistingWorkPolicy.REPLACE, request)\n"
+        "        }\n"
+        "    }\n"
+        "\n"
+        "    private fun cancelReminder(context: Context, scheduleId: String) {\n"
+        "        runCatching { WorkManager.getInstance(context).cancelUniqueWork(\"watch-remind-\" + scheduleId) }\n"
+        "    }\n"
+        "\n"
+        "    private fun cancelAllScheduleReminders(context: Context) { // [59v43] 退出/解散/过期清提醒任务\n"
+        "        for (schedule in _state.value.schedules) cancelReminder(context, schedule.id)\n"
+        "    }\n")
+    m43 = rep43(m43, "reminder worker class",
+        "private fun JSONObject.optStringClean(name: String): String {\n"
+        "    if (!has(name) || isNull(name)) return \"\"\n"
+        "    val value = optString(name, \"\")\n"
+        "    return if (value == \"null\") \"\" else value\n"
+        "}\n",
+        "private fun JSONObject.optStringClean(name: String): String {\n"
+        "    if (!has(name) || isNull(name)) return \"\"\n"
+        "    val value = optString(name, \"\")\n"
+        "    return if (value == \"null\") \"\" else value\n"
+        "}\n"
+        "\n"
+        "// [59v43] 约看本地提醒 Worker：只发本地通知，不做厂商 Push 保活、不做精确闹钟。\n"
+        "// 点通知进 WatchRoomActivity 大厅，不直接起播。提醒渠道名“一起看提醒”。\n"
+        "class WatchRoomReminderWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {\n"
+        "    override suspend fun doWork(): Result {\n"
+        "        val scheduleId = inputData.getString(\"scheduleId\").orEmpty()\n"
+        "        val nickname = inputData.getString(\"nickname\").orEmpty()\n"
+        "        val title = inputData.getString(\"title\").orEmpty()\n"
+        "        val episodeName = inputData.getString(\"episodeName\").orEmpty()\n"
+        "        if (scheduleId.isEmpty()) return Result.success()\n"
+        "        val appContext = applicationContext\n"
+        "        val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager\n"
+        "        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {\n"
+        "            val channel = NotificationChannel(\n"
+        "                \"watch_room_reminder\",\n"
+        "                \"一起看提醒\",\n"
+        "                NotificationManager.IMPORTANCE_DEFAULT,\n"
+        "            )\n"
+        "            manager?.createNotificationChannel(channel)\n"
+        "        }\n"
+        "        val intent = Intent()\n"
+        "            .setClassName(appContext.packageName, \"com.github.avbox.osc.ui.WatchRoomActivity\")\n"
+        "            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)\n"
+        "        val pending = PendingIntent.getActivity(\n"
+        "            appContext,\n"
+        "            scheduleId.hashCode(),\n"
+        "            intent,\n"
+        "            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,\n"
+        "        )\n"
+        "        val text = \"与\" + nickname + \"约的《\" + title + \"》\" + episodeName + \"到时间了，点进大厅再进入播放\"\n"
+        "        val notification = NotificationCompat.Builder(appContext, \"watch_room_reminder\")\n"
+        "            .setSmallIcon(com.github.avbox.osc.R.drawable.ic_watch_room)\n"
+        "            .setContentTitle(\"一起看提醒\")\n"
+        "            .setContentText(text)\n"
+        "            .setContentIntent(pending)\n"
+        "            .setAutoCancel(true)\n"
+        "            .build()\n"
+        "        manager?.notify(scheduleId.hashCode(), notification)\n"
+        "        appContext.getSharedPreferences(\"watch_room_private\", Context.MODE_PRIVATE)\n"
+        "            .edit().putBoolean(\"reminded_\" + scheduleId, true).apply()\n"
+        "        return Result.success()\n"
+        "    }\n"
+        "}\n")
+    save43(p43, m43, ["fun parseNudge(", "WatchRoomReminderWorker", "fun vibrateForNudge("])
+    print("[59v43] patched manager part 3 " + MGR)
+print("[59v43] manager part 3 OK")
+PYEOF43C
+python3 - <<'PYEOF43D'
+import pathlib, sys
+def die43(m):
+    print("[59v43] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load43(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die43("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep43(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die43(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save43(path, text, required):
+    for token in required:
+        if token not in text:
+            die43("写入后缺 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+p43, u43 = load43(UI)
+if "WatchScheduleSheet" in u43:
+    print("[59v43] 已应用，跳过 ui part 1 " + UI)
+else:
+    u43 = rep43(u43, "Ui imports",
+        "import com.github.avbox.osc.player.WatchRoomState\n",
+        "import com.github.avbox.osc.player.WatchNudge\n"
+        "import com.github.avbox.osc.player.WatchRoomState\n"
+        "import com.github.avbox.osc.player.WatchSchedule\n"
+        "import java.text.SimpleDateFormat\n"
+        "import java.util.Calendar\n"
+        "import java.util.Locale\n")
+    u43 = rep43(u43, "Activity invite consts",
+        "        private const val EXTRA_EPISODE_NAME = \"watchEpisodeName\"\n",
+        "        private const val EXTRA_EPISODE_NAME = \"watchEpisodeName\"\n"
+        "        private const val EXTRA_INVITE_CODE = \"watchInviteCode\" // [59v43]\n"
+        "        private const val EXTRA_INVITE_PASSWORD = \"watchInvitePassword\" // [59v43]\n"
+        "        private const val EXTRA_INVITER = \"watchInviter\" // [59v43]\n")
+    u43 = rep43(u43, "Activity startForInvite",
+        "        fun start(context: Context) {\n"
+        "            context.startActivity(Intent(context, WatchRoomActivity::class.java))\n"
+        "        }\n",
+        "        fun start(context: Context) {\n"
+        "            context.startActivity(Intent(context, WatchRoomActivity::class.java))\n"
+        "        }\n"
+        "\n"
+        "        fun startForInvite(context: Context, code: String, password: String, inviter: String) { // [59v43] 邀请链接/通知先进大厅\n"
+        "            context.startActivity(\n"
+        "                Intent(context, WatchRoomActivity::class.java)\n"
+        "                    .putExtra(EXTRA_INVITE_CODE, code)\n"
+        "                    .putExtra(EXTRA_INVITE_PASSWORD, password)\n"
+        "                    .putExtra(EXTRA_INVITER, inviter),\n"
+        "            )\n"
+        "        }\n")
+    u43 = rep43(u43, "Activity applyInvite",
+        "        WatchRoomManager.ensureInit(this)\n",
+        "        WatchRoomManager.ensureInit(this)\n"
+        "        WatchRoomManager.applyInvite(intent) // [59v43] 通知/邀请先进大厅，不直接起播\n")
+    u43 = rep43(u43, "Screen scan on entry",
+        "private fun WatchRoomScreen(\n"
+        "    initialPlayback: WatchPlaybackInput?,\n"
+        "    onBrowse: () -> Unit,\n"
+        "    onBack: () -> Unit,\n"
+        ") {\n"
+        "    val context = LocalContext.current\n"
+        "    val state by WatchRoomManager.state.collectAsState()\n"
+        "    LaunchedEffect(Unit) { WatchRoomManager.ensureInit(context) }\n",
+        "private fun WatchRoomScreen(\n"
+        "    initialPlayback: WatchPlaybackInput?,\n"
+        "    onBrowse: () -> Unit,\n"
+        "    onBack: () -> Unit,\n"
+        ") {\n"
+        "    val context = LocalContext.current\n"
+        "    val state by WatchRoomManager.state.collectAsState()\n"
+        "    LaunchedEffect(Unit) { WatchRoomManager.ensureInit(context); WatchRoomManager.scanSchedulesOnEntry(context) } // [59v43] 进 App 扫一次约定提醒\n")
+    u43 = rep43(u43, "Entry invite auto-join",
+        "    var publicError by remember { mutableStateOf<String?>(null) }\n",
+        "    var publicError by remember { mutableStateOf<String?>(null) }\n"
+        "    var inviteAutoJoined by remember { mutableStateOf(false) } // [59v43]\n"
+        "    LaunchedEffect(state.inviteCode) { // [59v43] 邀请链接：本机已有凭证自动进房，不用输密码；否则只预填密码，等用户点加入\n"
+        "        if (state.inviteCode.isEmpty() || inviteAutoJoined) return@LaunchedEffect\n"
+        "        mode = 1\n"
+        "        roomCode = state.inviteCode\n"
+        "        password = WatchRoomManager.takeInvitePassword()\n"
+        "        if (password.isEmpty()) password = WatchRoomManager.storedInvitePassword(state.inviteCode)\n"
+        "        val name = nickname.ifEmpty { state.nickname }\n"
+        "        if (state.inviteAutoJoin && name.isNotEmpty()) {\n"
+        "            inviteAutoJoined = true\n"
+        "            WatchRoomManager.joinRoom(context, state.inviteCode, name, password)\n"
+        "        }\n"
+        "    }\n")
+    u43 = rep43(u43, "Entry inviter banner",
+        "        Text(\n"
+        "            text = \"最多 8 人，房主控制播放，成员自动跟随。\",\n",
+        "        if (state.inviteCode.isNotEmpty()) { // [59v43] 邀请链接带谁、房码\n"
+        "            Text(\n"
+        "                text = (if (state.inviterNickname.isEmpty()) \"有人\" else state.inviterNickname) + \"邀请你一起看，房间码 \" + state.inviteCode,\n"
+        "                style = MaterialTheme.typography.bodyMedium,\n"
+        "                fontWeight = FontWeight.SemiBold,\n"
+        "                color = MaterialTheme.colorScheme.primary,\n"
+        "            )\n"
+        "            Spacer(Modifier.height(4.dp))\n"
+        "        }\n"
+        "        Text(\n"
+        "            text = \"最多 8 人，房主控制播放，成员自动跟随。\",\n")
+    u43 = rep43(u43, "Lobby header moon",
+        "        actions = {\n"
+        "            if (state.connecting) {\n"
+        "                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)\n"
+        "            }\n"
+        "        },\n"
+        "    ) { topPad, _ ->\n"
+        "    Column(\n"
+        "        modifier = Modifier\n"
+        "            .fillMaxSize()\n"
+        "            .imePadding()\n"
+        "            .padding(start = 16.dp, end = 16.dp, top = topPad + 4.dp, bottom = 10.dp), // [59v35] 上下收紧给聊天让高\n",
+        "        actions = {\n"
+        "            TextButton(onClick = { WatchRoomManager.setDnd(context, !state.dndEnabled) }) { // [59v43] 大厅面板头部月亮\n"
+        "                Text(if (state.dndEnabled) \"勿扰开\" else \"勿扰\")\n"
+        "            }\n"
+        "            if (state.connecting) {\n"
+        "                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)\n"
+        "            }\n"
+        "        },\n"
+        "    ) { topPad, _ ->\n"
+        "    Column(\n"
+        "        modifier = Modifier\n"
+        "            .fillMaxSize()\n"
+        "            .imePadding()\n"
+        "            .padding(start = 16.dp, end = 16.dp, top = topPad + 4.dp, bottom = 10.dp), // [59v35] 上下收紧给聊天让高\n")
+    u43 = rep43(u43, "Lobby pinned schedule card",
+        "        Spacer(Modifier.height(10.dp)) // [59v35]\n"
+        "        WatchRoomPanel(\n",
+        "        WatchRoomManager.activeScheduleForSelf()?.let { schedule -> // [59v43] 约定卡置顶，点进入播放才起播\n"
+        "            Spacer(Modifier.height(10.dp))\n"
+        "            WatchScheduleCard(state = state, schedule = schedule)\n"
+        "        }\n"
+        "        state.scheduleNotice?.let { notice -> // [59v43] 24 小时内过期未提醒补发站内卡\n"
+        "            Spacer(Modifier.height(10.dp))\n"
+        "            Card(\n"
+        "                colors = CardDefaults.cardColors(\n"
+        "                    containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f),\n"
+        "                ),\n"
+        "                shape = RoundedCornerShape(16.dp),\n"
+        "                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),\n"
+        "                modifier = Modifier.fillMaxWidth(),\n"
+        "            ) {\n"
+        "                Row(\n"
+        "                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),\n"
+        "                    verticalAlignment = Alignment.CenterVertically,\n"
+        "                ) {\n"
+        "                    Text(\n"
+        "                        text = notice,\n"
+        "                        style = MaterialTheme.typography.bodyMedium,\n"
+        "                        color = MaterialTheme.colorScheme.onSurface,\n"
+        "                        modifier = Modifier.weight(1f),\n"
+        "                    )\n"
+        "                    TextButton(onClick = { WatchRoomManager.clearScheduleNotice() }) { Text(\"知道了\") }\n"
+        "                }\n"
+        "            }\n"
+        "        }\n"
+        "        Spacer(Modifier.height(10.dp)) // [59v35]\n"
+        "        WatchRoomPanel(\n")
+    save43(p43, u43, ["WatchScheduleCard", "startForInvite", "inviteAutoJoin"])
+    print("[59v43] patched ui part 1 " + UI)
+print("[59v43] ui part 1 OK")
+PYEOF43D
+python3 - <<'PYEOF43E'
+import pathlib, sys
+def die43(m):
+    print("[59v43] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load43(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die43("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep43(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die43(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save43(path, text, required):
+    for token in required:
+        if token not in text:
+            die43("写入后缺 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+p43, u43 = load43(UI)
+if "fun WatchNudgeBanner(" in u43:
+    print("[59v43] 已应用，跳过 ui part 2 " + UI)
+else:
+    # ---- WatchRoomPanel ----
+    u43 = rep43(u43, "Panel context+scheduleTarget",
+        "    var showMembers by rememberSaveable(state.roomCode) { mutableStateOf(false) }\n"
+        "    val chatSurfaceId = remember { \"panel-\" + System.nanoTime() } // [59v41]\n",
+        "    var showMembers by rememberSaveable(state.roomCode) { mutableStateOf(false) }\n"
+        "    val context = LocalContext.current // [59v43]\n"
+        "    var scheduleTarget by remember { mutableStateOf<WatchMember?>(null) } // [59v43]\n"
+        "    var showScheduleDetail by remember { mutableStateOf(false) } // [59v43]\n"
+        "    val chatSurfaceId = remember { \"panel-\" + System.nanoTime() } // [59v41]\n")
+    u43 = rep43(u43, "Panel header moon",
+        "                    if (onClose != null) {\n"
+        "                        TextButton(onClick = onClose) { Text(\"关闭\") }\n"
+        "                    }\n",
+        "                    TextButton(onClick = { WatchRoomManager.setDnd(context, !state.dndEnabled) }) { // [59v43] 面板头部月亮\n"
+        "                        Text(if (state.dndEnabled) \"勿扰开\" else \"勿扰\")\n"
+        "                    }\n"
+        "                    if (onClose != null) {\n"
+        "                        TextButton(onClick = onClose) { Text(\"关闭\") }\n"
+        "                    }\n")
+    u43 = rep43(u43, "Panel nudge banner + schedule capsule",
+        "                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)\n"
+        "                if (showMembers) {\n",
+        "                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)\n"
+        "                if (state.nudgeBanner != null) { // [59v43] 收到拍一拍胶囊 2 秒\n"
+        "                    WatchNudgeBanner(nudge = state.nudgeBanner)\n"
+        "                }\n"
+        "                WatchRoomManager.activeScheduleForSelf()?.let { schedule -> // [59v43] 约胶囊在聊天头行右侧，只有约的人可见\n"
+        "                    Row(\n"
+        "                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),\n"
+        "                        horizontalArrangement = Arrangement.End,\n"
+        "                    ) {\n"
+        "                        WatchScheduleCapsule(state = state, schedule = schedule, onClick = { showScheduleDetail = true })\n"
+        "                    }\n"
+        "                    if (showScheduleDetail) {\n"
+        "                        AlertDialog(\n"
+        "                            onDismissRequest = { showScheduleDetail = false },\n"
+        "                            title = { Text(\"约看\") },\n"
+        "                            text = { WatchScheduleCard(state = state, schedule = schedule) },\n"
+        "                            confirmButton = {\n"
+        "                                TextButton(onClick = { showScheduleDetail = false }) { Text(\"关闭\") }\n"
+        "                            },\n"
+        "                        )\n"
+        "                    }\n"
+        "                }\n"
+        "                scheduleTarget?.let { WatchScheduleSheet(member = it, onDismiss = { scheduleTarget = null }) } // [59v43]\n"
+        "                if (showMembers) {\n")
+    u43 = rep43(u43, "Panel member list onSchedule",
+        "                if (showMembers) {\n"
+        "                    WatchMemberList(\n"
+        "                        state = state,\n"
+        "                        modifier = Modifier\n"
+        "                            .weight(1f)\n"
+        "                            .fillMaxWidth(),\n"
+        "                    )\n",
+        "                if (showMembers) {\n"
+        "                    WatchMemberList(\n"
+        "                        state = state,\n"
+        "                        modifier = Modifier\n"
+        "                            .weight(1f)\n"
+        "                            .fillMaxWidth(),\n"
+        "                        onSchedule = { scheduleTarget = it }, // [59v43]\n"
+        "                    )\n")
+    # ---- WatchMemberList / Row ----
+    u43 = rep43(u43, "MemberList signature",
+        "private fun WatchMemberList(\n"
+        "    state: WatchRoomState,\n"
+        "    modifier: Modifier = Modifier,\n"
+        "    enabled: Boolean = true, // [59v41]\n"
+        ") {\n",
+        "private fun WatchMemberList(\n"
+        "    state: WatchRoomState,\n"
+        "    modifier: Modifier = Modifier,\n"
+        "    enabled: Boolean = true, // [59v41]\n"
+        "    onSchedule: ((WatchMember) -> Unit)? = null, // [59v43]\n"
+        ") {\n"
+        "    LaunchedEffect(Unit) { WatchRoomManager.clearPendingNudges() } // [59v43] 打开成员列表即清待领拍一拍\n")
+    u43 = rep43(u43, "MemberList pass onSchedule",
+        "            WatchMemberRow(state = state, member = member, enabled = enabled) // [59v41]\n",
+        "            WatchMemberRow(state = state, member = member, enabled = enabled, onSchedule = onSchedule) // [59v41][59v43]\n")
+    u43 = rep43(u43, "MemberRow signature",
+        "private fun WatchMemberRow(\n"
+        "    state: WatchRoomState,\n"
+        "    member: WatchMember,\n"
+        "    enabled: Boolean = true, // [59v41]\n"
+        ") {\n",
+        "private fun WatchMemberRow(\n"
+        "    state: WatchRoomState,\n"
+        "    member: WatchMember,\n"
+        "    enabled: Boolean = true, // [59v41]\n"
+        "    onSchedule: ((WatchMember) -> Unit)? = null, // [59v43]\n"
+        ") {\n")
+    u43 = rep43(u43, "MemberRow pending nudge dot",
+        "            Text(\n"
+        "                text = memberStatusText(state, member), // [59v41]\n",
+        "            if (state.pendingNudges.any { it.fromMemberId == member.memberId }) { // [59v43] 待领拍一拍只记红点\n"
+        "                Text(\n"
+        "                    text = \"拍一拍待查看\",\n"
+        "                    style = MaterialTheme.typography.bodySmall,\n"
+        "                    color = MaterialTheme.colorScheme.error,\n"
+        "                )\n"
+        "            }\n"
+        "            Text(\n"
+        "                text = memberStatusText(state, member), // [59v41]\n")
+    u43 = rep43(u43, "MemberRow action buttons",
+        "        if (state.isOwner && member.online && member.memberId != state.selfId) {\n"
+        "            TextButton(\n"
+        "                onClick = { WatchRoomManager.transferOwner(member.memberId) },\n"
+        "                enabled = enabled, // [59v41]\n"
+        "            ) {\n"
+        "                Text(\"转房主\")\n"
+        "            }\n"
+        "        }\n",
+        "        Column(horizontalAlignment = Alignment.End) { // [59v43] 拍一拍/静音/约看/转房主\n"
+        "            if (member.memberId != state.selfId) {\n"
+        "                TextButton(\n"
+        "                    onClick = { WatchRoomManager.sendNudge(member.memberId) },\n"
+        "                    enabled = enabled,\n"
+        "                ) { Text(\"拍一拍\") }\n"
+        "                TextButton(\n"
+        "                    onClick = { WatchRoomManager.toggleMuteMember(member.memberId) },\n"
+        "                    enabled = enabled,\n"
+        "                ) { Text(if (WatchRoomManager.isMemberMuted(member.memberId)) \"已静音\" else \"静音\") }\n"
+        "                if (onSchedule != null) {\n"
+        "                    TextButton(\n"
+        "                        onClick = { onSchedule(member) },\n"
+        "                        enabled = enabled,\n"
+        "                    ) { Text(\"约看\") }\n"
+        "                }\n"
+        "            }\n"
+        "            if (state.isOwner && member.online && member.memberId != state.selfId) {\n"
+        "                TextButton(\n"
+        "                    onClick = { WatchRoomManager.transferOwner(member.memberId) },\n"
+        "                    enabled = enabled, // [59v41]\n"
+        "                ) {\n"
+        "                    Text(\"转房主\")\n"
+        "                }\n"
+        "            }\n"
+        "        }\n")
+    u43 = rep43(u43, "memberStatusText dnd",
+        "private fun memberStatusText(state: WatchRoomState, member: WatchMember): String { // [59v41]\n"
+        "    if (member.isOwner) { // [59v41] 按真实连接/播放状态显示\n"
+        "        return when {\n"
+        "            !member.online -> \"房主 · 已离线\"\n"
+        "            state.playback == null -> \"房主 · 等待选剧\"\n"
+        "            state.playback.playing -> \"房主 · 播放中\"\n"
+        "            else -> \"房主 · 已暂停\"\n"
+        "        }\n"
+        "    }\n"
+        "    if (!member.online) return \"offline · 已离线\"\n",
+        "private fun memberStatusText(state: WatchRoomState, member: WatchMember): String { // [59v41]\n"
+        "    val dndSuffix = if (member.dnd) \" · 勿扰\" else \"\" // [59v43] 勿扰状态经 member.status 广播\n"
+        "    if (member.isOwner) { // [59v41] 按真实连接/播放状态显示\n"
+        "        return (when {\n"
+        "            !member.online -> \"房主 · 已离线\"\n"
+        "            state.playback == null -> \"房主 · 等待选剧\"\n"
+        "            state.playback.playing -> \"房主 · 播放中\"\n"
+        "            else -> \"房主 · 已暂停\"\n"
+        "        }) + dndSuffix\n"
+        "    }\n"
+        "    if (!member.online) return \"offline · 已离线\" + dndSuffix\n")
+    u43 = rep43(u43, "memberStatusText dnd tail",
+        "    return when {\n"
+        "        member.buffering -> \"buffering · 缓冲中\"\n"
+        "        member.ready -> \"ready · 已同步\"\n"
+        "        else -> \"online · 等待同步\"\n"
+        "    }\n",
+        "    return (when {\n"
+        "        member.buffering -> \"buffering · 缓冲中\"\n"
+        "        member.ready -> \"ready · 已同步\"\n"
+        "        else -> \"online · 等待同步\"\n"
+        "    }) + dndSuffix\n")
+    save43(p43, u43, ["onSchedule", "dndSuffix", "拍一拍"])
+    print("[59v43] patched ui part 2a " + UI)
+print("[59v43] ui part 2a OK")
+PYEOF43E
+python3 - <<'PYEOF43F'
+import pathlib, sys
+def die43(m):
+    print("[59v43] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load43(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die43("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep43(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die43(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save43(path, text, required):
+    for token in required:
+        if token not in text:
+            die43("写入后缺 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+p43, u43 = load43(UI)
+if "fun WatchNudgeBanner(" in u43:
+    print("[59v43] 已应用，跳过 ui part 2b " + UI)
+else:
+    # ---- HalfPanel ----
+    u43 = rep43(u43, "HalfPanel context+selected",
+        "    var confirmLeave by remember { mutableStateOf(false) }\n"
+        "    var confirmDissolve by remember { mutableStateOf(false) }\n"
+        "    val chatSurfaceId = remember { \"half-\" + System.nanoTime() } // [59v41]\n",
+        "    var confirmLeave by remember { mutableStateOf(false) }\n"
+        "    var confirmDissolve by remember { mutableStateOf(false) }\n"
+        "    val context = LocalContext.current // [59v43]\n"
+        "    var selectedMember by remember { mutableStateOf<WatchMember?>(null) } // [59v43] 半屏点头像开底部小卡片\n"
+        "    var scheduleTarget by remember { mutableStateOf<WatchMember?>(null) } // [59v43]\n"
+        "    val chatSurfaceId = remember { \"half-\" + System.nanoTime() } // [59v41]\n")
+    u43 = rep43(u43, "HalfPanel header moon",
+        "                    Surface(\n"
+        "                        color = MaterialTheme.colorScheme.primaryContainer,\n"
+        "                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,\n"
+        "                        shape = RoundedCornerShape(percent = 50),\n"
+        "                    ) {\n",
+        "                    TextButton(onClick = { WatchRoomManager.setDnd(context, !state.dndEnabled) }) { // [59v43] 半屏月亮放面板头部\n"
+        "                        Text(if (state.dndEnabled) \"勿扰开\" else \"勿扰\")\n"
+        "                    }\n"
+        "                    Surface(\n"
+        "                        color = MaterialTheme.colorScheme.primaryContainer,\n"
+        "                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,\n"
+        "                        shape = RoundedCornerShape(percent = 50),\n"
+        "                    ) {\n")
+    u43 = rep43(u43, "HalfPanel avatar tap",
+        "                            Column(\n"
+        "                                modifier = Modifier.width(56.dp),\n"
+        "                                horizontalAlignment = Alignment.CenterHorizontally,\n"
+        "                            ) {\n"
+        "                                WatchAvatar(member = member, size = 42.dp, showHostLabel = true)\n",
+        "                            Column(\n"
+        "                                modifier = Modifier.width(56.dp)\n"
+        "                                    .clickable { selectedMember = member }, // [59v43] 点头像开底部小卡片\n"
+        "                                horizontalAlignment = Alignment.CenterHorizontally,\n"
+        "                            ) {\n"
+        "                                WatchAvatar(member = member, size = 42.dp, showHostLabel = true)\n")
+    u43 = rep43(u43, "HalfPanel nudge banner + selected card",
+        "        } // [59v39]\n"
+        "        Card(\n"
+        "            colors = CardDefaults.cardColors(\n"
+        "                containerColor = MaterialTheme.colorScheme.surfaceContainer,\n"
+        "            ),\n"
+        "            shape = RoundedCornerShape(20.dp),\n",
+        "        } // [59v39]\n"
+        "        if (state.nudgeBanner != null) { // [59v43] 半屏拍一拍胶囊放面板顶部播放器下方\n"
+        "            WatchNudgeBanner(nudge = state.nudgeBanner)\n"
+        "            Spacer(Modifier.height(8.dp))\n"
+        "        }\n"
+        "        selectedMember?.let { member -> // [59v43] 底部小卡片只盖面板区\n"
+        "            Card(\n"
+        "                colors = CardDefaults.cardColors(\n"
+        "                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,\n"
+        "                ),\n"
+        "                shape = RoundedCornerShape(20.dp),\n"
+        "                modifier = Modifier.fillMaxWidth(),\n"
+        "            ) {\n"
+        "                Row(\n"
+        "                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),\n"
+        "                    verticalAlignment = Alignment.CenterVertically,\n"
+        "                ) {\n"
+        "                    WatchAvatar(member = member, size = 42.dp)\n"
+        "                    Spacer(Modifier.width(10.dp))\n"
+        "                    Column(Modifier.weight(1f)) {\n"
+        "                        Text(\n"
+        "                            text = member.nickname + if (member.memberId == state.selfId) \"（我）\" else \"\",\n"
+        "                            style = MaterialTheme.typography.bodyLarge,\n"
+        "                            color = MaterialTheme.colorScheme.onSurface,\n"
+        "                            maxLines = 1,\n"
+        "                        )\n"
+        "                        Text(\n"
+        "                            text = memberStatusText(state, member),\n"
+        "                            style = MaterialTheme.typography.bodySmall,\n"
+        "                            color = MaterialTheme.colorScheme.onSurfaceVariant,\n"
+        "                        )\n"
+        "                    }\n"
+        "                    Column(horizontalAlignment = Alignment.End) {\n"
+        "                        if (member.memberId != state.selfId) {\n"
+        "                            TextButton(onClick = { WatchRoomManager.sendNudge(member.memberId) }) { Text(\"拍一拍\") }\n"
+        "                            TextButton(onClick = { WatchRoomManager.toggleMuteMember(member.memberId) }) {\n"
+        "                                Text(if (WatchRoomManager.isMemberMuted(member.memberId)) \"已静音\" else \"静音\")\n"
+        "                            }\n"
+        "                            TextButton(onClick = { scheduleTarget = member }) { Text(\"约看\") }\n"
+        "                        }\n"
+        "                        TextButton(onClick = { selectedMember = null }) { Text(\"关闭\") }\n"
+        "                    }\n"
+        "                }\n"
+        "            }\n"
+        "            Spacer(Modifier.height(12.dp))\n"
+        "        }\n"
+        "        Card(\n"
+        "            colors = CardDefaults.cardColors(\n"
+        "                containerColor = MaterialTheme.colorScheme.surfaceContainer,\n"
+        "            ),\n"
+        "            shape = RoundedCornerShape(20.dp),\n")
+    u43 = rep43(u43, "HalfPanel schedule sheet",
+        "    }\n"
+        "}\n"
+        "\n"
+        "@Composable\n"
+        "private fun WatchAvatar(\n",
+        "    }\n"
+        "    scheduleTarget?.let { WatchScheduleSheet(member = it, onDismiss = { scheduleTarget = null }) } // [59v43]\n"
+        "}\n"
+        "\n"
+        "@Composable\n"
+        "private fun WatchAvatar(\n")
+    # ---- Overlay ----
+    u43 = rep43(u43, "Overlay scheduleTarget+context",
+        "    var showMembers by rememberSaveable(state.roomCode) { mutableStateOf(false) }\n"
+        "    var membersCollapsed by rememberSaveable(state.roomCode) { mutableStateOf(false) }\n",
+        "    var showMembers by rememberSaveable(state.roomCode) { mutableStateOf(false) }\n"
+        "    var membersCollapsed by rememberSaveable(state.roomCode) { mutableStateOf(false) }\n"
+        "    var scheduleTarget by remember { mutableStateOf<WatchMember?>(null) } // [59v43]\n"
+        "    val context = LocalContext.current // [59v43]\n")
+    u43 = rep43(u43, "Overlay nudge banner + sheet",
+        "    BoxWithConstraints(modifier = modifier.imePadding()) {\n",
+        "    BoxWithConstraints(modifier = modifier.imePadding()) {\n"
+        "        if (state.nudgeBanner != null) { // [59v43] 全屏拍一拍胶囊放顶部居中，不受控制栏淡化影响\n"
+        "            Surface(\n"
+        "                color = Color.Black.copy(alpha = 0.62f),\n"
+        "                contentColor = Color.White,\n"
+        "                shape = MaterialTheme.shapes.large,\n"
+        "                modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp),\n"
+        "            ) {\n"
+        "                Text(\n"
+        "                    text = state.nudgeBanner.fromNickname + \" 拍了拍你\",\n"
+        "                    style = MaterialTheme.typography.labelLarge,\n"
+        "                    fontWeight = FontWeight.SemiBold,\n"
+        "                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),\n"
+        "                )\n"
+        "            }\n"
+        "        }\n"
+        "        scheduleTarget?.let { WatchScheduleSheet(member = it, onDismiss = { scheduleTarget = null }) } // [59v43]\n")
+    u43 = rep43(u43, "Overlay member card moon",
+        "                        TextButton(onClick = { showMembers = false }, enabled = !controlsVisible) {\n"
+        "                            Text(\"收起\", color = Color.White)\n"
+        "                        }\n",
+        "                        TextButton(onClick = { WatchRoomManager.setDnd(context, !state.dndEnabled) }, enabled = !controlsVisible) { // [59v43] 全屏成员面板月亮\n"
+        "                            Text(if (state.dndEnabled) \"勿扰开\" else \"勿扰\", color = Color.White)\n"
+        "                        }\n"
+        "                        TextButton(onClick = { showMembers = false }, enabled = !controlsVisible) {\n"
+        "                            Text(\"收起\", color = Color.White)\n"
+        "                        }\n")
+    u43 = rep43(u43, "Overlay member list onSchedule",
+        "                    WatchMemberList(\n"
+        "                        state = state,\n"
+        "                        enabled = !controlsVisible, // [59v41] 变淡时转房主真禁用\n"
+        "                        modifier = Modifier\n"
+        "                            .weight(1f)\n"
+        "                            .fillMaxWidth(),\n"
+        "                    )\n",
+        "                    WatchMemberList(\n"
+        "                        state = state,\n"
+        "                        enabled = !controlsVisible, // [59v41] 变淡时转房主真禁用\n"
+        "                        modifier = Modifier\n"
+        "                            .weight(1f)\n"
+        "                            .fillMaxWidth(),\n"
+        "                        onSchedule = { scheduleTarget = it }, // [59v43] 全屏复用右侧 300dp 黑卡区域\n"
+        "                    )\n")
+    # ---- New composables, before WatchMemberList ----
+    u43 = rep43(u43, "New v43 composables",
+        "@Composable\n"
+        "private fun WatchMemberList(\n",
+        "@Composable\n"
+        "private fun WatchNudgeBanner(nudge: WatchNudge) { // [59v43] 应用内胶囊 2 秒，不用系统 Toast\n"
+        "    Surface(\n"
+        "        color = MaterialTheme.colorScheme.inverseSurface,\n"
+        "        contentColor = MaterialTheme.colorScheme.inverseOnSurface,\n"
+        "        shape = RoundedCornerShape(percent = 50),\n"
+        "        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),\n"
+        "    ) {\n"
+        "        Text(\n"
+        "            text = nudge.fromNickname + \" 拍了拍你\",\n"
+        "            style = MaterialTheme.typography.bodyMedium,\n"
+        "            fontWeight = FontWeight.SemiBold,\n"
+        "            maxLines = 1,\n"
+        "            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),\n"
+        "        )\n"
+        "    }\n"
+        "}\n"
+        "\n"
+        "@Composable\n"
+        "private fun WatchScheduleCapsule(state: WatchRoomState, schedule: WatchSchedule, onClick: () -> Unit) { // [59v43] 约胶囊\n"
+        "    val capsule = WatchRoomManager.scheduleCapsuleText(schedule)\n"
+        "    Surface(\n"
+        "        color = if (capsule.second) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,\n"
+        "        contentColor = if (capsule.second) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,\n"
+        "        shape = RoundedCornerShape(percent = 50),\n"
+        "        modifier = Modifier.clickable { onClick() },\n"
+        "    ) {\n"
+        "        Row(\n"
+        "            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),\n"
+        "            verticalAlignment = Alignment.CenterVertically,\n"
+        "        ) {\n"
+        "            if (capsule.second) {\n"
+        "                Box(\n"
+        "                    modifier = Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.error),\n"
+        "                )\n"
+        "                Spacer(Modifier.width(6.dp))\n"
+        "            }\n"
+        "            Text(\n"
+        "                text = capsule.first,\n"
+        "                style = MaterialTheme.typography.labelLarge,\n"
+        "                fontWeight = FontWeight.SemiBold,\n"
+        "                maxLines = 1,\n"
+        "            )\n"
+        "        }\n"
+        "    }\n"
+        "}\n"
+        "\n"
+        "@Composable\n"
+        "private fun WatchScheduleCard(state: WatchRoomState, schedule: WatchSchedule) { // [59v43] 大厅约定卡置顶\n"
+        "    val context = LocalContext.current\n"
+        "    val capsule = WatchRoomManager.scheduleCapsuleText(schedule)\n"
+        "    val expired = System.currentTimeMillis() - schedule.scheduledAtMs > 24L * 60L * 60L * 1000L // [59v43] 超 24 小时标过期\n"
+        "    val isTarget = schedule.targetId == state.selfId\n"
+        "    Card(\n"
+        "        colors = CardDefaults.cardColors(\n"
+        "            containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f),\n"
+        "        ),\n"
+        "        shape = RoundedCornerShape(16.dp),\n"
+        "        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),\n"
+        "        modifier = Modifier.fillMaxWidth(),\n"
+        "    ) {\n"
+        "        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {\n"
+        "            Text(\n"
+        "                text = \"约看\",\n"
+        "                style = MaterialTheme.typography.labelLarge,\n"
+        "                color = MaterialTheme.colorScheme.onSurfaceVariant,\n"
+        "            )\n"
+        "            Text(\n"
+        "                text = if (expired) \"已过期\" else capsule.first,\n"
+        "                style = MaterialTheme.typography.titleMedium,\n"
+        "                fontWeight = FontWeight.SemiBold,\n"
+        "                color = MaterialTheme.colorScheme.onSurface,\n"
+        "                maxLines = 1,\n"
+        "            )\n"
+        "            Text(\n"
+        "                text = schedule.title.ifEmpty { \"当前剧\" } + \" · \" + WatchRoomManager.formatScheduleTime(schedule.scheduledAtMs),\n"
+        "                style = MaterialTheme.typography.bodyMedium,\n"
+        "                color = MaterialTheme.colorScheme.onSurfaceVariant,\n"
+        "                maxLines = 1,\n"
+        "            )\n"
+        "            if (!expired) {\n"
+        "                Spacer(Modifier.height(8.dp))\n"
+        "                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {\n"
+        "                    if (schedule.status == \"pending\" && isTarget) {\n"
+        "                        Button(\n"
+        "                            onClick = { WatchRoomManager.confirmSchedule(schedule.id) },\n"
+        "                            modifier = Modifier.weight(1f).height(44.dp),\n"
+        "                        ) { Text(\"确认\") }\n"
+        "                        OutlinedButton(\n"
+        "                            onClick = { WatchRoomManager.declineSchedule(schedule.id) },\n"
+        "                            modifier = Modifier.weight(1f).height(44.dp),\n"
+        "                        ) { Text(\"拒绝\") }\n"
+        "                    } else if (schedule.status == \"confirmed\") {\n"
+        "                        Button(\n"
+        "                            onClick = { WatchRoomManager.enterPlaybackForSchedule(context, schedule) },\n"
+        "                            modifier = Modifier.weight(1f).height(44.dp),\n"
+        "                        ) { Text(\"进入播放\") }\n"
+        "                        OutlinedButton(\n"
+        "                            onClick = { WatchRoomManager.cancelSchedule(schedule.id) },\n"
+        "                            modifier = Modifier.weight(1f).height(44.dp),\n"
+        "                        ) { Text(\"取消约定\") }\n"
+        "                    } else if (schedule.status == \"pending\") {\n"
+        "                        OutlinedButton(\n"
+        "                            onClick = { WatchRoomManager.cancelSchedule(schedule.id) },\n"
+        "                            modifier = Modifier.weight(1f).height(44.dp),\n"
+        "                        ) { Text(\"取消约定\") }\n"
+        "                    }\n"
+        "                }\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "}\n"
+        "\n"
+        "@Composable\n"
+        "private fun WatchScheduleSheet(member: WatchMember, onDismiss: () -> Unit) { // [59v43] 约看快捷项 + 自定义（7 天内）\n"
+        "    val context = LocalContext.current\n"
+        "    val state by WatchRoomManager.state.collectAsState()\n"
+        "    var custom by remember { mutableStateOf(false) }\n"
+        "    var customDay by remember { mutableStateOf(1) }\n"
+        "    var customHour by remember { mutableStateOf(20) }\n"
+        "    var selectedSlot by remember { mutableStateOf<Long?>(null) }\n"
+        "    fun atHour(dayOffset: Int, hour: Int): Long { // [59v43] 当天/次日/周末的具体时间\n"
+        "        val cal = Calendar.getInstance()\n"
+        "        cal.add(Calendar.DAY_OF_YEAR, dayOffset)\n"
+        "        cal.set(Calendar.HOUR_OF_DAY, hour)\n"
+        "        cal.set(Calendar.MINUTE, 0)\n"
+        "        cal.set(Calendar.SECOND, 0)\n"
+        "        cal.set(Calendar.MILLISECOND, 0)\n"
+        "        return cal.timeInMillis\n"
+        "    }\n"
+        "    fun nextSaturday(): Long { // [59v43] 周末下午 3 点写清具体日期\n"
+        "        val cal = Calendar.getInstance()\n"
+        "        val dow = cal.get(Calendar.DAY_OF_WEEK)\n"
+        "        var add = (Calendar.SATURDAY - dow + 7) % 7\n"
+        "        if (add == 0 && cal.get(Calendar.HOUR_OF_DAY) >= 15) add = 7\n"
+        "        return atHour(add, 15)\n"
+        "    }\n"
+        "    val tonight = atHour(0, 20)\n"
+        "    val tomorrowNight = atHour(1, 21)\n"
+        "    val weekend = nextSaturday()\n"
+        "    val nowMs = System.currentTimeMillis()\n"
+        "    val episodeText = state.playback?.let { \"第\" + (it.episodeIndex + 1) + \"集\" } ?: \"当前集\"\n"
+        "    AlertDialog(\n"
+        "        onDismissRequest = onDismiss,\n"
+        "        title = { Text(\"约 \" + member.nickname + \" 一起看\") },\n"
+        "        text = {\n"
+        "            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {\n"
+        "                Text(\n"
+        "                    text = (state.playback?.title?.ifEmpty { \"当前剧\" } ?: \"当前剧\") + \" · \" + episodeText,\n"
+        "                    style = MaterialTheme.typography.bodyMedium,\n"
+        "                    color = MaterialTheme.colorScheme.onSurfaceVariant,\n"
+        "                )\n"
+        "                val slotModifier = Modifier.fillMaxWidth().height(44.dp)\n"
+        "                OutlinedButton(\n"
+        "                    onClick = { custom = false; selectedSlot = tonight },\n"
+        "                    enabled = tonight > nowMs,\n"
+        "                    modifier = slotModifier,\n"
+        "                ) { Text(if (tonight > nowMs) \"今晚8点\" else \"今晚8点（已过）\") }\n"
+        "                OutlinedButton(\n"
+        "                    onClick = { custom = false; selectedSlot = tomorrowNight },\n"
+        "                    modifier = slotModifier,\n"
+        "                ) { Text(\"明晚9点\") }\n"
+        "                OutlinedButton(\n"
+        "                    onClick = { custom = false; selectedSlot = weekend },\n"
+        "                    modifier = slotModifier,\n"
+        "                ) { Text(\"周末下午3点（\" + SimpleDateFormat(\"M月d日\", Locale.CHINA).format(java.util.Date(weekend)) + \"周六）\") }\n"
+        "                OutlinedButton(\n"
+        "                    onClick = { custom = !custom },\n"
+        "                    modifier = slotModifier,\n"
+        "                ) { Text(\"自定义\") }\n"
+        "                if (custom) {\n"
+        "                    Row(\n"
+        "                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),\n"
+        "                        horizontalArrangement = Arrangement.spacedBy(8.dp),\n"
+        "                    ) {\n"
+        "                        for (day in 0..6) {\n"
+        "                            val dayMs = atHour(day, customHour)\n"
+        "                            OutlinedButton(\n"
+        "                                onClick = { customDay = day; selectedSlot = dayMs },\n"
+        "                                enabled = dayMs > nowMs,\n"
+        "                            ) {\n"
+        "                                Text(\n"
+        "                                    if (day == 0) \"今天\" else if (day == 1) \"明天\" else SimpleDateFormat(\"M月d日\", Locale.CHINA).format(java.util.Date(dayMs)),\n"
+        "                                )\n"
+        "                            }\n"
+        "                        }\n"
+        "                    }\n"
+        "                    Row(\n"
+        "                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),\n"
+        "                        horizontalArrangement = Arrangement.spacedBy(8.dp),\n"
+        "                    ) {\n"
+        "                        for (hour in listOf(8, 12, 15, 18, 20, 21)) {\n"
+        "                            OutlinedButton(onClick = { customHour = hour; selectedSlot = atHour(customDay, hour) }) {\n"
+        "                                Text(hour.toString() + \"点\")\n"
+        "                            }\n"
+        "                        }\n"
+        "                    }\n"
+        "                }\n"
+        "                val slotText = selectedSlot\n"
+        "                if (slotText != null) {\n"
+        "                    Text(\n"
+        "                        text = \"约在 \" + WatchRoomManager.formatScheduleTime(slotText),\n"
+        "                        style = MaterialTheme.typography.bodyMedium,\n"
+        "                        color = MaterialTheme.colorScheme.primary,\n"
+        "                    )\n"
+        "                }\n"
+        "                Text(\n"
+        "                    text = \"将在约定时间前后提醒（受手机省电设置影响可能略有延迟）\",\n"
+        "                    style = MaterialTheme.typography.bodySmall,\n"
+        "                    color = MaterialTheme.colorScheme.onSurfaceVariant,\n"
+        "                )\n"
+        "            }\n"
+        "        },\n"
+        "        confirmButton = {\n"
+        "            Button(\n"
+        "                onClick = {\n"
+        "                    val slot = selectedSlot ?: return@Button\n"
+        "                    if (WatchRoomManager.createSchedule(context, member.memberId, slot)) onDismiss()\n"
+        "                },\n"
+        "                enabled = selectedSlot != null,\n"
+        "            ) { Text(\"发送约定\") }\n"
+        "        },\n"
+        "        dismissButton = {\n"
+        "            TextButton(onClick = onDismiss) { Text(\"取消\") }\n"
+        "        },\n"
+        "    )\n"
+        "}\n"
+        "\n"
+        "@Composable\n"
+        "private fun WatchMemberList(\n")
+    save43(p43, u43, ["fun WatchNudgeBanner(", "fun WatchScheduleCard(", "fun WatchScheduleSheet(", "fun WatchScheduleCapsule("])
+    print("[59v43] patched ui part 2b " + UI)
+print("[59v43] ui part 2b OK")
+PYEOF43F
+python3 - <<'PYEOF43G'
+import pathlib, sys
+def die43(m):
+    print("[59v43] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load43(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die43("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep43(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die43(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save43(path, text, required):
+    for token in required:
+        if token not in text:
+            die43("写入后缺 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+p43, u43 = load43(UI)
+if "shareInvite" in u43:
+    print("[59v43] 已应用，跳过 ui part 3 " + UI)
+else:
+    u43 = rep43(u43, "Lobby invite share button",
+        "        }\n"
+        "        Spacer(Modifier.height(10.dp)) // [59v35]\n"
+        "        Card(\n"
+        "            colors = CardDefaults.cardColors(\n"
+        "                containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f), // [59v33] 贴近其他列表卡底色\n"
+        "            ),\n"
+        "            shape = RoundedCornerShape(16.dp), // [59v33] 与列表卡圆角一致\n"
+        "            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),\n"
+        "            modifier = Modifier.fillMaxWidth(),\n"
+        "        ) {\n"
+        "            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) { // [59v35]\n"
+        "                Text(\n"
+        "                    text = \"当前剧目\",\n",
+        "        }\n"
+        "        OutlinedButton( // [59v43] 邀请链接：谁/什么时候/房码/密码，走系统分享\n"
+        "            onClick = { WatchRoomManager.shareInvite(context) },\n"
+        "            modifier = Modifier.fillMaxWidth().height(44.dp),\n"
+        "        ) { Text(\"邀请朋友一起看\") }\n"
+        "        Spacer(Modifier.height(10.dp)) // [59v35]\n"
+        "        Card(\n"
+        "            colors = CardDefaults.cardColors(\n"
+        "                containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f), // [59v33] 贴近其他列表卡底色\n"
+        "            ),\n"
+        "            shape = RoundedCornerShape(16.dp), // [59v33] 与列表卡圆角一致\n"
+        "            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),\n"
+        "            modifier = Modifier.fillMaxWidth(),\n"
+        "        ) {\n"
+        "            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) { // [59v35]\n"
+        "                Text(\n"
+        "                    text = \"当前剧目\",\n")
+    save43(p43, u43, ["shareInvite"])
+    print("[59v43] patched ui part 3 " + UI)
+
+MAN = "app/src/main/AndroidManifest.xml"
+p43, m43 = load43(MAN)
+if "[59v43]" in m43:
+    for tok43 in ["VIBRATE", "harbox"]:
+        if tok43 not in m43:
+            die43(MAN + " 已有 [59v43] 但缺 " + tok43)
+    print("[59v43] 已应用，跳过 " + MAN)
+else:
+    m43 = rep43(m43, "Manifest VIBRATE",
+        "    <uses-permission android:name=\"android.permission.RECORD_AUDIO\" /> <!-- [48v1] -->\n",
+        "    <uses-permission android:name=\"android.permission.RECORD_AUDIO\" /> <!-- [48v1] -->\n"
+        "    <uses-permission android:name=\"android.permission.VIBRATE\" /> <!-- [59v43] 拍一拍短震 -->\n")
+    m43 = rep43(m43, "Manifest watch-room deep link alias",
+        "        <activity android:name=\".ui.WatchRoomActivity\" android:exported=\"false\" android:windowSoftInputMode=\"adjustResize\" /> <!-- [59v1][59v38] -->\n",
+        "        <activity android:name=\".ui.WatchRoomActivity\" android:exported=\"false\" android:windowSoftInputMode=\"adjustResize\" /> <!-- [59v1][59v38] -->\n"
+        "        <activity-alias android:name=\".ui.WatchRoomActivityAlias\" android:targetActivity=\".ui.WatchRoomActivity\" android:exported=\"true\"> <!-- [59v43] 邀请链接 harbox://watch-room 可打开；别动上行，v38 锚点认它 -->\n"
+        "            <intent-filter>\n"
+        "                <action android:name=\"android.intent.action.VIEW\" />\n"
+        "                <category android:name=\"android.intent.category.DEFAULT\" />\n"
+        "                <category android:name=\"android.intent.category.BROWSABLE\" />\n"
+        "                <data android:scheme=\"harbox\" android:host=\"watch-room\" />\n"
+        "            </intent-filter>\n"
+        "        </activity-alias>\n")
+    save43(p43, m43, ["[59v43]", "VIBRATE", "harbox"])
+    print("[59v43] patched " + MAN)
+print("[59v43] OK")
+PYEOF43G
