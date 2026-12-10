@@ -29821,3 +29821,257 @@ grep -q 'localTier(it) >= 0' "$PAGE" || die "[49v55] 收尾：剧库页本地回
 grep -q 'type.contains("古装")' "$BRIDGE" || die "[49v55] 收尾：桥接裸词长剧表缺失"
 grep -q 'when (shortDramaTier(v.type.orEmpty(), "", title, remark, fromDramaSource))' "$BRIDGE" && die "[49v55] 收尾：旧空 cls 分类调用还在"
 info "[49v55] 再检查审计 P1/P2-1 修完成"
+
+# === 49 v56 搜索层修复（2026-12-10 用户定“修”，再检查审计 P1×4＋P2-6/P2-8）：P1-1 返回键关不掉层（全文件无 BackHandler）；P1-2 换词 500ms 防抖窗口内旧结果滞留（effect 先 delay 再清结果）；P1-3 搜索不回顶、共用滚动位污染回库位置（只有一个 listState，v53“滚动原样回来”逐字不成立）；P1-4 空态“清除搜索”不清层（只清关键词）；P2-5 清空叉/退格删空不关层；P2-6 顶栏“归类”入口层内未隐藏（点开 Dialog 关后 reloadSources 改写剧库并回顶）；P2-8 取消回库可能误触分页（回库瞬间仍在底部即 loadMore）。修法：BackHandler(enabled = searchOpen) 关层（import 补 androidx.activity.compose.BackHandler，主体 RecordsPage/ConfigManagePage 同款先例）；effect 进 delay 前先清 serverOutcome/searchProgress、searching 置 true（网格立刻切波浪头，不再走旧终包分支）；开层时存剧库滚位（只在 false→true 的 transition 存一次）、新搜 scrollToItem(0)、关层恢复保存的滚位（同一 listState，不另起滚动状态）；“取消”/返回键/清除搜索/清空叉/退格删空共用同一关层出口 closeSearchLayer；顶栏“归类”层内不画；scrollTopToken 回顶加 !searchOpen 守卫（层内不 yank）；回库后 1 秒内抑制 loadMore（时间窗标志位，不改分页本身逻辑）。v44–v55 口径一字不动；P2-7 本地回落保留（v44/v46 既有设计，用户未定改）、P2-9/P2-10 不动。 ===
+
+python3 <<'PYEOF49V56'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v56] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+
+# ===== 56 P1-1: BackHandler import（主体同款先例：RecordsPage.kt:4、ConfigManagePage.kt:4） =====
+rep(PAGE, '''import android.content.Intent
+import androidx.compose.foundation.background''', '''import android.content.Intent
+import androidx.activity.compose.BackHandler // [49v56] P1-1：层开时返回键先关层，主体同款 import 在 RecordsPage 与 ConfigManagePage
+import androidx.compose.foundation.background''', "56 BackHandler import")
+
+# ===== 56 P1-3/P2-8: 滚动位保存状态＋开/关层 helper（放在 searchOpen/lastSearchRequest 声明之后，首次使用之前） =====
+rep(PAGE, '''    var lastSearchRequest by remember { mutableStateOf(0) } // [49v51] effect 已消费的触发器值''', '''    var lastSearchRequest by remember { mutableStateOf(0) } // [49v51] effect 已消费的触发器值
+    // [49v56] 搜索层滚动位保存/恢复（P1-3）：剧库与搜索共用一个 listState，进搜前存剧库滚位、出搜时恢复；
+    // 另起滚动状态会破坏现有接线（分页 endReached、回顶 scrollTopToken 都读同一个 listState），所以只存两个 Int。
+    var savedLibraryScrollIndex by remember { mutableStateOf(0) }
+    var savedLibraryScrollOffset by remember { mutableStateOf(0) }
+    var suppressLoadMoreUntil by remember { mutableStateOf(0L) } // [49v56] 回库分页抑制截止（ms，P2-8：恢复滚位后 1 秒内不触发 loadMore）
+
+    // [49v56] 开搜索层：只在 false→true 的 transition 存一次剧库滚位，层内继续输字不覆盖。
+    fun openSearchLayer() {
+        if (!searchOpen) {
+            savedLibraryScrollIndex = listState.firstVisibleItemIndex
+            savedLibraryScrollOffset = listState.firstVisibleItemScrollOffset
+            searchOpen = true
+        }
+    }
+
+    // [49v56] 关搜索层回剧库（P1-1/P1-4/P2-5 共用同一出口）：清关键词、关层、收键盘、恢复进搜前保存的
+    // 剧库滚位；恢复后 1 秒内抑制分页（P2-8）。scrollToItem 是挂起函数，走 scope 协程；保存的下标按当前
+    // 列表长度钳制（搜中剧库被初始加载替换过时防越界）；列表为空时不滚（本来就在顶，网格也未挂载）。
+    fun closeSearchLayer() {
+        searchQuery = ""
+        searchOpen = false
+        focusManager.clearFocus()
+        suppressLoadMoreUntil = System.currentTimeMillis() + 1000L
+        if (dramaItems.isNotEmpty()) {
+            val restoreIndex = savedLibraryScrollIndex.coerceIn(0, (dramaItems.size - 1).coerceAtLeast(0))
+            scope.launch { listState.scrollToItem(restoreIndex, savedLibraryScrollOffset) }
+        }
+    }''', "56 scroll save state + open/close helpers")
+
+# ===== 56 P1-3: 修正 v53 注释里“滚动位置一字不动”的旧说法（审计已证伪：旧实现靠共用 state 原样） =====
+rep(PAGE, '''    // 不画、剧库分支不进，搜完点“取消”清关键词即回原剧库列表，原选中源/分类/滚动位置一字不动。''', '''    // 不画、剧库分支不进，搜完点“取消”清关键词即回原剧库列表，原选中源/分类/滚动位置一字不动。
+    // [49v56] “滚动位置一字不动”是靠开层存位/关层恢复实现的（P1-3，见 openSearchLayer/closeSearchLayer），不是靠共用 state 原样——审计已证伪旧说法。''', "56 searchOpen comment correction")
+
+# ===== 56 P2-8: 回库 1 秒内抑制分页（只改触发条件，不改 loadMore 本身） =====
+rep(PAGE, '''    LaunchedEffect(endReached, dramaItems.size, active) {
+        if (active && endReached && searchQuery.isBlank()) loadMore() // [49v44] 搜索时停分页
+    }''', '''    LaunchedEffect(endReached, dramaItems.size, active) {
+        if (active && endReached && searchQuery.isBlank() && System.currentTimeMillis() >= suppressLoadMoreUntil) loadMore() // [49v44] 搜索时停分页；[49v56] 回库 1 秒内不触发（P2-8：恢复滚位后仍在底部时，关层那一下不许多拉一页）
+    }''', "56 pagination suppression window")
+
+# ===== 56 P1-2/P1-3: effect 进 delay 前先清旧结果＋新搜回顶 =====
+rep(PAGE, '''        val immediate = searchRequest != lastSearchRequest // [49v51] 显式点搜索键/回车/放大镜：跳过 500ms 防抖立刻重搜
+        lastSearchRequest = searchRequest
+        if (!immediate) delay(500)
+        val gen = ++searchGen
+        searching = true
+        searchProgress = null''', '''        // [49v56] P1-2：进防抖等待前先清旧结果——换词半秒内旧结果不再滞留；searching 置 true 让网格立刻切到
+        // 波浪头＋流式空态，不再走旧 outcome 的终包分支。空关键词分支不走这里（上行已 return），触发器照旧消费。
+        serverOutcome = null
+        searchProgress = null
+        searching = true
+        // [49v56] P1-3：新搜回顶（共用 listState，搜前滚位已在开层时保存，见 openSearchLayer）；
+        // 网格未挂载（结果为空出空态）时不滚，本来就在顶。
+        if (visibleItems.isNotEmpty()) listState.scrollToItem(0)
+        val immediate = searchRequest != lastSearchRequest // [49v51] 显式点搜索键/回车/放大镜：跳过 500ms 防抖立刻重搜
+        lastSearchRequest = searchRequest
+        if (!immediate) delay(500)
+        val gen = ++searchGen
+        searching = true
+        searchProgress = null''', "56 effect entry clear + scroll to top")
+
+# ===== 56 P1-3 附带：scrollTopToken 回顶在层内不 yank 搜索网格 =====
+rep(PAGE, '''    // [49v36] 切源/切分类/切筛选加载成功后回顶。
+    LaunchedEffect(scrollTopToken) {
+        if (scrollTopToken > 0 && dramaItems.isNotEmpty()) {
+            listState.scrollToItem(0)
+        }
+    }''', '''    // [49v36] 切源/切分类/切筛选加载成功后回顶。
+    // [49v56] 层内不回顶（P1-3 附带：初始加载/归类 reload 成功时 scrollTopToken++，原来会把搜索中的网格 yank 到顶；归类入口已在层内隐藏，初始加载仍可能撞上）。
+    LaunchedEffect(scrollTopToken) {
+        if (scrollTopToken > 0 && dramaItems.isNotEmpty() && !searchOpen) {
+            listState.scrollToItem(0)
+        }
+    }''', "56 scrollTopToken layer guard")
+
+# ===== 56 P1-1: BackHandler 关层（放在 applySources 之前，LaunchedEffect 堆之后） =====
+rep(PAGE, '''    // [49v40] 31/32 源列表落地统一口径：当前选中源还在就保持（内容不动）；''', '''    // [49v56] P1-1：层开时按系统返回先关层回剧库，不退页（BackHandler 优先于 MainScreen 的返回处理；
+    // 主体同款先例：RecordsPage.kt:102、ConfigManagePage.kt:131 均用 BackHandler(enabled = …) 拦截层内返回）。
+    BackHandler(enabled = searchOpen) { closeSearchLayer() }
+
+    // [49v40] 31/32 源列表落地统一口径：当前选中源还在就保持（内容不动）；''', "56 BackHandler close layer")
+
+# ===== 56 P2-6: 顶栏“归类”入口层内隐藏 =====
+rep(PAGE, '''        actions = {
+            // [49v6] “竖屏”按钮已删（tab 本身已是 feed 入口，冗余；用户 2026-11-29 11:19 定为 bug），只留“归类”。
+            TextButton(onClick = { showClassify = true }) {
+                Text("归类")
+            }
+        },''', '''        actions = {
+            // [49v6] “竖屏”按钮已删（tab 本身已是 feed 入口，冗余；用户 2026-11-29 11:19 定为 bug），只留“归类”。
+            // [49v56] P2-6：层内不画“归类”（点开归类 Dialog 关后 reloadSources 会改写 dramaItems 并回顶，干扰层内滚动与结果）。
+            if (!searchOpen) {
+                TextButton(onClick = { showClassify = true }) {
+                    Text("归类")
+                }
+            }
+        },''', "56 classify hidden in layer")
+
+# ===== 56 P1-4/P2-5: 搜索行注释更新（清空叉只清字不关层已是旧说法） =====
+rep(PAGE, '''            // [49v53] 搜索层入口行：输字即开层（onQueryChange 非空置 searchOpen），层开时右端出“取消”；
+            // 点取消清关键词即关层回剧库（effect 空关键词分支清服务端结果）；清空叉只清字不关层，层内留“输入关键词”提示。''', '''            // [49v53] 搜索层入口行：输字即开层（onQueryChange 非空置 searchOpen），层开时右端出“取消”；
+            // 点取消清关键词即关层回剧库（effect 空关键词分支清服务端结果）。
+            // [49v56] P1-4/P2-5：清空叉与退格删空也关层回库（与“取消”同一出口 closeSearchLayer），不再留空白搜索层；
+            // 开层时先存剧库滚位（openSearchLayer），关层时恢复（P1-3）。''', "56 search row comment")
+
+# ===== 56 P2-5: onQueryChange 删空即关层；onSearch 开层走 openSearchLayer（存位） =====
+rep(PAGE, '''                    onQueryChange = { searchQuery = it; if (it.isNotBlank()) searchOpen = true },''', '''                    onQueryChange = { searchQuery = it; if (it.isNotBlank()) openSearchLayer() else if (searchOpen) closeSearchLayer() }, // [49v56] 删空即关层——清空叉与退格删空都走 onQueryChange 空串''', "56 onQueryChange close on blank")
+
+rep(PAGE, '''                    onSearch = { if (searchKeyword.isNotBlank()) { searchOpen = true; searchRequest++ }; focusManager.clearFocus() }, // [49v51] 键盘搜索键/回车：非空即递增触发器立刻重搜，旧实现只收键盘''', '''                    onSearch = { if (searchKeyword.isNotBlank()) { openSearchLayer(); searchRequest++ }; focusManager.clearFocus() }, // [49v51] 键盘搜索键/回车：非空即递增触发器立刻重搜，旧实现只收键盘''', "56 onSearch open via helper")
+
+# ===== 56 P1-4/P1-3: “取消”走同一关层出口 =====
+rep(PAGE, '''                if (searchOpen) {
+                    TextButton(onClick = { searchQuery = ""; searchOpen = false; focusManager.clearFocus() }) {
+                        Text("取消")
+                    }
+                }''', '''                if (searchOpen) {
+                    TextButton(onClick = { closeSearchLayer() }) { // [49v56] 取消走同一关层出口（P1-3 恢复滚位＋P2-8 抑制分页）
+                        Text("取消")
+                    }
+                }''', "56 cancel via closeSearchLayer")
+
+# ===== 56 P1-4: 空态“清除搜索”同步关层 =====
+rep(PAGE, '''                        TextButton(onClick = { searchQuery = "" }) {
+                            Text("清除搜索")
+                        }''', '''                        TextButton(onClick = { closeSearchLayer() }) { // [49v56] P1-4：清关键词同时关层回剧库，与“取消”一致
+                            Text("清除搜索")
+                        }''', "56 clear-search closes layer")
+
+# ===== post-asserts =====
+if "[49v56]" not in texts[PAGE]:
+    fail("post-assert page marker missing")
+if "import androidx.activity.compose.BackHandler" not in texts[PAGE]:
+    fail("post-assert BackHandler import missing")
+if "BackHandler(enabled = searchOpen) { closeSearchLayer() }" not in texts[PAGE]:
+    fail("post-assert BackHandler close missing")
+if "fun openSearchLayer()" not in texts[PAGE]:
+    fail("post-assert openSearchLayer missing")
+if "fun closeSearchLayer()" not in texts[PAGE]:
+    fail("post-assert closeSearchLayer missing")
+if "savedLibraryScrollIndex = listState.firstVisibleItemIndex" not in texts[PAGE]:
+    fail("post-assert scroll save missing")
+if "scrollToItem(restoreIndex, savedLibraryScrollOffset)" not in texts[PAGE]:
+    fail("post-assert scroll restore missing")
+if "System.currentTimeMillis() >= suppressLoadMoreUntil" not in texts[PAGE]:
+    fail("post-assert pagination suppression missing")
+if "if (visibleItems.isNotEmpty()) listState.scrollToItem(0)" not in texts[PAGE]:
+    fail("post-assert search scroll-to-top missing")
+if "if (scrollTopToken > 0 && dramaItems.isNotEmpty() && !searchOpen) {" not in texts[PAGE]:
+    fail("post-assert scrollTopToken layer guard missing")
+if '''if (!searchOpen) {
+                TextButton(onClick = { showClassify = true })''' not in texts[PAGE]:
+    fail("post-assert classify hidden missing")
+if texts[PAGE].count("searchOpen = true") != 1:
+    fail("post-assert searchOpen = true must occur exactly once (inside openSearchLayer)")
+if texts[PAGE].count("searchOpen = false") != 1:
+    fail("post-assert searchOpen = false must occur exactly once (inside closeSearchLayer)")
+if texts[PAGE].count('searchQuery = ""') != 1:
+    fail('post-assert searchQuery = "" must occur exactly once (inside closeSearchLayer)')
+if 'onQueryChange = { searchQuery = it; if (it.isNotBlank()) searchOpen = true }' in texts[PAGE]:
+    fail("post-assert old onQueryChange still present")
+if 'TextButton(onClick = { searchQuery = ""; searchOpen = false; focusManager.clearFocus() })' in texts[PAGE]:
+    fail("post-assert old cancel button still present")
+if 'TextButton(onClick = { searchQuery = "" })' in texts[PAGE]:
+    fail("post-assert old clear-search button still present")
+if "if (scrollTopToken > 0 && dramaItems.isNotEmpty()) {" in texts[PAGE]:
+    fail("post-assert unguarded scrollTopToken still present")
+if "if (active && endReached && searchQuery.isBlank()) loadMore()" in texts[PAGE]:
+    fail("post-assert unsuppressed pagination still present")
+eff = texts[PAGE][texts[PAGE].find("LaunchedEffect(searchKeyword, searchRequest)"):]
+eff = eff[:eff.find("    // [49v36]")]
+seg = eff[eff.find("return@LaunchedEffect"):eff.find("delay(500)")]
+if "serverOutcome = null" not in seg:
+    fail("post-assert effect must clear serverOutcome before delay(500)")
+if "searchProgress = null" not in seg:
+    fail("post-assert effect must clear searchProgress before delay(500)")
+if "searching = true" not in seg:
+    fail("post-assert effect must set searching = true before delay(500)")
+if "listState.scrollToItem(0)" not in seg:
+    fail("post-assert effect must scroll to top before delay(500)")
+if "var searchOpen by rememberSaveable" not in texts[PAGE]:
+    fail("post-assert v53 search layer missing")
+if "searchAllDrama(searchKeyword" not in texts[PAGE]:
+    fail("post-assert search effect call missing")
+if "outcome.items + outcome.maybeItems" not in texts[PAGE]:
+    fail("post-assert v50 merged final package missing")
+if "localTier(it) >= 0" not in texts[PAGE]:
+    fail("post-assert v55 local tier gate missing")
+if "outcome.droppedTotal > 0" not in texts[PAGE]:
+    fail("post-assert v54 clean-empty no-fallback missing")
+if "LinearWavyProgressIndicator" not in texts[PAGE]:
+    fail("post-assert v49 wave progress missing")
+if "!!" in texts[PAGE]:
+    fail("post-assert bare !! present in page")
+
+for key, text in texts.items():
+    p = pathlib.Path(key)
+    if p.read_text(encoding="utf-8") != text:
+        p.write_text(text, encoding="utf-8", newline=chr(10))
+print("[49v56] applied to " + str(len(texts)) + " files")
+PYEOF49V56
+PAGE="app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+grep -q "49v56" "$PAGE" || die "[49v56] 收尾：剧库页标记缺失"
+grep -q 'import androidx.activity.compose.BackHandler' "$PAGE" || die "[49v56] 收尾：BackHandler import 缺失"
+grep -q 'BackHandler(enabled = searchOpen) { closeSearchLayer() }' "$PAGE" || die "[49v56] 收尾：BackHandler 关层缺失"
+grep -q 'fun openSearchLayer()' "$PAGE" || die "[49v56] 收尾：openSearchLayer 缺失"
+grep -q 'fun closeSearchLayer()' "$PAGE" || die "[49v56] 收尾：closeSearchLayer 缺失"
+grep -q 'savedLibraryScrollIndex = listState.firstVisibleItemIndex' "$PAGE" || die "[49v56] 收尾：滚动位保存缺失"
+grep -q 'scrollToItem(restoreIndex, savedLibraryScrollOffset)' "$PAGE" || die "[49v56] 收尾：滚动位恢复缺失"
+grep -q 'System.currentTimeMillis() >= suppressLoadMoreUntil' "$PAGE" || die "[49v56] 收尾：回库分页抑制缺失"
+grep -q 'if (visibleItems.isNotEmpty()) listState.scrollToItem(0)' "$PAGE" || die "[49v56] 收尾：新搜回顶缺失"
+[ "$(grep -c 'searchOpen = true' "$PAGE")" = "1" ] || die "[49v56] 收尾：searchOpen = true 必须唯一（openSearchLayer 内）"
+[ "$(grep -c 'searchOpen = false' "$PAGE")" = "1" ] || die "[49v56] 收尾：searchOpen = false 必须唯一（closeSearchLayer 内）"
+grep -q 'TextButton(onClick = { searchQuery = "" })' "$PAGE" && die "[49v56] 收尾：旧清除搜索按钮还在"
+grep -q 'if (scrollTopToken > 0 && dramaItems.isNotEmpty()) {' "$PAGE" && die "[49v56] 收尾：未加守卫的 scrollTopToken 回顶还在"
+grep -q 'if (active && endReached && searchQuery.isBlank()) loadMore()' "$PAGE" && die "[49v56] 收尾：未抑制的分页触发还在"
+info "[49v56] 搜索层修复完成"
