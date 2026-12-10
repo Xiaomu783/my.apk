@@ -57,6 +57,7 @@
 # [59v56] 入口页已约卡片改弹窗（2026-12-10 用户定稿）：入口页主体撤掉 v46 已约卡片，顶栏右上角加“已约”入口（已选约定建房时显示“已约·已选”），点开 AlertDialog 看已约详情（对方、剧名·集数、时间、约定房强制私密说明）+“为这次约定建房”按钮（点后 appointmentBuild=true、切创建页、关弹窗；已选时按钮只关弹窗，弹窗内“取消选择”可反选）；appointmentBuild 锁公开开关与建房 appointment 传参逻辑不动；后端不动。
 # [59v57] 已约弹窗取消建房按钮、到时间看提示进房（2026-12-10 用户定稿）：已约弹窗只剩详情加关闭，appointmentBuild（变量、公开开关锁、入口建房约定房传参）随建房按钮一起撤掉；到时间彩蛋/提醒的“进入播放”才是进房入口——已在房内直接进播放，未进房时发起人当场建约定房（强制私密只容两人、被约人昵称占席，本机正在看同一部才带当前集与位置起播，否则空房进大厅去选剧），被约人没有房码时不建重复房、只提示等房主分享房码；入口页也挂彩蛋弹屏，大厅到时间提醒卡加“进入播放”按钮；大厅主体已约卡也撤掉，改右上角“已约”入口点开弹窗（卡片原文案与进入播放/取消约定按钮都在弹窗里），入口页和大厅两处已约都不占页面主体；后端不动。
 # [59v58] 大厅内容多了滑不动修复（2026-12-10 用户报）：大厅外层 Column 一直没 verticalScroll，v32/v33 定稿的“一页看完”假设已被 v47 人数卡、v49/v50 被约人/轮换凭证行、v43/v57 提醒卡撑破，底部进入播放/退出/解散按钮被顶出屏且滑不到；外层加 verticalScroll（已 import），聊天卡 weight(1f) 改固定高 420dp（滚动列里 weight 无界会量错，内层 LazyColumn 自己滑），入口页早已有 verticalScroll 不动；后端不动。
+# [59v59] 长按头像操作卡收小（2026-12-10 用户报卡太大、字太小）：旧 AlertDialog 默认宽（屏宽-48dp，360dp 屏上 312dp）、行文字 14sp 居中、关闭缩右下角；改 Dialog + 264dp 窄卡、圆角 16dp 与大厅列表卡一致、行高 48dp、标题 titleMedium 16sp SemiBold、行 bodyLarge 16sp、图标+文字左对齐、关闭放底部通栏 Button（48dp 高，与大厅底部按钮同高）；拍一拍/静音/勿扰/约看/转房主行与本人不带拍一拍的规则不变；后端不动。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -11338,3 +11339,56 @@ else:
 print("[59v58] ui OK")
 print("[59v58] OK")
 PYEOF58
+
+
+python3 - <<'PYEOF59'
+import pathlib, sys
+def die59(m):
+    print("[59v59] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load59(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die59("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep59(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die59(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save59(path, text, required, absent):
+    for token in required:
+        if token not in text:
+            die59("写入后缺 " + token + " in " + str(path))
+    for token in absent:
+        if token in text:
+            die59("写入后仍有 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+q59, u59 = load59(UI)
+if "[59v59]" in u59:
+    for tok59 in ["WatchMemberActionRow", "Modifier.width(264.dp), // [59v59]", "Icons.Filled.Vibration", "Icons.Filled.VolumeOff", "Icons.Filled.NotificationsOff", "Icons.Filled.Event", "Icons.Filled.SwapHoriz", "import androidx.compose.ui.window.Dialog"]:
+        if tok59 not in u59:
+            die59("已有 [59v59] 但缺 " + tok59)
+    for gone59 in ["confirmButton = {\n            TextButton(onClick = onDismiss) { Text(\"关闭\") }"]:
+        if gone59 in u59:
+            die59("已有 [59v59] 但仍有 " + gone59)
+    print("[59v59] 已应用，跳过 " + UI)
+else:
+    u59 = rep59(u59, "图标 import",
+        "import androidx.compose.material3.AlertDialog\n",
+        "import androidx.compose.material.icons.Icons\nimport androidx.compose.material.icons.filled.Event\nimport androidx.compose.material.icons.filled.NotificationsOff\nimport androidx.compose.material.icons.filled.SwapHoriz\nimport androidx.compose.material.icons.filled.Vibration\nimport androidx.compose.material.icons.filled.VolumeOff\nimport androidx.compose.material3.AlertDialog\n")
+    u59 = rep59(u59, "ImageVector import",
+        "import androidx.compose.ui.graphics.SolidColor\n",
+        "import androidx.compose.ui.graphics.SolidColor\nimport androidx.compose.ui.graphics.vector.ImageVector\n")
+    u59 = rep59(u59, "Dialog import",
+        "import androidx.compose.ui.text.withStyle\n",
+        "import androidx.compose.ui.text.withStyle\nimport androidx.compose.ui.window.Dialog\n")
+    u59 = rep59(u59, "操作卡收小",
+        "// [59v52] 长按头像操作卡：只放已有动作（拍一拍/静音/勿扰/约看/转房主），不新发明；本人不带拍一拍（沿用原有定稿，静音/约看/转房主同样只对他人）\n@Composable\nprivate fun WatchMemberActionCard(\n    state: WatchRoomState,\n    member: WatchMember,\n    onDismiss: () -> Unit,\n    onSchedule: ((WatchMember) -> Unit)? = null,\n) {\n    val context = LocalContext.current\n    val isSelf = member.memberId == state.selfId\n    AlertDialog(\n        onDismissRequest = onDismiss,\n        title = {\n            Text(\n                text = member.nickname +\n                    if (isSelf) \"（我）\" else \"\" +\n                    if (member.isOwner) \" · 房主\" else \"\",\n                maxLines = 1,\n                overflow = TextOverflow.Ellipsis,\n            )\n        },\n        text = {\n            Column {\n                if (!isSelf) {\n                    TextButton(\n                        onClick = { WatchRoomManager.sendNudge(member.memberId); onDismiss() },\n                        modifier = Modifier.fillMaxWidth(),\n                    ) { Text(\"拍一拍\") }\n                    TextButton(\n                        onClick = { WatchRoomManager.toggleMuteMember(member.memberId); onDismiss() },\n                        modifier = Modifier.fillMaxWidth(),\n                    ) { Text(if (WatchRoomManager.isMemberMuted(member.memberId)) \"已静音\" else \"静音\") }\n                }\n                TextButton(\n                    onClick = { WatchRoomManager.setDnd(context, !state.dndEnabled); onDismiss() },\n                    modifier = Modifier.fillMaxWidth(),\n                ) { Text(if (state.dndEnabled) \"勿扰开\" else \"勿扰\") }\n                if (!isSelf && onSchedule != null) {\n                    TextButton(\n                        onClick = { onSchedule(member); onDismiss() },\n                        modifier = Modifier.fillMaxWidth(),\n                    ) { Text(\"约看\") }\n                }\n                if (state.isOwner && member.online && !isSelf) {\n                    TextButton(\n                        onClick = { WatchRoomManager.transferOwner(member.memberId); onDismiss() },\n                        modifier = Modifier.fillMaxWidth(),\n                    ) { Text(\"转房主\") }\n                }\n            }\n        },\n        confirmButton = {\n            TextButton(onClick = onDismiss) { Text(\"关闭\") }\n        },\n    )\n}\n",
+        "// [59v52] 长按头像操作卡：只放已有动作（拍一拍/静音/勿扰/约看/转房主），不新发明；本人不带拍一拍（沿用原有定稿，静音/约看/转房主同样只对他人）\n// [59v59] 操作卡收小：旧 AlertDialog 默认宽（屏宽-48dp）、行文字 14sp 居中、关闭缩右下角，白卡占大半屏且字小；改 Dialog + 264dp 窄卡、圆角 16dp 与大厅列表卡一致、行高 48dp、图标+文字左对齐、关闭放底部通栏按钮；行与本人规则不变\n@Composable\nprivate fun WatchMemberActionRow( // [59v59] 操作卡行：图标+文字左对齐，整行可点\n    icon: ImageVector,\n    label: String,\n    onClick: () -> Unit,\n) {\n    Row(\n        modifier = Modifier\n            .fillMaxWidth()\n            .height(48.dp) // [59v59] 行高 48dp 不变\n            .clickable(onClick = onClick),\n        verticalAlignment = Alignment.CenterVertically,\n    ) {\n        Icon(\n            imageVector = icon,\n            contentDescription = null,\n            tint = MaterialTheme.colorScheme.onSurfaceVariant,\n            modifier = Modifier.size(20.dp),\n        )\n        Spacer(Modifier.width(12.dp))\n        Text(\n            text = label,\n            style = MaterialTheme.typography.bodyLarge, // [59v59] 行文字 16sp，与成员昵称同档\n            color = MaterialTheme.colorScheme.onSurface,\n            maxLines = 1,\n            overflow = TextOverflow.Ellipsis,\n        )\n    }\n}\n\n@Composable\nprivate fun WatchMemberActionCard(\n    state: WatchRoomState,\n    member: WatchMember,\n    onDismiss: () -> Unit,\n    onSchedule: ((WatchMember) -> Unit)? = null,\n) {\n    val context = LocalContext.current\n    val isSelf = member.memberId == state.selfId\n    Dialog(onDismissRequest = onDismiss) {\n        Surface(\n            shape = RoundedCornerShape(16.dp), // [59v59] 与大厅列表卡圆角一致，见 59v33 定稿\n            color = MaterialTheme.colorScheme.surfaceContainer,\n            modifier = Modifier.width(264.dp), // [59v59] 窄卡，不占半屏宽\n        ) {\n            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {\n                Text(\n                    text = member.nickname +\n                        if (isSelf) \"（我）\" else \"\" +\n                        if (member.isOwner) \" · 房主\" else \"\",\n                    style = MaterialTheme.typography.titleMedium, // [59v59] 标题 16sp SemiBold，不小于行文字\n                    fontWeight = FontWeight.SemiBold,\n                    color = MaterialTheme.colorScheme.onSurface,\n                    maxLines = 1,\n                    overflow = TextOverflow.Ellipsis,\n                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 4.dp),\n                )\n                if (!isSelf) {\n                    WatchMemberActionRow( // [59v59]\n                        icon = Icons.Filled.Vibration,\n                        label = \"拍一拍\",\n                        onClick = { WatchRoomManager.sendNudge(member.memberId); onDismiss() },\n                    )\n                    WatchMemberActionRow( // [59v59]\n                        icon = Icons.Filled.VolumeOff,\n                        label = if (WatchRoomManager.isMemberMuted(member.memberId)) \"已静音\" else \"静音\",\n                        onClick = { WatchRoomManager.toggleMuteMember(member.memberId); onDismiss() },\n                    )\n                }\n                WatchMemberActionRow( // [59v59]\n                    icon = Icons.Filled.NotificationsOff,\n                    label = if (state.dndEnabled) \"勿扰开\" else \"勿扰\",\n                    onClick = { WatchRoomManager.setDnd(context, !state.dndEnabled); onDismiss() },\n                )\n                if (!isSelf && onSchedule != null) {\n                    WatchMemberActionRow( // [59v59]\n                        icon = Icons.Filled.Event,\n                        label = \"约看\",\n                        onClick = { onSchedule(member); onDismiss() },\n                    )\n                }\n                if (state.isOwner && member.online && !isSelf) {\n                    WatchMemberActionRow( // [59v59]\n                        icon = Icons.Filled.SwapHoriz,\n                        label = \"转房主\",\n                        onClick = { WatchRoomManager.transferOwner(member.memberId); onDismiss() },\n                    )\n                }\n                Spacer(Modifier.height(8.dp))\n                Button(\n                    onClick = onDismiss,\n                    modifier = Modifier\n                        .fillMaxWidth()\n                        .height(48.dp), // [59v59] 关闭放底部通栏按钮，不缩右下角小字\n                ) { Text(\"关闭\") }\n            }\n        }\n    }\n}\n")
+    save59(q59, u59, ["[59v59]", "WatchMemberActionRow", "Modifier.width(264.dp), // [59v59]", "Icons.Filled.Vibration", "Icons.Filled.VolumeOff", "Icons.Filled.NotificationsOff", "Icons.Filled.Event", "Icons.Filled.SwapHoriz", "import androidx.compose.ui.window.Dialog"], ["confirmButton = {\n            TextButton(onClick = onDismiss) { Text(\"关闭\") }"])
+    print("[59v59] patched ui " + UI)
+print("[59v59] ui OK")
+print("[59v59] OK")
+PYEOF59
