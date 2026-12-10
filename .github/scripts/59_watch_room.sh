@@ -59,6 +59,7 @@
 # [59v58] 大厅内容多了滑不动修复（2026-12-10 用户报）：大厅外层 Column 一直没 verticalScroll，v32/v33 定稿的“一页看完”假设已被 v47 人数卡、v49/v50 被约人/轮换凭证行、v43/v57 提醒卡撑破，底部进入播放/退出/解散按钮被顶出屏且滑不到；外层加 verticalScroll（已 import），聊天卡 weight(1f) 改固定高 420dp（滚动列里 weight 无界会量错，内层 LazyColumn 自己滑），入口页早已有 verticalScroll 不动；后端不动。
 # [59v59] 长按头像操作卡收小（2026-12-10 用户报卡太大、字太小）：旧 AlertDialog 默认宽（屏宽-48dp，360dp 屏上 312dp）、行文字 14sp 居中、关闭缩右下角；改 Dialog + 264dp 窄卡、圆角 16dp 与大厅列表卡一致、行高 48dp、标题 titleMedium 16sp SemiBold、行 bodyLarge 16sp、图标+文字左对齐、关闭放底部通栏 Button（48dp 高，与大厅底部按钮同高）；拍一拍/静音/勿扰/约看/转房主行与本人不带拍一拍的规则不变；后端不动。
 # [59v60] 点自己头像不弹临时小卡片（2026-12-10 用户报“圈的地方怎么还在”）：半屏成员条点自己头像会弹 selectedMember 小卡片（只有“关闭”一个按钮，拍一拍/静音/约看全被本人守卫挡掉，昵称/房主/已暂停在头像条与房间卡上已有，纯重复）；半屏头像 onClick 加本人守卫，memberId == state.selfId 时不打开，他人点开照常；长按操作卡、成员列表行、全屏头像行为不变；后端不动。
+# [59v61] 构建红修复（2026-12-10 CI 报 WatchRoomUi.kt:739-766）：入口页已约详情弹窗是全文件唯一没有 confirmButton 的 AlertDialog——v57 撤掉“为这次约定建房”确认按钮后只剩 dismissButton，而 M3 AlertDialog 的 confirmButton 无默认值，重载解析失败（None of the following candidates），连带 .let 无法推断 R、title/text/dismissButton 的 @Composable 调用全报；把“关闭”从 dismissButton 改放 confirmButton 槽，弹窗仍只剩详情加关闭、行为不变；其余 8 个 AlertDialog 本来就有 confirmButton，不动；后端不动。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -11437,3 +11438,46 @@ else:
 print("[59v60] ui OK")
 print("[59v60] OK")
 PYEOF60
+
+
+python3 - <<'PYEOF61'
+import pathlib, sys
+def die61(m):
+    print("[59v61] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load61(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die61("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep61(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die61(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save61(path, text, required, absent):
+    for token in required:
+        if token not in text:
+            die61("写入后缺 " + token + " in " + str(path))
+    for token in absent:
+        if token in text:
+            die61("写入后仍有 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+q61, u61 = load61(UI)
+if "[59v61]" in u61:
+    for tok61 in ["TextButton(onClick = { showAppointmentDialog = false }) { Text(\"关闭\") } // [59v61]"]:
+        if tok61 not in u61:
+            die61("已有 [59v61] 但缺 " + tok61)
+    if "dismissButton = {\n                    TextButton(onClick = { showAppointmentDialog = false })" in u61:
+        die61("已有 [59v61] 但仍有旧 dismissButton 关闭")
+    print("[59v61] 已应用，跳过 " + UI)
+else:
+    u61 = rep61(u61, "关闭放 confirmButton 槽",
+        "                dismissButton = {\n                    TextButton(onClick = { showAppointmentDialog = false }) { Text(\"关闭\") }\n",
+        "                confirmButton = {\n                    TextButton(onClick = { showAppointmentDialog = false }) { Text(\"关闭\") } // [59v61] 关闭放 confirmButton 槽（M3 AlertDialog confirmButton 必填、无默认值）\n")
+    save61(q61, u61, ["[59v61]", "confirmButton = {", "TextButton(onClick = { showAppointmentDialog = false }) { Text(\"关闭\") } // [59v61]"], ["dismissButton = {\n                    TextButton(onClick = { showAppointmentDialog = false })"])
+    print("[59v61] patched ui " + UI)
+print("[59v61] ui OK")
+print("[59v61] OK")
+PYEOF61
