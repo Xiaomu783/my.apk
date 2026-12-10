@@ -29250,3 +29250,184 @@ grep -q 'tapShowPause != null' "$FEED" || die "[49v52] 收尾：点按反馈大�
 grep -q 'DramaPlaybackUi.ERROR' "$FEED" || die "[49v52] 收尾：失败兜底 ERROR 块缺失"
 grep -q 'CircularProgressIndicator' "$FEED" || die "[49v52] 收尾：空页/队尾转圈或 import 缺失"
 info "[49v52] feed 双加载重叠修完成"
+
+# === 49 v53 搜索自成一页、但在当前页内完成（2026-12-10 用户提议：点击搜索自成一页，但就在现在页面完成，不跳页，这样就不会影响了）：审计结论——红红/表情两颗 chip 是同一行源 chips（ShortDramaPage 源 LazyRow，SubDramaBridge.loadDramaSources），第二行推荐/真人剧/漫剧/AI剧是选中源的分类（homeResult 的 classes），“推荐”是 selectedClass==null 的伪分类；搜“老牛”时图一网格是全源搜索结果（searchAllDrama 不看 selectedSource），不是红红源自己的列表，红红被选中只是巧合；图二点表情源后出“该源暂无内容”是剧库分支 dramaItems.isEmpty() && !searching——该源 home 回包 NONE 但 0 条，且当时 serverOutcome==null（关键词 rememberSaveable 恢复、服务端结果包 plain remember 丢失，搜完重进/切源窗口期）；图三点河马短剧（表情源的分类）后网格仍是“老牛”全源搜索结果——切分类只调 loadClass 写 dramaItems，不清 searchQuery，visibleItems 仍走搜索态。修法：搜索层与剧库层彻底分开——searchOpen 开关（rememberSaveable，初值随关键词）；输字即开层，层开时源/分类/筛选行不画、剧库骨架/无源/失败/暂无内容分支不进，visibleItems 在 outcome==null 时层内不再回落剧库列表；层内空态只出“输入关键词，搜全源短剧”/“正在搜索…”与原有搜索三分空态；点“取消”清关键词即关层，effect 空关键词分支清服务端结果，剧库选中源/分类/滚动原样回来；搜中切源/切分类的入口在层开时不存在，层关后一切照旧；桥接 searchAllDrama、v47 诊断、v48 主页链路、v49 波浪进度、v50 整形合并、v51 重搜触发器一字不动 ===
+
+python3 <<'PYEOF49V53'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v53] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+
+# ===== 53 search layer state: searchOpen lives apart from library state =====
+rep(PAGE, '''    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val focusManager = LocalFocusManager.current''', '''    var searchQuery by rememberSaveable { mutableStateOf("") }
+    // [49v53] 搜索自成一页、但在当前页内完成（不跳新页）：searchOpen 是搜索层开关，与剧库状态
+    // （selectedSource/selectedClass/filterSelect/dramaItems/loading）完全分开；层开时源/分类/筛选行
+    // 不画、剧库分支不进，搜完点“取消”清关键词即回原剧库列表，原选中源/分类/滚动位置一字不动。
+    var searchOpen by rememberSaveable { mutableStateOf(searchQuery.isNotBlank()) }
+    val focusManager = LocalFocusManager.current''', "53 search layer state")
+
+# ===== 53 visibleItems: no library fallback inside the search layer =====
+rep(PAGE, '''    val visibleItems = remember(dramaItems, searchKeyword, serverOutcome, searchProgress, searching) {
+        val outcome = serverOutcome
+        when {
+            searchKeyword.isBlank() -> dramaItems
+            searching -> searchProgress?.items.orEmpty() + searchProgress?.maybeItems.orEmpty() // [49v49] 流式已出条目
+            outcome == null -> localFiltered''', '''    val visibleItems = remember(dramaItems, searchKeyword, serverOutcome, searchProgress, searching, searchOpen) {
+        val outcome = serverOutcome
+        when {
+            searchKeyword.isBlank() -> dramaItems
+            searching -> searchProgress?.items.orEmpty() + searchProgress?.maybeItems.orEmpty() // [49v49] 流式已出条目
+            outcome == null -> if (searchOpen) emptyList() else localFiltered // [49v53] 搜索层内不回落剧库列表（未开搜前不漏剧库内容进来）''', "53 visibleItems no library fallback in layer")
+
+# ===== 53 search field row: typing opens the layer, Cancel closes it =====
+rep(PAGE, '''            // [49v44] 剧库搜索栏：复用主体 SearchField（胶囊、搜索图标、清空叉、回车收键盘），
+            // [49v45] 全源搜短剧：整个订阅源一起按剧名搜，只留短剧；切源/切分类不清空关键词，搜不到给空态。
+            SearchField(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                onSearch = { if (searchKeyword.isNotBlank()) searchRequest++; focusManager.clearFocus() }, // [49v51] 键盘搜索键/回车：非空即递增触发器立刻重搜，旧实现只收键盘
+                hint = "在剧库里搜短剧，输前两个字就行", // [49v46] 识别搜索提示
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .padding(start = 16.dp + navStart, end = 16.dp, top = 12.dp),
+            )''', '''            // [49v44] 剧库搜索栏：复用主体 SearchField（胶囊、搜索图标、清空叉、回车收键盘），
+            // [49v45] 全源搜短剧：整个订阅源一起按剧名搜，只留短剧；切源/切分类不清空关键词，搜不到给空态。
+            // [49v53] 搜索层入口行：输字即开层（onQueryChange 非空置 searchOpen），层开时右端出“取消”；
+            // 点取消清关键词即关层回剧库（effect 空关键词分支清服务端结果）；清空叉只清字不关层，层内留“输入关键词”提示。
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp + navStart, end = 16.dp, top = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SearchField(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it; if (it.isNotBlank()) searchOpen = true },
+                    onSearch = { if (searchKeyword.isNotBlank()) { searchOpen = true; searchRequest++ }; focusManager.clearFocus() }, // [49v51] 键盘搜索键/回车：非空即递增触发器立刻重搜，旧实现只收键盘
+                    hint = "在剧库里搜短剧，输前两个字就行", // [49v46] 识别搜索提示
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp),
+                )
+                if (searchOpen) {
+                    TextButton(onClick = { searchQuery = ""; searchOpen = false; focusManager.clearFocus() }) {
+                        Text("取消")
+                    }
+                }
+            }''', "53 search field row with Cancel")
+
+# ===== 53 hide library chrome while the search layer is open =====
+rep(PAGE, '''            if (sources.isNotEmpty()) {''', '''            if (!searchOpen && sources.isNotEmpty()) { // [49v53] 搜索层开时不画源行，点源切源只在剧库层发生''', "53 hide sources row in layer")
+rep(PAGE, '''            if (classes.isNotEmpty()) {''', '''            if (!searchOpen && classes.isNotEmpty()) { // [49v53] 搜索层开时不画分类行''', "53 hide classes row in layer")
+rep(PAGE, '''            val tid = selectedClass
+            if (tid != null && currentFilters.isNotEmpty()) {''', '''            val tid = selectedClass
+            if (!searchOpen && tid != null && currentFilters.isNotEmpty()) { // [49v53] 搜索层开时不画筛选行''', "53 hide filter rows in layer")
+
+# ===== 53 gate library branches: the search layer never falls into them =====
+rep(PAGE, '''                !loaded || loading -> LazyVerticalGrid(''', '''                !searchOpen && (!loaded || loading) -> LazyVerticalGrid(''', "53 gate skeleton branch")
+rep(PAGE, '''                sources.isEmpty() -> Box(''', '''                !searchOpen && sources.isEmpty() -> Box(''', "53 gate no-source branch")
+rep(PAGE, '''                dramaItems.isEmpty() && loadError != null -> Box(''', '''                !searchOpen && dramaItems.isEmpty() && loadError != null -> Box(''', "53 gate load-error branch")
+rep(PAGE, '''                dramaItems.isEmpty() && !searching -> Box(''', '''                // [49v53] 搜索层空态（只在层内出现，剧库分支到不了这里）：关键词为空等输入；已输词但服务端
+                // 结果包还没回（防抖/首搜窗口）显示“正在搜索…”，不再回落“该源暂无内容”（那是剧库列表空态）。
+                searchOpen && searchKeyword.isBlank() -> Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "输入关键词，搜全源短剧",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                searchOpen && !searching && serverOutcome == null -> Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "正在搜索…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                !searchOpen && dramaItems.isEmpty() && !searching -> Box(''', "53 layer empty states and gate library-empty branch")
+
+# ===== post-asserts =====
+if "[49v53]" not in texts[PAGE]:
+    fail("post-assert page v53 marker missing")
+if "var searchOpen by rememberSaveable" not in texts[PAGE]:
+    fail("post-assert searchOpen state missing")
+if 'Text("取消")' not in texts[PAGE]:
+    fail("post-assert Cancel button missing")
+if "if (searchOpen) emptyList() else localFiltered" not in texts[PAGE]:
+    fail("post-assert layer no-fallback arm missing")
+if 'text = "输入关键词，搜全源短剧"' not in texts[PAGE]:
+    fail("post-assert layer blank hint missing")
+if 'text = "正在搜索…"' not in texts[PAGE]:
+    fail("post-assert layer transient text missing")
+if "if (sources.isNotEmpty()) {" in texts[PAGE]:
+    fail("post-assert sources row not gated")
+if "if (classes.isNotEmpty()) {" in texts[PAGE]:
+    fail("post-assert classes row not gated")
+if "if (tid != null && currentFilters.isNotEmpty()) {" in texts[PAGE]:
+    fail("post-assert filter rows not gated")
+if "                !loaded || loading -> LazyVerticalGrid(" in texts[PAGE]:
+    fail("post-assert skeleton branch not gated")
+if "                sources.isEmpty() -> Box(" in texts[PAGE]:
+    fail("post-assert no-source branch not gated")
+if "                dramaItems.isEmpty() && loadError != null -> Box(" in texts[PAGE]:
+    fail("post-assert load-error branch not gated")
+if "                dramaItems.isEmpty() && !searching -> Box(" in texts[PAGE]:
+    fail("post-assert library-empty branch not gated")
+if "searchAllDrama(searchKeyword" not in texts[PAGE]:
+    fail("post-assert search effect call missing")
+if "searchRequest++" not in texts[PAGE]:
+    fail("post-assert v51 reseach trigger missing")
+if "LinearWavyProgressIndicator(" not in texts[PAGE]:
+    fail("post-assert v49 wavy progress missing")
+if "outcome.items + outcome.maybeItems" not in texts[PAGE]:
+    fail("post-assert v50 merged final package missing")
+if "!!" in texts[PAGE]:
+    fail("post-assert bare !! present")
+
+for key, text in texts.items():
+    p = pathlib.Path(key)
+    if p.read_text(encoding="utf-8") != text:
+        p.write_text(text, encoding="utf-8", newline="\n")
+print("[49v53] applied to " + str(len(texts)) + " files")
+PYEOF49V53
+PAGE="app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+grep -q "49v53" "$PAGE" || die "[49v53] 收尾：剧库页标记缺失"
+grep -q 'var searchOpen by rememberSaveable' "$PAGE" || die "[49v53] 收尾：搜索层开关缺失"
+grep -q 'Text("取消")' "$PAGE" || die "[49v53] 收尾：取消按钮缺失"
+grep -q 'if (sources.isNotEmpty()) {' "$PAGE" && die "[49v53] 收尾：源行未加层守卫"
+grep -q 'if (classes.isNotEmpty()) {' "$PAGE" && die "[49v53] 收尾：分类行未加层守卫"
+grep -q '                dramaItems.isEmpty() && !searching -> Box(' "$PAGE" && die "[49v53] 收尾：剧库暂无内容分支未加层守卫"
+grep -q 'searchAllDrama(searchKeyword' "$PAGE" || die "[49v53] 收尾：搜索调用缺失"
+grep -q 'LinearWavyProgressIndicator(' "$PAGE" || die "[49v53] 收尾：波浪进度条缺失"
+info "[49v53] 搜索自成一页（当前页内完成）修完成"
