@@ -52,6 +52,7 @@
 # [59v51] 构建红修复（CI 2026-12-10）：WatchRoomUi.kt 补 import androidx.compose.animation.core.animateFloat（InfiniteTransition.animateFloat 是扩展函数，无 import 致 2300-2340 unresolved + Cannot infer T 连锁）与 import com.github.avbox.osc.player.WatchEasterEgg（2284/2288 WatchEasterEgg/scheduleId/kind unresolved）；WatchRoomManager.kt applySnapshot 四行裸用 context 编译失败（CI 1644-1647，applySnapshot 无 context 参数），改包 AppContextHolder.context()?.let { context -> }，无 context 时跳过这四步、快照本身不受影响；后端不动。
 # [59v52] 头像昵称单行省略、房主标签跟昵称同行，长按头像弹操作卡，大厅撤邀请与密码卡（2026-12-10 用户定稿）：半屏成员条昵称改单行 Row（昵称 weight  ellipsis + 房主标签同行不换行，删房主/在线/离线第二行，离线仍由头像变淡表示）；WatchMemberActionCard 新卡只放已有动作（拍一拍/静音/勿扰/约看/转房主，本人不带拍一拍），半屏成员条/全屏右下成员行/收起后房主头像/成员列表行四处长按开卡，点按行为不变；WatchRoomLobby 撤“邀请朋友一起看”按钮与“房间密码”卡（改密声明行保留供 v46 守卫），后端 shareInvite/setRoomPassword 与逻辑保留不动；后端不动。
 # [59v53] 勿扰只自己可见，不广播给对方（2026-12-10 用户定稿）：Manager sendMemberStatus 不再带 dnd、parseMember 不再解析对方 dnd（恒 false，旧版发来的也忽略），WatchMember.dnd 字段保留恒 false；Ui memberStatusText 不再加“· 勿扰”后缀；自己这边 setDnd/dndEnabled/isNudgeSuppressed 与各处月亮按钮“勿扰开”全保留，拍一拍/消息仍只留红点不震动不亮屏不出声；后端不动（服务端 dnd 中继已无发送方，自然失效）。
+# [59v54] 大厅取消勿扰入口（2026-12-10 用户指大厅截图定稿）：WatchRoomLobby 顶栏 actions 删“勿扰/勿扰开”月亮按钮（大厅页右上角），WatchRoomPanel 头部删“勿扰/勿扰开”月亮按钮（房间卡，“一起看 <房码>”行；面板为大厅与全屏抽屉共用，两处同去），面板内因此闲置的 val context = LocalContext.current // [59v43] 一并删；半屏面板月亮、全屏成员面板月亮、长按头像操作卡月亮全保留（操作卡是唯一入口），selfDnd/dndEnabled/setDnd/isNudgeSuppressed 与拍一拍/消息只留红点逻辑全保留；后端不动。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -11036,3 +11037,50 @@ print("[59v53] manager OK")
 print("[59v53] ui OK")
 print("[59v53] OK")
 PYEOF53
+
+
+python3 - <<'PYEOF54'
+import pathlib, sys
+def die54(m):
+    print("[59v54] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load54(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die54("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep54(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die54(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save54(path, text, required, absent):
+    for token in required:
+        if token not in text:
+            die54("写入后缺 " + token + " in " + str(path))
+    for token in absent:
+        if token in text:
+            die54("写入后仍有 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+q54, u54 = load54(UI)
+if "[59v54]" in u54:
+    for tok54 in ["大厅右上角勿扰已撤", "房间卡头部勿扰已撤"]:
+        if tok54 not in u54:
+            die54("已有 [59v54] 但缺 " + tok54)
+    print("[59v54] 已应用，跳过 " + UI)
+else:
+    u54 = rep54(u54, "大厅顶栏去勿扰",
+        "        actions = {\n            TextButton(onClick = { WatchRoomManager.setDnd(context, !state.dndEnabled) }) { // [59v43] 大厅面板头部月亮\n                Text(if (state.dndEnabled) \"勿扰开\" else \"勿扰\")\n            }\n            if (state.connecting) {\n",
+        "        actions = {\n            // [59v54] 大厅右上角勿扰已撤（用户定稿）：入口只留长按头像操作卡，勿扰逻辑不动\n            if (state.connecting) {\n")
+    u54 = rep54(u54, "房间卡头部去勿扰",
+        "                    TextButton(onClick = { WatchRoomManager.setDnd(context, !state.dndEnabled) }) { // [59v43] 面板头部月亮\n                        Text(if (state.dndEnabled) \"勿扰开\" else \"勿扰\")\n                    }\n                    if (onClose != null) {\n",
+        "                    // [59v54] 房间卡头部勿扰已撤（用户定稿）：入口只留长按头像操作卡，勿扰逻辑不动\n                    if (onClose != null) {\n")
+    u54 = rep54(u54, "房间卡删闲置context",
+        "    var showMembers by rememberSaveable(state.roomCode) { mutableStateOf(false) }\n    val context = LocalContext.current // [59v43]\n    var scheduleTarget by remember { mutableStateOf<WatchMember?>(null) } // [59v43]\n",
+        "    var showMembers by rememberSaveable(state.roomCode) { mutableStateOf(false) }\n    var scheduleTarget by remember { mutableStateOf<WatchMember?>(null) } // [59v43]\n")
+    save54(q54, u54, ["[59v54]", "大厅右上角勿扰已撤", "房间卡头部勿扰已撤"], ["[59v43] 大厅面板头部月亮", "[59v43] 面板头部月亮"])
+    print("[59v54] patched ui " + UI)
+print("[59v54] ui OK")
+print("[59v54] OK")
+PYEOF54
