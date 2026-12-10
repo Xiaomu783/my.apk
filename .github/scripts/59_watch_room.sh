@@ -53,6 +53,7 @@
 # [59v52] 头像昵称单行省略、房主标签跟昵称同行，长按头像弹操作卡，大厅撤邀请与密码卡（2026-12-10 用户定稿）：半屏成员条昵称改单行 Row（昵称 weight  ellipsis + 房主标签同行不换行，删房主/在线/离线第二行，离线仍由头像变淡表示）；WatchMemberActionCard 新卡只放已有动作（拍一拍/静音/勿扰/约看/转房主，本人不带拍一拍），半屏成员条/全屏右下成员行/收起后房主头像/成员列表行四处长按开卡，点按行为不变；WatchRoomLobby 撤“邀请朋友一起看”按钮与“房间密码”卡（改密声明行保留供 v46 守卫），后端 shareInvite/setRoomPassword 与逻辑保留不动；后端不动。
 # [59v53] 勿扰只自己可见，不广播给对方（2026-12-10 用户定稿）：Manager sendMemberStatus 不再带 dnd、parseMember 不再解析对方 dnd（恒 false，旧版发来的也忽略），WatchMember.dnd 字段保留恒 false；Ui memberStatusText 不再加“· 勿扰”后缀；自己这边 setDnd/dndEnabled/isNudgeSuppressed 与各处月亮按钮“勿扰开”全保留，拍一拍/消息仍只留红点不震动不亮屏不出声；后端不动（服务端 dnd 中继已无发送方，自然失效）。
 # [59v54] 大厅取消勿扰入口（2026-12-10 用户指大厅截图定稿）：WatchRoomLobby 顶栏 actions 删“勿扰/勿扰开”月亮按钮（大厅页右上角），WatchRoomPanel 头部删“勿扰/勿扰开”月亮按钮（房间卡，“一起看 <房码>”行；面板为大厅与全屏抽屉共用，两处同去），面板内因此闲置的 val context = LocalContext.current // [59v43] 一并删；半屏面板月亮、全屏成员面板月亮、长按头像操作卡月亮全保留（操作卡是唯一入口），selfDnd/dndEnabled/setDnd/isNudgeSuppressed 与拍一拍/消息只留红点逻辑全保留；后端不动。
+# [59v55] 拍一拍接收方没震动感觉修复（2026-12-10 用户报）：接收方 vibrateForNudge 由 EFFECT_TICK/35ms 轻点改双震（API26+ createWaveform [0,150,80,150]ms 满幅 255、不重复；26 以下同 pattern 兜底），勿扰/静音压住时仍只留红点不震；离线待领拍一拍进房补震一次（快照里有未被压住的待领才震）；发送方 ack 后轻点一下确认已送达（EFFECT_TICK/35ms，自己的勿扰不拦）；取震动器抽成 nudgeVibrator helper；VIBRATE 权限 v43 已有；后端不动。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -11084,3 +11085,53 @@ else:
 print("[59v54] ui OK")
 print("[59v54] OK")
 PYEOF54
+
+
+python3 - <<'PYEOF55'
+import pathlib, sys
+def die55(m):
+    print("[59v55] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load55(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die55("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep55(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die55(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save55(path, text, required, absent):
+    for token in required:
+        if token not in text:
+            die55("写入后缺 " + token + " in " + str(path))
+    for token in absent:
+        if token in text:
+            die55("写入后仍有 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+MGR = "app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt"
+q55, m55 = load55(MGR)
+if "[59v55]" in m55:
+    for tok55 in ["接收方双震", "createWaveform", "vibrateForNudgeSent", "pendingNudgeVibrate", "nudgeVibrator"]:
+        if tok55 not in m55:
+            die55("已有 [59v55] 但缺 " + tok55)
+    print("[59v55] 已应用，跳过 " + MGR)
+else:
+    m55 = rep55(m55, "接收方双震+发送方轻点+取震动器",
+        "    private fun vibrateForNudge(context: Context) { // [59v43] 短震：API29+ EFFECT_TICK，以下 35ms 兜底\n        if (_state.value.dndEnabled) return\n        runCatching {\n            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {\n                val manager = context.applicationContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager\n                manager?.defaultVibrator\n            } else {\n                @Suppress(\"DEPRECATION\")\n                context.applicationContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator\n            } ?: return\n            if (!vibrator.hasVibrator()) return\n            if (Build.VERSION.SDK_INT >= 29) {\n                vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))\n            } else {\n                @Suppress(\"DEPRECATION\")\n                vibrator.vibrate(35L)\n            }\n        }\n    }\n",
+        "    private fun vibrateForNudge(context: Context) { // [59v43][59v55] 接收方双震：两段 150ms 满幅、中间停 80ms；旧 EFFECT_TICK 太轻用户感觉不到\n        if (_state.value.dndEnabled) return\n        val vibrator = nudgeVibrator(context) ?: return\n        runCatching {\n            if (Build.VERSION.SDK_INT >= 26) {\n                vibrator.vibrate(VibrationEffect.createWaveform(longArrayOf(0L, 150L, 80L, 150L), intArrayOf(0, 255, 0, 255), -1))\n            } else {\n                @Suppress(\"DEPRECATION\")\n                vibrator.vibrate(longArrayOf(0L, 150L, 80L, 150L), -1)\n            }\n        }\n    }\n\n    private fun vibrateForNudgeSent(context: Context) { // [59v55] 发送方 ack 后轻点一下确认已送达；自己的勿扰不拦自己发\n        val vibrator = nudgeVibrator(context) ?: return\n        runCatching {\n            if (Build.VERSION.SDK_INT >= 29) {\n                vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))\n            } else {\n                @Suppress(\"DEPRECATION\")\n                vibrator.vibrate(35L)\n            }\n        }\n    }\n\n    private fun nudgeVibrator(context: Context): Vibrator? { // [59v55] 取震动器：S+ 走 VibratorManager，以下走 VIBRATOR_SERVICE；无震动器返回 null\n        return runCatching {\n            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {\n                val manager = context.applicationContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager\n                manager?.defaultVibrator\n            } else {\n                @Suppress(\"DEPRECATION\")\n                context.applicationContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator\n            }\n            if (vibrator?.hasVibrator() == true) vibrator else null\n        }.getOrNull()\n    }\n")
+    m55 = rep55(m55, "发送方ack后轻点",
+        "                if (pendingNudge != null && ackNudgeId.isNotEmpty()) {\n                    appendNudgeEcho(pendingNudge.first, pendingNudge.second, ackNudgeId)\n                }\n",
+        "                if (pendingNudge != null && ackNudgeId.isNotEmpty()) {\n                    appendNudgeEcho(pendingNudge.first, pendingNudge.second, ackNudgeId)\n                    vibrateForNudgeSent(context) // [59v55] 发送方 ack 后轻点一下确认已送达\n                }\n")
+    m55 = rep55(m55, "快照待领拍一拍记补震标志",
+        "        for (pending in parseNudges(json.optJSONArray(\"pendingNudges\"))) { // [59v45] 离线待领拍一拍：勿扰/静音只记红点，不进聊天；否则按接收方文案进聊天列表\n            if (!isNudgeSuppressed(pending.fromMemberId)) {\n                appendNudgeChat(pending, pending.fromNickname + \" 拍了拍你\", countUnread = false)\n            }\n        }\n",
+        "        var pendingNudgeVibrate = false // [59v55] 离线待领拍一拍进房补震：本快照里有未被压住的待领才震一次\n        for (pending in parseNudges(json.optJSONArray(\"pendingNudges\"))) { // [59v45] 离线待领拍一拍：勿扰/静音只记红点，不进聊天；否则按接收方文案进聊天列表\n            if (!isNudgeSuppressed(pending.fromMemberId)) {\n                appendNudgeChat(pending, pending.fromNickname + \" 拍了拍你\", countUnread = false)\n                pendingNudgeVibrate = true\n            }\n        }\n")
+    m55 = rep55(m55, "快照待领拍一拍进房补震一次",
+        "            scanSchedulesOnEntry(context) // [59v43] 进房也扫一次过期约定\n",
+        "            scanSchedulesOnEntry(context) // [59v43] 进房也扫一次过期约定\n            if (pendingNudgeVibrate) vibrateForNudge(context) // [59v55] 离线待领拍一拍进房补震一次，勿扰/静音不震\n")
+    save55(q55, m55, ["[59v55]", "createWaveform", "vibrateForNudgeSent", "pendingNudgeVibrate", "nudgeVibrator"], ["35ms 兜底"])
+    print("[59v55] patched manager " + MGR)
+print("[59v55] manager OK")
+print("[59v55] OK")
+PYEOF55
