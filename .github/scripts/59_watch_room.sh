@@ -65,6 +65,7 @@
 # [59v64] 自定义约看时间精确到分（2026-12-10 用户定：自定义时间改一下，可以自己设置时间到分）：自定义区 6 档整点按钮（8/12/15/18/20/21 点、分钟恒 0）换成“时间 HH:MM”按钮，点开 M3 TimePicker（24 小时制，转盘/键盘输入都能选到任意分钟 0-59），确定才写回时/分并算出约看时间点，取消不改已选时间；新增 atTime(day, hour, minute)，atHour 不动（快捷项今晚/明晚/周末照旧走整点）；日期切换保留已选分钟；分钟两位数显示；7 天内未来时间校验（Manager.createSchedule）与 formatScheduleTime（已带 HH:mm）都不动；后端不动。
 # [59v65] 自定义约看时间改手动输入（2026-12-10 用户定：不要小转盘，自定义约看时间直接改成手动输入，像音乐专区睡眠定时那样）：撤掉 59v64 的 TimePicker 转盘与两行 import、showTimePicker 状态与选择器弹窗，不留死代码；自定义区改两格 HH:MM 手动输入框（时/分各 OutlinedTextField，中间冒号，右侧确定按钮），样式照睡眠定时输入框结构（横向 12dp/纵向 4dp 内边距、单行、数字键盘、12dp 圆角、确定按钮，颜色走 MaterialTheme.colorScheme）；输入只收数字且各最多 2 位，点确定才校验 0-23 时/0-59 分，合法写回 customHour/customMinute 并算出约看时间点，非法不写回并 Toast 加红字提示“时 0-23，分 0-59”；atTime/atHour、日期切换保留分钟、7 天内未来时间校验与 formatScheduleTime、发送约定/取消按钮都不动；后端不动。
 # [59v66] 约看弹窗按大厂规范重整（2026-12-10 用户确认 59v66 效果图）：只改 WatchScheduleSheet 排版——分组小标题 12sp Bold（快捷时间/自定义时间，组间距 24dp、组内 8dp）；快捷项改 2x2 网格（间距 8dp、高 44dp，周末日期放按钮内第二行 12sp 小字）；日期 chips 选中填主色、右端留滚动提示；时间输入框收窄 72dp/个，确定改浅色块按钮（primaryContainer/primary，高 56dp）；约在收进浅色汇总卡（primaryContainer、圆角 12dp、内边距 12dp，第一行 16sp SemiBold 主色、第二行剧名 12sp）；提醒文案 12sp 单独成段；底部取消在左、发送约定在右，按钮高 48dp；快捷项整点、atTime/atHour、7 天内校验、发送/取消逻辑、Manager/后端都不动。
+# [59v67] 构建红修复（2026-12-10 CI 报 WatchRoomUi.kt:3676-3708）：v65 手动输入框把睡眠定时（LxPlayerActivity.kt:1409，填底 TextField 用 TextFieldDefaults.colors）的 focusedIndicatorColor/unfocusedIndicatorColor 原样抄进 OutlinedTextFieldDefaults.colors()，M3 1.5.0-alpha29 里 Outlined 版没有这两个参数（只有填底 TextField 才有），重载解析失败 None candidates；改成 Outlined 版的 focusedBorderColor/unfocusedBorderColor（同文件聊天输入框与 SearchScreen.kt 早已这样用），其余颜色参数（focused/unfocusedTextColor、cursorColor、focused/unfocusedContainerColor）两边都有、不动；时/分校验、确定按钮、atTime、发送/取消都不动；后端不动。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -11767,3 +11768,49 @@ else:
 print("[59v66] ui OK")
 print("[59v66] OK")
 PYEOF66
+
+
+python3 - <<'PYEOF67'
+import pathlib, sys
+def die67(m):
+    print("[59v67] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load67(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die67("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep67(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die67(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save67(path, text, required, absent):
+    for token in required:
+        if token not in text:
+            die67("写入后缺 " + token + " in " + str(path))
+    for token in absent:
+        if token in text:
+            die67("写入后仍有 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+q67, u67 = load67(UI)
+if "[59v67]" in u67:
+    for tok67 in ["focusedBorderColor = MaterialTheme.colorScheme.primary, // [59v67]", "unfocusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant, // [59v67]"]:
+        if tok67 not in u67:
+            die67("已有 [59v67] 但缺 " + tok67)
+    if "IndicatorColor" in u67:
+        die67("已有 [59v67] 但仍有 IndicatorColor")
+    print("[59v67] 已应用，跳过 " + UI)
+else:
+    u67 = rep67(u67, "时输入框边框色",
+        "                            OutlinedTextField(\n                                value = hourText,\n                                onValueChange = { v ->\n                                    if (v.length <= 2 && v.all { it.isDigit() }) hourText = v\n                                },\n                                modifier = Modifier.width(72.dp), // [59v66] 输入框 72dp\n                                placeholder = { Text(\"时\", color = MaterialTheme.colorScheme.onSurfaceVariant) },\n                                singleLine = true,\n                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),\n                                shape = RoundedCornerShape(12.dp),\n                                colors = OutlinedTextFieldDefaults.colors(\n                                    focusedTextColor = MaterialTheme.colorScheme.onSurface,\n                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,\n                                    cursorColor = MaterialTheme.colorScheme.primary,\n                                    focusedIndicatorColor = MaterialTheme.colorScheme.primary,\n                                    unfocusedIndicatorColor = MaterialTheme.colorScheme.onSurfaceVariant,\n                                    focusedContainerColor = Color.Transparent,\n                                    unfocusedContainerColor = Color.Transparent,\n                                ),\n                            )\n",
+        "                            OutlinedTextField(\n                                value = hourText,\n                                onValueChange = { v ->\n                                    if (v.length <= 2 && v.all { it.isDigit() }) hourText = v\n                                },\n                                modifier = Modifier.width(72.dp), // [59v66] 输入框 72dp\n                                placeholder = { Text(\"时\", color = MaterialTheme.colorScheme.onSurfaceVariant) },\n                                singleLine = true,\n                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),\n                                shape = RoundedCornerShape(12.dp),\n                                colors = OutlinedTextFieldDefaults.colors(\n                                    focusedTextColor = MaterialTheme.colorScheme.onSurface,\n                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,\n                                    cursorColor = MaterialTheme.colorScheme.primary,\n                                    focusedBorderColor = MaterialTheme.colorScheme.primary, // [59v67] Outlined 版边框色\n                                    unfocusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant, // [59v67] Outlined 版边框色\n                                    focusedContainerColor = Color.Transparent,\n                                    unfocusedContainerColor = Color.Transparent,\n                                ),\n                            )\n")
+    u67 = rep67(u67, "分输入框边框色",
+        "                            OutlinedTextField(\n                                value = minuteText,\n                                onValueChange = { v ->\n                                    if (v.length <= 2 && v.all { it.isDigit() }) minuteText = v\n                                },\n                                modifier = Modifier.width(72.dp), // [59v66] 输入框 72dp\n                                placeholder = { Text(\"分\", color = MaterialTheme.colorScheme.onSurfaceVariant) },\n                                singleLine = true,\n                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),\n                                shape = RoundedCornerShape(12.dp),\n                                colors = OutlinedTextFieldDefaults.colors(\n                                    focusedTextColor = MaterialTheme.colorScheme.onSurface,\n                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,\n                                    cursorColor = MaterialTheme.colorScheme.primary,\n                                    focusedIndicatorColor = MaterialTheme.colorScheme.primary,\n                                    unfocusedIndicatorColor = MaterialTheme.colorScheme.onSurfaceVariant,\n                                    focusedContainerColor = Color.Transparent,\n                                    unfocusedContainerColor = Color.Transparent,\n                                ),\n                            )\n",
+        "                            OutlinedTextField(\n                                value = minuteText,\n                                onValueChange = { v ->\n                                    if (v.length <= 2 && v.all { it.isDigit() }) minuteText = v\n                                },\n                                modifier = Modifier.width(72.dp), // [59v66] 输入框 72dp\n                                placeholder = { Text(\"分\", color = MaterialTheme.colorScheme.onSurfaceVariant) },\n                                singleLine = true,\n                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),\n                                shape = RoundedCornerShape(12.dp),\n                                colors = OutlinedTextFieldDefaults.colors(\n                                    focusedTextColor = MaterialTheme.colorScheme.onSurface,\n                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,\n                                    cursorColor = MaterialTheme.colorScheme.primary,\n                                    focusedBorderColor = MaterialTheme.colorScheme.primary, // [59v67] Outlined 版边框色\n                                    unfocusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant, // [59v67] Outlined 版边框色\n                                    focusedContainerColor = Color.Transparent,\n                                    unfocusedContainerColor = Color.Transparent,\n                                ),\n                            )\n")
+    save67(q67, u67, ["[59v67]", "focusedBorderColor = MaterialTheme.colorScheme.primary, // [59v67]", "unfocusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant, // [59v67]", "value = hourText,", "value = minuteText,", "Modifier.width(72.dp)"], ["focusedIndicatorColor", "unfocusedIndicatorColor"])
+    print("[59v67] patched ui " + UI)
+print("[59v67] ui OK")
+print("[59v67] OK")
+PYEOF67
