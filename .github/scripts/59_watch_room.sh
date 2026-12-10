@@ -60,6 +60,7 @@
 # [59v59] 长按头像操作卡收小（2026-12-10 用户报卡太大、字太小）：旧 AlertDialog 默认宽（屏宽-48dp，360dp 屏上 312dp）、行文字 14sp 居中、关闭缩右下角；改 Dialog + 264dp 窄卡、圆角 16dp 与大厅列表卡一致、行高 48dp、标题 titleMedium 16sp SemiBold、行 bodyLarge 16sp、图标+文字左对齐、关闭放底部通栏 Button（48dp 高，与大厅底部按钮同高）；拍一拍/静音/勿扰/约看/转房主行与本人不带拍一拍的规则不变；后端不动。
 # [59v60] 点自己头像不弹临时小卡片（2026-12-10 用户报“圈的地方怎么还在”）：半屏成员条点自己头像会弹 selectedMember 小卡片（只有“关闭”一个按钮，拍一拍/静音/约看全被本人守卫挡掉，昵称/房主/已暂停在头像条与房间卡上已有，纯重复）；半屏头像 onClick 加本人守卫，memberId == state.selfId 时不打开，他人点开照常；长按操作卡、成员列表行、全屏头像行为不变；后端不动。
 # [59v61] 构建红修复（2026-12-10 CI 报 WatchRoomUi.kt:739-766）：入口页已约详情弹窗是全文件唯一没有 confirmButton 的 AlertDialog——v57 撤掉“为这次约定建房”确认按钮后只剩 dismissButton，而 M3 AlertDialog 的 confirmButton 无默认值，重载解析失败（None of the following candidates），连带 .let 无法推断 R、title/text/dismissButton 的 @Composable 调用全报；把“关闭”从 dismissButton 改放 confirmButton 槽，弹窗仍只剩详情加关闭、行为不变；其余 8 个 AlertDialog 本来就有 confirmButton，不动；后端不动。
+# [59v62] 大厅键盘弹起输入框被顶掉修复（2026-12-10 用户报：大厅聊天页键盘弹着、看不到文字输入框，只剩上面一排图标）：根因是 [59v58] 回归——外层 Column 加 verticalScroll 后滚位恒停顶部、聊天卡改固定高 420dp，键盘弹起 adjustResize 缩窗后内容（房间卡+420dp 聊天卡）远超缩窗后视口，胶囊输入在聊天卡最底部、被顶到键盘下看不见，v38 的藏按钮+imePadding 在不可滚布局下才够用；修法只动大厅：外层滚位提为命名 lobbyScrollState，LaunchedEffect(imeVisible) 键盘一弹就等可滚范围落定（连续两次读数一致，防读到旧 maxValue）再 scrollTo(maxValue)，胶囊输入贴键盘上方；键盘收起不滚，v58 滑到底看按钮不变；半屏/抽屉/全屏与后端不动。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -11319,7 +11320,7 @@ def save58(path, text, required, absent):
 UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
 q58, u58 = load58(UI)
 if "[59v58]" in u58:
-    for tok58 in ["verticalScroll(rememberScrollState()) // [59v58]", ".height(420.dp), // [59v58]", "内容多了可上下滑"]:
+    for tok58 in ["verticalScroll(lobbyScrollState) // [59v58][59v62]", ".height(420.dp), // [59v58]", "内容多了可上下滑"]:
         if tok58 not in u58:
             die58("已有 [59v58] 但缺 " + tok58)
     for gone58 in ["聊天卡 weight 填满，不滚动"]:
@@ -11481,3 +11482,49 @@ else:
 print("[59v61] ui OK")
 print("[59v61] OK")
 PYEOF61
+
+
+python3 - <<'PYEOF62'
+import pathlib, sys
+def die62(m):
+    print("[59v62] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load62(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die62("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep62(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die62(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save62(path, text, required, absent):
+    for token in required:
+        if token not in text:
+            die62("写入后缺 " + token + " in " + str(path))
+    for token in absent:
+        if token in text:
+            die62("写入后仍有 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+q62, u62 = load62(UI)
+if "[59v62]" in u62:
+    for tok62 in ["val lobbyScrollState = rememberScrollState() // [59v62]", "LaunchedEffect(imeVisible) { // [59v62]", ".verticalScroll(lobbyScrollState) // [59v58][59v62]", "lobbyScrollState.scrollTo(lobbyScrollState.maxValue)"]:
+        if tok62 not in u62:
+            die62("已有 [59v62] 但缺 " + tok62)
+    if ".verticalScroll(rememberScrollState()) // [59v58]" in u62:
+        die62("已有 [59v62] 但外层仍用匿名滚位")
+    print("[59v62] 已应用，跳过 " + UI)
+else:
+    u62 = rep62(u62, "大厅滚位提出去+键盘弹起滚到底",
+        "    val imeVisible = WindowInsets.isImeVisible // [59v38] 键盘弹起隐藏底部按钮区，保输入框可见\n",
+        "    val imeVisible = WindowInsets.isImeVisible // [59v38] 键盘弹起隐藏底部按钮区，保输入框可见\n    val lobbyScrollState = rememberScrollState() // [59v62] 大厅外层滚位提出去：键盘弹起时滚到底，胶囊输入贴键盘上方\n    LaunchedEffect(imeVisible) { // [59v62] v58 外层可滚后滚位停顶部、输入框被顶到键盘下看不见：键盘一弹就滚到底\n        if (!imeVisible) return@LaunchedEffect\n        // adjustResize 缩窗是异步的：等可滚范围落定（连续两次读数一致）再滚到底，防读到旧 maxValue 滚不到底\n        var lastMax = -1\n        var stable = 0\n        var tries = 0\n        while (tries < 20 && stable < 2) {\n            val curMax = lobbyScrollState.maxValue\n            if (curMax == lastMax) stable++ else stable = 0\n            lastMax = curMax\n            tries++\n            if (stable < 2) delay(50L)\n        }\n        lobbyScrollState.scrollTo(lobbyScrollState.maxValue)\n    }\n")
+    u62 = rep62(u62, "外层滚动用命名 state",
+        "            .verticalScroll(rememberScrollState()) // [59v58] 大厅内容多了滑不动：外层可上下滑，底部按钮滑到底可见\n",
+        "            .verticalScroll(lobbyScrollState) // [59v58][59v62] 滚位提出去：键盘弹起 LaunchedEffect 滚到底，输入框不再被顶出屏\n")
+    save62(q62, u62, ["[59v62]", "val lobbyScrollState = rememberScrollState() // [59v62]", "LaunchedEffect(imeVisible) { // [59v62]", ".verticalScroll(lobbyScrollState) // [59v58][59v62]", "lobbyScrollState.scrollTo(lobbyScrollState.maxValue)"], [".verticalScroll(rememberScrollState()) // [59v58]"])
+    print("[59v62] patched ui " + UI)
+print("[59v62] ui OK")
+print("[59v62] OK")
+PYEOF62
