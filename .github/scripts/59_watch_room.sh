@@ -51,6 +51,7 @@
 # [59v50] 复查 P0/P1 整改：P0-1 到时间彩蛋 reminded 门拆掉（站内卡只发一次，彩蛋只认 egg_arrived_、关闭才记，杀进程重进可补弹）；P0-2 后端 v49 重新部署验证并实跑冒烟留日志；P1-1 被约人 leave 清绑定（旧绑定离线后昵称重进可重新占席、凭证重绑不超员）、P1-2 指定被约人可解绑（房主清空指定，已绑定席位一并清）、P1-3 彩蛋队列（确认蛋与到时间蛋同约定时排队、关闭一个再弹下一个）、P1-4 轮换凭证 UI 入口（大厅房主“轮换凭证”按钮）、P1-5 轮询只在前台扫（ActivityManager 判前台，后台不弹）、P1-6 彩蛋弹屏拦截触摸（空白点不透传播放页）；后端 room.js 同步改，需重部署 Worker。
 # [59v51] 构建红修复（CI 2026-12-10）：WatchRoomUi.kt 补 import androidx.compose.animation.core.animateFloat（InfiniteTransition.animateFloat 是扩展函数，无 import 致 2300-2340 unresolved + Cannot infer T 连锁）与 import com.github.avbox.osc.player.WatchEasterEgg（2284/2288 WatchEasterEgg/scheduleId/kind unresolved）；WatchRoomManager.kt applySnapshot 四行裸用 context 编译失败（CI 1644-1647，applySnapshot 无 context 参数），改包 AppContextHolder.context()?.let { context -> }，无 context 时跳过这四步、快照本身不受影响；后端不动。
 # [59v52] 头像昵称单行省略、房主标签跟昵称同行，长按头像弹操作卡，大厅撤邀请与密码卡（2026-12-10 用户定稿）：半屏成员条昵称改单行 Row（昵称 weight  ellipsis + 房主标签同行不换行，删房主/在线/离线第二行，离线仍由头像变淡表示）；WatchMemberActionCard 新卡只放已有动作（拍一拍/静音/勿扰/约看/转房主，本人不带拍一拍），半屏成员条/全屏右下成员行/收起后房主头像/成员列表行四处长按开卡，点按行为不变；WatchRoomLobby 撤“邀请朋友一起看”按钮与“房间密码”卡（改密声明行保留供 v46 守卫），后端 shareInvite/setRoomPassword 与逻辑保留不动；后端不动。
+# [59v53] 勿扰只自己可见，不广播给对方（2026-12-10 用户定稿）：Manager sendMemberStatus 不再带 dnd、parseMember 不再解析对方 dnd（恒 false，旧版发来的也忽略），WatchMember.dnd 字段保留恒 false；Ui memberStatusText 不再加“· 勿扰”后缀；自己这边 setDnd/dndEnabled/isNudgeSuppressed 与各处月亮按钮“勿扰开”全保留，拍一拍/消息仍只留红点不震动不亮屏不出声；后端不动（服务端 dnd 中继已无发送方，自然失效）。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -10971,3 +10972,67 @@ else:
 print("[59v52] ui OK")
 print("[59v52] OK")
 PYEOF52
+
+
+python3 - <<'PYEOF53'
+import pathlib, sys
+def die53(m):
+    print("[59v53] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load53(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die53("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep53(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die53(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save53(path, text, required, absent):
+    for token in required:
+        if token not in text:
+            die53("写入后缺 " + token + " in " + str(path))
+    for token in absent:
+        if token in text:
+            die53("写入后仍有 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+MGR = "app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt"
+UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+p53, m53 = load53(MGR)
+q53, u53 = load53(UI)
+if "[59v53]" in m53 or "[59v53]" in u53:
+    for tok53 in ["不再带 dnd", "dnd = false, // [59v53]", "不再加“· 勿扰”"]:
+        if tok53 not in m53 and tok53 not in u53:
+            die53("已有 [59v53] 但缺 " + tok53)
+    print("[59v53] 已应用，跳过 " + MGR + " / " + UI)
+else:
+    m53 = rep53(m53, "dnd字段注释",
+        "    val dnd: Boolean = false, // [59v43] 勿扰，经 member.status 广播\n",
+        "    val dnd: Boolean = false, // [59v53] 勿扰只自己可见：保留字段恒 false，不再广播/解析对方勿扰\n")
+    m53 = rep53(m53, "不再发dnd",
+        "            .put(\"dnd\", selfDnd) // [59v43] 勿扰经 member.status 广播\n",
+        "            // [59v53] 勿扰只自己可见：member.status 不再带 dnd，不对外广播\n")
+    m53 = rep53(m53, "不再解析dnd",
+        "            dnd = status?.optBoolean(\"dnd\", false) ?: false, // [59v43]\n",
+        "            dnd = false, // [59v53] 勿扰只自己可见：不再解析对方 member.status 里的 dnd，旧版发来的也忽略\n")
+    u53 = rep53(u53, "成员状态文案去勿扰后缀",
+        "    val dndSuffix = if (member.dnd) \" · 勿扰\" else \"\" // [59v43] 勿扰状态经 member.status 广播\n",
+        "    // [59v53] 勿扰只自己可见：成员状态文案不再加“· 勿扰”，对方勿扰只有他自己能看到\n")
+    u53 = rep53(u53, "房主行去后缀",
+        "            else -> \"房主 · 已暂停\"\n        }) + dndSuffix\n",
+        "            else -> \"房主 · 已暂停\"\n        })\n")
+    u53 = rep53(u53, "离线行去后缀",
+        "    if (!member.online) return \"offline · 已离线\" + dndSuffix\n",
+        "    if (!member.online) return \"offline · 已离线\"\n")
+    u53 = rep53(u53, "普通行去后缀",
+        "        else -> \"online · 等待同步\"\n    }) + dndSuffix\n",
+        "        else -> \"online · 等待同步\"\n    })\n")
+    save53(p53, m53, ["[59v53]", "不再带 dnd", "dnd = false, // [59v53]"], [".put(\"dnd\", selfDnd)", "optBoolean(\"dnd\""])
+    save53(q53, u53, ["[59v53]", "不再加“· 勿扰”"], ["dndSuffix", "member.dnd"])
+    print("[59v53] patched manager " + MGR)
+    print("[59v53] patched ui " + UI)
+print("[59v53] manager OK")
+print("[59v53] ui OK")
+print("[59v53] OK")
+PYEOF53
