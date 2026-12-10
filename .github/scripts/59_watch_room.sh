@@ -49,6 +49,7 @@
 # [59v48] 约看彩蛋 B 版扣字弹屏落代码：确认约定时弹一次、到约定时间进房弹一次，各只一次（SharedPreferences 记已弹）；抠字 WebP 内嵌、金环双向旋转、双涟漪、轨道星光、回弹弹出、深色舞台底；确认版标题“约定成功”按钮“知道了”，到时间版标题“到时间了”按钮“进入播放”+“稍后再进”；弹屏留白/间距/行高放宽不挤；formatScheduleTime 跨年修（午夜归零算天差）+ 后天分支，自定义日按钮也加“后天”；后端不动。
 # [59v49] 彩蛋到时间轮询+先显后写+昵称白名单收紧：App 在前台时每 30 秒扫一次已确认约定（也扫本机持久化约定），到点即弹，大厅/半屏/全屏播放页都挂弹屏、播放页先收控制栏再弹，进 App/进房仍补弹；已弹标记只在用户真正看到并关闭后才写，进程被杀/没看到下次再弹；空昵称老约定房不再把前两名进房者自动记为约定两人，房主房内指定被约人或凭邀请凭证首次绑定才占席，绑定后只认绑定 memberId + resumeToken，换设备须凭邀请凭证重新绑定，昵称+密码 alone 不绑定；后端 room.js 同步改（邀请凭证 token + 指定被约人 + 轮换），需重部署 Worker。
 # [59v50] 复查 P0/P1 整改：P0-1 到时间彩蛋 reminded 门拆掉（站内卡只发一次，彩蛋只认 egg_arrived_、关闭才记，杀进程重进可补弹）；P0-2 后端 v49 重新部署验证并实跑冒烟留日志；P1-1 被约人 leave 清绑定（旧绑定离线后昵称重进可重新占席、凭证重绑不超员）、P1-2 指定被约人可解绑（房主清空指定，已绑定席位一并清）、P1-3 彩蛋队列（确认蛋与到时间蛋同约定时排队、关闭一个再弹下一个）、P1-4 轮换凭证 UI 入口（大厅房主“轮换凭证”按钮）、P1-5 轮询只在前台扫（ActivityManager 判前台，后台不弹）、P1-6 彩蛋弹屏拦截触摸（空白点不透传播放页）；后端 room.js 同步改，需重部署 Worker。
+# [59v51] 构建红修复（CI 2026-12-10）：WatchRoomUi.kt 补 import androidx.compose.animation.core.animateFloat（InfiniteTransition.animateFloat 是扩展函数，无 import 致 2300-2340 unresolved + Cannot infer T 连锁）与 import com.github.avbox.osc.player.WatchEasterEgg（2284/2288 WatchEasterEgg/scheduleId/kind unresolved）；WatchRoomManager.kt applySnapshot 四行裸用 context 编译失败（CI 1644-1647，applySnapshot 无 context 参数），改包 AppContextHolder.context()?.let { context -> }，无 context 时跳过这四步、快照本身不受影响；后端不动。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -10834,3 +10835,61 @@ print("[59v50] ui OK")
 print("[59v50] OK")
 PYEOF50
 
+
+python3 - <<'PYEOF51'
+import pathlib, sys
+def die51(m):
+    print("[59v51] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load51(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die51("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep51(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die51(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save51(path, text, required, absent):
+    for token in required:
+        if token not in text:
+            die51("写入后缺 " + token + " in " + str(path))
+    for token in absent:
+        if token in text:
+            die51("写入后仍有 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+MGR = "app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt"
+p51, m51 = load51(MGR)
+if "[59v51]" in m51:
+    for tok51 in ["AppContextHolder.context()?.let { context -> // [59v51]"]: 
+        if tok51 not in m51:
+            die51(MGR + " 已有 [59v51] 但缺 " + tok51)
+    print("[59v51] 已应用，跳过 " + MGR)
+else:
+    m51 = rep51(m51, "applySnapshot 取 context",
+        "        _state.value.schedules.filter { it.status == \"confirmed\" }.maxByOrNull { it.scheduledAtMs }?.let { saveAppointmentSchedule(context, it) } // [59v46] 快照带回已确认约定即持久化\n        _state.value.schedules.filter { it.status == \"confirmed\" }.maxByOrNull { it.scheduledAtMs }?.let { maybeShowEasterEgg(context, it, \"confirmed\") } // [59v48] 离线时对方已确认，进房补弹一次\n        refreshScheduleReminders(context) // [59v43] 快照带回约定时补排本地提醒\n        scanSchedulesOnEntry(context) // [59v43] 进房也扫一次过期约定\n",
+        "        AppContextHolder.context()?.let { context -> // [59v51] applySnapshot 本身无 context 参数，裸用 context 编译失败（CI 1644-1647）；无 context 时跳过这四步，快照本身不受影响\n            _state.value.schedules.filter { it.status == \"confirmed\" }.maxByOrNull { it.scheduledAtMs }?.let { saveAppointmentSchedule(context, it) } // [59v46] 快照带回已确认约定即持久化\n            _state.value.schedules.filter { it.status == \"confirmed\" }.maxByOrNull { it.scheduledAtMs }?.let { maybeShowEasterEgg(context, it, \"confirmed\") } // [59v48] 离线时对方已确认，进房补弹一次\n            refreshScheduleReminders(context) // [59v43] 快照带回约定时补排本地提醒\n            scanSchedulesOnEntry(context) // [59v43] 进房也扫一次过期约定\n        }\n")
+    save51(p51, m51, ["[59v51]", "AppContextHolder.context()?.let { context ->", "saveAppointmentSchedule(context, it)"], [])
+    print("[59v51] patched manager " + MGR)
+print("[59v51] manager OK")
+
+UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+p51, u51 = load51(UI)
+if "[59v51]" in u51:
+    for tok51 in ["import androidx.compose.animation.core.animateFloat // [59v51]", "import com.github.avbox.osc.player.WatchEasterEgg // [59v51]"]:
+        if tok51 not in u51:
+            die51(UI + " 已有 [59v51] 但缺 " + tok51)
+    print("[59v51] 已应用，跳过 " + UI)
+else:
+    u51 = rep51(u51, "animateFloat import",
+        "import androidx.compose.animation.core.animateFloatAsState\n",
+        "import androidx.compose.animation.core.animateFloat // [59v51] InfiniteTransition.animateFloat 是扩展函数，无此 import 编译失败（CI 2300-2340）；同 import 已在 Skeleton.kt / FeedCard.kt 用同款调用\nimport androidx.compose.animation.core.animateFloatAsState\n")
+    u51 = rep51(u51, "WatchEasterEgg import",
+        "import com.github.avbox.osc.player.WatchChat\n",
+        "import com.github.avbox.osc.player.WatchChat\nimport com.github.avbox.osc.player.WatchEasterEgg // [59v51] 彩蛋数据类型，缺 import 致 WatchEasterEgg/scheduleId/kind unresolved（CI 2284/2288）\n")
+    save51(p51, u51, ["[59v51]", "import androidx.compose.animation.core.animateFloat ", "import com.github.avbox.osc.player.WatchEasterEgg"], [])
+    print("[59v51] patched ui " + UI)
+print("[59v51] ui OK")
+print("[59v51] OK")
+PYEOF51
