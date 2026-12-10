@@ -42,6 +42,7 @@
 # [59v41] 一起看审计客户端整改（终端态/代次/可见性确认/聊天保留/真禁用等），排版不动。
 # [59v42] 修 v41 守卫误伤：halfScreen 进全屏不清零致全屏浮层永不组合，恢复 halfActive。
 # [59v43] 拍一拍 + 约看：成员面板拍一拍/静音/勿扰、邀请链接带密码、约胶囊、本地提醒、最后停播位置起播。
+# [59v44] 拍一拍双向留着（删顶部胶囊/2 秒定时，收发都进聊天列表系统消息）+ 全屏成员卡 220x200dp、黑底 0.55。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -9189,3 +9190,243 @@ else:
     print("[59v43] patched " + MAN)
 print("[59v43] OK")
 PYEOF43G
+# [59v44] 拍一拍双向留着 + 全屏成员卡收小调淡：删顶部胶囊 nudgeBanner 及 2 秒定时，删 WatchNudgeBanner
+# 三处调用与定义；room.nudge 接收方聊天列表追加“<昵称> 拍了拍你”，sendNudge 成功后发送方本地追加
+# “你拍了拍 <昵称>”回显（不等服务端回包）；5 秒节流与本人拦截不变；勿扰/静音只记红点不震动，
+# 发送方回显不受影响；离线待领拍一拍进房后也按接收方文案进聊天列表；全屏成员卡 300dp 改 220dp
+# 宽、高 200dp，右贴边留 12dp、上下各留约 16dp，黑卡底色 alpha 0.88 -> 0.55（字仍可读、不挡画面，
+# 加淡描边），拍一拍/静音/约看/转房主四项不砍（成员列表可滚动）；后端只透传 nudge 对象、无文案，
+# 待领逻辑已有，本版后端不动、不重部署。
+python3 - <<'PYEOF44'
+import pathlib, sys
+def die44(m):
+    print("[59v44] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load44(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die44("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep44(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die44(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save44(path, text, required, absent):
+    for token in required:
+        if token not in text:
+            die44("写入后缺 " + token + " in " + str(path))
+    for token in absent:
+        if token in text:
+            die44("写入后仍有 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+MGR = "app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt"
+p44, m44 = load44(MGR)
+if "[59v44]" in m44:
+    for tok44 in ["appendNudgeChat", "appendNudgeEcho", "你拍了拍"]:
+        if tok44 not in m44:
+            die44(MGR + " 已有 [59v44] 但缺 " + tok44)
+    for gone44 in ["nudgeBanner", "nudgeBannerJob"]:
+        if gone44 in m44:
+            die44(MGR + " 已有 [59v44] 但仍有 " + gone44)
+    print("[59v44] 已应用，跳过 " + MGR)
+else:
+    m44 = rep44(m44, "State nudgeBanner 字段",
+        "    val nudgeBanner: WatchNudge? = null, // [59v43] 顶部应用内胶囊，2 秒\n",
+        "")
+    m44 = rep44(m44, "nudgeBannerJob 字段",
+        "    private var nudgeBannerJob: Job? = null // [59v43]\n",
+        "")
+    m44 = rep44(m44, "clearLocalRoom 停 2 秒定时",
+        "        nudgeBannerJob?.cancel() // [59v43]\n",
+        "")
+    m44 = rep44(m44, "clearLocalRoom 清胶囊状态",
+        "                nudgeBanner = null, // [59v43]\n",
+        "")
+    m44 = rep44(m44, "拍一拍入聊天 helper",
+        "    // [59v43] 拍一拍：本人头像不带拍一拍由 UI 拦；这里只拦自己与 5 秒节流。\n"
+        "    fun sendNudge(targetMemberId: String): Boolean {\n",
+        "    // [59v44] 拍一拍双向留着：收/发都追加一条系统消息进聊天列表（上限 100 条，与普通消息同口径；全屏走黑底 0.18 白描边 0.55 喇叭 13sp 系统消息样式）。\n"
+        "    private fun appendNudgeChat(nudge: WatchNudge, content: String, countUnread: Boolean) {\n"
+        "        _state.update { current ->\n"
+        "            val id = \"nudge-\" + nudge.id\n"
+        "            if (current.chats.any { it.id == id }) {\n"
+        "                current\n"
+        "            } else {\n"
+        "                val chat = WatchChat(\n"
+        "                    id = id,\n"
+        "                    seq = (current.chats.maxOfOrNull { it.seq } ?: 0L) + 1L,\n"
+        "                    kind = \"system\",\n"
+        "                    memberId = nudge.fromMemberId,\n"
+        "                    nickname = nudge.fromNickname,\n"
+        "                    content = content,\n"
+        "                    serverTimeMs = nudge.serverTimeMs,\n"
+        "                )\n"
+        "                current.copy(\n"
+        "                    chats = trimVoiceAudio((current.chats + chat).takeLast(100)),\n"
+        "                    unread = if (countUnread && !isChatVisible() && nudge.fromMemberId != current.selfId) current.unread + 1 else current.unread,\n"
+        "                )\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "\n"
+        "    private fun appendNudgeEcho(targetMemberId: String, nowMs: Long) { // [59v44] 发送方回显：你拍了拍 <昵称>\n"
+        "        val target = _state.value.members.firstOrNull { it.memberId == targetMemberId }\n"
+        "        val echo = WatchNudge(\n"
+        "            id = \"self-\" + nowMs,\n"
+        "            fromMemberId = _state.value.selfId,\n"
+        "            fromNickname = _state.value.nickname,\n"
+        "            serverTimeMs = nowMs,\n"
+        "        )\n"
+        "        appendNudgeChat(echo, \"你拍了拍 \" + (target?.nickname ?: \"对方\"), countUnread = false)\n"
+        "    }\n"
+        "\n"
+        "    // [59v43] 拍一拍：本人头像不带拍一拍由 UI 拦；这里只拦自己与 5 秒节流。\n"
+        "    fun sendNudge(targetMemberId: String): Boolean {\n")
+    m44 = rep44(m44, "sendNudge 成功后本地回显",
+        "        nudgeSentAt[targetMemberId] = nowMs\n"
+        "        send(JSONObject().put(\"type\", \"room.nudge\").put(\"targetMemberId\", targetMemberId))\n"
+        "        return true\n",
+        "        nudgeSentAt[targetMemberId] = nowMs\n"
+        "        send(JSONObject().put(\"type\", \"room.nudge\").put(\"targetMemberId\", targetMemberId))\n"
+        "        appendNudgeEcho(targetMemberId, nowMs) // [59v44] 发送方本地回显，不等服务端回包；5 秒节流与本人拦截不变\n"
+        "        return true\n")
+    m44 = rep44(m44, "room.nudge 接收方进聊天列表",
+        "            \"room.nudge\" -> {\n"
+        "                json.optJSONObject(\"nudge\")?.let { nudgeJson ->\n"
+        "                    val nudge = parseNudge(nudgeJson) ?: return@let\n"
+        "                    _state.update { current ->\n"
+        "                        current.copy(pendingNudges = (current.pendingNudges + nudge).takeLast(3))\n"
+        "                    }\n"
+        "                    if (!isNudgeSuppressed(nudge.fromMemberId)) { // [59v43] 勿扰/静音只记红点\n"
+        "                        vibrateForNudge(context)\n"
+        "                        _state.update { it.copy(nudgeBanner = nudge) }\n"
+        "                        nudgeBannerJob?.cancel()\n"
+        "                        nudgeBannerJob = scope.launch {\n"
+        "                            delay(2000L)\n"
+        "                            _state.update { current ->\n"
+        "                                if (current.nudgeBanner?.id == nudge.id) current.copy(nudgeBanner = null) else current\n"
+        "                            }\n"
+        "                        }\n"
+        "                    }\n"
+        "                }\n"
+        "            }\n",
+        "            \"room.nudge\" -> { // [59v44] 拍一拍双向留着：接收方进聊天列表，不再有顶部胶囊与 2 秒定时\n"
+        "                json.optJSONObject(\"nudge\")?.let { nudgeJson ->\n"
+        "                    val nudge = parseNudge(nudgeJson) ?: return@let\n"
+        "                    _state.update { current ->\n"
+        "                        current.copy(pendingNudges = (current.pendingNudges + nudge).takeLast(3))\n"
+        "                    }\n"
+        "                    if (isNudgeSuppressed(nudge.fromMemberId)) { // [59v44] 勿扰/静音只记红点，不震动、不进聊天\n"
+        "                        return@let\n"
+        "                    }\n"
+        "                    vibrateForNudge(context)\n"
+        "                    appendNudgeChat(nudge, nudge.fromNickname + \" 拍了拍你\", countUnread = true) // [59v44]\n"
+        "                }\n"
+        "            }\n")
+    m44 = rep44(m44, "快照待领拍一拍进聊天列表",
+        "        if (acceptSnapshotPlayback && playback != null && !_state.value.isOwner) { // [59v31]\n",
+        "        for (pending in parseNudges(json.optJSONArray(\"pendingNudges\"))) { // [59v44] 离线待领拍一拍进房后也按接收方文案进聊天列表，不只留红点\n"
+        "            appendNudgeChat(pending, pending.fromNickname + \" 拍了拍你\", countUnread = false)\n"
+        "        }\n"
+        "        if (acceptSnapshotPlayback && playback != null && !_state.value.isOwner) { // [59v31]\n")
+    save44(p44, m44, ["[59v44]", "appendNudgeChat", "appendNudgeEcho", "你拍了拍", "拍了拍你"], ["nudgeBanner", "nudgeBannerJob"])
+    print("[59v44] patched manager " + MGR)
+print("[59v44] manager OK")
+
+UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+p44, u44 = load44(UI)
+if "[59v44]" in u44:
+    for tok44 in ["220.dp", "height(200.dp)", "0.55f"]:
+        if tok44 not in u44:
+            die44(UI + " 已有 [59v44] 但缺 " + tok44)
+    for gone44 in ["nudgeBanner", "WatchNudgeBanner"]:
+        if gone44 in u44:
+            die44(UI + " 已有 [59v44] 但仍有 " + gone44)
+    print("[59v44] 已应用，跳过 " + UI)
+else:
+    u44 = rep44(u44, "大厅面板顶部胶囊",
+        "                if (state.nudgeBanner != null) { // [59v43] 收到拍一拍胶囊 2 秒\n"
+        "                    WatchNudgeBanner(nudge = state.nudgeBanner)\n"
+        "                }\n",
+        "")
+    u44 = rep44(u44, "半屏面板顶部胶囊",
+        "        if (state.nudgeBanner != null) { // [59v43] 半屏拍一拍胶囊放面板顶部播放器下方\n"
+        "            WatchNudgeBanner(nudge = state.nudgeBanner)\n"
+        "            Spacer(Modifier.height(8.dp))\n"
+        "        }\n",
+        "")
+    u44 = rep44(u44, "全屏顶部居中胶囊",
+        "        if (state.nudgeBanner != null) { // [59v43] 全屏拍一拍胶囊放顶部居中，不受控制栏淡化影响\n"
+        "            Surface(\n"
+        "                color = Color.Black.copy(alpha = 0.62f),\n"
+        "                contentColor = Color.White,\n"
+        "                shape = MaterialTheme.shapes.large,\n"
+        "                modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp),\n"
+        "            ) {\n"
+        "                Text(\n"
+        "                    text = state.nudgeBanner.fromNickname + \" 拍了拍你\",\n"
+        "                    style = MaterialTheme.typography.labelLarge,\n"
+        "                    fontWeight = FontWeight.SemiBold,\n"
+        "                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),\n"
+        "                )\n"
+        "            }\n"
+        "        }\n",
+        "")
+    u44 = rep44(u44, "删 WatchNudgeBanner 定义",
+        "@Composable\n"
+        "private fun WatchNudgeBanner(nudge: WatchNudge) { // [59v43] 应用内胶囊 2 秒，不用系统 Toast\n"
+        "    Surface(\n"
+        "        color = MaterialTheme.colorScheme.inverseSurface,\n"
+        "        contentColor = MaterialTheme.colorScheme.inverseOnSurface,\n"
+        "        shape = RoundedCornerShape(percent = 50),\n"
+        "        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),\n"
+        "    ) {\n"
+        "        Text(\n"
+        "            text = nudge.fromNickname + \" 拍了拍你\",\n"
+        "            style = MaterialTheme.typography.bodyMedium,\n"
+        "            fontWeight = FontWeight.SemiBold,\n"
+        "            maxLines = 1,\n"
+        "            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),\n"
+        "        )\n"
+        "    }\n"
+        "}\n",
+        "")
+    u44 = rep44(u44, "全屏成员卡收小调淡",
+        "        if (sidesVisible && showMembers) {\n"
+        "            Card(\n"
+        "                colors = CardDefaults.cardColors(\n"
+        "                    containerColor = Color.Black.copy(alpha = 0.88f),\n"
+        "                    contentColor = Color.White,\n"
+        "                ),\n"
+        "                shape = MaterialTheme.shapes.large,\n"
+        "                modifier = Modifier\n"
+        "                    .alpha(sidesAlpha)\n"
+        "                    .align(Alignment.CenterEnd)\n"
+        "                    .padding(end = 14.dp, top = 54.dp, bottom = 48.dp)\n"
+        "                    .width(300.dp)\n"
+        "                    .fillMaxHeight(0.82f),\n"
+        "            ) {\n",
+        "        if (sidesVisible && showMembers) { // [59v44] 全屏成员卡收小：220x200dp，右贴边 12dp、上下各留约 16dp\n"
+        "            Card(\n"
+        "                colors = CardDefaults.cardColors(\n"
+        "                    containerColor = Color.Black.copy(alpha = 0.55f), // [59v44] 黑卡底色 0.88 -> 0.55，字仍可读、不挡画面\n"
+        "                    contentColor = Color.White,\n"
+        "                ),\n"
+        "                shape = MaterialTheme.shapes.large,\n"
+        "                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)), // [59v44] 底色调淡后描边相应调淡\n"
+        "                modifier = Modifier\n"
+        "                    .alpha(sidesAlpha)\n"
+        "                    .align(Alignment.CenterEnd)\n"
+        "                    .padding(end = 12.dp, top = 16.dp, bottom = 16.dp)\n"
+        "                    .width(220.dp)\n"
+        "                    .height(200.dp),\n"
+        "            ) {\n")
+    u44 = rep44(u44, "全屏成员卡旧尺寸注释",
+        "                        onSchedule = { scheduleTarget = it }, // [59v43] 全屏复用右侧 300dp 黑卡区域\n",
+        "                        onSchedule = { scheduleTarget = it }, // [59v43][59v44] 全屏复用右侧 220dp 黑卡区域\n")
+    save44(p44, u44, ["[59v44]", "220.dp", "height(200.dp)", "0.55f"], ["nudgeBanner", "WatchNudgeBanner"])
+    print("[59v44] patched ui " + UI)
+print("[59v44] ui OK")
+print("[59v44] OK")
+PYEOF44
