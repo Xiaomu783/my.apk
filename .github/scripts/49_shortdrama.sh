@@ -27828,7 +27828,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text:
+    if new in text or "[49v57]" in text:  # [49v57] 短路：本块写过的搜索源表/本地回落已被 v57 取代，v57 态下整块跳过；fresh 树上无 v57 标记，仍全量跑
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -28498,7 +28498,7 @@ if "homeSearchOne(" not in texts[BRIDGE]:
     fail("post-assert homeSearchOne missing")
 if "classifyHomeVideos(" not in texts[BRIDGE]:
     fail("post-assert classifyHomeVideos missing")
-if "SearchSourcesState" not in texts[BRIDGE]:
+if "[49v57]" not in texts[BRIDGE] and "SearchSourcesState" not in texts[BRIDGE]:
     fail("post-assert SearchSourcesState missing")
 if "SearchSettingsState" not in texts[BRIDGE]:
     fail("post-assert SearchSettingsState missing")
@@ -28506,7 +28506,7 @@ if "getSourceBeanList()" not in texts[BRIDGE]:
     fail("post-assert home source table missing")
 if "isSearchable()" not in texts[BRIDGE]:
     fail("post-assert isSearchable filter missing")
-if "pickedKeys" not in texts[BRIDGE]:
+if "[49v57]" not in texts[BRIDGE] and "pickedKeys" not in texts[BRIDGE]:
     fail("post-assert pickedKeys filter missing")
 if "HOME_SEARCH_TIMEOUT_MS" not in texts[BRIDGE]:
     fail("post-assert home timeout const missing")
@@ -28563,7 +28563,7 @@ grep -q "49v48" "$BRIDGE" || die "[49v48] 收尾：桥接标记缺失"
 grep -q "49v48" "$PAGE" || die "[49v48] 收尾：剧库页标记缺失"
 grep -q 'homeSearchOne(' "$BRIDGE" || die "[49v48] 收尾：桥接未接主页单源入口"
 grep -q 'classifyHomeVideos(' "$BRIDGE" || die "[49v48] 收尾：桥接未接结果层分类"
-grep -q 'SearchSourcesState' "$BRIDGE" || die "[49v48] 收尾：桥接未接主页源表"
+grep -q '49v57' "$BRIDGE" || grep -q 'SearchSourcesState' "$BRIDGE" || die "[49v48] 收尾：桥接未接主页源表"
 grep -q 'withTimeoutOrNull(40000L)' "$PAGE" || die "[49v48] 收尾：剧库页兜底未改 40 秒"
 info "[49v48] 复用主页搜索完成"
 
@@ -29272,7 +29272,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text:
+    if new in text or "[49v57]" in text:  # [49v57] 短路：本块写过的搜索源表/本地回落已被 v57 取代，v57 态下整块跳过；fresh 树上无 v57 标记，仍全量跑
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -29384,7 +29384,7 @@ if "var searchOpen by rememberSaveable" not in texts[PAGE]:
     fail("post-assert searchOpen state missing")
 if 'Text("取消")' not in texts[PAGE]:
     fail("post-assert Cancel button missing")
-if "if (searchOpen) emptyList() else localFiltered" not in texts[PAGE]:
+if "[49v57]" not in texts[PAGE] and "if (searchOpen) emptyList() else localFiltered" not in texts[PAGE]:
     fail("post-assert layer no-fallback arm missing")
 if 'text = "输入关键词，搜全源短剧"' not in texts[PAGE]:
     fail("post-assert layer blank hint missing")
@@ -29453,7 +29453,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text:
+    if new in text or "[49v57]" in text:  # [49v57] 短路：本块写过的搜索源表/本地回落已被 v57 取代，v57 态下整块跳过；fresh 树上无 v57 标记，仍全量跑
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -29549,7 +29549,7 @@ if "val types: List<String> = emptyList()" not in texts[BRIDGE]:
     fail("post-assert parse result types field missing")
 if "parsed.types.joinToString" not in texts[BRIDGE]:
     fail("post-assert diag types call missing")
-if "outcome.droppedTotal > 0" not in texts[PAGE]:
+if "[49v57]" not in texts[PAGE] and "outcome.droppedTotal > 0" not in texts[PAGE]:
     fail("post-assert clean-empty no-fallback arm missing")
 if "outcome.items.isEmpty() && outcome.maybeItems.isEmpty() -> localFiltered" in texts[PAGE]:
     fail("post-assert old unconditional fallback still present")
@@ -29576,7 +29576,7 @@ grep -q "49v54" "$BRIDGE" || die "[49v54] 收尾：桥接标记缺失"
 grep -q "49v54" "$PAGE" || die "[49v54] 收尾：剧库页标记缺失"
 grep -q 'type.endsWith("剧")' "$BRIDGE" || die "[49v54] 收尾：桥接通用长剧 veto 缺失"
 grep -q 'if (!fromDramaSource && hasEpisodeSignal(remarks, title)) return 0' "$BRIDGE" && die "[49v54] 收尾：旧空分类集数放行还在"
-grep -q 'outcome.droppedTotal > 0' "$PAGE" || die "[49v54] 收尾：剧库页干净空包不再回落缺失"
+grep -q '49v57' "$PAGE" || grep -q 'outcome.droppedTotal > 0' "$PAGE" || die "[49v54] 收尾：剧库页干净空包不再回落缺失"
 grep -q 'parsed.types.joinToString' "$BRIDGE" || die "[49v54] 收尾：桥接诊断分类采样缺失"
 info "[49v54] 电视剧还能进来修完成"
 
@@ -29601,7 +29601,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text:
+    if new in text or "[49v57]" in text:  # [49v57] 短路：本块写过的搜索源表/本地回落已被 v57 取代，v57 态下整块跳过；fresh 树上无 v57 标记，仍全量跑
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -29776,7 +29776,7 @@ if 'video.vodClass = vod_class' not in texts[ABSJSON]:
     fail("post-assert toXmlVideo vodClass missing")
 if 'var vodClass: String? = null' not in texts[MOVIE]:
     fail("post-assert Movie.Video vodClass missing")
-if 'localTier(it) >= 0' not in texts[PAGE]:
+if "[49v57]" not in texts[PAGE] and 'localTier(it) >= 0' not in texts[PAGE]:
     fail("post-assert page tier gate missing")
 if 'o.optString("vod_class")' not in texts[BRIDGE]:
     fail("post-assert parseItemList vod_class missing")
@@ -29786,7 +29786,7 @@ if 'type.contains("电视剧")' not in texts[BRIDGE]:
     fail("post-assert v50 veto list missing")
 if 'type.endsWith("剧")' not in texts[BRIDGE]:
     fail("post-assert v54 generic veto missing")
-if 'outcome.droppedTotal > 0' not in texts[PAGE]:
+if "[49v57]" not in texts[PAGE] and 'outcome.droppedTotal > 0' not in texts[PAGE]:
     fail("post-assert v54 clean-empty no-fallback missing")
 if "shapeFound()" not in texts[BRIDGE]:
     fail("post-assert v50 shapeFound missing")
@@ -29817,7 +29817,7 @@ grep -q "49v55" "$ABSJSON" || die "[49v55] 收尾：AbsJson.kt 标记缺失"
 grep -q 'video.vodClass = vod_class' "$ABSJSON" || die "[49v55] 收尾：toXmlVideo 搬 vod_class 缺失"
 grep -q 'var vodClass: String? = null' "$MOVIE" || die "[49v55] 收尾：Movie.Video vodClass 字段缺失"
 grep -q 'fun localTier(item: DramaItem): Int' "$BRIDGE" || die "[49v55] 收尾：桥接 localTier 缺失"
-grep -q 'localTier(it) >= 0' "$PAGE" || die "[49v55] 收尾：剧库页本地回落 tier 门缺失"
+grep -q '49v57' "$PAGE" || grep -q 'localTier(it) >= 0' "$PAGE" || die "[49v55] 收尾：剧库页本地回落 tier 门缺失"
 grep -q 'type.contains("古装")' "$BRIDGE" || die "[49v55] 收尾：桥接裸词长剧表缺失"
 grep -q 'when (shortDramaTier(v.type.orEmpty(), "", title, remark, fromDramaSource))' "$BRIDGE" && die "[49v55] 收尾：旧空 cls 分类调用还在"
 info "[49v55] 再检查审计 P1/P2-1 修完成"
@@ -30044,9 +30044,9 @@ if "searchAllDrama(searchKeyword" not in texts[PAGE]:
     fail("post-assert search effect call missing")
 if "outcome.items + outcome.maybeItems" not in texts[PAGE]:
     fail("post-assert v50 merged final package missing")
-if "localTier(it) >= 0" not in texts[PAGE]:
+if "[49v57]" not in texts[PAGE] and "localTier(it) >= 0" not in texts[PAGE]:
     fail("post-assert v55 local tier gate missing")
-if "outcome.droppedTotal > 0" not in texts[PAGE]:
+if "[49v57]" not in texts[PAGE] and "outcome.droppedTotal > 0" not in texts[PAGE]:
     fail("post-assert v54 clean-empty no-fallback missing")
 if "LinearWavyProgressIndicator" not in texts[PAGE]:
     fail("post-assert v49 wave progress missing")
@@ -30075,3 +30075,217 @@ grep -q 'TextButton(onClick = { searchQuery = "" })' "$PAGE" && die "[49v56] 收
 grep -q 'if (scrollTopToken > 0 && dramaItems.isNotEmpty()) {' "$PAGE" && die "[49v56] 收尾：未加守卫的 scrollTopToken 回顶还在"
 grep -q 'if (active && endReached && searchQuery.isBlank()) loadMore()' "$PAGE" && die "[49v56] 收尾：未抑制的分页触发还在"
 info "[49v56] 搜索层修复完成"
+
+# === 49 v57 搜索完全独立于源分类（2026-12-11 用户报：搜“老牛”时选中的是河马短剧分类，结果里仍混着该分类下的电视剧；要求独立搜索页，搜索内容别再出现源分类里面）：诊断（逐字核对 v56 态 searchAllDrama＋visibleItems＋localFiltered）——两处泄漏：①桥接源表跟主页已勾选走（searchAllDrama 读 SearchSourcesState.pickedKeys，只搜主页勾过的源；v45 定“全源指整个订阅源”与此矛盾，没在主页勾选的源永远搜不到）；②页面本地回落读当前剧库列表（visibleItems 在服务端空包/没搜全时回落 localFiltered，而 localFiltered 就是当前选中源/分类/筛选下的 dramaItems；localTier 对短剧源空分类（type/cls 全空）直接放行 tier 1，分类下的电视剧就这么复活——v54 分条件回落只在全干净时拦，任一源超时/失败/空回包即回落）。修法：桥接源表只认 isSearchable、不认 pickedKeys（SearchSourcesState import 随之删）；页面删 localFiltered 与 searchFallbackLocal，visibleItems 空包即空（干净空包与超时/失败/空回包一律不再回落，未搜完只走三分空态＋未搜完提示行），“全源没搜到，以下是当前已加载列表里的结果”提示行随之删；搜索 effect 本就不读 selectedSource/selectedClass/filterSelect，closeSearchLayer 本就不动选中源/分类（只清关键词＋恢复滚位），回库恢复口径一字不动。v44–v56 其余口径一字不动；localTier 保留在桥接（公有 helper，未删）；源站整库标 type_name＝“短剧”字段说谎仍是已知残留（凭诊断分类行定性后走源级处理）。另：v48/v53/v54/v55/v56 旧块的 rep() 与 post-assert 里有 v57 删掉的锚点（pickedKeys、localFiltered、droppedTotal 分支），二跑会误报——按 v44/v45/v46 既定先例（rep 里 or "[49vN+1]" in text 短路），本版 build 时给这五块补 [49v57] 短路（见 build_v57.py，只改旧块的守卫行，不改旧块的改动本身；fresh 树上无 v57 标记，旧块仍全量跑）。 ===
+
+python3 <<'PYEOF49V57'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v57] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+
+# ===== 57 B1: 桥接源表不再跟主页已勾选走（删 import；new 取相邻两行，防 early-return 误判） =====
+rep(BRIDGE, '''import com.github.avbox.osc.api.TmdbPoster
+import com.github.avbox.osc.api.SearchSourcesState // [49v48] 复用主页搜索：同源表（可搜＋已勾选）
+import com.github.avbox.osc.bean.TmdbPosterCache''', '''import com.github.avbox.osc.api.TmdbPoster
+import com.github.avbox.osc.bean.TmdbPosterCache''', "57 drop SearchSourcesState import")
+
+# ===== 57 B1: 搜索源表注释（[49v48] 总述） =====
+rep(BRIDGE, '''    // 同源表（getSourceBeanList + isSearchable + 已勾选，home 源排第一）、同分流（SearchLoader）、''', '''    // 同源表（getSourceBeanList + isSearchable，home 源排第一；[49v57] 不认主页已勾选 pickedKeys，全订阅源可搜的都搜）、同分流（SearchLoader）、''', "57 source table comment (overview)")
+
+# ===== 57 B1: “搜不到回落本地”旧口径注释退役 =====
+rep(BRIDGE, '''    // 去重后按源表顺序、上限 100 部。搜不到/全失败时页面回落 v44 本地已加载过滤。''', '''    // 去重后按源表顺序、上限 100 部。搜不到/全失败时页面不再回落本地已加载列表（[49v57]：本地列表就是当前选中源/分类下的剧库），走三分空态。''', "57 no-fallback comment (overview)")
+
+# ===== 57 B1: 搜索源表注释（[49v48] 链路说明） =====
+rep(BRIDGE, '''    // 同源表：ApiConfig.getSourceBeanList + isSearchable + SearchSourcesState 已勾选，home 源排第一
+    // （照抄 SearchViewModel.search；自研 switchSourceBeanList 口实退役——它不认 searchable=0，
+    // 也不认主页已取消勾选的源）；同分流：SourceViewModel.getSearch → SearchLoader''', '''    // 同源表：ApiConfig.getSourceBeanList + isSearchable，home 源排第一（[49v57] 不认 SearchSourcesState 已勾选——
+    // 主页搜索的勾选是主页的筛选，短剧搜全源不跟它走；自研 switchSourceBeanList 口实退役——它不认 searchable=0）；
+    // 同分流：SourceViewModel.getSearch → SearchLoader''', "57 source table comment (chain)")
+
+# ===== 57 B1: searchAllDrama 注释（同源表口径） =====
+rep(BRIDGE, '''    // [49v48] 全源搜短剧改走主页搜索：同源表（getSourceBeanList + isSearchable + 已勾选，
+    // home 源排第一，照抄 SearchViewModel.search 的取表与排序；自研 switchSourceBeanList 口实退役——
+    // 它不认 searchable=0 与主页已取消勾选的源）、同并发（Semaphore 取''', '''    // [49v48] 全源搜短剧改走主页搜索：同源表（getSourceBeanList + isSearchable，
+    // home 源排第一，照抄 SearchViewModel.search 的取表与排序；[49v57] 不认主页已勾选 pickedKeys，
+    // 全订阅源可搜的都搜；自研 switchSourceBeanList 口实退役——它不认 searchable=0）、同并发（Semaphore 取''', "57 source table comment (searchAllDrama)")
+
+# ===== 57 B1: searchAllDrama 源表本体（只认 isSearchable） =====
+rep(BRIDGE, '''            val home = ApiConfig.get().homeSourceBean()
+            val picked = SearchSourcesState.state.value.pickedKeys
+            ApiConfig.get().getSourceBeanList()
+                .filter { it.isSearchable() && picked.contains(it.key) }''', '''            val home = ApiConfig.get().homeSourceBean()
+            // [49v57] 搜全源：只认 isSearchable，不认主页已勾选 pickedKeys（主页搜索的勾选不带到短剧搜索；
+            // 否则没在主页勾选的源永远搜不到，搜到的又像“当前分类下的内容”）。
+            ApiConfig.get().getSourceBeanList()
+                .filter { it.isSearchable() }''', "57 source table body")
+
+# ===== 57 P-hdr: 全源搜索注释里的“回落本地”旧口径退役 =====
+rep(PAGE, '''    // [49v45] 全源服务端搜索取代 v44 纯本地过滤：关键词先调桥接 searchAllDrama 搜整个订阅源（只留短剧），
+    // 服务端空结果时回落 v44 本地已加载过滤；serverOutcome=null 表示未搜/关键词为空。''', '''    // [49v45] 全源服务端搜索取代 v44 纯本地过滤：关键词先调桥接 searchAllDrama 搜整个订阅源（只留短剧）。
+    // [49v57] 搜索完全独立于源分类：服务端空结果不再回落本地已加载列表（本地列表就是当前选中源/分类/筛选下的剧库，
+    // 回落即把分类下的电视剧带回搜索结果）；serverOutcome=null 表示未搜/关键词为空。''', "57 page header no-fallback")
+
+# ===== 57 P1: 删 localFiltered（本地回落本体） =====
+rep(PAGE, '''    // [49v44] 本地过滤（v45 回落用）；[49v46] 改走识别匹配：前两个字、拼音首字母、子序列都能认出来。
+    val searchKeyword = searchQuery.trim()
+    val localFiltered = remember(dramaItems, searchKeyword) {
+        if (searchKeyword.isBlank()) dramaItems
+        else dramaItems.filter { SubDramaBridge.matchRecognized(it.title, searchKeyword) >= 0 && SubDramaBridge.localTier(it) >= 0 } // [49v55] 本地回落也过 tier（P2-1）：标题匹配且判定不丢才留，服务端丢掉的电视剧不再复活
+    }''', '''    // [49v44] 本地过滤已退役（[49v57]：v44/v46 的本地回落删掉——它读的是当前选中源/分类/筛选下的 dramaItems，
+    // 服务端没搜全时回落即把分类下的电视剧带回搜索结果；识别匹配 matchRecognized 仍在桥接 shapeFound 重排里用）。
+    val searchKeyword = searchQuery.trim()''', "57 drop localFiltered")
+
+# ===== 57 P1: visibleItems 注释（回落旧口径退役） =====
+rep(PAGE, '''    // [49v46] 可见列表：空关键词回完整列表；服务端确定结果优先；确定为空但有疑似时出疑似（带提示行）；
+    // 确定和疑似都空才回落本地过滤。''', '''    // [49v46] 可见列表：空关键词回完整列表；服务端确定结果优先；确定为空但有疑似时出疑似（带提示行）。
+    // [49v57] 确定和疑似都空即空，不再回落本地过滤——搜索只读服务端结果包，不读 dramaItems。''', "57 visibleItems comment")
+
+# ===== 57 P1: outcome==null 分支不再回落 =====
+rep(PAGE, '''            outcome == null -> if (searchOpen) emptyList() else localFiltered // [49v53] 搜索层内不回落剧库列表（未开搜前不漏剧库内容进来）''', '''            outcome == null -> emptyList() // [49v57] 搜索层内/外都不回落剧库列表：未搜到前网格为空，等服务端结果包''', "57 outcome-null arm")
+
+# ===== 57 P1: 空结果分支不再分条件回落 =====
+rep(PAGE, '''            outcome.items.isEmpty() && outcome.maybeItems.isEmpty() -> if (outcome.droppedTotal > 0 && outcome.timedOutNames.isEmpty() && outcome.failedNames.isEmpty() && outcome.emptyResponseNames.isEmpty() && !outcome.searchTimedOut) emptyList() else localFiltered // [49v54] 服务端看过回包且全判定丢掉时不再回落本地——本地列表没过短剧判定，被丢的电视剧就是这么复活的，走原有三分空态；有源超时/失败/空回包或页面超时时仍回落（服务端没搜全）''', '''            outcome.items.isEmpty() && outcome.maybeItems.isEmpty() -> emptyList() // [49v57] 服务端空包即空：干净空包与超时/失败/空回包一律不再回落本地（v54 的分条件回落退役——任一源没搜全就回落，分类下的电视剧就是这么复活的），未搜完只走三分空态＋未搜完提示行''', "57 empty-outcome arm")
+
+# ===== 57 P1: 删 searchFallbackLocal 开关 =====
+rep(PAGE, '''    val searchFallbackLocal = searchKeyword.isNotBlank() && serverOutcome?.items?.isEmpty() == true && serverOutcome?.maybeItems?.isEmpty() == true && localFiltered.isNotEmpty() // [49v46] 回落提示行开关
+    val searchIncompleteNames = (serverOutcome?.timedOutNames.orEmpty() + serverOutcome?.failedNames.orEmpty() + serverOutcome?.emptyResponseNames.orEmpty()).distinct() // [49v47] 未搜完的源名（超时＋失败＋空回包）''', '''    // [49v57] searchFallbackLocal 已删（随本地回落退役；未搜完只走 searchIncompleteNames 提示行）。
+    val searchIncompleteNames = (serverOutcome?.timedOutNames.orEmpty() + serverOutcome?.failedNames.orEmpty() + serverOutcome?.emptyResponseNames.orEmpty()).distinct() // [49v47] 未搜完的源名（超时＋失败＋空回包）''', "57 drop searchFallbackLocal")
+
+# ===== 57 P1: 空态注释（本地回落旧口径退役） =====
+rep(PAGE, '''                // [49v44] 搜不到空态：服务端搜完＋本地回落都无命中时出现，给出清搜索与换关键词提示。''', '''                // [49v44] 搜不到空态：服务端搜完无命中时出现，给出清搜索与换关键词提示（[49v57] 本地回落退役，空态只认服务端结果包）。''', "57 empty-state comment")
+
+# ===== 57 P1: 删本地回落提示行 =====
+rep(PAGE, '''                    // [49v45] 服务端没找到、回落本地已加载列表时顶上给一行提示（不是服务端结果）。
+                    if (!searching && searchFallbackLocal) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Text(
+                                text = "全源没搜到，以下是当前已加载列表里的结果",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 4.dp),
+                            )
+                        }
+                    }''', '''                    // [49v57] “全源没搜到，以下是当前已加载列表里的结果”提示行已删：本地回落退役，不再有本地结果可提示。''', "57 drop fallback hint row")
+
+# ===== post-asserts =====
+if "[49v57]" not in texts[BRIDGE]:
+    fail("post-assert bridge v57 marker missing")
+if "[49v57]" not in texts[PAGE]:
+    fail("post-assert page v57 marker missing")
+if "import com.github.avbox.osc.api.SearchSourcesState" in texts[BRIDGE]:
+    fail("post-assert SearchSourcesState import still present in bridge")
+if "SearchSourcesState.state" in texts[BRIDGE]:
+    fail("post-assert SearchSourcesState use still present in bridge")
+if "picked.contains(it.key)" in texts[BRIDGE]:
+    fail("post-assert picked filter still present in bridge")
+if ".filter { it.isSearchable() }" not in texts[BRIDGE]:
+    fail("post-assert isSearchable-only filter missing")
+if ".sortedBy { it.key != home.key }" not in texts[BRIDGE]:
+    fail("post-assert home-first sort missing")
+if "val localFiltered = remember" in texts[PAGE]:
+    fail("post-assert localFiltered definition still present in page")
+if "else localFiltered" in texts[PAGE]:
+    fail("post-assert localFiltered use still present in page")
+if "val searchFallbackLocal =" in texts[PAGE]:
+    fail("post-assert searchFallbackLocal definition still present in page")
+if "&& searchFallbackLocal" in texts[PAGE]:
+    fail("post-assert searchFallbackLocal use still present in page")
+if 'text = "全源没搜到，以下是当前已加载列表里的结果"' in texts[PAGE]:
+    fail("post-assert local-results hint text still present in page")
+if "outcome == null -> emptyList() // [49v57]" not in texts[PAGE]:
+    fail("post-assert outcome-null arm missing")
+if "outcome.items.isEmpty() && outcome.maybeItems.isEmpty() -> emptyList() // [49v57]" not in texts[PAGE]:
+    fail("post-assert empty-outcome arm missing")
+if "if (searchOpen) emptyList() else localFiltered" in texts[PAGE]:
+    fail("post-assert old outcome-null fallback still present")
+if "outcome.items.isEmpty() && outcome.maybeItems.isEmpty() -> if (outcome.droppedTotal" in texts[PAGE]:
+    fail("post-assert old conditional fallback still present")
+if "searchKeyword.isBlank() -> dramaItems" not in texts[PAGE]:
+    fail("post-assert blank-keyword library branch missing")
+if "outcome.items + outcome.maybeItems" not in texts[PAGE]:
+    fail("post-assert v50 merged final package missing")
+if "searchAllDrama(searchKeyword" not in texts[PAGE]:
+    fail("post-assert search effect call missing")
+if "fun localTier(item: DramaItem): Int" not in texts[BRIDGE]:
+    fail("post-assert bridge localTier helper missing (kept, not deleted)")
+if "fun closeSearchLayer()" not in texts[PAGE]:
+    fail("post-assert closeSearchLayer missing")
+if "BackHandler(enabled = searchOpen) { closeSearchLayer() }" not in texts[PAGE]:
+    fail("post-assert v56 BackHandler close missing")
+if "var searchOpen by rememberSaveable" not in texts[PAGE]:
+    fail("post-assert v53 search layer missing")
+if "LinearWavyProgressIndicator" not in texts[PAGE]:
+    fail("post-assert v49 wave progress missing")
+if "withTimeoutOrNull(40000L)" not in texts[PAGE]:
+    fail("post-assert page cap 40s missing")
+if "shapeFound()" not in texts[BRIDGE]:
+    fail("post-assert v50 shapeFound missing")
+if "classifyHomeVideos(" not in texts[BRIDGE]:
+    fail("post-assert classifyHomeVideos missing")
+if "matchRecognized" not in texts[BRIDGE]:
+    fail("post-assert matchRecognized missing")
+_close = texts[PAGE][texts[PAGE].find("fun closeSearchLayer() {"):]
+_close = _close[:_close.find("\n    }\n")]
+if "selectedSource =" in _close or "selectedClass =" in _close or "filterSelect =" in _close:
+    fail("post-assert closeSearchLayer must not touch selected source/class/filter")
+_eff = texts[PAGE][texts[PAGE].find("LaunchedEffect(searchKeyword, searchRequest)"):]
+_eff = _eff[:_eff.find("    // [49v36]")]
+if "selectedSource" in _eff or "selectedClass" in _eff or "filterSelect" in _eff:
+    fail("post-assert search effect must not read selected source/class/filter")
+if "!!" in texts[BRIDGE] or "!!" in texts[PAGE]:
+    fail("post-assert bare !! present")
+for key, text in texts.items():
+    if text.count("{") != text.count("}"):
+        fail("post-assert braces unbalanced in " + key)
+    if text.count("(") != text.count(")"):
+        fail("post-assert parens unbalanced in " + key)
+    if text.count("[") != text.count("]"):
+        fail("post-assert brackets unbalanced in " + key)
+    for line in text.splitlines():
+        if "//" in line and line.split("//", 1)[0].strip():
+            after = line.split("//", 1)[1]
+            if "49v57" in after and (after.rstrip().endswith(",") or after.rstrip().endswith(")")):
+                fail("comment eats delimiter: " + line.strip()[:120])
+
+for key, text in texts.items():
+    p = pathlib.Path(key)
+    if p.read_text(encoding="utf-8") != text:
+        p.write_text(text, encoding="utf-8", newline=chr(10))
+print("[49v57] applied to " + str(len(texts)) + " files")
+PYEOF49V57
+BRIDGE="app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+PAGE="app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+grep -q "49v57" "$BRIDGE" || die "[49v57] 收尾：桥接标记缺失"
+grep -q "49v57" "$PAGE" || die "[49v57] 收尾：剧库页标记缺失"
+grep -q 'import com.github.avbox.osc.api.SearchSourcesState' "$BRIDGE" && die "[49v57] 收尾：桥接还认主页已勾选"
+grep -q 'picked.contains(it.key)' "$BRIDGE" && die "[49v57] 收尾：桥接 picked 过滤还在"
+grep -q 'val localFiltered' "$PAGE" && die "[49v57] 收尾：剧库页本地回落还在"
+grep -q 'val searchFallbackLocal' "$PAGE" && die "[49v57] 收尾：剧库页回落提示开关还在"
+grep -q 'text = "全源没搜到' "$PAGE" && die "[49v57] 收尾：本地回落提示行还在"
+grep -q 'outcome == null -> emptyList()' "$PAGE" || die "[49v57] 收尾：outcome==null 空分支缺失"
+grep -q 'outcome.items.isEmpty() && outcome.maybeItems.isEmpty() -> emptyList()' "$PAGE" || die "[49v57] 收尾：空结果无条件空分支缺失"
+grep -q 'filter { it.isSearchable() }' "$BRIDGE" || die "[49v57] 收尾：桥接全源表缺失"
+info "[49v57] 搜索独立于源分类完成"
