@@ -48,6 +48,7 @@
 # [59v47] 约定房上限保留、房内房主可调 2-8 人：默认上限仍为 2；房内大厅房主调上限（room.capacity，仅房主、仅约定房，2-8 整数、不得小于当前人数）；昵称白名单只占约定席位，上限调大后知密码者可作普通成员进房；公开开关与密码进房照旧不封死。后端 room.js 同步改，需重部署 Worker。
 # [59v48] 约看彩蛋 B 版扣字弹屏落代码：确认约定时弹一次、到约定时间进房弹一次，各只一次（SharedPreferences 记已弹）；抠字 WebP 内嵌、金环双向旋转、双涟漪、轨道星光、回弹弹出、深色舞台底；确认版标题“约定成功”按钮“知道了”，到时间版标题“到时间了”按钮“进入播放”+“稍后再进”；弹屏留白/间距/行高放宽不挤；formatScheduleTime 跨年修（午夜归零算天差）+ 后天分支，自定义日按钮也加“后天”；后端不动。
 # [59v49] 彩蛋到时间轮询+先显后写+昵称白名单收紧：App 在前台时每 30 秒扫一次已确认约定（也扫本机持久化约定），到点即弹，大厅/半屏/全屏播放页都挂弹屏、播放页先收控制栏再弹，进 App/进房仍补弹；已弹标记只在用户真正看到并关闭后才写，进程被杀/没看到下次再弹；空昵称老约定房不再把前两名进房者自动记为约定两人，房主房内指定被约人或凭邀请凭证首次绑定才占席，绑定后只认绑定 memberId + resumeToken，换设备须凭邀请凭证重新绑定，昵称+密码 alone 不绑定；后端 room.js 同步改（邀请凭证 token + 指定被约人 + 轮换），需重部署 Worker。
+# [59v50] 复查 P0/P1 整改：P0-1 到时间彩蛋 reminded 门拆掉（站内卡只发一次，彩蛋只认 egg_arrived_、关闭才记，杀进程重进可补弹）；P0-2 后端 v49 重新部署验证并实跑冒烟留日志；P1-1 被约人 leave 清绑定（旧绑定离线后昵称重进可重新占席、凭证重绑不超员）、P1-2 指定被约人可解绑（房主清空指定，已绑定席位一并清）、P1-3 彩蛋队列（确认蛋与到时间蛋同约定时排队、关闭一个再弹下一个）、P1-4 轮换凭证 UI 入口（大厅房主“轮换凭证”按钮）、P1-5 轮询只在前台扫（ActivityManager 判前台，后台不弹）、P1-6 彩蛋弹屏拦截触摸（空白点不透传播放页）；后端 room.js 同步改，需重部署 Worker。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -10743,4 +10744,93 @@ else:
 print("[59v49] detail OK")
 print("[59v49] OK")
 PYEOF49
+
+
+python3 - <<'PYEOF50'
+import pathlib, sys
+def die50(m):
+    print("[59v50] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load50(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die50("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep50(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die50(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save50(path, text, required, absent):
+    for token in required:
+        if token not in text:
+            die50("写入后缺 " + token + " in " + str(path))
+    for token in absent:
+        if token in text:
+            die50("写入后仍有 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+MGR = "app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt"
+p50, m50 = load50(MGR)
+if "[59v50]" in m50:
+    for tok50 in ["pendingEasterEggs", "isAppForeground", "KEY_REMINDED + schedule.id, false) // [59v50]"]: 
+        if tok50 not in m50:
+            die50(MGR + " 已有 [59v50] 但缺 " + tok50)
+    print("[59v50] 已应用，跳过 " + MGR)
+else:
+    m50 = rep50(m50, "前台判断 import",
+        "import android.app.NotificationChannel\n",
+        "import android.app.ActivityManager // [59v50] 前台判断用框架 API，不引 lifecycle-process 新库\nimport android.app.NotificationChannel\n")
+    m50 = rep50(m50, "state 加彩蛋队列字段",
+        "    val easterEgg: WatchEasterEgg? = null, // [59v48] 约看彩蛋弹屏：确认/到时间各弹一次\n",
+        "    val easterEgg: WatchEasterEgg? = null, // [59v48] 约看彩蛋弹屏：确认/到时间各弹一次\n    val pendingEasterEggs: List<WatchEasterEgg> = emptyList(), // [59v50] 彩蛋队列：确认蛋与到时间蛋同约定时排队，关闭一个再弹下一个，不互相吞\n")
+    m50 = rep50(m50, "前台判断 helper",
+        "    private fun startPeriodic() {\n",
+        "    private fun isAppForeground(context: Context): Boolean { // [59v50] 框架 ActivityManager 判前台；取不到进程表时放行轮询，不把彩蛋静默堵死\n        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return true\n        return am.runningAppProcesses?.any { it.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND && it.processName == context.packageName } ?: true\n    }\n\n    private fun startPeriodic() {\n")
+    m50 = rep50(m50, "轮询只在前台扫",
+        "                if (tick % 30 == 0) { // [59v49] 到时间彩蛋定时轮询：App 在前台时每 30 秒扫一次已确认约定，到点即弹；未进房也扫本机持久化约定\n                    AppContextHolder.context()?.let { checkArrivedSchedules(it) }\n                }\n",
+        "                if (tick % 30 == 0) { // [59v50] 前台才轮询：后台不弹、不记；进程活着但切后台时跳过，P1-5 宣称修\n                    AppContextHolder.context()?.let { if (isAppForeground(it)) checkArrivedSchedules(it) }\n                }\n")
+    m50 = rep50(m50, "关闭彩蛋弹队列下一个",
+        "    fun dismissEasterEgg(context: Context) { // [59v49] 彩蛋弹屏手动关闭才记已弹：用户真正看到并点“知道了/进入播放/稍后再进”后写 true；进程被杀/没看到不记，下次仍可再弹\n        val egg = _state.value.easterEgg ?: return\n        val key = (if (egg.kind == \"arrived\") KEY_EGG_ARRIVED else KEY_EGG_CONFIRMED) + egg.scheduleId\n        prefs(context.applicationContext).edit().putBoolean(key, true).apply()\n        _state.update { it.copy(easterEgg = null) }\n    }\n",
+        "    fun dismissEasterEgg(context: Context) { // [59v50] 关闭才记已弹，队列里下一个接着弹；取消/退出/解散清蛋不记（另有清蛋路径）\n        val egg = _state.value.easterEgg ?: return\n        val key = (if (egg.kind == \"arrived\") KEY_EGG_ARRIVED else KEY_EGG_CONFIRMED) + egg.scheduleId\n        prefs(context.applicationContext).edit().putBoolean(key, true).apply()\n        _state.update {\n            val rest = it.pendingEasterEggs\n            it.copy(easterEgg = rest.firstOrNull(), pendingEasterEggs = rest.drop(1))\n        }\n    }\n")
+    m50 = rep50(m50, "彩蛋入队不吞",
+        "        if (_state.value.easterEgg?.scheduleId == schedule.id && _state.value.easterEgg?.kind == kind) return\n        val capsule = scheduleCapsuleText(schedule)\n",
+        "        if (_state.value.easterEgg?.scheduleId == schedule.id && _state.value.easterEgg?.kind == kind) return\n        val capsule = scheduleCapsuleText(schedule)\n")
+    m50 = rep50(m50, "彩蛋展示改入队",
+        "        _state.update {\n            it.copy(easterEgg = WatchEasterEgg(scheduleId = schedule.id, kind = kind, capsuleText = capsule.first, titleText = titleText, timeText = timeText))\n        }\n",
+        "        val newEgg = WatchEasterEgg(scheduleId = schedule.id, kind = kind, capsuleText = capsule.first, titleText = titleText, timeText = timeText) // [59v50] 彩蛋队列：当前已有弹屏时新蛋排队，不吞掉\n        if (_state.value.easterEgg != null) {\n            if (_state.value.pendingEasterEggs.none { it.scheduleId == schedule.id && it.kind == kind }) _state.update { it.copy(pendingEasterEggs = it.pendingEasterEggs + newEgg) }\n            return\n        }\n        _state.update { it.copy(easterEgg = newEgg) }\n")
+    m50 = rep50(m50, "P0-1 reminded 不再是彩蛋的门",
+        "            if (prefs(appContext).getBoolean(KEY_REMINDED + schedule.id, false)) continue\n            prefs(appContext).edit().putBoolean(KEY_REMINDED + schedule.id, true).apply()\n            val other = scheduleOtherName(schedule)\n            val episode = \"第\" + (schedule.episodeIndex + 1) + \"集\"\n            _state.update {\n                it.copy(scheduleNotice = \"提醒：与\" + other + \"约的《\" + schedule.title + \"》\" + episode + \"已到约定时间，点进入播放从上次位置继续看\")\n            }\n            maybeShowEasterEgg(context, schedule, \"arrived\") // [59v49] 到约定时间弹一次（轮询/进 App/进房同一落点）\n",
+        "            val reminded = prefs(appContext).getBoolean(KEY_REMINDED + schedule.id, false) // [59v50] P0-1：站内卡只发一次，但 reminded 不再是彩蛋的门；彩蛋只认 egg_arrived_，关闭才记，杀进程重进可补弹\n            if (!reminded) {\n                prefs(appContext).edit().putBoolean(KEY_REMINDED + schedule.id, true).apply()\n                val other = scheduleOtherName(schedule)\n                val episode = \"第\" + (schedule.episodeIndex + 1) + \"集\"\n                _state.update {\n                    it.copy(scheduleNotice = \"提醒：与\" + other + \"约的《\" + schedule.title + \"》\" + episode + \"已到约定时间，点进入播放从上次位置继续看\")\n                }\n            }\n            maybeShowEasterEgg(context, schedule, \"arrived\") // [59v50] 到约定时间弹一次（轮询/进 App/进房同一落点），reminded 已写也不挡\n")
+    m50 = rep50(m50, "取消约定清队列同约定蛋",
+        "                    if (schedule.status != \"confirmed\" && _state.value.easterEgg?.scheduleId == schedule.id) _state.update { it.copy(easterEgg = null) } // [59v48] 约定取消/拒绝后正在弹的彩蛋收起\n",
+        "                    if (schedule.status != \"confirmed\" && _state.value.easterEgg?.scheduleId == schedule.id) _state.update { it.copy(easterEgg = null, pendingEasterEggs = it.pendingEasterEggs.filter { queued -> queued.scheduleId != schedule.id }) } // [59v50] 约定取消/拒绝后正在弹与排队的同约定彩蛋都收起\n")
+    m50 = rep50(m50, "退出解散清彩蛋队列",
+        "                easterEgg = null, // [59v48] 退出/解散收起彩蛋\n",
+        "                easterEgg = null, // [59v48] 退出/解散收起彩蛋\n                pendingEasterEggs = emptyList(), // [59v50] 退出/解散排队彩蛋一并清掉\n")
+    m50 = rep50(m50, "轮换凭证 ack 给确认文案",
+        "                if (pendingInviteTokenRequests.remove(ackRequestId)) { // [59v49] 邀请凭证轮换 ack：新凭证只放内存\n                    json.optStringClean(\"appointmentInviteToken\").takeIf { it.isNotEmpty() }?.let { saveAppointmentInviteToken(_state.value.roomCode, it) }\n                }\n",
+        "                if (pendingInviteTokenRequests.remove(ackRequestId)) { // [59v50] 轮换凭证 ack：新凭证只放内存，旧凭证失效，给一句确认\n                    json.optStringClean(\"appointmentInviteToken\").takeIf { it.isNotEmpty() }?.let { saveAppointmentInviteToken(_state.value.roomCode, it) }\n                    _state.update { it.copy(chatError = \"邀请凭证已轮换，旧凭证失效\") }\n                }\n")
+    save50(p50, m50, ["[59v50]", "pendingEasterEggs", "isAppForeground", "maybeShowEasterEgg"], ["fun dismissEasterEgg() {"])
+    print("[59v50] patched manager " + MGR)
+print("[59v50] manager OK")
+
+UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+p50, u50 = load50(UI)
+if "[59v50]" in u50:
+    for tok50 in ["轮换凭证", "弹屏拦截触摸"]:
+        if tok50 not in u50:
+            die50(UI + " 已有 [59v50] 但缺 " + tok50)
+    print("[59v50] 已应用，跳过 " + UI)
+else:
+    u50 = rep50(u50, "弹屏拦截触摸",
+        "    Box(\n        modifier = Modifier\n            .fillMaxSize()\n            .background(Color.Black.copy(alpha = 0.70f)),\n        contentAlignment = Alignment.Center,\n    ) {\n",
+        "    Box(\n        modifier = Modifier\n            .fillMaxSize()\n            .background(Color.Black.copy(alpha = 0.70f))\n            .pointerInput(Unit) { // [59v50] 弹屏拦截触摸：点空白不透传到播放页，控制栏不在蛋上复现\n                awaitPointerEventScope {\n                    while (true) {\n                        awaitPointerEvent().changes.forEach { it.consume() }\n                    }\n                }\n            },\n        contentAlignment = Alignment.Center,\n    ) {\n")
+    u50 = rep50(u50, "轮换凭证 UI 入口",
+        "                        Button(\n                            onClick = { WatchRoomManager.setAppointmentInvitee(inviteeDraft) },\n                            enabled = state.connected,\n                            modifier = Modifier.height(48.dp),\n                        ) { Text(\"指定\") }\n                    }\n",
+        "                        Button(\n                            onClick = { WatchRoomManager.setAppointmentInvitee(inviteeDraft) },\n                            enabled = state.connected,\n                            modifier = Modifier.height(48.dp),\n                        ) { Text(\"指定\") }\n                        Spacer(Modifier.width(8.dp))\n                        OutlinedButton( // [59v50] 轮换凭证 UI 入口：房主点一下重发凭证，旧凭证失效；内存凭证丢了可再领\n                            onClick = { WatchRoomManager.rotateAppointmentInviteToken() },\n                            enabled = state.connected,\n                            modifier = Modifier.height(48.dp),\n                        ) { Text(\"轮换凭证\") }\n                    }\n")
+    save50(p50, u50, ["[59v50]", "轮换凭证", "弹屏拦截触摸"], [])
+    print("[59v50] patched ui " + UI)
+print("[59v50] ui OK")
+print("[59v50] OK")
+PYEOF50
 
