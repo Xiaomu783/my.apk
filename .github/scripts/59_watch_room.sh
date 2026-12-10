@@ -62,6 +62,7 @@
 # [59v61] 构建红修复（2026-12-10 CI 报 WatchRoomUi.kt:739-766）：入口页已约详情弹窗是全文件唯一没有 confirmButton 的 AlertDialog——v57 撤掉“为这次约定建房”确认按钮后只剩 dismissButton，而 M3 AlertDialog 的 confirmButton 无默认值，重载解析失败（None of the following candidates），连带 .let 无法推断 R、title/text/dismissButton 的 @Composable 调用全报；把“关闭”从 dismissButton 改放 confirmButton 槽，弹窗仍只剩详情加关闭、行为不变；其余 8 个 AlertDialog 本来就有 confirmButton，不动；后端不动。
 # [59v62] 大厅键盘弹起输入框被顶掉修复（2026-12-10 用户报：大厅聊天页键盘弹着、看不到文字输入框，只剩上面一排图标）：根因是 [59v58] 回归——外层 Column 加 verticalScroll 后滚位恒停顶部、聊天卡改固定高 420dp，键盘弹起 adjustResize 缩窗后内容（房间卡+420dp 聊天卡）远超缩窗后视口，胶囊输入在聊天卡最底部、被顶到键盘下看不见，v38 的藏按钮+imePadding 在不可滚布局下才够用；修法只动大厅：外层滚位提为命名 lobbyScrollState，LaunchedEffect(imeVisible) 键盘一弹就等可滚范围落定（连续两次读数一致，防读到旧 maxValue）再 scrollTo(maxValue)，胶囊输入贴键盘上方；键盘收起不滚，v58 滑到底看按钮不变；半屏/抽屉/全屏与后端不动。
 # [59v63] 已约详情弹窗加取消约定（2026-12-10 用户定：已约只能关闭、不能取消；补充：点取消约定先弹二次确认，点“确认取消”才真取消，点“取消”留着不取消）：入口页与大厅两处已约弹窗都加“取消约定”按钮，放 dismissButton 槽、与“关闭”并列在左侧次要样式；二次确认弹窗点“确认取消”才调 Manager 新公开的 cancelAppointment（复用 v43 cancelSchedule 发服务端 + v46 clearAppointmentSchedule 清本机持久化 + v43 cancelReminder 撤本地提醒 + v50 同约定彩蛋收起，未进房时 send 本就是空操作、本地照样清），点“取消”只关确认弹窗、约定留着；确认取消后关两层弹窗、Toast“已取消约定”；大厅弹窗卡片内原有取消约定按钮保留（WatchScheduleCard 与半屏胶囊详情共用）；后端不动。
+# [59v64] 自定义约看时间精确到分（2026-12-10 用户定：自定义时间改一下，可以自己设置时间到分）：自定义区 6 档整点按钮（8/12/15/18/20/21 点、分钟恒 0）换成“时间 HH:MM”按钮，点开 M3 TimePicker（24 小时制，转盘/键盘输入都能选到任意分钟 0-59），确定才写回时/分并算出约看时间点，取消不改已选时间；新增 atTime(day, hour, minute)，atHour 不动（快捷项今晚/明晚/周末照旧走整点）；日期切换保留已选分钟；分钟两位数显示；7 天内未来时间校验（Manager.createSchedule）与 formatScheduleTime（已带 HH:mm）都不动；后端不动。
 #
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
@@ -11602,3 +11603,59 @@ print("[59v63] manager OK")
 print("[59v63] ui OK")
 print("[59v63] OK")
 PYEOF63
+
+
+python3 - <<'PYEOF64'
+import pathlib, sys
+def die64(m):
+    print("[59v64] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load64(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die64("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep64(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die64(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save64(path, text, required, absent):
+    for token in required:
+        if token not in text:
+            die64("写入后缺 " + token + " in " + str(path))
+    for token in absent:
+        if token in text:
+            die64("写入后仍有 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+q64, u64 = load64(UI)
+if "[59v64]" in u64:
+    for tok64 in ["import androidx.compose.material3.TimePicker // [59v64]", "var customMinute by remember { mutableStateOf(0) } // [59v64]", "fun atTime(dayOffset: Int, hour: Int, minute: Int): Long { // [59v64]", "TimePicker(state = timePickerState)", "selectedSlot = atTime(customDay, customHour, customMinute)"]:
+        if tok64 not in u64:
+            die64("已有 [59v64] 但缺 " + tok64)
+    print("[59v64] 已应用，跳过 " + UI)
+else:
+    u64 = rep64(u64, "TimePicker import",
+        "import androidx.compose.material3.Text\nimport androidx.compose.material3.TextButton\n",
+        "import androidx.compose.material3.Text\nimport androidx.compose.material3.TextButton\nimport androidx.compose.material3.TimePicker // [59v64] 自定义约看时间精确到分：M3 TimePicker 转盘/键盘选时分\nimport androidx.compose.material3.rememberTimePickerState // [59v64] 同上：TimePicker 状态（时/分、24 小时制）\n")
+    u64 = rep64(u64, "自定义分钟与选择器状态",
+        "    var customHour by remember { mutableStateOf(20) }\n",
+        "    var customHour by remember { mutableStateOf(20) }\n    var customMinute by remember { mutableStateOf(0) } // [59v64] 自定义时间精确到分：分钟默认 0，时/分选择器确定后写回\n    var showTimePicker by remember { mutableStateOf(false) } // [59v64] 时/分选择器弹窗开关\n")
+    u64 = rep64(u64, "atTime helper",
+        "        return cal.timeInMillis\n    }\n    fun nextSaturday(): Long { // [59v43] 周末下午 3 点写清具体日期\n",
+        "        return cal.timeInMillis\n    }\n    fun atTime(dayOffset: Int, hour: Int, minute: Int): Long { // [59v64] 自定义时间精确到分：atHour 只到整点（快捷项今晚/明晚/周末照旧走 atHour），自定义走 atTime\n        val cal = Calendar.getInstance()\n        cal.add(Calendar.DAY_OF_YEAR, dayOffset)\n        cal.set(Calendar.HOUR_OF_DAY, hour)\n        cal.set(Calendar.MINUTE, minute)\n        cal.set(Calendar.SECOND, 0)\n        cal.set(Calendar.MILLISECOND, 0)\n        return cal.timeInMillis\n    }\n    fun nextSaturday(): Long { // [59v43] 周末下午 3 点写清具体日期\n")
+    u64 = rep64(u64, "日期切换保留分钟",
+        "                            val dayMs = atHour(day, customHour)\n",
+        "                            val dayMs = atTime(day, customHour, customMinute) // [59v64] 日期切换保留已选分钟\n")
+    u64 = rep64(u64, "整点按钮换时分选择器入口",
+        "                    Row(\n                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),\n                        horizontalArrangement = Arrangement.spacedBy(8.dp),\n                    ) {\n                        for (hour in listOf(8, 12, 15, 18, 20, 21)) {\n                            OutlinedButton(onClick = { customHour = hour; selectedSlot = atHour(customDay, hour) }) {\n                                Text(hour.toString() + \"点\")\n                            }\n                        }\n                    }\n",
+        "                    val minuteText = if (customMinute < 10) \"0\" + customMinute else customMinute.toString() // [59v64] 分钟两位数显示（20:05 不写成 20:5）\n                    OutlinedButton(\n                        onClick = { showTimePicker = true },\n                        modifier = Modifier.fillMaxWidth().height(44.dp),\n                    ) { Text(\"时间 \" + customHour.toString() + \":\" + minuteText) } // [59v64] 时/分选择器入口：点开转盘/键盘选时分，替代旧的 6 档整点按钮（8/12/15/18/20/21 点）；取消不改已选时间\n")
+    u64 = rep64(u64, "时分选择器弹窗",
+        "        dismissButton = {\n            TextButton(onClick = onDismiss) { Text(\"取消\") }\n        },\n    )\n}\n\n@Composable\nprivate fun WatchMemberList(\n",
+        "        dismissButton = {\n            TextButton(onClick = onDismiss) { Text(\"取消\") }\n        },\n    )\n    if (showTimePicker) { // [59v64] 时/分选择器：M3 TimePicker 转盘 + 键盘输入都能精确到分，24 小时制\n        val timePickerState = rememberTimePickerState(initialHour = customHour, initialMinute = customMinute, is24Hour = true)\n        AlertDialog(\n            onDismissRequest = { showTimePicker = false },\n            title = { Text(\"选择时间\") },\n            text = { TimePicker(state = timePickerState) },\n            confirmButton = {\n                TextButton(onClick = {\n                    customHour = timePickerState.hour\n                    customMinute = timePickerState.minute\n                    selectedSlot = atTime(customDay, customHour, customMinute)\n                    showTimePicker = false\n                }) { Text(\"确定\") } // [59v64] 确定才写回时/分并算出约看时间点\n            },\n            dismissButton = {\n                TextButton(onClick = { showTimePicker = false }) { Text(\"取消\") } // [59v64] 取消不改已选时间\n            },\n        )\n    }\n}\n\n@Composable\nprivate fun WatchMemberList(\n")
+    save64(q64, u64, ["[59v64]", "import androidx.compose.material3.TimePicker // [59v64]", "import androidx.compose.material3.rememberTimePickerState // [59v64]", "fun atTime(dayOffset: Int, hour: Int, minute: Int): Long { // [59v64]", "TimePicker(state = timePickerState)", "selectedSlot = atTime(customDay, customHour, customMinute)"], ["for (hour in listOf(8, 12, 15, 18, 20, 21))"])
+    print("[59v64] patched ui " + UI)
+print("[59v64] ui OK")
+print("[59v64] OK")
+PYEOF64
