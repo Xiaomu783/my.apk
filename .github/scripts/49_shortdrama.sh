@@ -24535,6 +24535,9 @@ def rep(key, old, new, label):
     text = load(key)
     if new in text:
         return
+    # [49v62] 短路：v62 D2 已在 clearHostSuspendedWithoutResume 内插了清旗行，v42 的 new 文本在 v62 态下已不存在；v62 态跳过本 rep，fresh 树上无 v62 标记仍全量跑。
+    if label == "42 clear suspended rebuild render" and "[49v62]" in text:
+        return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
     texts[key] = text.replace(old, new, 1)
@@ -30986,6 +30989,9 @@ def rep(key, old, new, label):
     text = load(key)
     if new in text:
         return
+    # [49v62] 短路：v62 D3/D4 已改写 hostPauseInternal（置旗＋取消解析＋IDLE 记意图），v60 的 new 文本在 v62 态下已不存在；v62 态跳过本 rep，fresh 树上无 v62 标记仍全量跑。
+    if label == "60 container hostPauseAlways" and "[49v62]" in text:
+        return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
     texts[key] = text.replace(old, new, 1)
@@ -31565,3 +31571,127 @@ for key, text in texts.items():
 
 print("[49v61] v61 block applied")
 PYEOF49V61
+
+# === 49 v62 解析在途切 tab 不停声修（2026-12-11 用户定“修”；审计：图一《暗礁！》第1集“正在获取播放信息、00:00/00:00”解析在途切到图二剧库，声音还在）：根因是起播中途切 tab 的竞态——暂停发在播放还没开始时落空，晚到解析结果一路无检查起播；与 v60 纯音频误判是两回事（v60 修“已在播、被判纯音频所以跳过暂停”，这次是“还没开始播、暂停无物可停”）。修法三处互为兜底：①门禁——goPlayUrl 的 scope.launch 落点与 PlaybackController.startVideoPlayback 落点（覆盖 goPlayUrl 起播与 playM3u8 净化两条路）加 feedLeaveSuspended 门禁，离开推荐页后晚到 URL 直接丢弃；②取消——离开推荐 tab 的 hostPauseAlways（forcePause）里记 flag 的同时调新增 cancelFeedParseOnLeave()（resolverNextGen 让旧代次结果失效＋cancelInFlight 停解析请求与超时；stopParse 本身不 bump 代次，单靠它拦不住）；③意图——hostPauseInternal 在 IDLE/解析在途态也记 lifecyclePaused（只对 forcePause 放宽，详情页 hostPause() 口径不动），回来 hostResume 才能恢复。flag 只在 forcePause 时置位（详情页 onPause 仍走 hostPause()，音乐页自有 MusicHost，均不受影响）；新 play() 经 beginNewPlay() 清 flag，回推荐 hostResume/clearHostSuspendedWithoutResume 也清。v44–v61 其余口径一字不动。 ===
+
+python3 <<'PYEOF49V62'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v62] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+ATTEMPT = "app/src/main/java/com/github/avbox/osc/player/PlaybackAttemptState.kt"
+CONTROLLER = "app/src/main/java/com/github/avbox/osc/player/PlaybackController.kt"
+STARTER = "app/src/main/java/com/github/avbox/osc/player/PlaybackStarter.kt"
+CONTAINER = "app/src/main/java/com/github/avbox/osc/ui/player/PlayContainer.kt"
+
+# ===== 62-A PlaybackAttemptState：feedLeaveSuspended 旗 + beginNewPlay 复位 =====
+rep(ATTEMPT, '''    val castAborted: Boolean = false,
+    val skipEndPending: Boolean = true,''', '''    val castAborted: Boolean = false,
+    val feedLeaveSuspended: Boolean = false, // [49v62] 离开推荐页后晚到起播的门禁旗
+    val skipEndPending: Boolean = true,''', "62-A1 attempt flag field")
+rep(ATTEMPT, '''    fun beginNewPlay(): PlaybackAttemptState = copy(
+        playbackStarted = false,
+        playTimeoutBasePosition = 0,''', '''    fun beginNewPlay(): PlaybackAttemptState = copy(
+        playbackStarted = false,
+        feedLeaveSuspended = false, // [49v62] 新起播清门禁（回推荐重播即新起播）
+        playTimeoutBasePosition = 0,''', "62-A2 beginNewPlay clears flag")
+
+# ===== 62-B PlaybackController：startVideoPlayback 门禁 + cancelFeedParseOnLeave =====
+rep(CONTROLLER, '''    ): Boolean {
+        if (renderRebuildGuard != null && view.mediaPlayer != null && renderRebuildGuard() &&''', '''    ): Boolean {
+        // [49v62] 门禁（startVideoPlayback 落点）：离开推荐页后晚到的起播请求直接丢弃；
+        // 覆盖 goPlayUrl 起播与 playM3u8 净化两条路（后者不走 goPlayUrl）。
+        if (attemptState().feedLeaveSuspended) {
+            AppLog.i("echo-ignore startVideoPlayback: left feed while parsing")
+            return false
+        }
+        if (renderRebuildGuard != null && view.mediaPlayer != null && renderRebuildGuard() &&''', "62-B1 startVideoPlayback gate")
+rep(CONTROLLER, '''    fun cancelInFlight() {
+        cancelPlayTimeout()''', '''    // [49v62] 离开推荐页时取消在途解析：resolverNextGen 让旧代次结果失效
+    // （stopParse 本身不 bump 代次，单靠它拦不住晚到结果），再停解析请求与超时。
+    fun cancelFeedParseOnLeave() {
+        resolver.nextGen()
+        cancelInFlight()
+    }
+
+    fun cancelInFlight() {
+        cancelPlayTimeout()''', "62-B2 cancelFeedParseOnLeave")
+
+# ===== 62-C PlaybackStarter：goPlayUrl 的 scope.launch 落点加门禁 =====
+rep(STARTER, '''            if (generation != host.resolverCurrentGen()) {
+                AppLog.i("echo-ignore goPlayUrl of stale parse result")
+                host.resolverCancelParseTimeout()
+                return@launch
+            }''', '''            if (generation != host.resolverCurrentGen()) {
+                AppLog.i("echo-ignore goPlayUrl of stale parse result")
+                host.resolverCancelParseTimeout()
+                return@launch
+            }
+            if (host.attemptState().feedLeaveSuspended) {
+                AppLog.i("echo-ignore goPlayUrl: left feed while parsing")
+                host.cancelPlayTimeout()
+                return@launch
+            }''', "62-C1 goPlayUrl gate")
+
+# ===== 62-D PlayContainer：forcePause 置旗+取消解析；IDLE 也记意图；回 feed 清旗 =====
+rep(CONTAINER, '''        val resumedFromBackground = hostSuspended && !handedOver
+        hostSuspended = false''', '''        val resumedFromBackground = hostSuspended && !handedOver
+        hostSuspended = false
+        if (::scheduler.isInitialized) scheduler.updateAttemptState { it.copy(feedLeaveSuspended = false) } // [49v62]''', "62-D1 hostResume clears flag")
+rep(CONTAINER, '''    fun clearHostSuspendedWithoutResume() {
+        val wasSuspended = hostSuspended && !handedOver
+        hostSuspended = false''', '''    fun clearHostSuspendedWithoutResume() {
+        val wasSuspended = hostSuspended && !handedOver
+        hostSuspended = false
+        if (::scheduler.isInitialized) scheduler.updateAttemptState { it.copy(feedLeaveSuspended = false) } // [49v62]''', "62-D2 clearSuspended clears flag")
+rep(CONTAINER, '''        val wasSuspended = hostSuspended
+        hostSuspended = true
+        val view = kernelView''', '''        val wasSuspended = hostSuspended
+        hostSuspended = true
+        if (forcePause && ::scheduler.isInitialized) {
+            // [49v62] 离开推荐页：记下“已离开”意图（晚到起播落点凭此丢弃）并取消在途解析；
+            // 只在 forcePause（feed 的 hostPauseAlways）时置旗，详情页 hostPause() 口径不动。
+            scheduler.updateAttemptState { it.copy(feedLeaveSuspended = true) }
+            scheduler.cancelFeedParseOnLeave()
+        }
+        val view = kernelView''', "62-D3 forcePause sets flag and cancels parse")
+rep(CONTAINER, '''            if (!wasSuspended && playerController != null) {
+                playerController.setLifecyclePaused(
+                    view.isPlaying || view.playState == PlayState.PREPARING ||
+                        view.playState == PlayState.BUFFERING
+                )
+            }''', '''            if (!wasSuspended && playerController != null) {
+                // [49v62] IDLE/解析在途态也记恢复意图：旧条件三项全不满足时 lifecyclePaused
+                // 记不住，回来 hostResume 不恢复；只对 feed 强制暂停放宽，详情页口径不动。
+                playerController.setLifecyclePaused(
+                    forcePause || view.isPlaying || view.playState == PlayState.PREPARING ||
+                        view.playState == PlayState.BUFFERING
+                )
+            }''', "62-D4 IDLE records lifecyclePaused for forcePause")
+
+# ===== 收尾：写回 =====
+for key, text in texts.items():
+    pathlib.Path(key).write_text(text, encoding="utf-8")
+
+print("[49v62] v62 block applied")
+PYEOF49V62
