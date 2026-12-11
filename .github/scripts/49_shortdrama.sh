@@ -30480,6 +30480,9 @@ def rep(key, old, new, label):
     text = load(key)
     if new in text:
         return
+    # [49v63] 短路：v63 撤掉了本 rep 插入的初值 LaunchedEffect 并改了上提注释；v63 态跳过本 rep，fresh 树上无 v63 标记仍全量跑。
+    if label == "59 home hoisted state" and "[49v63]" in text:
+        return
     # [49v61] 短路：v61 C6a 已把格内 currentSource 改为不回落首源，v59 的 new 文本在 v61 态下已不存在；v61 态跳过本 rep，fresh 树上无 v61 标记仍全量跑。
     if label == "59 home middle source cell" and "[49v61]" in text:
         return
@@ -31201,6 +31204,12 @@ def rep(key, old, new, label):
     text = load(key)
     if new in text:
         return
+    # [49v63] 短路：v63 改了 C6a 的注释行并删了 C6b 整段自纠 effect；v63 态跳过本 rep，fresh 树上无 v63 标记仍全量跑。
+    if label == "61-C6b stale key autocorrect effect" and "[49v63]" in text:
+        return
+    # [49v63] 短路：v63 改了 C6a 的注释行并删了 C6b 整段自纠 effect；v63 态跳过本 rep，fresh 树上无 v63 标记仍全量跑。
+    if label == "61-C6a cell no silent fallback" and "[49v63]" in text:
+        return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
     texts[key] = text.replace(old, new, 1)
@@ -31695,3 +31704,153 @@ for key, text in texts.items():
 
 print("[49v62] v62 block applied")
 PYEOF49V62
+
+# === 49 v63 底部格图标统一＋初值单事实源＋源名全串显示（2026-12-11 用户定稿：改全串，源怎么来就怎么设置，自己别瞎修改）：①中间格统一按源名第一个图标显示——有图标（原名第一段纯表情，如 🍅／🎭）即显示图标（红红 → "🍅"、短剧聚合 → "🎭"），无图标才显示全名首字；v61 的“短剧后首字”特例（无图标“短剧聚合”取“聚”）随之废止，无图标一律取首字（“短”）。修法只改桥接 sourceCellLabel（选择器行本身已是图标优先，不动）；②初值单事实源——独立页不算初值、不自纠：撤掉 v59 的初值 LaunchedEffect（按 KV／首位给底栏初值）与 v61 的 stale-key 自纠 LaunchedEffect（列表未稳定前 key 对不上就纠正为首源并写 KV，有固化错源风险）；单一事实源只由剧库页 applySources 选（剧库页常驻组合，上报即到），独立页只镜像 dramaSources/dramaSourceKey；格子永不回落首位（v61 C6a 保留），对不上只显示“源”，等上报对上。③源名显示一律用原名全串（“🍅┆红红┆短剧”、“🎭┆短剧┆聚合”），不清洗、不截取、不改写：选择器行主行改 src.rawName，副行 sourceSubtitle（原名改写拼串）与首列图标（截取第一段）一并撤掉，全串里已有图标；归类页本来就是原名全串，不动；历史源行复合格式（emoji｜短名｜短剧）与桥接内 displayName() 逻辑本次不动（未在定稿点名范围内，待用户再定）。v44–v62 其余口径一字不动。 ===
+
+python3 <<'PYEOF49V63'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v63] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+HOMEPAGE = "app/src/main/java/com/github/avbox/osc/ui/page/DramaHomePage.kt"
+
+# ===== 63-A 桥接 sourceCellLabel：图标优先，无图标取首字（v61“短剧后首字”特例废止） =====
+rep(BRIDGE, '''    // [49v59] 底栏中间格开头字：全名以"短剧"开头时（"短剧聚合"的"短"没有区分度）显示表情 🎭；
+    // 否则显示全名第一个字（如 "红红" → "红"）；都没有时回落空串（格内显示"源"字兜底在调用处）。
+    fun sourceCellLabel(raw: String): String {
+        val emoji = sourceEmoji(raw)
+        val full = displayName(raw)
+        if (full.startsWith("短剧") && emoji.isNotEmpty()) return emoji
+        // [49v61] 无表情时取“短剧”后的首字（“短剧聚合”取“聚”，不是“短”），短剧源一律以此为准。
+        if (full.startsWith("短剧") && full.length > 2) return full[2].toString()
+        return full.firstOrNull()?.toString() ?: ""
+    }''', '''    // [49v63] 底栏中间格统一按源名第一个图标显示
+    // 有图标（原名第一段纯表情，如 🍅／🎭）即显示图标（红红 → "🍅"、短剧聚合 → "🎭"）；
+    // 无图标才显示全名首字；v61 的“短剧后首字”特例废止，无图标的“短剧聚合”显示“短”；
+    // 都没有时回落空串（格内显示"源"字兜底在调用处）。
+    fun sourceCellLabel(raw: String): String {
+        val emoji = sourceEmoji(raw)
+        if (emoji.isNotEmpty()) return emoji
+        return displayName(raw).firstOrNull()?.toString() ?: ""
+    }''', "63-A cellLabel emoji first")
+
+# ===== 63-B 独立页：上提注释改口径（不算初值，只镜像上报） =====
+rep(HOMEPAGE, '''    // 不复制加载逻辑；未进过剧库时先按 KV 记住的源／第一个源给底栏一个初值，进库后以上报为准。''', '''    // 不复制加载逻辑、不算初值；未上报前格内显示“源”，等剧库页 applySources 上报为准。''', "63-B hoisted comment")
+
+# ===== 63-C 独立页：撤 v59 初值 effect 与 v61 自纠 effect（单事实源只由剧库页 applySources 选） =====
+rep(HOMEPAGE, '''    LaunchedEffect(Unit) {
+        val list = SubDramaBridge.loadDramaSources()
+        if (list.isNotEmpty()) {
+            dramaSources = list
+            val saved = try { SubDramaBridge.getLastDramaSource() } catch (_: Exception) { null }
+            dramaSourceKey = list.firstOrNull { it.key == saved }?.key ?: list.firstOrNull()?.key
+        }
+    }
+    // [49v61] stale-key 自纠：源表加载后若当前 key 不在表内（源被删/改名），立即纠正为首源并记 KV，
+    // 避免中间格长期显示错源；自纠只在 key 失效时触发一次，不干扰正常切源。
+    LaunchedEffect(dramaSources, dramaSourceKey) {
+        if (dramaSources.isNotEmpty() && dramaSourceKey != null && dramaSources.none { it.key == dramaSourceKey }) {
+            val fallback = dramaSources.first().key
+            dramaSourceKey = fallback
+            try { SubDramaBridge.saveLastDramaSource(fallback) } catch (_: Exception) { }
+        }
+    }''', '''    // [49v63] 独立页不算初值、不自纠：单一事实源只由剧库页 applySources 选，本层只镜像上报；
+    // v59 的初值 LaunchedEffect 与 v61 的 stale-key 自纠一并撤掉：列表未稳定前 key 对不上只显示“源”，
+    // 绝不回落首位、绝不写 KV 固化错源；等剧库页上报对上后格子自然有值。''', "63-C remove initial value and autocorrect")
+
+# ===== 63-D 独立页：中间格注释改新口径 =====
+rep(HOMEPAGE, '''                    // 格内只显示开头字（红红 → "红"、短剧聚合 → "🎭"，见桥接 sourceCellLabel）＋下箭头，''', '''                    // 格内只显示源名第一个图标（红红 → "🍅"、短剧聚合 → "🎭"，无图标才显示首字，见桥接 sourceCellLabel）＋下箭头，''', "63-D cell comment")
+
+# ===== 63-E 独立页：C6a 注释改口径（自纠已撤，格子只等上报） =====
+rep(HOMEPAGE, '''                        // [49v61] 中间格不静默回落首源：stale-key（源表已换、key 失效）时格内显示“源”，
+                        // 自纠在下方 LaunchedEffect（纠正 key 并记 KV），不靠回落掩盖错源。''', '''                        // [49v61] 中间格不静默回落首源：stale-key（源表已换、key 失效）时格内显示“源”，不靠回落掩盖错源。
+                        // [49v63] v61 的自纠 LaunchedEffect 已撤掉：列表未稳定前 key 对不上也不纠正、不写 KV，等剧库页上报对上。''', "63-E cell no-fallback comment")
+
+# ===== 63-F 选择器行：原名全串（用户 2026-12-11 定稿：改全串，源怎么来就怎么设置） =====
+rep(HOMEPAGE, '''                        val current = src.key == currentSourceKey
+                        val emoji = SubDramaBridge.sourceEmoji(src.rawName)
+                        Column {''', '''                        val current = src.key == currentSourceKey
+                        Column {''', "63-F1 sheet drop emoji val")
+rep(HOMEPAGE, '''                            ) {
+                                Text(
+                                    text = emoji.ifBlank { src.displayName.firstOrNull()?.toString() ?: "" },
+                                    fontSize = 28.sp,
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(
+                                        text = src.displayName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = SubDramaBridge.sourceSubtitle(src.rawName),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }''', '''                            ) {
+                                // [49v63] 选择器行一律显示原名全串：主行直接用 src.rawName（源怎么来就怎么显示），
+                                // 副行 sourceSubtitle（原名改写拼串）与首列图标（截取第一段）一并撤掉，全串里已有图标。
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(
+                                        text = src.rawName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                    )
+                                }''', "63-F2 sheet full raw name")
+
+# ===== 收尾：写回 + 断言 =====
+if "full[2].toString()" in texts[BRIDGE]:
+    fail("post-assert v61 cellLabel short-drama-after-first-char still present")
+if "if (emoji.isNotEmpty()) return emoji" not in texts[BRIDGE]:
+    fail("post-assert new cellLabel emoji-first missing")
+if "LaunchedEffect(dramaSources, dramaSourceKey)" in texts[HOMEPAGE]:
+    fail("post-assert v61 autocorrect effect still present")
+if "dramaSourceKey = list.firstOrNull { it.key == saved }" in texts[HOMEPAGE]:
+    fail("post-assert v59 initial-value pick still present")
+if "val currentSource = sources.firstOrNull { it.key == currentSourceKey }" not in texts[HOMEPAGE]:
+    fail("post-assert cell no-fallback line missing")
+if "?: sources.firstOrNull()" in texts[HOMEPAGE]:
+    fail("post-assert cell still falls back to first source")
+if "text = src.rawName" not in texts[HOMEPAGE]:
+    fail("post-assert sheet main line is not the raw full name")
+if "text = src.displayName" in texts[HOMEPAGE]:
+    fail("post-assert sheet still shows the cleaned displayName")
+if "sourceSubtitle(src.rawName)" in texts[HOMEPAGE]:
+    fail("post-assert sheet still shows the rewritten subtitle")
+if "val emoji = SubDramaBridge.sourceEmoji(src.rawName)" in texts[HOMEPAGE]:
+    fail("post-assert sheet still extracts the leading icon")
+
+for key, text in texts.items():
+    pathlib.Path(key).write_text(text, encoding="utf-8")
+
+print("[49v63] v63 block applied")
+PYEOF49V63
