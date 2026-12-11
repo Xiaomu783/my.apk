@@ -13564,7 +13564,7 @@ grep -q '49v36' "$FEED_VM" || grep -q 'if (!_singleDramaMode.value && state == P
 [ "$(grep -c 'enterSingleDramaMode' "$FEED_PAGE")" = "0" ] || die "[49v20] 收尾：feed 页有原地翻模式代码"
 [ "$(grep -c 'exitSingleDramaMode' "$HOME_ACTIVITY")" = "0" ] || die "[49v20] 收尾：独立页有原地翻模式代码"
 grep -q 'override fun onResume' "$HOME_ACTIVITY" || die "[49v20] 收尾：独立页无 onResume（返回重播）"
-grep -q 'playContainer?.hostPause()' "$HOME_ACTIVITY" || die "[49v20] 收尾：独立页无 hostPause（跳页时推荐暂停）"
+grep -q 'playContainer?.hostPause' "$HOME_ACTIVITY" || die "[49v20] 收尾：独立页无 hostPause（跳页时推荐暂停）"  # [49v60] 去括号：v60 起离开路径改调 hostPauseAlways()，字面 hostPause() 已不存在，改按 hostPause 前缀匹配（fresh 树 hostPause()／v60 态 hostPauseAlways() 都命中）
 
 # === 49 v21 收尾断言 ===
 grep -q '49v21' "$HISTORY_PAGE" || die "[49v21] 收尾：历史页无 49v21 标记"
@@ -20858,7 +20858,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text or "[49v41]" in text or "[49v42]" in text or "[49v59]" in text:  # [49v59] 短路：本块写过的剧库调用处（keep-alive active）已被 v59 加源上提参数，v59 态下整块跳过；fresh 树上无 v59 标记，仍全量跑
+    if new in text or "[49v41]" in text or "[49v42]" in text or "[49v59]" in text or "[49v60]" in text:  # [49v59] 短路：本块写过的剧库调用处（keep-alive active）已被 v59 加源上提参数，v59 态下整块跳过；fresh 树上无 v59 标记，仍全量跑；[49v60] 短路：本块写过的 hostPause() 已被 v60 重构成 hostPauseInternal＋hostPauseAlways，feed/home onResume 里的 hostPause() 调用处也被 v60 改调 hostPauseAlways()，v60 态下整块跳过；fresh 树上无 v60 标记，仍全量跑
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -30959,3 +30959,212 @@ grep -q 'ModalBottomSheet(' "$HOME" || die "[49v59] 收尾：M3 选择器缺失"
 grep -q 'selectHomeTab(DramaHomeTab.LIBRARY)' "$HOME" || die "[49v59] 收尾：选完自动切剧库缺失"
 [ "$(grep -c 'if (!searchOpen && sources.isNotEmpty())' "$PAGE")" = "0" ] || die "[49v59] 收尾：顶部源 chips 行还在"
 info "[49v59] 底部源切换格＋M3 选择器完成"
+
+# === 49 v60 短剧推荐页“黑屏有声音”P1 纯音频误判锁死修（2026-12-11 黑屏审计定三处最小改动：①视频轨未稳定不锁死 CONFIRMED——MusicSessionDelegate.updateMusicSession() 里 audioOnlyConfirmed=true 只在音频有、视频无时置位，视频轨出现（audioOnly==false）即撤销已确认的纯音频态并清掉纯音频态才设的封面图（免得海报继续盖住视频帧），同时记一行 echo-music audio-only revoked 日志供装机定性；②feed 页 hostPause 不复用音乐页纯音频不暂停口径——PlayContainer 新增 hostPauseAlways()（与 hostPause() 共用 hostPauseInternal(forcePause)，唯一差别是跳过 isConfirmedAudioOnly() 检查），DramaFeedActivity（开选剧列表／列表开着回前台／onPause）与 DramaHomeActivity（selectHomeTab 离开推荐／onResume 列表开着或非推荐 tab／onPause）7 处离开路径改调 hostPauseAlways()；音乐页纯音频后台播走 MusicPlayerActivity 自有 MusicHost、详情页 DetailActivity.onPause 仍走 hostPause()，两条链路一字不动；③rebuildRenderViewAfterBackground 按实际渲染类型重建——撤掉 pr!=1 直接跳过，rebuildRenderView(1) 硬编码 Surface 改传 cfg.optInt("pr", 1)（Texture 配置切后台后被销毁的 texture 也有人重建）；engine.attach() 的 alignRenderViewToConfig 与 alignInstanceConfigOnTakeover 的 !isConfirmedAudioOnly() 守卫已逐项核对：前者是重挂载路径已按配置对齐，后者只对真纯音频跳过重建、视频流经①撤销后不再被它误拦，两处都不用动。v40 的 rep 因本版重构了它写过的 hostPause()，按 v50／v58／v59 既定先例补 [49v60] 短路（只改守卫行，见 build_v60.py）；v27／v36／v38／v39 各自已有标记守卫（文件含 [49v27]／[49v36]／[49v40]／[49v39] 即整块跳过），v42 只锚 clearHostSuspendedWithoutResume（本版不动它）；v20 的 grep 收尾必须同步改：BRE 下 `?`／`()` 都是字面量，字面 hostPause() 在 v60 态下已不存在、二跑会在 v20 处 die 并把链路拦腰截断（Bridge／Page／Classify 停在 v3／v13／v14 重写态），故去括号改按 hostPause 前缀匹配（fresh 树 hostPause()／v60 态 hostPauseAlways() 都命中，见 build_v60.py）。 ===
+
+python3 <<'PYEOF49V60'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v60] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+DELEGATE = "app/src/main/java/com/github/avbox/osc/player/MusicSessionDelegate.kt"
+CONTAINER = "app/src/main/java/com/github/avbox/osc/ui/player/PlayContainer.kt"
+FEEDACT = "app/src/main/java/com/github/avbox/osc/ui/DramaFeedActivity.kt"
+HOMEACT = "app/src/main/java/com/github/avbox/osc/ui/DramaHomeActivity.kt"
+
+# ===== 60-1 delegate: video track arrival revokes the latched CONFIRMED =====
+rep(DELEGATE, '''        if (java.lang.Boolean.TRUE == hasAudio) {
+            audioSessionActive = true
+            if (java.lang.Boolean.TRUE == audioOnly) audioOnlyConfirmed = true
+        }''', '''        if (java.lang.Boolean.TRUE == hasAudio) {
+            audioSessionActive = true
+            if (java.lang.Boolean.TRUE == audioOnly) {
+                audioOnlyConfirmed = true
+            } else if (java.lang.Boolean.FALSE == audioOnly) {
+                // [49v60] 视频轨已到：撤销之前按“音频有、视频无”锁死的纯音频确认；
+                // 否则同内容内视频轨晚到也会一直按纯音频走（黑屏有声音，CONFIRMED 只在
+                // 新开播时清零）；同时清掉纯音频态才设的封面图，免得海报继续盖住视频帧。
+                if (audioOnlyConfirmed || playArtwork != null) {
+                    AppLog.i("echo-music audio-only revoked: video track arrived")
+                    audioOnlyConfirmed = false
+                    playArtwork = null
+                    view.clearArtwork()
+                }
+            }
+        }''', "60 delegate revoke confirmed on video track")
+
+# ===== 60-2 container: hostPauseAlways shares hostPauseInternal, skips the audio-only check =====
+rep(CONTAINER, '''    override fun hostPause() {
+        AppLog.i(
+            "echo-p2 hostPause playing=" + (kernelView?.isPlaying ?: false)
+                + " exiting=" + previewExiting,
+        )
+        val wasSuspended = hostSuspended
+        hostSuspended = true
+        val view = kernelView
+        if (view != null && !previewExiting && !scheduler.isConfirmedAudioOnly()) {
+            // [49v40] B15 PREPARING/BUFFERING 记恢复意图（isPlaying=false 原先
+            // 记不住暂停，关列表不恢复假死）；已 suspended 时不覆写既有意图
+            // （开列表后切后台 onPause 二次 hostPause 不把 true 冲成 false）。
+            if (!wasSuspended && playerController != null) {
+                playerController.setLifecyclePaused(
+                    view.isPlaying || view.playState == PlayState.PREPARING ||
+                        view.playState == PlayState.BUFFERING
+                )
+            }
+            view.pause()
+        }
+    }''', '''    override fun hostPause() {
+        hostPauseInternal(forcePause = false)
+    }
+
+    // [49v60] feed 页离开必须停声：不复用纯音频不暂停口径。音乐页纯音频后台播走
+    // MusicPlayerActivity 自有 MusicHost，与 PlayContainer.hostPause() 无关；
+    // 详情页 DetailActivity.onPause 仍走 hostPause()（纯音频内容可后台播，口径不动）。
+    // 本方法与 hostPause() 唯一差别：跳过 isConfirmedAudioOnly() 检查。
+    fun hostPauseAlways() {
+        hostPauseInternal(forcePause = true)
+    }
+
+    private fun hostPauseInternal(forcePause: Boolean) {
+        AppLog.i(
+            "echo-p2 hostPause force=" + forcePause
+                + " playing=" + (kernelView?.isPlaying ?: false)
+                + " exiting=" + previewExiting,
+        )
+        val wasSuspended = hostSuspended
+        hostSuspended = true
+        val view = kernelView
+        if (view != null && !previewExiting && (forcePause || !scheduler.isConfirmedAudioOnly())) {
+            // [49v40] B15 PREPARING/BUFFERING 记恢复意图（isPlaying=false 原先
+            // 记不住暂停，关列表不恢复假死）；已 suspended 时不覆写既有意图
+            // （开列表后切后台 onPause 二次 hostPause 不把 true 冲成 false）。
+            if (!wasSuspended && playerController != null) {
+                playerController.setLifecyclePaused(
+                    view.isPlaying || view.playState == PlayState.PREPARING ||
+                        view.playState == PlayState.BUFFERING
+                )
+            }
+            view.pause()
+        }
+    }''', "60 container hostPauseAlways")
+
+# ===== 60-3 container: rebuild by the actual configured render type =====
+rep(CONTAINER, '''        val cfg = scheduler.playerCfg() ?: return
+        if (cfg.optInt("pr", 1) != 1) return
+        view.rebuildRenderView(1)
+        AppLog.i("echo-p2 rebuild render view after background")''', '''        val cfg = scheduler.playerCfg() ?: return
+        // [49v60] 按实际渲染类型重建：原先 pr!=1（Texture 配置）直接跳过，
+        // 切后台后被销毁的 surface/texture 再无人重建，续播有声无画；
+        // 硬编码 rebuildRenderView(1) 只对 Surface 配置正确。
+        view.rebuildRenderView(cfg.optInt("pr", 1))
+        AppLog.i("echo-p2 rebuild render view after background")''', "60 container rebuild by configured render type")
+
+# ===== 60-4 feed activity: all three leave paths pause even when audio-only =====
+rep(FEEDACT, '''        // [49v38] 13 打开选剧列表先暂停（原先列表盖住 feed 但声音继续）；hostPause 记 lifecyclePaused，关列表 hostResume 只恢复原本在播的。
+        playContainer?.hostPause()
+        vm.setShowList(true)''', '''        // [49v38] 13 打开选剧列表先暂停（原先列表盖住 feed 但声音继续）；hostPause 记 lifecyclePaused，关列表 hostResume 只恢复原本在播的。
+        playContainer?.hostPauseAlways()
+        vm.setShowList(true)''', "60 feed open list pause always")
+rep(FEEDACT, '''        if (vm.showList.value) {
+            playContainer?.hostPause()
+            return
+        }''', '''        if (vm.showList.value) {
+            playContainer?.hostPauseAlways()
+            return
+        }''', "60 feed resume with list open pause always")
+rep(FEEDACT, '''    override fun onPause() {
+        playContainer?.hostPause()
+        super.onPause()
+    }''', '''    // [49v60] 离开 feed 必须停声：onPause／开选剧列表／列表开着回前台三处都改调 hostPauseAlways()，不复用纯音频不暂停口径。
+    override fun onPause() {
+        playContainer?.hostPauseAlways()
+        super.onPause()
+    }''', "60 feed onPause pause always")
+
+# ===== 60-5 home activity: all four leave paths pause even when audio-only =====
+rep(HOMEACT, '''        if (leavingFeed) {
+            playContainer?.hostPause()
+        }''', '''        if (leavingFeed) {
+            playContainer?.hostPauseAlways()
+        }''', "60 home leave recommend tab pause always")
+rep(HOMEACT, '''            if (feedVm.showList.value) {
+                playContainer?.hostPause()
+            } else if (feedVm.isManuallyPausedForCurrent() && feedVm.engineOwnsCurrentPage()) {''', '''            if (feedVm.showList.value) {
+                playContainer?.hostPauseAlways()
+            } else if (feedVm.isManuallyPausedForCurrent() && feedVm.engineOwnsCurrentPage()) {''', "60 home resume with list open pause always")
+rep(HOMEACT, '''        } else {
+            playContainer?.hostPause()
+        }
+    }''', '''        } else {
+            playContainer?.hostPauseAlways()
+        }
+    }''', "60 home resume off recommend tab pause always")
+rep(HOMEACT, '''    override fun onPause() {
+        playContainer?.hostPause()
+        super.onPause()
+    }''', '''    // [49v60] 离开推荐页必须停声：onPause／离开推荐 tab／onResume 列表开着或非推荐 tab 四处都改调 hostPauseAlways()，不复用纯音频不暂停口径。
+    override fun onPause() {
+        playContainer?.hostPauseAlways()
+        super.onPause()
+    }''', "60 home onPause pause always")
+
+# ===== v60 post-asserts =====
+for key, text in texts.items():
+    if "[49v60]" not in text:
+        fail("post-assert missing marker: " + key)
+    if key.endswith(".kt"):
+        for a, b in [("(", ")"), ("{", "}"), ("[", "]")]:
+            if text.count(a) != text.count(b):
+                fail("bracket imbalance " + key + " " + a + b)
+        for line in text.splitlines():
+            if "//" in line and line.split("//", 1)[0].strip():
+                after = line.split("//", 1)[1]
+                if "49v60" in after and (after.rstrip().endswith(",") or after.rstrip().endswith(")")):
+                    fail("comment eats delimiter: " + line.strip()[:120])
+if texts[CONTAINER].count("fun hostPauseAlways()") != 1:
+    fail("post-assert hostPauseAlways def count != 1")
+if texts[CONTAINER].count("view.rebuildRenderView(1)") != 0:
+    fail("post-assert hardcoded rebuildRenderView(1) still present")
+if texts[FEEDACT].count("playContainer?.hostPause()") != 0:
+    fail("post-assert feed activity still calls hostPause()")
+if texts[HOMEACT].count("playContainer?.hostPause()") != 0:
+    fail("post-assert home activity still calls hostPause()")
+if texts[FEEDACT].count("playContainer?.hostPauseAlways()") != 3:
+    fail("post-assert feed activity hostPauseAlways count != 3")
+if texts[HOMEACT].count("playContainer?.hostPauseAlways()") != 4:
+    fail("post-assert home activity hostPauseAlways count != 4")
+
+for key, text in texts.items():
+    p = pathlib.Path(key)
+    if p.read_text(encoding="utf-8") != text:
+        p.write_text(text, encoding="utf-8", newline="\n")
+print("[49v60] applied to " + str(len(texts)) + " files")
+PYEOF49V60
+grep -q "49v60" "app/src/main/java/com/github/avbox/osc/player/MusicSessionDelegate.kt" || die "[49v60] 收尾：delegate 标记缺失"
+grep -q "49v60" "app/src/main/java/com/github/avbox/osc/ui/player/PlayContainer.kt" || die "[49v60] 收尾：PlayContainer 标记缺失"
+grep -q "49v60" "app/src/main/java/com/github/avbox/osc/ui/DramaFeedActivity.kt" || die "[49v60] 收尾：feed activity 标记缺失"
+grep -q "49v60" "app/src/main/java/com/github/avbox/osc/ui/DramaHomeActivity.kt" || die "[49v60] 收尾：home activity 标记缺失"
+grep -q "hostPauseAlways" "app/src/main/java/com/github/avbox/osc/ui/player/PlayContainer.kt" || die "[49v60] 收尾：hostPauseAlways 缺失"
+grep -q "audio-only revoked" "app/src/main/java/com/github/avbox/osc/player/MusicSessionDelegate.kt" || die "[49v60] 收尾：revoke 日志缺失"
+info "[49v60] 短剧推荐页黑屏有声音 P1 纯音频误判锁死修完成"
