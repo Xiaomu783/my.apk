@@ -28859,7 +28859,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text:
+    if new in text or "[49v58]" in text:  # [49v58] 短路：本块写过的 shapeFound() 分组整形已被 v58 改成全局混排，v58 态下整块跳过；fresh 树上无 v58 标记，仍全量跑
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -30289,3 +30289,167 @@ grep -q 'outcome == null -> emptyList()' "$PAGE" || die "[49v57] 收尾：outcom
 grep -q 'outcome.items.isEmpty() && outcome.maybeItems.isEmpty() -> emptyList()' "$PAGE" || die "[49v57] 收尾：空结果无条件空分支缺失"
 grep -q 'filter { it.isSearchable() }' "$BRIDGE" || die "[49v57] 收尾：桥接全源表缺失"
 info "[49v57] 搜索独立于源分类完成"
+
+# === 49 v58 按档位全局重排（2026-12-11 用户定：搜“分给我”，以“分给”开头的短剧跑到中间甚至后面去了，不行）：根因是 v50 的 shapeFound() 先把确定组整组排好（take 100）、疑似组整组排好（take 30），再由页面 items + maybeItems 拼起来——分组先于档位，标题以关键词开头的疑似（0 档）永远排在 99 档确定之后，搜“分给我”时最像的出现在第二页。修法：桥接 shapeFound() 把确定与疑似合并去重（同一部剧两边都有时确定优先）后按（matchRecognized 档位，源顺序）一次排好，总上限 130 部（原 100＋30 之和），Pair 的 second 恒为空，流式快照与终包仍共用同一整形、页面 items + maybeItems 仍是同一全局顺序；诊断行的确定/疑似数按来源重算（不再拿 items.size/maybeItems.size 充数），结果包加 allMaybe 字段供页面“分类没写清”提示行（全是疑似时才出，旧开关 items 空且 maybeItems 非空已退役）；v44–v57 其余口径一字不动，v50 的流式/终包同一整形、v57 的搜索独立于源分类、v49 波浪进度、40 秒兜底、空态三分一字不动。已知取舍：总上限 130 部按档位全局取，档位靠后的确定可能被档位靠前的疑似挤掉（原来是各组保底 100/30）；疑似不再整组垫底，“分类没写清”提示行只在全是疑似时出，混合结果不再提示。 ===
+
+python3 <<'PYEOF49V58'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v58] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+
+# ===== 58 bridge: shapeFound merges confirmed + maybe, one global rank sort =====
+rep(BRIDGE, '''        // [49v50] 终包与流式同一整形：去重＋识别档位重排＋上限（确定 100 / 疑似 30），两处共用同一函数——
+        // v49 流式快照是未整形的 found/foundMaybe 原样（无排序、无上限），终包是整形后的，两边集合/顺序/数量全都不一样，
+        // 搜中 111 部、跑完只剩整形后的子集，是“已出结果回滚消失”的根因之一。
+        fun shapeFound(): Pair<List<DramaItem>, List<DramaItem>> {
+            val rankOf = { item: DramaItem ->
+                matchRecognized(item.title, keyword).let { if (it < 0) 99 else it }
+            }
+            val shapedItems = synchronized(found) { found.toList() }.distinctBy { it.sourceKey + "_" + it.id }
+                .sortedWith(compareBy(rankOf, { order[it.sourceKey] ?: Int.MAX_VALUE }))
+                .take(100)
+            val shapedMaybe = synchronized(foundMaybe) { foundMaybe.toList() }.distinctBy { it.sourceKey + "_" + it.id }
+                .filter { m -> shapedItems.none { it.sourceKey == m.sourceKey && it.id == m.id } }
+                .sortedWith(compareBy(rankOf, { order[it.sourceKey] ?: Int.MAX_VALUE }))
+                .take(30)
+            return shapedItems to shapedMaybe
+        }''', '''        // [49v50] 终包与流式同一整形，两处共用同一函数（v49 流式未整形、终包整形，两边集合/数量全都不一样，
+        // 搜中 111 部、跑完只剩整形后的子集，是“已出结果回滚消失”的根因之一）。
+        // [49v58] 按档位全局重排：确定与疑似不再分组（v50 是确定组整组在前、疑似组整组垫底，
+        // 标题以关键词开头的疑似（0 档）排在 99 档确定之后——搜“分给我”时最像的跑到中间甚至后面）。
+        // 两组合并去重（同一部剧两边都有时确定优先，found 在前）后按（档位，源顺序）一次排好，总上限 130 部
+        // （原确定 100＋疑似 30 之和）；Pair 的 second 恒为空，页面 items + maybeItems 仍是同一全局顺序。
+        fun shapeFound(): Pair<List<DramaItem>, List<DramaItem>> {
+            val rankOf = { item: DramaItem ->
+                matchRecognized(item.title, keyword).let { if (it < 0) 99 else it }
+            }
+            val merged = (synchronized(found) { found.toList() } + synchronized(foundMaybe) { foundMaybe.toList() })
+                .distinctBy { it.sourceKey + "_" + it.id }
+                .sortedWith(compareBy(rankOf, { order[it.sourceKey] ?: Int.MAX_VALUE }))
+                .take(130)
+            return merged to emptyList()
+        }''', "58 shapeFound global rank")
+
+# ===== 58 bridge: outcome carries allMaybe (banner signal after the merge) =====
+rep(BRIDGE, '''    data class DramaSearchOutcome(
+        val items: List<DramaItem> = emptyList(),
+        val maybeItems: List<DramaItem> = emptyList(),''', '''    data class DramaSearchOutcome(
+        val items: List<DramaItem> = emptyList(),
+        val maybeItems: List<DramaItem> = emptyList(),
+        // [49v58] 全是疑似时页面“分类没写清”提示行仍要出（shapeFound 全局混排后 maybeItems 恒为空，旧开关 items 空且 maybeItems 非空永不成立）。
+        val allMaybe: Boolean = false,''', "58 outcome allMaybe field")
+
+# ===== 58 bridge: final packet recomputes tier counts, sets allMaybe =====
+rep(BRIDGE, '''        val shapedFinal = shapeFound() // [49v50] 终包与流式共用同一整形，不再各算一套
+        val items = shapedFinal.first
+        val maybeItems = shapedFinal.second
+        val summary = "[49v48] 全源搜“" + keyword + "” 源=" + beans.size + " 确定=" + items.size + " 疑似=" + maybeItems.size +
+            " 丢弃=" + droppedTotal.get() + " 空回包=" + emptyNames.size + " 超时=" + timedOut.distinct().size + " 失败=" + failed.distinct().size + " 零命中=" + zeroHitKeys.size
+        logDiagLine(summary)
+        return DramaSearchOutcome(items = items, maybeItems = maybeItems, timedOutNames = timedOut.distinct(), failedNames = failed.distinct(), searchTimedOut = false, emptyResponseNames = emptyNames.distinct(), perSourceHits = perSourceHits.toMap(), droppedTotal = droppedTotal.get())''', '''        val shapedFinal = shapeFound() // [49v50] 终包与流式共用同一整形，不再各算一套
+        val items = shapedFinal.first
+        val maybeItems = shapedFinal.second
+        // [49v58] 全局混排后 items 即合并后的全局顺序（maybeItems 恒为空），诊断里的确定/疑似数按来源重算，
+        // 不再拿 items.size/maybeItems.size 充数；allMaybe 供页面“分类没写清”提示行（全是疑似时才出）。
+        val determinedIds = synchronized(found) { found.toList() }.map { it.sourceKey + "_" + it.id }.toSet()
+        val determinedCount = items.count { determinedIds.contains(it.sourceKey + "_" + it.id) }
+        val maybeCount = items.size - determinedCount
+        val summary = "[49v48] 全源搜“" + keyword + "” 源=" + beans.size + " 确定=" + determinedCount + " 疑似=" + maybeCount +
+            " 丢弃=" + droppedTotal.get() + " 空回包=" + emptyNames.size + " 超时=" + timedOut.distinct().size + " 失败=" + failed.distinct().size + " 零命中=" + zeroHitKeys.size
+        logDiagLine(summary)
+        return DramaSearchOutcome(items = items, maybeItems = maybeItems, allMaybe = items.isNotEmpty() && determinedCount == 0, timedOutNames = timedOut.distinct(), failedNames = failed.distinct(), searchTimedOut = false, emptyResponseNames = emptyNames.distinct(), perSourceHits = perSourceHits.toMap(), droppedTotal = droppedTotal.get())''', "58 final tier counts + allMaybe")
+
+# ===== 58 page: maybe banner follows allMaybe =====
+rep(PAGE, '''    val showMaybeBanner = searchKeyword.isNotBlank() && serverOutcome?.items?.isEmpty() == true && serverOutcome?.maybeItems?.isNotEmpty() == true // [49v46] 疑似区提示行开关''', '''    val showMaybeBanner = searchKeyword.isNotBlank() && serverOutcome?.allMaybe == true // [49v58] 疑似区提示行开关：全局混排后 maybeItems 恒为空，改认桥接 allMaybe（全是疑似才出）；[49v46] 旧开关 items 空且 maybeItems 非空已退役''', "58 banner allMaybe")
+
+# ===== post-asserts =====
+if "[49v58]" not in texts[BRIDGE]:
+    fail("post-assert bridge v58 marker missing")
+if "[49v58]" not in texts[PAGE]:
+    fail("post-assert page v58 marker missing")
+if "fun shapeFound()" not in texts[BRIDGE]:
+    fail("post-assert shapeFound helper missing")
+if texts[BRIDGE].count("shapeFound()") < 3:
+    fail("post-assert shapeFound call sites < 3 (def + snapshot + final)")
+if "return merged to emptyList()" not in texts[BRIDGE]:
+    fail("post-assert merged return missing")
+if ".take(130)" not in texts[BRIDGE]:
+    fail("post-assert global cap 130 missing")
+if "val shapedItems = " in texts[BRIDGE]:
+    fail("post-assert stale grouped confirmed shaping present")
+if "val shapedMaybe = " in texts[BRIDGE]:
+    fail("post-assert stale grouped maybe shaping present")
+if "return shapedItems to shapedMaybe" in texts[BRIDGE]:
+    fail("post-assert stale grouped return present")
+if "val allMaybe: Boolean = false," not in texts[BRIDGE]:
+    fail("post-assert outcome allMaybe field missing")
+if "allMaybe = items.isNotEmpty() && determinedCount == 0" not in texts[BRIDGE]:
+    fail("post-assert final allMaybe missing")
+if '" 确定=" + determinedCount + " 疑似=" + maybeCount +' not in texts[BRIDGE]:
+    fail("post-assert diagnostic recomputed counts missing")
+if '" 确定=" + items.size +' in texts[BRIDGE]:
+    fail("post-assert diagnostic still reads items.size as confirmed")
+if "serverOutcome?.allMaybe == true" not in texts[PAGE]:
+    fail("post-assert banner allMaybe missing")
+if 'text = "分类没写清，以下可能是短剧"' not in texts[PAGE]:
+    fail("post-assert maybe banner text missing")
+if "outcome.items + outcome.maybeItems" not in texts[PAGE]:
+    fail("post-assert final merge missing")
+if "foundCount = shaped.first.size + shaped.second.size" not in texts[BRIDGE]:
+    fail("post-assert shaped foundCount missing")
+if 'type.contains("电视剧")' not in texts[BRIDGE]:
+    fail("post-assert tv veto missing")
+if "!!" in texts[BRIDGE] or "!!" in texts[PAGE]:
+    fail("post-assert bare !! present")
+for key, text in texts.items():
+    if text.count("{") != text.count("}"):
+        fail("post-assert braces unbalanced in " + key)
+    if text.count("(") != text.count(")"):
+        fail("post-assert parens unbalanced in " + key)
+    if text.count("[") != text.count("]"):
+        fail("post-assert brackets unbalanced in " + key)
+    for line in text.splitlines():
+        if "//" in line and line.split("//", 1)[0].strip():
+            after = line.split("//", 1)[1]
+            if "49v58" in after and (after.rstrip().endswith(",") or after.rstrip().endswith(")")):
+                fail("comment eats delimiter: " + line.strip()[:120])
+
+for key, text in texts.items():
+    p = pathlib.Path(key)
+    if p.read_text(encoding="utf-8") != text:
+        p.write_text(text, encoding="utf-8", newline=chr(10))
+print("[49v58] applied to " + str(len(texts)) + " files")
+PYEOF49V58
+BRIDGE="app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+PAGE="app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+grep -q "49v58" "$BRIDGE" || die "[49v58] 收尾：桥接标记缺失"
+grep -q "49v58" "$PAGE" || die "[49v58] 收尾：剧库页标记缺失"
+grep -q 'return merged to emptyList()' "$BRIDGE" || die "[49v58] 收尾：桥接全局混排缺失"
+grep -q 'take(130)' "$BRIDGE" || die "[49v58] 收尾：桥接全局上限 130 缺失"
+grep -q 'val allMaybe: Boolean = false,' "$BRIDGE" || die "[49v58] 收尾：桥接 allMaybe 字段缺失"
+grep -q 'serverOutcome?.allMaybe == true' "$PAGE" || die "[49v58] 收尾：剧库页疑似提示开关缺失"
+grep -q 'outcome.items + outcome.maybeItems' "$PAGE" || die "[49v58] 收尾：剧库页终包合并缺失"
+info "[49v58] 按档位全局重排完成"
