@@ -1,3 +1,4 @@
+# [48v35] 洛雪试听半截歌修：LxProtocol.stream() 按地址标记/文件头时长标 preview，SourceResolver 洛雪分支复核标记；allowPreview 关跳过试听找整曲、开才播并提示“当前为试听片段”；原生 Apple/汽水判定与 48v29/v31 档位逻辑不动
 # [48v34] 构建红修（CI 实证）：KaraokeSources 的 limitedParallelism 未解析改单线程执行器串行；singNow 两处默认回调 {} 改显式三参；WidePlayer 的 FocusDock 补 song 参数
 #!/bin/bash
 # [48v33] K歌复查14项整改：伴奏串行代次/声道绑mediaId/切歌核对回滚/淡化尾巴收尾保留倍速/guideOff有效档/偏移迁移清旧键/重唱清旧分/删组件写锁/话筒重启重试/直播电视守卫/录音写失败提示
@@ -4652,6 +4653,182 @@ for rel, pairs in PATCHES.items():
 print("[48v34] 补丁完成")
 PYEOF48V34
 
+# ============ 9j. [48v35] 洛雪试听半截歌修 ============
+info "== 9j. [48v35] 洛雪试听：stream() 标 preview + 洛雪分支复核标记 =="
+python3 - <<'PYEOF48V35'
+import pathlib, sys
+def die(msg):
+    print("[48v35] ERROR " + msg, file=sys.stderr); sys.exit(1)
+def load(rel):
+    p = pathlib.Path(rel)
+    if not p.is_file(): die("目标文件缺失 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def patch(rel, pairs, verify):
+    p, s = load(rel)
+    if "[48v35]" in s:
+        for needle in verify:
+            if needle not in s: die(rel + " 已有 v35 标记但关键行缺失：" + needle[:60])
+        print("[48v35] " + rel + " 已修，跳过")
+        return
+    for old, new in pairs:
+        if s.count(old) != 1: die(rel + " 锚点出现次数 != 1：" + old[:60])
+        s = s.replace(old, new)
+    for needle in verify:
+        if needle not in s: die(rel + " 补丁后关键行缺失：" + needle[:60])
+    p.write_text(s, encoding="utf-8")
+    print("[48v35] " + rel + " 已修")
+
+# --- A. LxProtocol：地址标记 + 文件头时长判定 + stream() 标 preview ---
+patch(
+    "app/src/main/java/com/github/mytv/music/data/lx/LxProtocol.kt",
+    [
+        (
+            "    fun stream(url: String, quality: String, record: LxSourceRecord): PlayableStream {",
+            """    /**
+     * [48v35] 洛雪试听地址标记：平台只给试听时，脚本返回的地址常带试听标记
+     * （咪咕 `_60s` 段同款，见 MiguProvider.miguTrialUrl；另有 trial/preview/audition
+     * 及 30s/60s 段）。只认路径段 / 查询键里的整词，普通歌名进不了 URL，不会误伤整曲。
+     */
+    internal fun isTrialUrl(url: String): Boolean {
+        val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return false
+        val path = uri.path.orEmpty()
+        val query = uri.query.orEmpty()
+        if (Regex("/[^/]*_(30|60)s([/.]|$)", RegexOption.IGNORE_CASE).containsMatchIn(path)) return true
+        if (Regex("/(trial|preview|audition|try-listen)([/?#]|$)", RegexOption.IGNORE_CASE).containsMatchIn(path)) return true
+        if (Regex("(^|&)(trial|preview)=(1|true|yes)($|&)", RegexOption.IGNORE_CASE).containsMatchIn(query)) return true
+        if (Regex("(^|&)type=(trial|preview)($|&)", RegexOption.IGNORE_CASE).containsMatchIn(query)) return true
+        return false
+    }
+
+    /**
+     * [48v35] 按文件头时长判试听（汽水 downloadInfoIsPreview 的 `duration + 5 < full` 同款判据）：
+     * 总字节数 ÷ 有效码率 ≈ 文件秒数；标称码率只取到 320k 为止——试听文件多是 128k 有损，
+     * 按标称无损码率算会把整曲也算短。整曲短于 90 秒时无法与 30/60 秒试听区分，直接放行。
+     */
+    internal fun isTrialLength(totalBytes: Long, bitrateKbps: Int, fullDurationSec: Int): Boolean {
+        if (fullDurationSec <= 90 || totalBytes <= 0 || bitrateKbps <= 0) return false
+        val effectiveKbps = bitrateKbps.coerceIn(96, 320)
+        val estimatedSec = totalBytes * 8 / (effectiveKbps * 1000L)
+        return estimatedSec in 1L..90L && estimatedSec + 5 < fullDurationSec.toLong()
+    }
+
+    /** [48v35] stream() 的标称码率（只用于展示）与 isTrialLength 共用同一张表，改一处两处都变。 */
+    internal fun bitrateForQuality(quality: String): Int = when (quality) {
+        "128k" -> 128
+        "320k" -> 320
+        "flac", "flac24bit" -> 1411
+        // 标称码率，只用于展示：Hi-Res 24bit/96k、母带 24bit/192k、全景声 DD+ JOC
+        "hires" -> 4608
+        "master" -> 9216
+        "atmos", "atmos_plus" -> 768
+        "ultra" -> 640
+        else -> quality.trimEnd('k').toIntOrNull() ?: 0
+    }
+
+    fun stream(url: String, quality: String, record: LxSourceRecord, preview: Boolean = isTrialUrl(url)): PlayableStream { // [48v35] 洛雪试听：默认按地址标记判定，resolveFrom 传进来的时长判定优先""",
+        ),
+        (
+            """        return PlayableStream(
+            url = url,
+            ext = extensionFromUrl(url),
+            bitrate = when (quality) {
+                "128k" -> 128
+                "320k" -> 320
+                "flac", "flac24bit" -> 1411
+                // 标称码率，只用于展示：Hi-Res 24bit/96k、母带 24bit/192k、全景声 DD+ JOC
+                "hires" -> 4608
+                "master" -> 9216
+                "atmos", "atmos_plus" -> 768
+                "ultra" -> 640
+                else -> quality.trimEnd('k').toIntOrNull() ?: 0
+            },
+            level = quality,""",
+            """        return PlayableStream(
+            url = url,
+            ext = extensionFromUrl(url),
+            bitrate = bitrateForQuality(quality), // [48v35] 码率表抽到 bitrateForQuality，与时长判定共用
+            level = quality,
+            preview = preview, // [48v35] 洛雪试听标记进 PlayableStream，SourceResolver 按它换源/提示""",
+        ),
+    ],
+    verify=["[48v35] 洛雪试听地址标记", "internal fun isTrialUrl(url: String): Boolean {",
+            "internal fun isTrialLength(totalBytes: Long, bitrateKbps: Int, fullDurationSec: Int): Boolean {",
+            "internal fun bitrateForQuality(quality: String): Int = when (quality) {", "preview = preview, // [48v35]"],
+)
+
+# --- B. LxSources.resolveFrom：取流时做时长判定（标记已命中不再发请求） ---
+patch(
+    "app/src/main/java/com/github/mytv/music/data/lx/LxSources.kt",
+    [
+        (
+            '    suspend fun resolveFrom(record: LxSourceRecord, song: Song, audioQuality: String = "auto"): LxResolvedStream {',
+            """    /**
+     * [48v35] 洛雪试听时长判定：脚本只返回地址、不给时长，文件头探总字节数再按码率估秒数。
+     * 标记已命中时不再发请求；整曲≤90 秒、探不到总字节、任何异常都放行（fail-open：
+     * 宁可播一段试听，也不能把整曲误判成试听跳过）。只在取流时探一次，不参与播放。
+     */
+    private suspend fun isTrialStream(url: String, quality: String?, fullDurationSec: Int): Boolean {
+        if (LxProtocol.isTrialUrl(url)) return true
+        if (fullDurationSec <= 90) return false
+        val total = withContext(Dispatchers.IO) { probeTotalBytes(url) } ?: return false
+        return LxProtocol.isTrialLength(total, LxProtocol.bitrateForQuality(quality.orEmpty()), fullDurationSec)
+    }
+
+    /** [48v35] Range 头取文件总字节数（Content-Range 优先，200 回落 Content-Length）；3 秒拿不到头就放弃。 */
+    private fun probeTotalBytes(url: String): Long? = runCatching {
+        val request = Request.Builder().url(url)
+            .header("Range", "bytes=0-2047")
+            .header("Accept", "*/*")
+            .build()
+        val probeClient = client.newBuilder().callTimeout(3, TimeUnit.SECONDS).build()
+        probeClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return@use null
+            val totalFromRange = response.header("Content-Range").orEmpty().substringAfter("/", "").toLongOrNull()
+            if (totalFromRange != null && totalFromRange > 0) return@use totalFromRange
+            response.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0 }
+        }
+    }.getOrNull()
+
+    suspend fun resolveFrom(record: LxSourceRecord, song: Song, audioQuality: String = "auto"): LxResolvedStream {""",
+        ),
+        (
+            "            return LxResolvedStream(record, audioQuality, LxProtocol.stream(url, audioQuality, record))",
+            "            return LxResolvedStream(record, audioQuality, LxProtocol.stream(url, audioQuality, record, preview = isTrialStream(url, audioQuality, song.duration))) // [48v35]",
+        ),
+        (
+            "                return LxResolvedStream(record, quality.orEmpty(), LxProtocol.stream(url, quality.orEmpty(), record))",
+            "                return LxResolvedStream(record, quality.orEmpty(), LxProtocol.stream(url, quality.orEmpty(), record, preview = isTrialStream(url, quality, song.duration))) // [48v35]",
+        ),
+    ],
+    verify=["[48v35] 洛雪试听时长判定", "private suspend fun isTrialStream(url: String, quality: String?, fullDurationSec: Int): Boolean {",
+            "private fun probeTotalBytes(url: String): Long? = runCatching {",
+            "preview = isTrialStream(url, audioQuality, song.duration)",
+            "preview = isTrialStream(url, quality, song.duration)"],
+)
+
+# --- C. SourceResolver：洛雪分支按 stream.preview + 地址标记复核；原生分支不动 ---
+patch(
+    "app/src/main/java/com/github/mytv/music/aggregate/SourceResolver.kt",
+    [
+        (
+            "import com.github.mytv.music.data.lx.LxPlatform",
+            "import com.github.mytv.music.data.lx.LxPlatform\nimport com.github.mytv.music.data.lx.LxProtocol // [48v35]",
+        ),
+        (
+            """        val fromCustom = custom || stream?.extra?.containsKey("lx_source") == true
+        val preview = if (fromCustom) stream?.preview == true else {""",
+            """        val fromCustom = custom || stream?.extra?.containsKey("lx_source") == true
+        // [48v35] 洛雪试听：stream.preview 已含 Lx 层“地址标记 + 文件头时长”判定；这里再按地址标记
+        // 复核一次（缓存/外来流可能丢了标记）。原生 Apple/汽水分支不动，仍走 isPreviewSource。
+        val preview = if (fromCustom) stream?.preview == true || LxProtocol.isTrialUrl(url) else {""",
+        ),
+    ],
+    verify=["import com.github.mytv.music.data.lx.LxProtocol // [48v35]",
+            "stream?.preview == true || LxProtocol.isTrialUrl(url)"],
+)
+print("[48v35] 补丁完成")
+PYEOF48V35
+
 # ============ 10. 收尾断言与汇总 ============
 info "== 10. 收尾断言 =="
 # 源码与 Application
@@ -4692,6 +4869,9 @@ if [ "$fp_count" != "9" ] && [ "$fp_count" != "4" ]; then
   die "收尾：file_paths 条目数为 ${fp_count}，期望 9（AVBox 5 + myMusic 4）或 4（AVBox 原无 file_paths 时）"
 fi
 info "file_paths 条目数：${fp_count}"
+# [48v35] 洛雪试听标记已落三处
+grep -F -q "[48v35] 洛雪试听地址标记" "app/src/main/java/com/github/mytv/music/data/lx/LxProtocol.kt" || die "收尾：LxProtocol.kt 无 [48v35] 试听标记"
+grep -F -q "LxProtocol.isTrialUrl(url)" "app/src/main/java/com/github/mytv/music/aggregate/SourceResolver.kt" || die "收尾：SourceResolver.kt 无 [48v35] 试听复核"
 echo "=== [48v1] myMusic 植入脚本执行完成 ==="
 echo "[48] 注意：本脚本未做全链仿真（基线被拦），CI 变红时按 STAGE48_WRITE.md 定位修法。"
 echo "[48] 推后步骤：用户在网页端给 build.yml 加 48 调用行 → 手动触发 workflow_dispatch → 按验收清单装机验证。"
