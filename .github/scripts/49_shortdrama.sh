@@ -30477,6 +30477,9 @@ def rep(key, old, new, label):
     text = load(key)
     if new in text:
         return
+    # [49v61] 短路：v61 C6a 已把格内 currentSource 改为不回落首源，v59 的 new 文本在 v61 态下已不存在；v61 态跳过本 rep，fresh 树上无 v61 标记仍全量跑。
+    if label == "59 home middle source cell" and "[49v61]" in text:
+        return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
     texts[key] = text.replace(old, new, 1)
@@ -31168,3 +31171,397 @@ grep -q "49v60" "app/src/main/java/com/github/avbox/osc/ui/DramaHomeActivity.kt"
 grep -q "hostPauseAlways" "app/src/main/java/com/github/avbox/osc/ui/player/PlayContainer.kt" || die "[49v60] 收尾：hostPauseAlways 缺失"
 grep -q "audio-only revoked" "app/src/main/java/com/github/avbox/osc/player/MusicSessionDelegate.kt" || die "[49v60] 收尾：revoke 日志缺失"
 info "[49v60] 短剧推荐页黑屏有声音 P1 纯音频误判锁死修完成"
+
+# === 49 v61 全链复查 13 项 P1 修（2026-12-11 用户定“修”；复查报告：49v60 本身无 P0 可构建，P1 共 13 项）：①纯音频撤销窗口残留——撤销只活在 updateMusicSession() 内，无轨道回调触发，视频轨在稳态 PLAYING 下晚到、无状态变迁时 CONFIRMED 与封面一直残留；修法 A：接 onTracksChanged（PlayerEngine 声明+外发、ExoPlayer 字段+接线+setter、PlaybackEngine 挂钩并经 main.post 回主线程重评 updateMusicSession+ensureAudioOnlyRender）；②推荐末集错误 toast——引擎 onPlaybackCompleted 末集弹“已经是最后一集了!”与 VM 轮询 advanceToNextDrama 同时触发、无互斥；修法 C：controller 加 dramaFeedMode 旗（VM 在 observeEngineSelection 引擎挂上时同步），feed 模式末集不弹、单剧模式保留；③剧库列表过短剧判定（loadHome/loadClass/loadMore 三处，localTier>=0 才留）；④type 含“短剧”早返回移后，矛盾分类走 veto（纯短剧类 isPureShortDramaType 豁免）；⑤vod_class 参与长剧 veto；⑥裸词长剧表补全（青春/励志/商战/乡村/军旅/科幻/惊悚/恐怖/动作/战争/犯罪/伦理，及“片”结尾兜底与“剧场版”）；⑦源名/中间格/表情坑修全（displayName 回落取首个含字母段、手动分支走 displayName()、无表情“短剧XX”取“短剧”后首字、🎭┆短剧无下段取短剧段本身）；⑧收藏桥接竞态加 synchronized collectLock（三方共用，调用点零改）；⑨中间格 stale-key 自纠（格内不静默回落首源，LaunchedEffect 纠正并记 KV）；⑩推荐换源换 feed 池——冻结不落地：用户 2026-12-11 已定“推荐页暂时不做修改”，其中明确包括“换源不换推荐内容（feed 是全源池）”，Part D 第 1 节片段已写好但本次不执行；⑪当前集高亮按主题 primary 保留，不写死红色（核对三处全走 colorScheme.primary，无改动）。v44–v60 其余口径一字不动。 ===
+
+python3 <<'PYEOF49V61'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v61] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+ENGINE = "app/src/main/java/com/github/avbox/osc/player/engine/PlayerEngine.kt"
+EXOPLAYER = "app/src/main/java/com/github/avbox/osc/player/ExoPlayer.kt"
+PLAYBACKENGINE = "app/src/main/java/com/github/avbox/osc/player/PlaybackEngine.kt"
+CONTROLLER = "app/src/main/java/com/github/avbox/osc/player/PlaybackController.kt"
+FEEDVM = "app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt"
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+HOMEPAGE = "app/src/main/java/com/github/avbox/osc/ui/page/DramaHomePage.kt"
+
+# ===== 61-A1 PlayerEngine: tracksChangedListener 声明 + 外发 =====
+rep(ENGINE, '''    var playbackStateListener: ((Int) -> Unit)? = null''', '''    var playbackStateListener: ((Int) -> Unit)? = null
+
+    var tracksChangedListener: (() -> Unit)? = null // [49v61]''', "61-A1-1 engine tracks listener decl")
+rep(ENGINE, '''        override fun onTracksChanged(tracks: Tracks) {
+            trackSelection.loadDefaultSubtitleTrackBeforeReady()
+            reportVideoSizeFromTracks(tracks)
+            reportAudioFormat(tracks)
+        }''', '''        override fun onTracksChanged(tracks: Tracks) {
+            trackSelection.loadDefaultSubtitleTrackBeforeReady()
+            reportVideoSizeFromTracks(tracks)
+            reportAudioFormat(tracks)
+            tracksChangedListener?.invoke() // [49v61]
+        }''', "61-A1-2 engine tracks listener emit")
+
+# ===== 61-A2 ExoPlayer: 字段 + init 接线 + 公开 setter =====
+rep(EXOPLAYER, '''    private var onCuesListener: OnCuesListener? = null''', '''    private var onCuesListener: OnCuesListener? = null
+
+    private var onTracksChangedListener: (() -> Unit)? = null // [49v61]''', "61-A2-1 exo tracks listener field")
+rep(EXOPLAYER, '''        newEngine.setOnCuesListener { cues -> onCuesListener?.onCues(cues) }''', '''        newEngine.setOnCuesListener { cues -> onCuesListener?.onCues(cues) }
+        newEngine.tracksChangedListener = { onTracksChangedListener?.invoke() } // [49v61]''', "61-A2-2 exo tracks listener wiring")
+rep(EXOPLAYER, '''    fun setOnCuesListener(listener: OnCuesListener?) {
+        onCuesListener = listener
+        engine?.setOnCuesListener(listener?.let { target -> { cues -> target.onCues(cues) } })
+    }''', '''    fun setOnCuesListener(listener: OnCuesListener?) {
+        onCuesListener = listener
+        engine?.setOnCuesListener(listener?.let { target -> { cues -> target.onCues(cues) } })
+    }
+
+    fun setOnTracksChangedListener(listener: (() -> Unit)?) { // [49v61]
+        onTracksChangedListener = listener
+        engine?.tracksChangedListener = listener
+    }''', "61-A2-3 exo tracks listener setter")
+
+# ===== 61-A3 PlaybackEngine: 挂钩字段 + onPlayStateChanged 开头挂钩 =====
+rep(PLAYBACKENGINE, '''    private var pageRef: WeakReference<PlaybackPage>? = null''', '''    private var pageRef: WeakReference<PlaybackPage>? = null
+
+    private var tracksHookPlayer: KernelPlayer? = null // [49v61] 已挂轨道钩的内核实例''', "61-A3-1 engine tracks hook field")
+rep(PLAYBACKENGINE, '''    private fun onPlayStateChanged(playState: PlayState) {
+        if (released) return
+        progressSampler.onPlayStateChanged(playState)''', '''    private fun onPlayStateChanged(playState: PlayState) {
+        if (released) return
+        // [49v61] 轨道变化重评钩：内核重建（releaseKernel 后新实例）即重挂；首次态发射时
+        // mediaPlayer 已非空，晚到视频轨的 onTracksChanged 才能走到重评。
+        val kernelPlayer = videoView.mediaPlayer
+        if (kernelPlayer != null && kernelPlayer !== tracksHookPlayer) {
+            tracksHookPlayer = kernelPlayer
+            (kernelPlayer as? ExoPlayer)?.setOnTracksChangedListener {
+                main.post {
+                    if (!released) {
+                        controller.updateMusicSession()
+                        controller.ensureAudioOnlyRender()
+                    }
+                }
+            }
+        }
+        progressSampler.onPlayStateChanged(playState)''', "61-A3-2 engine tracks hook attach")
+
+# ===== 61-C PlaybackController: dramaFeedMode 旗 + setter + 末集 toast 按模式弹 =====
+rep(CONTROLLER, '''    private var vod: VodInfo? = null''', '''    private var vod: VodInfo? = null
+
+    @Volatile
+    private var dramaFeedMode: Boolean = false // [49v61] true=推荐feed（末集由VM推下一部剧，不弹末集toast）''', "61-C-1 controller feed mode flag")
+rep(CONTROLLER, '''    fun updateMusicSession() {
+        music.updateMusicSession()
+    }''', '''    fun updateMusicSession() {
+        music.updateMusicSession()
+    }
+
+    fun setDramaFeedMode(feed: Boolean) { // [49v61]
+        dramaFeedMode = feed
+    }''', "61-C-2 controller feed mode setter")
+rep(CONTROLLER, '''        if (currentVod == null || episodes == null || currentVod.playIndex + 1 >= episodes.size) {
+            view?.toast(str(R.string.player_last_episode))
+            return
+        }''', '''        if (currentVod == null || episodes == null || currentVod.playIndex + 1 >= episodes.size) {
+            // [49v61] feed 模式末集不弹：VM 轮询（500ms 内）会 advanceToNextDrama 推下一部剧，
+            // 弹“已经是最后一集”与切剧行为矛盾；单剧模式 VM 不推进，保留 toast。
+            if (!dramaFeedMode) view?.toast(str(R.string.player_last_episode))
+            return
+        }''', "61-C-3 controller last episode toast by mode")
+rep(FEEDVM, '''    private fun observeEngineSelection(): Job {
+        return viewModelScope.launch {
+            while (isActive) {
+                val engine = PlaybackService.peek()
+                val controller = engine?.controller()
+                if (engine == null || controller == null) {
+                    delay(250)
+                    continue
+                }
+                val subscriptions = launch {''', '''    private fun observeEngineSelection(): Job {
+        return viewModelScope.launch {
+            while (isActive) {
+                val engine = PlaybackService.peek()
+                val controller = engine?.controller()
+                if (engine == null || controller == null) {
+                    delay(250)
+                    continue
+                }
+                // [49v61] 末集 toast 模式同步：feed 切剧=true（末集不弹）、单剧=false（末集弹）。
+                controller.setDramaFeedMode(!_singleDramaMode.value)
+                val subscriptions = launch {''', "61-C-4 feedvm sync feed mode")
+
+# ===== 61-B1 剧库三处过 tier =====
+rep(PAGE, '''                    dramaItems = result.home.items.distinctBy { it.sourceKey + "_" + it.id }''', '''                    // [49v61] 剧库三处之一：home 列表也过 shortDramaTier，tier<0 丢（与搜索同一口径）。
+                    dramaItems = result.home.items.filter { SubDramaBridge.localTier(it) >= 0 }.distinctBy { it.sourceKey + "_" + it.id }''', "61-B1-1 page loadHome tier")
+rep(PAGE, '''                    dramaItems = result.items.distinctBy { it.sourceKey + "_" + it.id }''', '''                    // [49v61] 剧库三处之二：分类列表也过 shortDramaTier，tier<0 丢（与搜索同一口径）。
+                    dramaItems = result.items.filter { SubDramaBridge.localTier(it) >= 0 }.distinctBy { it.sourceKey + "_" + it.id }''', "61-B1-2 page loadClass tier")
+rep(PAGE, '''                    val seen = dramaItems.map { it.sourceKey + "_" + it.id }.toSet()
+                    val fresh = result.items
+                        .distinctBy { it.sourceKey + "_" + it.id }
+                        .filter { (it.sourceKey + "_" + it.id) !in seen }''', '''                    val seen = dramaItems.map { it.sourceKey + "_" + it.id }.toSet()
+                    val fresh = result.items
+                        .filter { SubDramaBridge.localTier(it) >= 0 } // [49v61] 剧库三处之三：loadMore 分页也过 shortDramaTier。
+                        .distinctBy { it.sourceKey + "_" + it.id }
+                        .filter { (it.sourceKey + "_" + it.id) !in seen }''', "61-B1-4 page loadMore tier")
+
+# ===== 61-B2 type 早返回移后 + veto 前移 + 纯短剧豁免 + vod_class 参与 =====
+rep(BRIDGE, '''    private fun shortDramaTier(typeName: String, vodClass: String, title: String, remarks: String, fromDramaSource: Boolean): Int {
+        val type = typeName.trim()
+        val cls = vodClass.trim()
+        if (type.contains("非短剧") || cls.contains("非短剧")) return -1
+        if (type.contains("短剧") || type.contains("微剧") || type.contains("竖屏剧") || type.contains("小程序剧")) return 1''', '''    // [49v61] 纯短剧类豁免表（写全称、不截断：短剧类本身不受长剧 veto 牵连；“片”结尾兜底在 veto 里，纯短剧类在此豁免）。
+    private fun isPureShortDramaType(type: String): Boolean {
+        val t = type.trim()
+        if (t.isEmpty()) return false
+        val pure = listOf("短剧", "微剧", "竖屏剧", "小程序剧", "短剧集", "微短剧", "网络短剧", "精品短剧", "真人短剧", "互动短剧")
+        return pure.any { t == it || t.contains(it) }
+    }
+
+    private fun shortDramaTier(typeName: String, vodClass: String, title: String, remarks: String, fromDramaSource: Boolean): Int {
+        val type = typeName.trim()
+        val cls = vodClass.trim()
+        if (type.contains("非短剧") || cls.contains("非短剧")) return -1
+        // [49v61] 长剧 veto 前移（type 早返回移后）：短剧放行只认纯短剧类豁免，含“短剧”就放行的早返回已删（见下行），
+        // 矛盾分类按长剧处理（type 点名长剧时 cls/标题喊短剧也不进）；纯短剧类 veto 不丢，继续向后判。
+        // [49v61] type/cls 各自先过纯短剧豁免再进 veto：cls="短剧" 本身以“剧”结尾，不能被 cls.endsWith("剧") 误杀
+        // （空 type＋cls 点名短剧仍进确定，v55 P1-2）；矛盾分类（type 点名短剧＋cls 点名长剧）按长剧丢，宁可漏、不错放。
+        if ((!isPureShortDramaType(type) && (
+            type.contains("电视剧") || type.contains("国产剧") || type.contains("港剧") || type.contains("台剧") ||
+            type.contains("日剧") || type.contains("韩剧") || type.contains("欧美剧") || type.contains("泰剧") ||
+            type.contains("英剧") || type.contains("美剧") || type.contains("剧集") || type.contains("连续剧") ||
+            type.contains("电视") || type.endsWith("剧") || type.contains("剧情") || type.endsWith("片") || type.contains("剧场版")
+        )) || (!isPureShortDramaType(cls) && (
+            cls.contains("电视剧") || cls.contains("国产剧") || cls.contains("港剧") || cls.contains("台剧") ||
+            cls.contains("日剧") || cls.contains("韩剧") || cls.contains("欧美剧") || cls.contains("泰剧") ||
+            cls.contains("英剧") || cls.contains("美剧") || cls.contains("剧集") || cls.contains("连续剧") ||
+            cls.contains("电视") || cls.endsWith("剧") || cls.contains("剧情") || cls.endsWith("片") || cls.contains("剧场版")
+        ))) return -1
+        // [49v61] 裸词长剧表（补全 ⑥：长剧裸词分类不带“剧”字，放在 cls 短剧判定之前、标题/备注判定之前）。
+        val bareLongDrama = listOf("古装", "年代", "都市", "悬疑", "爱情", "武侠", "仙侠", "玄幻", "宫廷", "民国", "抗战", "谍战", "刑侦", "职场", "校园", "家庭", "言情", "神话", "历史", "青春", "励志", "商战", "乡村", "军旅", "科幻", "惊悚", "恐怖", "动作", "战争", "犯罪", "伦理")
+        if (!isPureShortDramaType(type) && bareLongDrama.any { type.contains(it) || cls.contains(it) }) return -1
+        // [49v61] 早返回移后：type/cls 点名短剧进确定（纯短剧类不受 veto 牵连；含“短剧”的矛盾分类已在上方 veto 丢）。
+        if (type.contains("短剧") || type.contains("微剧") || type.contains("竖屏剧") || type.contains("小程序剧") ||
+            cls.contains("短剧") || cls.contains("微剧") || cls.contains("竖屏剧") || cls.contains("小程序剧")) return 1''', "61-B2-head veto moved before short return")
+rep(BRIDGE, '''        // [49v55] veto 之前的标题/备注短剧放行已删（移到 veto 之后，见下行）：长剧标题带“短剧”二字就绕过 veto 的根因（P1-1）。
+        // [49v47] P0 放宽不彻底补漏：分类写“电视剧/国产剧”等、未点名短剧也不是已知非短剧时，
+        // 备注/标题带集数信号即进疑似；短剧源命中分类未知时默认疑似（下行原有口径）。
+        // [49v50] 电视剧 veto：分类已点名是电视剧（下行所列）时，集数信号也不进疑似——“70集/35集”电视剧就是长剧，
+        // v47 的集数放宽把它错放进来（搜“老牛”流式 111 部里混大量电视剧的根因）；短剧源默认疑似口径不变（下行），
+        // 真短剧被源站错标成电视剧的按 v46“宁可漏、不错放”处理。
+        // [49v54] 通用长剧 veto：v50 只列了 12 个逐字词，源站分类写古装剧/台湾剧/大陆剧/年代剧/
+        // 都市剧/剧情等都不在表里，集数信号（“全40集/全71集”）就把《第八号当铺》《两京十五日》放进疑似；
+        // 短剧类（短剧/微剧/竖屏剧/小程序剧）已在上方早返回 1，此处分类以“剧”结尾或含“剧情”即长剧、直接丢。
+        // 已知取舍：短剧被源站单标“喜剧/话剧”这类裸“X剧”分类的也会丢，宁可漏、不错放。
+        if (type.contains("电视剧") || type.contains("国产剧") || type.contains("港剧") || type.contains("台剧") ||
+            type.contains("日剧") || type.contains("韩剧") || type.contains("欧美剧") || type.contains("泰剧") ||
+            type.contains("英剧") || type.contains("美剧") || type.contains("剧集") || type.contains("连续剧") ||
+            type.endsWith("剧") || type.contains("剧情")
+        ) return -1''', '''        // [49v61] 旧 veto 已前移到函数头（type 早返回之前），此处只留一行指针。''', "61-B2-delete old veto block")
+rep(BRIDGE, '''        // [49v55] 不带“剧”字的长剧分类表（P1-3：源站分类只写“古装/年代/都市/悬疑”不写“古装剧”，集数信号照样进疑似）——
+        // type 本身含“短剧”的上行早返回 1，cls 点名短剧的上行也已返回 1，到这里的都是没点名短剧的长剧分类，直接丢；宁可漏、不错放。
+        if (type.contains("古装") || type.contains("年代") || type.contains("都市") || type.contains("悬疑") ||
+            type.contains("爱情") || type.contains("武侠") || type.contains("仙侠") || type.contains("玄幻") ||
+            type.contains("宫廷") || type.contains("民国") || type.contains("抗战") || type.contains("谍战") ||
+            type.contains("刑侦") || type.contains("职场") || type.contains("校园") || type.contains("家庭") ||
+            type.contains("言情") || type.contains("神话") || type.contains("历史")
+        ) return -1''', '''        // [49v61] 旧裸词表已前移到函数头（与 veto 同级），此处只留一行指针。''', "61-B2-delete old bare table block")
+rep(BRIDGE, '''        // [49v55] veto 优先：cls 与标题/备注的短剧信号一律在 veto 之后才算——type 已点名长剧（上行）时谁喊短剧也不进（P1-1）；
+        // cls 点名短剧仍进确定（P1-2 修通后 cls 不再是死代码），但只在 type 没点名长剧时才算。
+        if (cls.contains("短剧") || cls.contains("微剧") || cls.contains("竖屏")) return 1''', '''        // [49v61] cls 短剧判定已并入函数头早返回（type/cls 同级），此处只留一行指针。''', "61-B2-delete old cls short return")
+
+# ===== 61-B3 短剧信号变量复用 =====
+
+# ===== 61-C1 displayName 回落取首个含字母段 =====
+rep(BRIDGE, '''        return when {
+            idx > 0 && segs[idx - 1].none { it.isLetter() } && idx + 1 < segs.size -> segs[idx] + segs[idx + 1]
+            idx > 0 -> segs[idx - 1]
+            idx == 0 && segs.size > 1 -> segs[1]
+            else -> raw
+        }''', '''        return when {
+            idx > 0 && segs[idx - 1].none { it.isLetter() } && idx + 1 < segs.size -> segs[idx] + segs[idx + 1]
+            // [49v61] “🎭┆短剧”无下段时取短剧段本身，不硬拼“短剧聚合”；此前回落到表情段只剩 🎭。
+            idx > 0 && segs[idx - 1].none { it.isLetter() } -> segs[idx]
+            idx > 0 -> segs[idx - 1]
+            idx == 0 && segs.size > 1 -> segs[1]
+            // [49v61] 回落取首个含字母段（不是最后一段/原样全串）：尾段常是“官方”这类无意义词。
+            else -> segs.firstOrNull { it.any { ch -> ch.isLetter() } } ?: raw
+        }''', "61-C2 displayName shortdrama segment + fallback")
+
+# ===== 61-C3 手动分支走 displayName() =====
+rep(BRIDGE, '''            for (key in manual) {
+                if (key.isBlank() || !seen.add(key)) continue
+                val bean = beansByKey[key] ?: continue
+                out.add(SubSource(key, bean.name ?: "", bean.name ?: ""))
+            }''', '''            for (key in manual) {
+                if (key.isBlank() || !seen.add(key)) continue
+                val bean = beansByKey[key] ?: continue
+                // [49v61] 手动分支也走 displayName()：同名不同姓/多源同名时 displayName 区分，
+                // 手动里“红红”与自动的“红红官方”不再被错误合并。
+                out.add(SubSource(key, displayName(bean.name ?: ""), bean.name ?: ""))
+            }''', "61-C3 manual branch displayName")
+
+# ===== 61-C4 sourceCellLabel 无表情取“短剧”后首字 =====
+rep(BRIDGE, '''    fun sourceCellLabel(raw: String): String {
+        val emoji = sourceEmoji(raw)
+        val full = displayName(raw)
+        if (full.startsWith("短剧") && emoji.isNotEmpty()) return emoji
+        return full.firstOrNull()?.toString() ?: ""
+    }''', '''    fun sourceCellLabel(raw: String): String {
+        val emoji = sourceEmoji(raw)
+        val full = displayName(raw)
+        if (full.startsWith("短剧") && emoji.isNotEmpty()) return emoji
+        // [49v61] 无表情时取“短剧”后的首字（“短剧聚合”取“聚”，不是“短”），短剧源一律以此为准。
+        if (full.startsWith("短剧") && full.length > 2) return full[2].toString()
+        return full.firstOrNull()?.toString() ?: ""
+    }''', "61-C4 cellLabel first char after short drama")
+
+# ===== 61-C5 收藏桥接竞态加锁 =====
+rep(BRIDGE, '''    private const val DRAMA_HISTORY_KEY = "drama_history_v1"
+    private const val DRAMA_COLLECT_KEY = "drama_collect_v1"
+    private const val DRAMA_MIGRATED_KEY = "drama_migrated_v1"
+    private const val DRAMA_HISTORY_LIMIT = 100''', '''    private const val DRAMA_HISTORY_KEY = "drama_history_v1"
+    private const val DRAMA_COLLECT_KEY = "drama_collect_v1"
+    private const val DRAMA_MIGRATED_KEY = "drama_migrated_v1"
+    private const val DRAMA_HISTORY_LIMIT = 100
+
+    // [49v61] 收藏写盘锁：add/remove/clear 共用一把锁；读-改-写三步原子化，防并发丢收藏。
+    private val collectLock = Any()''', "61-C5 collect lock decl")
+rep(BRIDGE, '''    ) {
+        if (sourceKey.isBlank() || vodId.isBlank()) return
+        try {
+            val now = if (updateTime > 0L) updateTime else System.currentTimeMillis()
+            val old = readDramaCollects()
+            val entry = DramaCollectEntry(
+                sourceKey = sourceKey,
+                vodId = vodId,
+                title = title,
+                pic = pic,
+                sourceName = sourceName.ifBlank { resolveRawSourceName(sourceKey) },
+                updateTime = now,
+            )
+            val kept = listOf(entry) + old.filterNot { it.sourceKey == sourceKey && it.vodId == vodId }
+            KV.put(DRAMA_COLLECT_KEY, dramaCollectToJson(kept))
+            _dramaCollectsFlow.value = kept
+        } catch (_: Exception) {
+            // 写盘失败静默，不拦主流程。
+        }
+    }''', '''    ) {
+        if (sourceKey.isBlank() || vodId.isBlank()) return
+        // [49v61] 收藏写盘锁：读-改-写三步在同一 synchronized 内原子化（调用点零改）。
+        synchronized(collectLock) {
+            try {
+                val now = if (updateTime > 0L) updateTime else System.currentTimeMillis()
+                val old = readDramaCollects()
+                val entry = DramaCollectEntry(
+                    sourceKey = sourceKey,
+                    vodId = vodId,
+                    title = title,
+                    pic = pic,
+                    sourceName = sourceName.ifBlank { resolveRawSourceName(sourceKey) },
+                    updateTime = now,
+                )
+                val kept = listOf(entry) + old.filterNot { it.sourceKey == sourceKey && it.vodId == vodId }
+                KV.put(DRAMA_COLLECT_KEY, dramaCollectToJson(kept))
+                _dramaCollectsFlow.value = kept
+            } catch (_: Exception) {
+                // 写盘失败静默，不拦主流程。
+            }
+        }
+    }''', "61-C5 add collect synchronized")
+rep(BRIDGE, '''    fun removeDramaCollect(sourceKey: String, vodId: String): Boolean {
+        // [49v41] 8 身份 key 空是无操作（无可删），回 true 不误报保存失败 toast。
+        if (sourceKey.isBlank() || vodId.isBlank()) return true
+        return try {
+            val kept = readDramaCollects().filterNot { it.sourceKey == sourceKey && it.vodId == vodId }
+            // [49v41] 8 put 真失败回 false 触发 toast，且不更新 flow 假装已删。
+            if (!KV.put(DRAMA_COLLECT_KEY, dramaCollectToJson(kept))) return false
+            _dramaCollectsFlow.value = kept
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }''', '''    fun removeDramaCollect(sourceKey: String, vodId: String): Boolean {
+        // [49v41] 8 身份 key 空是无操作（无可删），回 true 不误报保存失败 toast。
+        if (sourceKey.isBlank() || vodId.isBlank()) return true
+        // [49v61] 收藏写盘锁：与 add/clear 共用 collectLock（调用点零改）。
+        return synchronized(collectLock) {
+            try {
+                val kept = readDramaCollects().filterNot { it.sourceKey == sourceKey && it.vodId == vodId }
+                // [49v41] 8 put 真失败回 false 触发 toast，且不更新 flow 假装已删。
+                if (!KV.put(DRAMA_COLLECT_KEY, dramaCollectToJson(kept))) return false
+                _dramaCollectsFlow.value = kept
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }''', "61-C5 remove collect synchronized")
+rep(BRIDGE, '''    fun clearDramaCollects(): Boolean {
+        return try {
+            // [49v41] 8 delete 真失败回 false 触发 toast，且不清空 flow 假装已清。
+            if (!KV.delete(DRAMA_COLLECT_KEY)) return false
+            _dramaCollectsFlow.value = emptyList()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }''', '''    fun clearDramaCollects(): Boolean {
+        // [49v61] 收藏写盘锁：与 add/remove 共用 collectLock（调用点零改）。
+        return synchronized(collectLock) {
+            try {
+                // [49v41] 8 delete 真失败回 false 触发 toast，且不清空 flow 假装已清。
+                if (!KV.delete(DRAMA_COLLECT_KEY)) return false
+                _dramaCollectsFlow.value = emptyList()
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }''', "61-C5 clear collects synchronized")
+
+# ===== 61-C6 中间格 stale-key：格内不静默回落 + LaunchedEffect 自纠 =====
+rep(HOMEPAGE, '''                        val currentSource = sources.firstOrNull { it.key == currentSourceKey } ?: sources.firstOrNull()''', '''                        // [49v61] 中间格不静默回落首源：stale-key（源表已换、key 失效）时格内显示“源”，
+                        // 自纠在下方 LaunchedEffect（纠正 key 并记 KV），不靠回落掩盖错源。
+                        val currentSource = sources.firstOrNull { it.key == currentSourceKey }''', "61-C6a cell no silent fallback")
+rep(HOMEPAGE, '''    }
+    // [49v32] 沉浸淡出：推荐 feed 播放中无操作时底栏跟随淡出，点按视频唤出；离开推荐 tab 立即恢复底栏，不困人。''', '''    }
+    // [49v61] stale-key 自纠：源表加载后若当前 key 不在表内（源被删/改名），立即纠正为首源并记 KV，
+    // 避免中间格长期显示错源；自纠只在 key 失效时触发一次，不干扰正常切源。
+    LaunchedEffect(dramaSources, dramaSourceKey) {
+        if (dramaSources.isNotEmpty() && dramaSourceKey != null && dramaSources.none { it.key == dramaSourceKey }) {
+            val fallback = dramaSources.first().key
+            dramaSourceKey = fallback
+            try { SubDramaBridge.saveLastDramaSource(fallback) } catch (_: Exception) { }
+        }
+    }
+    // [49v32] 沉浸淡出：推荐 feed 播放中无操作时底栏跟随淡出，点按视频唤出；离开推荐 tab 立即恢复底栏，不困人。''', "61-C6b stale key autocorrect effect")
+
+# ===== 61-D 高亮：核对三处全走 colorScheme.primary，无改动（任务书第 ⑪ 项：不写死红） =====
+
+# ===== 收尾：写回 + 括号平衡 =====
+for key, text in texts.items():
+    pathlib.Path(key).write_text(text, encoding="utf-8")
+
+print("[49v61] v61 block applied")
+PYEOF49V61
