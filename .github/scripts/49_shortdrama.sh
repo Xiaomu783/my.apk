@@ -20858,7 +20858,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text or "[49v41]" in text or "[49v42]" in text:
+    if new in text or "[49v41]" in text or "[49v42]" in text or "[49v59]" in text:  # [49v59] 短路：本块写过的剧库调用处（keep-alive active）已被 v59 加源上提参数，v59 态下整块跳过；fresh 树上无 v59 标记，仍全量跑
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -30453,3 +30453,509 @@ grep -q 'val allMaybe: Boolean = false,' "$BRIDGE" || die "[49v58] 收尾：桥�
 grep -q 'serverOutcome?.allMaybe == true' "$PAGE" || die "[49v58] 收尾：剧库页疑似提示开关缺失"
 grep -q 'outcome.items + outcome.maybeItems' "$PAGE" || die "[49v58] 收尾：剧库页终包合并缺失"
 info "[49v58] 按档位全局重排完成"
+
+# === 49 v59 底部源切换格＋M3 选择器（2026-12-11 用户定三点＋两补充：①选完源自动切到剧库；②底部 tab 排 5 格，中间源切换格比其余 4 格宽一些（其余 weight(1f)、中间 weight(1.2f)，屏宽 360dp 时其余 69.2dp、中间 83.1dp，中间胶囊两侧余量 10.5dp、邻格 8.6dp，格间胶囊间距 17–19dp 全栏均匀、不突兀）；③选择器参照主体 M3 ModalBottomSheet 主体同款。补充口径：中间格只显示源名的开头字（红红→"红"、短剧聚合→"🎭"），不用全名，省空间；选择器里仍显示全名＋原名。修法：桥接 SubSource 加 rawName（原名，副行与开头字都凭它算）、displayName() 修表情段坑（"🎭┆短剧┆聚合" 旧口径只取到 🎭，改取短剧段＋下一段拼 "短剧聚合"）、新增 sourceEmoji／sourceSubtitle／sourceCellLabel；剧库页顶部源 chips 行整行撤掉，源状态上提到 DramaHomePage 层（剧库页只上报＋接请求令牌，加载仍是 applySources／loadHome 唯一落点）；底栏 4 格变 5 格，中间格第 3 格正好居中，不是 tab（不进 DramaHomeTab 枚举、不切页面），中性灰蓝胶囊＋细描边，不给选中态色，格内开头字 20sp＋下箭头（ic_arrow_down 既有矢量）；点一下弹 M3 ModalBottomSheet（源设置抽屉 LxSourceSettings.kt:1756 同款调用，skipPartiallyExpanded = true），标题"选择源"，每行表情＋全名大字＋原名副行小字，当前行右侧 ✓＋"当前"标签；点一行切源并关 sheet、点当前行只关不重拉，点空白／返回关闭；切换走现有链路（selectedSource＋saveLastDramaSource＋loadHome，分类重置为推荐），选完自动切到剧库 tab；沉浸淡出时中间格跟栏一起淡出、一起禁用。v40 的 rep 因本版改了它写过的剧库调用处，按 v50／v58 既定先例补 [49v59] 短路（只改守卫行，见 build_v59.py）。BRIDGE／PAGE 由 v3 无条件重写兜底，二跑无旧块冲突；HOME_PAGE 只 v40 需短路（v32 按文件含 [49v32] 跳过、v36／v38 按含 [49v40] 跳过、v9／v19 按标记跳过）。 ===
+
+python3 <<'PYEOF49V59'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v59] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+HOME = "app/src/main/java/com/github/avbox/osc/ui/page/DramaHomePage.kt"
+
+# ===== 59 bridge: SubSource carries the raw subscription name =====
+rep(BRIDGE, '''    data class SubSource(val key: String, val displayName: String)''', '''    data class SubSource(val key: String, val displayName: String, val rawName: String = "")''', "59 SubSource rawName")
+
+# ===== 59 bridge: displayName fixes the emoji-only segment pitfall =====
+rep(BRIDGE, '''        return when {
+            idx > 0 -> segs[idx - 1]
+            idx == 0 && segs.size > 1 -> segs[1]
+            else -> raw
+        }''', '''        // [49v59] 全名修正：短剧段前一段只有表情时（如 "🎭┆短剧┆聚合" 前一段是 🎭），
+        // 旧口径只取到表情、选择器里没有文字名；此时取短剧段＋下一段拼全名（"短剧聚合"），
+        // "🍅┆红红┆短剧" 前一段是文字名 "红红" 不受影响；历史源行（displayName 同口径）同步受益。
+        return when {
+            idx > 0 && segs[idx - 1].none { it.isLetter() } && idx + 1 < segs.size -> segs[idx] + segs[idx + 1]
+            idx > 0 -> segs[idx - 1]
+            idx == 0 && segs.size > 1 -> segs[1]
+            else -> raw
+        }''', "59 displayName emoji fallback")
+
+# ===== 59 bridge: emoji / subtitle / cell-label helpers =====
+rep(BRIDGE, '''    fun diagnose(): DramaDiag {''', '''    // [49v59] 源表情：原名第一段（只有表情、没有文字时才算，如 🍅／🎭；没有表情段时返回空串，不硬拼）。
+    fun sourceEmoji(raw: String): String {
+        val segs = raw.split("┆").map { it.trim() }.filter { it.isNotEmpty() }
+        val first = segs.firstOrNull() ?: return ""
+        return if (first.none { it.isLetter() }) first else ""
+    }
+
+    // [49v59] 选择器副行：原名各段用 " · " 拼（如 "🍅 · 红红 · 短剧"）；无 ┆ 时原样返回。
+    fun sourceSubtitle(raw: String): String {
+        val segs = raw.split("┆").map { it.trim() }.filter { it.isNotEmpty() }
+        return if (segs.isEmpty()) raw else segs.joinToString(" · ")
+    }
+
+    // [49v59] 底栏中间格开头字：全名以"短剧"开头时（"短剧聚合"的"短"没有区分度）显示表情 🎭；
+    // 否则显示全名第一个字（如 "红红" → "红"）；都没有时回落空串（格内显示"源"字兜底在调用处）。
+    fun sourceCellLabel(raw: String): String {
+        val emoji = sourceEmoji(raw)
+        val full = displayName(raw)
+        if (full.startsWith("短剧") && emoji.isNotEmpty()) return emoji
+        return full.firstOrNull()?.toString() ?: ""
+    }
+
+    fun diagnose(): DramaDiag {''', "59 source helpers")
+
+# ===== 59 bridge: loadDramaSources stores the raw name =====
+rep(BRIDGE, '''            out.add(SubSource(key, displayName(bean.name ?: "")))''', '''            out.add(SubSource(key, displayName(bean.name ?: ""), bean.name ?: ""))''', "59 auto source rawName")
+rep(BRIDGE, '''                out.add(SubSource(key, bean.name ?: ""))''', '''                out.add(SubSource(key, bean.name ?: "", bean.name ?: ""))''', "59 manual source rawName")
+
+# ===== 59 page: hoisted source plumbing (report up, switch on request token) =====
+rep(PAGE, '''    active: Boolean = true,
+) {''', '''    active: Boolean = true,
+    // [49v59] 源上提到底栏：剧库页把源列表＋当前源上报给 DramaHomePage（底栏中间格读），
+    // 底栏点选后由请求令牌回切源（v51 searchRequest 同款触发器）；其余调用点（主 pager／feed 选剧）
+    // 不传参，默认不上报、不接请求，行为一字不动。
+    onSourcesChanged: ((List<SubDramaBridge.SubSource>) -> Unit)? = null,
+    onSelectedSourceChanged: ((String?) -> Unit)? = null,
+    sourceSwitchRequest: Int = 0,
+    requestedSourceKey: String? = null,
+) {''', "59 page signature hoist")
+rep(PAGE, '''    BackHandler(enabled = searchOpen) { closeSearchLayer() }
+''', '''    BackHandler(enabled = searchOpen) { closeSearchLayer() }
+
+    // [49v59] 源状态上报（底栏中间格读当前源＋源表）与切源请求（底栏选择器点选后回切）：
+    // 上报是单向回调，只写 DramaHomePage 的 remember 态，不碰本页加载；
+    // 请求用代次令牌，同一 key 重复点不重拉（点当前行只关 sheet，不进这里）。
+    LaunchedEffect(sources) { onSourcesChanged?.invoke(sources) }
+    LaunchedEffect(selectedSource) { onSelectedSourceChanged?.invoke(selectedSource) }
+    LaunchedEffect(sourceSwitchRequest) {
+        val key = requestedSourceKey
+        if (sourceSwitchRequest > 0 && key != null && key != selectedSource && sources.any { it.key == key }) {
+            selectedSource = key
+            SubDramaBridge.saveLastDramaSource(key)
+            loadHome(key)
+        }
+    }
+''', "59 page report + switch effects")
+
+# ===== 59 page: top source chips row removed whole (source switching lives in the bottom bar) =====
+rep(PAGE, '''            if (!searchOpen && sources.isNotEmpty()) { // [49v53] 搜索层开时不画源行，点源切源只在剧库层发生
+                LazyRow(
+                    contentPadding = PaddingValues(start = 16.dp + navStart, end = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(sources, key = { it.key }) { src ->
+                        FilterChip(
+                            selected = src.key == selectedSource,
+                            onClick = {
+                                if (src.key != selectedSource) {
+                                    selectedSource = src.key
+                                    SubDramaBridge.saveLastDramaSource(src.key)
+                                    loadHome(src.key)
+                                }
+                            },
+                            label = { Text(src.displayName) },
+                            shape = RoundedCornerShape(20.dp),
+                            // [49v32] Chip 全局统一一套选中/未选中样式（filterChipColors）。
+                            colors = MaterialTheme.colorScheme.filterChipColors(),
+                        )
+                    }
+                }
+            }
+''', '''            // [49v59] 顶部源 chips 行整行撤掉：源切换挪到底栏中间格（DramaHomePage 底栏＋选择器），
+            // 分类行、搜索栏、"归类"不动；搜索层本来就不画源行，不受影响。
+''', "59 page remove source chips")
+
+# ===== 59 home: imports for the source cell + M3 sheet =====
+rep(HOME, '''import androidx.compose.ui.unit.dp
+''', '''import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.border // [49v59] 中间格细描边
+import androidx.compose.foundation.layout.Spacer // [49v59] 选择器行内间距
+import androidx.compose.foundation.layout.width // [49v59] 选择器行内间距
+import androidx.compose.foundation.lazy.LazyColumn // [49v59] 选择器源列表
+import androidx.compose.foundation.lazy.itemsIndexed // [49v59] 选择器源列表（行间分割线要序号）
+import androidx.compose.material3.ExperimentalMaterial3Api // [49v59] M3 ModalBottomSheet（主体同款）
+import androidx.compose.material3.HorizontalDivider // [49v59] 选择器行间分割线
+import androidx.compose.material3.ModalBottomSheet // [49v59] 源选择器，主体同款
+import androidx.compose.material3.rememberModalBottomSheetState // [49v59] 源选择器，主体同款
+import androidx.compose.ui.text.font.FontWeight // [49v59] 选择器"当前"标签加粗
+import androidx.compose.ui.unit.sp // [49v59] 中间格开头字 20sp／选择器表情 28sp
+import com.github.avbox.osc.ui.SubDramaBridge // [49v59] 源表／全名／开头字／副行都走桥接
+''', "59 home imports")
+
+# ===== 59 home: hoisted source state (page layer owns it; library page only reports) =====
+rep(HOME, '''@Composable
+fun DramaHomePage(''', '''// [49v59] 底栏源选择器用 M3 ModalBottomSheet（ExperimentalMaterial3Api）。
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DramaHomePage(''', "59 home OptIn")
+rep(HOME, '''    val selectedTab = activity.selectedTab
+''', '''    val selectedTab = activity.selectedTab
+    // [49v59] 源上提到独立页层：底栏中间格读当前源＋源表、点选切源；剧库页（ShortDramaPage）
+    // 仍是加载的唯一落点（applySources 认记住的源、loadHome 拉列表），本层只做上报中转与请求令牌，
+    // 不复制加载逻辑；未进过剧库时先按 KV 记住的源／第一个源给底栏一个初值，进库后以上报为准。
+    var dramaSources by remember { mutableStateOf<List<SubDramaBridge.SubSource>>(emptyList()) }
+    var dramaSourceKey by remember { mutableStateOf<String?>(null) }
+    var sourceSwitchRequest by remember { mutableStateOf(0) }
+    var requestedSourceKey by remember { mutableStateOf<String?>(null) }
+    var showSourceSheet by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        val list = SubDramaBridge.loadDramaSources()
+        if (list.isNotEmpty()) {
+            dramaSources = list
+            val saved = try { SubDramaBridge.getLastDramaSource() } catch (_: Exception) { null }
+            dramaSourceKey = list.firstOrNull { it.key == saved }?.key ?: list.firstOrNull()?.key
+        }
+    }
+''', "59 home hoisted state")
+rep(HOME, '''                    active = libraryVisible,
+''', '''                    active = libraryVisible,
+                    // [49v59] 源上报＋切源请求（签名见 ShortDramaPage，触发器是 v51 searchRequest 同款令牌）。
+                    onSourcesChanged = { dramaSources = it },
+                    onSelectedSourceChanged = { dramaSourceKey = it },
+                    sourceSwitchRequest = sourceSwitchRequest,
+                    requestedSourceKey = requestedSourceKey,
+''', "59 home library wiring")
+rep(HOME, '''            enabled = !immersive,
+''', '''            enabled = !immersive,
+            sources = dramaSources,
+            currentSourceKey = dramaSourceKey,
+            onOpenSourceSheet = {
+                // [49v59] 开选择器前重读一次源表（归类改过源后底栏不滞后）。
+                dramaSources = SubDramaBridge.loadDramaSources()
+                showSourceSheet = true
+            },
+''', "59 home bar wiring")
+rep(HOME, '''            dark = selectedTab == DramaHomeTab.RECOMMEND,
+        )
+''', '''            dark = selectedTab == DramaHomeTab.RECOMMEND,
+        )
+        if (showSourceSheet) {
+            DramaSourceSheet(
+                sources = dramaSources,
+                currentSourceKey = dramaSourceKey,
+                onDismiss = { showSourceSheet = false },
+                onSelectSource = { key ->
+                    showSourceSheet = false
+                    if (key != dramaSourceKey) {
+                        // [49v59] 选完自动切到剧库：先记 KV（剧库未组合时初始加载按它认），
+                        // 再发请求令牌（已组合时 loadHome 即切），最后切剧库 tab 看结果。
+                        SubDramaBridge.saveLastDramaSource(key)
+                        requestedSourceKey = key
+                        sourceSwitchRequest++
+                        activity.selectHomeTab(DramaHomeTab.LIBRARY)
+                    }
+                },
+            )
+        }
+''', "59 home sheet call")
+
+# ===== 59 home: bottom bar signature (source cell inputs) =====
+rep(HOME, '''    barAlpha: Float = 1f,
+) {''', '''    barAlpha: Float = 1f,
+    // [49v59] 中间源切换格：不是 tab（不进 DramaHomeTab、不切页），只读当前源＋源表，点开由调用处弹选择器。
+    sources: List<SubDramaBridge.SubSource> = emptyList(),
+    currentSourceKey: String? = null,
+    onOpenSourceSheet: () -> Unit = {},
+) {''', "59 home bar signature")
+
+# ===== 59 home: middle source cell (3rd slot, weight 1.2f) =====
+rep(HOME, '''                        )
+                    }
+                }
+            }
+        }''', '''                        )
+                    }
+                }
+                if (tab == DramaHomeTab.LIBRARY) {
+                    // [49v59] 中间源切换格（第 3 格，正好居中）：weight(1.2f) 比其余 4 格宽 20%，
+                    // 不是 tab——不进 DramaHomeTab、不调 onSelect、不给选中态色；中性灰蓝胶囊＋细描边，
+                    // 格内只显示开头字（红红 → "红"、短剧聚合 → "🎭"，见桥接 sourceCellLabel）＋下箭头，
+                    // 全名只在选择器里出现；点一下只弹选择器，不轮换、不跳页；沉浸淡出时跟栏一起禁点。
+                    Box(
+                        modifier = Modifier
+                            .weight(1.2f)
+                            .fillMaxHeight()
+                            .clickable(enabled = enabled) { onOpenSourceSheet() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val currentSource = sources.firstOrNull { it.key == currentSourceKey } ?: sources.firstOrNull()
+                        val cellLabel = currentSource?.let { SubDramaBridge.sourceCellLabel(it.rawName) } ?: ""
+                        Column(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(
+                                    if (dark) Color.White.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (dark) Color.White.copy(alpha = 0.3f) else MaterialTheme.colorScheme.outlineVariant,
+                                    shape = RoundedCornerShape(20.dp),
+                                )
+                                .padding(horizontal = 14.dp, vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = cellLabel.ifBlank { "源" },
+                                    fontSize = 20.sp,
+                                    color = if (dark) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                )
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_arrow_down),
+                                    contentDescription = "选择源",
+                                    tint = (if (dark) Color.White else MaterialTheme.colorScheme.onSurface).copy(alpha = 0.7f),
+                                    modifier = Modifier.size(12.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }''', "59 home middle source cell")
+
+# ===== 59 home: source picker sheet (appended; M3 ModalBottomSheet, main-body style) =====
+SHEET59 = '''
+// [49v59] 源选择器：主体同款 M3 ModalBottomSheet（源设置抽屉 LxSourceSettings.kt:1756、
+// 播放页选集面板同款调用，skipPartiallyExpanded = true，不留半展开档）；标题"选择源"，
+// 每行表情＋全名大字＋原名副行小字，当前行右侧 ✓＋"当前"标签；点一行切源并关 sheet、
+// 点当前行只关不重拉，点空白处／返回键关闭（ModalBottomSheet 默认行为）。
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DramaSourceSheet(
+    sources: List<SubDramaBridge.SubSource>,
+    currentSourceKey: String?,
+    onDismiss: () -> Unit,
+    onSelectSource: (String) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp),
+        ) {
+            Text(
+                text = "选择源",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            if (sources.isEmpty()) {
+                Text(
+                    text = "暂无短剧源",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 16.dp),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f, fill = false),
+                ) {
+                    itemsIndexed(sources, key = { _, src -> src.key }) { index, src ->
+                        val current = src.key == currentSourceKey
+                        val emoji = SubDramaBridge.sourceEmoji(src.rawName)
+                        Column {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (current) {
+                                            onDismiss()
+                                        } else {
+                                            onSelectSource(src.key)
+                                        }
+                                    }
+                                    .padding(vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = emoji.ifBlank { src.displayName.firstOrNull()?.toString() ?: "" },
+                                    fontSize = 28.sp,
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(
+                                        text = src.displayName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = SubDramaBridge.sourceSubtitle(src.rawName),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
+                                if (current) {
+                                    Text(
+                                        text = "✓",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(20.dp))
+                                            .background(MaterialTheme.colorScheme.primaryContainer)
+                                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                                    ) {
+                                        Text(
+                                            text = "当前",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        )
+                                    }
+                                }
+                            }
+                            if (index != sources.lastIndex) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+'''
+home_text = load(HOME)
+if "fun DramaSourceSheet(" not in home_text:
+    texts[HOME] = home_text.rstrip(chr(10)) + chr(10) + SHEET59
+
+# ===== post-asserts =====
+if "[49v59]" not in texts[BRIDGE]:
+    fail("post-assert bridge v59 marker missing")
+if "[49v59]" not in texts[PAGE]:
+    fail("post-assert page v59 marker missing")
+if "[49v59]" not in texts[HOME]:
+    fail("post-assert home v59 marker missing")
+if "val rawName: String = \"\"" not in texts[BRIDGE]:
+    fail("post-assert SubSource rawName missing")
+if "segs[idx - 1].none { it.isLetter() } && idx + 1 < segs.size -> segs[idx] + segs[idx + 1]" not in texts[BRIDGE]:
+    fail("post-assert displayName emoji fallback missing")
+if "fun sourceEmoji(raw: String): String" not in texts[BRIDGE]:
+    fail("post-assert sourceEmoji missing")
+if "fun sourceSubtitle(raw: String): String" not in texts[BRIDGE]:
+    fail("post-assert sourceSubtitle missing")
+if "fun sourceCellLabel(raw: String): String" not in texts[BRIDGE]:
+    fail("post-assert sourceCellLabel missing")
+if 'SubSource(key, displayName(bean.name ?: ""), bean.name ?: "")' not in texts[BRIDGE]:
+    fail("post-assert auto source rawName missing")
+if 'SubSource(key, bean.name ?: "", bean.name ?: "")' not in texts[BRIDGE]:
+    fail("post-assert manual source rawName missing")
+if 'SubSource(key, displayName(bean.name ?: ""))' in texts[BRIDGE]:
+    fail("post-assert stale 2-arg auto SubSource present")
+if "val idx = segs.indexOfFirst { it.contains(\"短剧\") && !it.contains(\"非短剧\") } // [49v36]" not in texts[BRIDGE]:
+    fail("post-assert v36 displayName idx line lost (re-run guard for v36)")
+if "onSourcesChanged: ((List<SubDramaBridge.SubSource>) -> Unit)? = null," not in texts[PAGE]:
+    fail("post-assert page onSourcesChanged param missing")
+if "LaunchedEffect(sourceSwitchRequest)" not in texts[PAGE]:
+    fail("post-assert page switch request effect missing")
+if "if (!searchOpen && sources.isNotEmpty())" in texts[PAGE]:
+    fail("post-assert source chips row still present")
+if "if (!searchOpen && classes.isNotEmpty())" not in texts[PAGE]:
+    fail("post-assert class row lost with chips removal")
+if "fun DramaSourceSheet(" not in texts[HOME]:
+    fail("post-assert DramaSourceSheet missing")
+if "ModalBottomSheet(" not in texts[HOME]:
+    fail("post-assert ModalBottomSheet missing")
+if "rememberModalBottomSheetState(skipPartiallyExpanded = true)" not in texts[HOME]:
+    fail("post-assert sheet state skipPartiallyExpanded missing")
+if ".weight(1.2f)" not in texts[HOME]:
+    fail("post-assert middle cell weight 1.2f missing")
+if texts[HOME].count(".weight(1.2f)") != 1:
+    fail("post-assert middle cell weight 1.2f count != 1")
+if "if (tab == DramaHomeTab.LIBRARY)" not in texts[HOME]:
+    fail("post-assert middle cell anchored after LIBRARY missing")
+if "enum class DramaHomeTab" not in texts[HOME]:
+    fail("post-assert DramaHomeTab enum missing")
+if "SOURCE" in texts[HOME]:
+    fail("post-assert middle cell leaked into DramaHomeTab enum")
+if "sourceSwitchRequest++" not in texts[HOME]:
+    fail("post-assert switch request increment missing")
+if "activity.selectHomeTab(DramaHomeTab.LIBRARY)" not in texts[HOME]:
+    fail("post-assert auto switch to LIBRARY missing")
+if "SubDramaBridge.sourceCellLabel(it.rawName)" not in texts[HOME]:
+    fail("post-assert cell label wiring missing")
+if 'text = "选择源"' not in texts[HOME]:
+    fail("post-assert sheet title missing")
+if 'text = "当前"' not in texts[HOME]:
+    fail("post-assert current tag missing")
+if "fun DramaHomePage(" not in texts[HOME]:
+    fail("post-assert DramaHomePage missing")
+if "fun DramaHomeBottomBar(" not in texts[HOME]:
+    fail("post-assert DramaHomeBottomBar missing")
+if "for (tab in DramaHomeTab.entries)" not in texts[HOME]:
+    fail("post-assert tab loop missing")
+if "!!" in texts[BRIDGE] or "!!" in texts[PAGE] or "!!" in texts[HOME]:
+    fail("post-assert bare !! present")
+for key, text in texts.items():
+    if text.count("{") != text.count("}"):
+        fail("post-assert braces unbalanced in " + key)
+    if text.count("(") != text.count(")"):
+        fail("post-assert parens unbalanced in " + key)
+    if text.count("[") != text.count("]"):
+        fail("post-assert brackets unbalanced in " + key)
+    for line in text.splitlines():
+        if "//" in line and line.split("//", 1)[0].strip():
+            after = line.split("//", 1)[1]
+            if "49v59" in after and (after.rstrip().endswith(",") or after.rstrip().endswith(")")):
+                fail("comment eats delimiter: " + line.strip()[:120])
+
+for key, text in texts.items():
+    p = pathlib.Path(key)
+    if p.read_text(encoding="utf-8") != text:
+        p.write_text(text, encoding="utf-8", newline=chr(10))
+print("[49v59] applied to " + str(len(texts)) + " files")
+PYEOF49V59
+BRIDGE="app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+PAGE="app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+HOME="app/src/main/java/com/github/avbox/osc/ui/page/DramaHomePage.kt"
+grep -q "49v59" "$BRIDGE" || die "[49v59] 收尾：桥接标记缺失"
+grep -q "49v59" "$PAGE" || die "[49v59] 收尾：剧库页标记缺失"
+grep -q "49v59" "$HOME" || die "[49v59] 收尾：独立页标记缺失"
+grep -q 'fun sourceCellLabel' "$BRIDGE" || die "[49v59] 收尾：桥接开头字函数缺失"
+grep -q 'fun DramaSourceSheet(' "$HOME" || die "[49v59] 收尾：选择器缺失"
+grep -q 'weight(1.2f)' "$HOME" || die "[49v59] 收尾：中间格 1.2f 缺失"
+grep -q 'ModalBottomSheet(' "$HOME" || die "[49v59] 收尾：M3 选择器缺失"
+grep -q 'selectHomeTab(DramaHomeTab.LIBRARY)' "$HOME" || die "[49v59] 收尾：选完自动切剧库缺失"
+[ "$(grep -c 'if (!searchOpen && sources.isNotEmpty())' "$PAGE")" = "0" ] || die "[49v59] 收尾：顶部源 chips 行还在"
+info "[49v59] 底部源切换格＋M3 选择器完成"
