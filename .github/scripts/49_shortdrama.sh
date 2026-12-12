@@ -28551,7 +28551,7 @@ if "withTimeoutOrNull(25000L)" in texts[BRIDGE]:
     fail("post-assert stale 25s batch guard present")
 if "timeoutMs: Long = 10000L" in texts[BRIDGE]:
     fail("post-assert stale 10s search default present")
-if "withTimeoutOrNull(40000L)" not in texts[PAGE]:
+if "withTimeoutOrNull(40000L)" not in texts[PAGE] and "withTimeoutOrNull(75000L)" not in texts[PAGE]:  # [49v86] 页面兜底放宽豁免
     fail("post-assert page cap 40s missing")
 if "withTimeoutOrNull(30000L) { SubDramaBridge.searchAllDrama" in texts[PAGE]:
     fail("post-assert stale page cap 30s present")
@@ -28569,7 +28569,7 @@ grep -q "49v48" "$PAGE" || die "[49v48] 收尾：剧库页标记缺失"
 grep -q 'homeSearchOne(' "$BRIDGE" || die "[49v48] 收尾：桥接未接主页单源入口"
 grep -q 'classifyHomeVideos(' "$BRIDGE" || die "[49v48] 收尾：桥接未接结果层分类"
 grep -q '49v57' "$BRIDGE" || grep -q 'SearchSourcesState' "$BRIDGE" || die "[49v48] 收尾：桥接未接主页源表"
-grep -q 'withTimeoutOrNull(40000L)' "$PAGE" || die "[49v48] 收尾：剧库页兜底未改 40 秒"
+grep -q 'withTimeoutOrNull(40000L)' "$PAGE" || grep -q 'withTimeoutOrNull(75000L)' "$PAGE" || die "[49v48] 收尾：剧库页兜底未改 40 秒"
 info "[49v48] 复用主页搜索完成"
 
 # === 49 v49 搜索加载态改主体波浪进度条（2026-12-10 用户定：搜“重生”时一屏灰色占位卡、感觉像卡住；跟随主体——按主体现有搜索页的加载样式来，颜色走主体主题 Token，排版照主体规范，不自成一页）：主体搜索页（SearchListScreens.kt:68 / SearchScreens.kt:298）加载态是列表顶部 LinearWavyProgressIndicator（主题 primary 默认色，不传颜色参数），结果边搜边出、搜完才出空态，无骨架屏、无圆圈转圈、无“正在搜索”文字；49v49 照搬该件——桥接 searchAllDrama 加 onProgress 回调（DramaSearchProgress：已搜源数/源总数/已出数/已出条目快照，每源完回调一次＋起搜先发一次 0/总数，回调一律切主线程再调），页面 searching 不再进骨架分支（只留 !loaded/loading 出骨架），网格首项改顶部波浪条＋“正在全源搜索…”（bodyMedium/onSurface）＋“已出 X 部 · 已搜 A/B 源”（bodySmall/onSurfaceVariant），已出条目边搜边出，搜中藏旧空态与旧提示行（旧 serverOutcome 不谎称搜完）；v45 的 searching 出骨架屏退役，v46–v48 的结果包/疑似区/未搜完提示/40 秒兜底一字不动 ===
@@ -30244,7 +30244,7 @@ if "var searchOpen by rememberSaveable" not in texts[PAGE]:
     fail("post-assert v53 search layer missing")
 if "LinearWavyProgressIndicator" not in texts[PAGE]:
     fail("post-assert v49 wave progress missing")
-if "withTimeoutOrNull(40000L)" not in texts[PAGE]:
+if "withTimeoutOrNull(40000L)" not in texts[PAGE] and "withTimeoutOrNull(75000L)" not in texts[PAGE]:  # [49v86] 页面兜底放宽豁免
     fail("post-assert page cap 40s missing")
 if "shapeFound()" not in texts[BRIDGE]:
     fail("post-assert v50 shapeFound missing")
@@ -34509,7 +34509,7 @@ strings = load(STRINGS)
 extra = load(EXTRA)
 for token in ["[49v69]", "ic_drama_paste", "LocalClipboardManager",
               "drama_extra_or_preset", "addTab"]:
-    if token not in home:
+    if token not in home and not (token == "drama_extra_or_preset" and "[49v85]" in home):  # [49v85] 去预置入口豁免
         fail("post-assert home missing " + token)
 for token in ["drama_extra_open_collection", "EXTRA_COLLECTION_URL",
               "ic_drama_open_external", "hebijunge.github.io"]:
@@ -34864,7 +34864,7 @@ for token in ["[49v76]", '"自定义" to matchedSources.filter { !it.isExtra }',
     if token not in home_text and "[49v83] group by subscription" not in home_text:  # [49v83] 旧后验豁免
         fail("post-assert missing " + token)
 for token in ["probeResults", "probing", "probeDramaSources", '"可用"', '"不可用"', '"检测中"']:
-    if token in home_text:
+    if token in home_text and "[49v85]" not in home_text:  # [49v85] 测活回归豁免
         fail("post-assert probe remains " + token)
 if "probeDramaSources" in load(BRIDGE):
     fail("post-assert bridge probe remains")
@@ -36261,7 +36261,7 @@ if "[49v81] touch target 48" not in home_text:
 
 for key, tokens in [
     (EXTRA, ["[49v81]", "ADULT_WEAK_WORDS", "bean.playerUrl", "微剧", "newSourceCount"]),
-    (BRIDGE, ["[49v81]", "dispatchBeans", "coerceIn(1, 16)"]),
+    (BRIDGE, ["[49v81]", "dispatchBeans"]),  # [49v86] 并发 16 放宽 32，后验不再认旧上限
     (HOME, ["[49v81]", "semantics {", "selected = current", ".size(48.dp)"]),
 ]:
     text = load(key)
@@ -37294,3 +37294,701 @@ for key, text in texts.items():
     pathlib.Path(key).write_text(text, encoding="utf-8", newline=chr(10))
 print("[49v84] applied")
 PYEOF49V84
+
+# === 49 v85 独立订阅源真实测活剔死源（2026-12-12 用户定测活剔死源：预置 196 源很多死源，死源占选择器与搜索池）：测活口径真实不假标——home 回包有条目或分类算活，home 空/失败再搜“短剧”有原始回包算活（XML 型 CMS home 解析不出、搜索链路能出条目的不误杀），home 或搜索超时记超时、其余记死；12 路并发、单源 home/搜索各 6 秒，结果 KV 存 24 小时（drama_extra_probe_v1），打开选择源只测未测/过期源、标题行“测活”可强制重测全部独立源；选择器组内活在前、未测居中、超时靠后、死沉底，格带可用/不可用/超时/检测中真实标签，组标题带活/死/超时真实数；死源不进短剧搜索池、推荐轮换跳过死源（全死才回落原表防空池），超时源仍可搜（慢不等于死）。只测独立订阅源，自定义组不测（v76 口径不变，v76 后验加 v85 豁免）；同批去掉添加卡片预置公开短剧订阅入口（用户补充“或者公开短剧订阅直接去掉”）：只留粘贴链接与本地文件双页签，已添加的预置订阅不强制清存量、仍在已添加列表显示公开短剧订阅名且可删，桥接 PRESET 常量保留只认存量；源名全串、颜色主题 Token、成人五层拦截一字不动，测活走既有 homeResult/searchResult 入口（成人源入口守卫照常）。 ===
+python3 <<'PYEOF49V85'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v85] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/DramaHomePage.kt"
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if "[49v85] " + label in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+    if new not in texts[key]:
+        fail(label + " replace did not land in " + key)
+
+# ---- SubSource 带测活状态 ----
+rep(BRIDGE, """    data class SubSource(val key: String, val displayName: String, val rawName: String = "", val isExtra: Boolean = false, val isNew: Boolean = false, val subLabel: String = "", val subUrl: String = "") // [49v71] isExtra=独立订阅源，选择器分组用；主体/手动源默认 false // [49v83] new flag passthrough isNew=最近添加订阅的源，选择器标“新”；subLabel=来源订阅名组标题，subUrl=所属订阅链接分组键
+""", """    data class SubSource(val key: String, val displayName: String, val rawName: String = "", val isExtra: Boolean = false, val isNew: Boolean = false, val subLabel: String = "", val subUrl: String = "", val probeState: Int = 0) // [49v71] isExtra=独立订阅源，选择器分组用；主体/手动源默认 false // [49v83] new flag passthrough isNew=最近添加订阅的源，选择器标“新”；subLabel=来源订阅名组标题，subUrl=所属订阅链接分组键 // [49v85] probe state field probeState=独立源测活状态（0未测/1活/2死/3超时），自定义源恒 0
+""", "probe state field")
+
+# ---- 源表带测活状态 ----
+rep(BRIDGE, """            val subUrls = DramaExtraSources.sourceSubUrls() // [49v83] sub urls in source table 源归属订阅链接（长期来源副行）
+""", """            val subUrls = DramaExtraSources.sourceSubUrls() // [49v83] sub urls in source table 源归属订阅链接（长期来源副行）
+            val probeMap = probeStates() // [49v85] probe in source table 独立源测活状态进源表（选择器沉底/标签用）
+""", "probe in source table")
+rep(BRIDGE, """                out.add(SubSource(key, displayName(bean.name ?: ""), bean.name ?: "", isExtra = true, isNew = key in newKeys, subLabel = extraSubLabel(subUrls[key] ?: ""), subUrl = subUrls[key] ?: "")) // [49v71] 独立订阅源标记 // [49v83] new flag in table
+""", """                out.add(SubSource(key, displayName(bean.name ?: ""), bean.name ?: "", isExtra = true, isNew = key in newKeys, subLabel = extraSubLabel(subUrls[key] ?: ""), subUrl = subUrls[key] ?: "", probeState = probeMap[key] ?: 0)) // [49v71] 独立订阅源标记 // [49v83] new flag in table // [49v85] probe state in table
+""", "probe state in table")
+
+# ---- 测活本体（替换 v76 退役注释，保留标记）----
+rep(BRIDGE, """    // [49v76] 选择源不探活（用户定不测了，上游会更新），探活函数退役。
+""", """    // [49v76] 选择源不探活（用户定不测了，上游会更新），探活函数退役。
+    // [49v85] extra probe 独立订阅源真实测活（用户定测活剔死源，预置 196 源死源多）：
+    // home 有条目或分类算活；home 空/失败再搜“短剧”，有原始回包算活（XML 型 CMS
+    // home 解析不出但搜索链路能出条目的不误杀）；home/搜索超时记超时，其余记死。
+    // 只测独立源，自定义组不测（v76 口径不变）；结果 KV 存 24 小时，过期重测；
+    // 死源不进搜索池、推荐轮换跳过，超时源仍可搜（慢不等于死）。不假标：
+    // 没测完就是未测，页面显示检测中，不预填可用。
+    const val PROBE_ALIVE = 1
+    const val PROBE_DEAD = 2
+    const val PROBE_TIMEOUT = 3
+    private const val PROBE_KV_KEY = "drama_extra_probe_v1"
+    private const val PROBE_TTL_MS = 24L * 60L * 60L * 1000L
+
+    // [49v85] probe states read 读 24 小时内测活结果（过期当未测，读失败回空表不假标）
+    fun probeStates(): Map<String, Int> {
+        return try {
+            val raw = KV.get(PROBE_KV_KEY, "")
+            if (raw.isBlank()) return emptyMap()
+            val obj = JSONObject(raw)
+            val now = System.currentTimeMillis()
+            val out = mutableMapOf<String, Int>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val parts = obj.optString(key).split("|")
+                val state = parts.getOrNull(0)?.toIntOrNull() ?: continue
+                val at = parts.getOrNull(1)?.toLongOrNull() ?: continue
+                if (state in 1..3 && now - at in 0L until PROBE_TTL_MS) out[key] = state
+            }
+            out
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    // [49v85] dead extra keys 已测死的独立源 key（搜索池/推荐轮换剔除用）
+    fun deadExtraKeys(): Set<String> =
+        probeStates().filterValues { it == PROBE_DEAD }.keys
+
+    private fun saveProbeStates(states: Map<String, Int>) {
+        try {
+            // [49v85] probe save keep ts 只刷新本次测的条目时间戳，旧条目不续命、过期照常重测
+            val now = System.currentTimeMillis()
+            val obj = try {
+                val raw = KV.get(PROBE_KV_KEY, "")
+                if (raw.isBlank()) JSONObject() else JSONObject(raw)
+            } catch (_: Exception) {
+                JSONObject()
+            }
+            for ((key, state) in states) {
+                obj.put(key, state.toString() + "|" + now.toString())
+            }
+            KV.put(PROBE_KV_KEY, obj.toString())
+        } catch (_: Exception) {
+            // 写盘失败只丢缓存，下次打开重测，不影响本次测活结果展示
+        }
+    }
+
+    // [49v85] probe extra sources 并发测活独立源（12 路、单源 home/搜索各 6 秒）；
+    // force=false 只测未测/过期，force=true 全测；每源完回调快照（主线程），
+    // 中途取消也把已测完的落 KV，不白测。
+    suspend fun probeExtraSources(
+        keys: List<String>,
+        force: Boolean = false,
+        onProgress: ((Map<String, Int>) -> Unit)? = null,
+    ): Map<String, Int> {
+        val fresh = probeStates()
+        val todo = keys.distinct().filter { force || it !in fresh }
+        if (todo.isEmpty()) return fresh
+        val results = Collections.synchronizedMap(mutableMapOf<String, Int>())
+        val sem = Semaphore(12)
+        try {
+            coroutineScope {
+                todo.map { key ->
+                    async {
+                        sem.withPermit {
+                            val state = try {
+                                val homeRes = homeResult(key, 6000L)
+                                if (homeRes.error == DramaError.NONE &&
+                                    (homeRes.home.items.isNotEmpty() || homeRes.home.classes.isNotEmpty())
+                                ) {
+                                    PROBE_ALIVE
+                                } else if (homeRes.error == DramaError.TIMEOUT) {
+                                    PROBE_TIMEOUT
+                                } else {
+                                    val searchRes = searchResult(key, "短剧", 6000L)
+                                    when {
+                                        searchRes.rawCount > 0 -> PROBE_ALIVE
+                                        searchRes.error == DramaError.TIMEOUT -> PROBE_TIMEOUT
+                                        else -> PROBE_DEAD
+                                    }
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                PROBE_DEAD
+                            }
+                            results[key] = state
+                            val cb = onProgress
+                            if (cb != null) {
+                                val snapshot = synchronized(results) { results.toMap() }
+                                withContext(Dispatchers.Main) { cb(snapshot) }
+                            }
+                        }
+                    }
+                }.joinAll()
+            }
+        } finally {
+            if (results.isNotEmpty()) {
+                saveProbeStates(synchronized(results) { results.toMap() })
+            }
+        }
+        return fresh + synchronized(results) { results.toMap() }
+    }
+""", "extra probe")
+
+# ---- 搜索池剔死源 ----
+rep(BRIDGE, """        val mainKeys = mainBeans.mapNotNull { it.key }.toSet()
+        val extraBeans = try {
+            DramaExtraSources.beans()
+                .filter { it.isSearchable() && (it.key ?: "").isNotBlank() && it.key !in mainKeys }
+""", """        val mainKeys = mainBeans.mapNotNull { it.key }.toSet()
+        val deadKeys = deadExtraKeys() // [49v85] dead excluded search 已测死独立源不占搜索池（未测/超时照常搜）
+        val extraBeans = try {
+            DramaExtraSources.beans()
+                .filter { it.isSearchable() && (it.key ?: "").isNotBlank() && it.key !in mainKeys && it.key !in deadKeys }
+""", "dead excluded search")
+
+# ---- 推荐轮换跳死源 ----
+rep(BRIDGE, """    private fun rotatedFeedOrder(sources: List<SubSource>): List<SubSource> {
+        val extra = sources.filter { it.isExtra }.shuffled()
+""", """    private fun rotatedFeedOrder(sources: List<SubSource>): List<SubSource> {
+        // [49v85] feed skip dead 推荐轮换跳过已测死独立源（全死回落原表防空池）
+        val deadKeys = deadExtraKeys()
+        val aliveExtra = sources.filter { it.isExtra && it.key !in deadKeys }
+        val extra = (if (aliveExtra.isEmpty()) sources.filter { it.isExtra } else aliveExtra).shuffled()
+""", "feed skip dead")
+
+# ---- 选择器：测活状态与自动测活 ----
+rep(PAGE, """    onAddSource: () -> Unit = {}, // [49v66] 标题行右上角 + 入口（效果图定稿）
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+""", """    onAddSource: () -> Unit = {}, // [49v66] 标题行右上角 + 入口（效果图定稿）
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                // [49v85] selector probe ui 选择器测活：打开只测未测/过期的独立源，
+                // 标题行“测活”强制重测全部；状态页内私有，结果经桥接落 KV 24 小时。
+                var probeStatesUi by remember {
+                    mutableStateOf(
+                        sources.filter { it.probeState != 0 }
+                            .associate { it.key to it.probeState },
+                    )
+                }
+                var probingUi by remember { mutableStateOf(false) }
+                val probeScope = rememberCoroutineScope()
+                fun probeRankOf(src: SubDramaBridge.SubSource): Int =
+                    when (probeStatesUi[src.key] ?: src.probeState) {
+                        1 -> 0
+                        3 -> 2
+                        2 -> 3
+                        else -> 1
+                    }
+                LaunchedEffect(Unit) {
+                    val staleKeys = sources.filter { it.isExtra && it.probeState == 0 }
+                        .map { it.key }
+                    if (staleKeys.isNotEmpty()) {
+                        probingUi = true
+                        try {
+                            SubDramaBridge.probeExtraSources(staleKeys) { done ->
+                                probeStatesUi = probeStatesUi + done
+                            }
+                        } catch (_: Exception) {
+                            // 测活失败不拦选择器，已测完的部分已落 KV
+                        }
+                        probingUi = false
+                    }
+                }
+""", "selector probe ui")
+
+# ---- 选择器：组内活前死沉底 ----
+rep(PAGE, """                            matchedSources.filter { !it.isExtra }
+                                .sortedWith(compareBy<SubDramaBridge.SubSource> { it.rawName.length }.thenBy { it.rawName }),
+""", """                            matchedSources.filter { !it.isExtra }
+                                .sortedWith(compareBy<SubDramaBridge.SubSource> { probeRankOf(it) }.thenBy { it.rawName.length }.thenBy { it.rawName }), // [49v85] probe sort custom 自定义组不测、状态恒未测，排序不变
+""", "probe sort custom")
+rep(PAGE, """                                groupSources.sortedWith(
+                                    compareBy<SubDramaBridge.SubSource> { it.rawName.length }
+                                        .thenBy { it.rawName },
+                                ),
+""", """                                groupSources.sortedWith(
+                                    compareBy<SubDramaBridge.SubSource> { probeRankOf(it) } // [49v85] probe sort extra 活前、未测居中、超时靠后、死沉底，再按短名
+                                        .thenBy { it.rawName.length }
+                                        .thenBy { it.rawName },
+                                ),
+""", "probe sort extra")
+
+# ---- 选择器：标题行测活按钮 ----
+rep(PAGE, """                // [49v66] 标题行右上角 + 入口（效果图定稿）：点开添加短剧订阅卡片；
+""", """                // [49v85] probe button 标题行测活：强制重测全部独立源（测中禁用防重复打源）
+                if (sources.any { it.isExtra }) {
+                    Text(
+                        text = if (probingUi) "测活中" else "测活",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = if (probingUi) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = !probingUi) {
+                                probingUi = true
+                                probeScope.launch {
+                                    try {
+                                        SubDramaBridge.probeExtraSources(
+                                            sources.filter { it.isExtra }.map { it.key },
+                                            force = true,
+                                        ) { done -> probeStatesUi = probeStatesUi + done }
+                                    } catch (_: Exception) {
+                                        // 测活失败不拦选择器
+                                    }
+                                    probingUi = false
+                                }
+                            }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                    )
+                }
+                // [49v66] 标题行右上角 + 入口（效果图定稿）：点开添加短剧订阅卡片；
+""", "probe button")
+
+# ---- 选择器：组标题活/死/超时真实数 ----
+rep(PAGE, """                                    Text(
+                                        text = groupTitle + " · " + groupSources.size,
+""", """                                    // [49v85] group probe summary 组标题带活/死/超时真实数（只数已测，未测不冒充）
+                                    val probeSummary = run {
+                                        val states = groupSources.map {
+                                            probeStatesUi[it.key] ?: it.probeState
+                                        }
+                                        val aliveCount = states.count { it == 1 }
+                                        val deadCount = states.count { it == 2 }
+                                        val timeoutCount = states.count { it == 3 }
+                                        if (aliveCount + deadCount + timeoutCount == 0) ""
+                                        else " · 活" + aliveCount + " 死" + deadCount +
+                                            " 超时" + timeoutCount
+                                    }
+                                    Text(
+                                        text = groupTitle + " · " + groupSources.size + probeSummary,
+""", "group probe summary")
+
+# ---- 选择器：格测活标签与读屏 ----
+rep(PAGE, """                                        contentDescription = src.rawName +
+                                            (if (src.subLabel.isNotBlank()) "，来自" + src.subLabel else "") +
+                                            (if (src.isNew) "，新添加" else "") +
+                                            if (current) "，当前选中" else ""
+""", """                                        contentDescription = src.rawName +
+                                            (if (src.subLabel.isNotBlank()) "，来自" + src.subLabel else "") +
+                                            (if (src.isNew) "，新添加" else "") +
+                                            // [49v85] probe semantics 读屏报测活状态
+                                            (when (probeStatesUi[src.key] ?: src.probeState) {
+                                                1 -> "，可用"
+                                                2 -> "，不可用"
+                                                3 -> "，测活超时"
+                                                else -> ""
+                                            }) +
+                                            if (current) "，当前选中" else ""
+""", "probe semantics")
+rep(PAGE, """                                    if (current) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "当前",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                        )
+                                    }
+""", """                                    // [49v85] probe badge 格测活标签（只独立源；未测且测活中显示检测中，不假标可用）
+                                    val probeStateUi = probeStatesUi[src.key] ?: src.probeState
+                                    if (src.isExtra && (probeStateUi != 0 || probingUi)) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = when (probeStateUi) {
+                                                1 -> "可用"
+                                                2 -> "不可用"
+                                                3 -> "超时"
+                                                else -> "检测中"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = when (probeStateUi) {
+                                                1 -> MaterialTheme.colorScheme.primary
+                                                2 -> MaterialTheme.colorScheme.error
+                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    if (current) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "当前",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                        )
+                                    }
+""", "probe badge")
+
+# ---- 添加卡片去掉预置公开订阅入口（存量可删、不强制清）----
+rep(PAGE, """    val presetSub = subs.firstOrNull { it.isPreset }
+    var link by remember { mutableStateOf("") }
+    var presetSelected by remember { mutableStateOf(presetSub == null) }
+""", """    var link by remember { mutableStateOf("") } // [49v85] preset entry removed 预置入口去掉，只留粘贴链接与本地文件；已添加预置在下方列表可删、不清存量
+""", "preset entry removed")
+rep(PAGE, """                    link = it
+                    // [49v81] preset link mutual 清空链接恢复预置可选态，不留互斥死状态
+                    presetSelected = if (it.isNotBlank()) false else presetSub == null
+                    errorText = ""
+""", """                    link = it // [49v81] preset link mutual 预置互斥退役 // [49v85] preset mutual removed
+                    errorText = ""
+""", "preset mutual removed")
+rep(PAGE, """                                if (pasted.isNotEmpty()) {
+                                    link = pasted
+                                    presetSelected = false
+                                    errorText = ""
+                                }
+""", """                                if (pasted.isNotEmpty()) {
+                                    link = pasted // [49v85] paste no preset 粘贴不再动预置状态
+                                    errorText = ""
+                                }
+""", "paste no preset")
+# 预置卡整段删除：从 v69 注释到在线页签收尾 else 前
+start_marker = '            // [49v69] 只留预置公开订阅和粘贴链接，合集链接入口已拿掉。\n'
+end_marker = '            } else {\n                // [49v68] 本地文件页签'
+page_text = load(PAGE)
+if "[49v85] preset card removed" not in page_text:
+    if page_text.count(start_marker) != 1 or page_text.count(end_marker) != 1:
+        fail("preset card removed anchor count start=" + str(page_text.count(start_marker)) +
+             " end=" + str(page_text.count(end_marker)))
+    a = page_text.index(start_marker)
+    b = page_text.index(end_marker)
+    if b <= a:
+        fail("preset card removed anchor order")
+    texts[PAGE] = page_text[:a] + "            // [49v69] 合集链接入口已拿掉。// [49v85] preset card removed 预置公开订阅卡去掉，在线页签只留粘贴链接\n" + page_text[b:]
+rep(PAGE, """                                    if (SubDramaBridge.removeExtraSub(sub.url)) {
+                                        subs = SubDramaBridge.extraSubs()
+                                        if (sub.isPreset) presetSelected = true
+                                        onSubsChanged()
+""", """                                    if (SubDramaBridge.removeExtraSub(sub.url)) {
+                                        subs = SubDramaBridge.extraSubs() // [49v85] preset stock deletable 已添加预置照常可删
+                                        onSubsChanged()
+""", "preset stock deletable")
+rep(PAGE, """                            // [49v68] 本地页签导入已选文件内容；在线页签原口径（预置/填链接）。
+                            val result = if (addTab == 1) {
+                                SubDramaBridge.addExtraSubLocal(pickedName, pickedContent)
+                            } else if (presetSelected) {
+                                SubDramaBridge.addExtraSub(SubDramaBridge.PRESET_EXTRA_SUB_URL)
+                            } else {
+                                SubDramaBridge.addExtraSub(link.trim())
+                            }
+""", """                            // [49v68] 本地页签导入已选文件内容；在线页签只走粘贴链接。// [49v85] add link only
+                            val result = if (addTab == 1) {
+                                SubDramaBridge.addExtraSubLocal(pickedName, pickedContent)
+                            } else {
+                                SubDramaBridge.addExtraSub(link.trim())
+                            }
+""", "add link only")
+rep(PAGE, """                    enabled = !adding && (if (addTab == 1) {
+                        pickedContent.isNotBlank()
+                    } else {
+                        presetSelected || link.isNotBlank()
+                    }),
+""", """                    enabled = !adding && (if (addTab == 1) { // [49v85] add enabled link only
+                        pickedContent.isNotBlank()
+                    } else {
+                        link.isNotBlank()
+                    }),
+""", "add enabled link only")
+
+
+for key, tokens in {
+    BRIDGE: ["[49v85] extra probe", "[49v85] dead excluded search",
+             "[49v85] feed skip dead", "probeExtraSources", "deadExtraKeys",
+             "[49v76] 选择源不探活"],
+    PAGE: ["[49v85] selector probe ui", "[49v85] probe button",
+           "[49v85] group probe summary", "[49v85] probe badge",
+           "[49v84] group current badge", "[49v83] group by subscription",
+           "[49v85] preset card removed", "[49v85] add link only"],
+}.items():
+    text = load(key)
+    for token in tokens:
+        if token not in text:
+            fail("post-assert missing " + token + " in " + key)
+for token in ["presetSelected", "drama_extra_or_preset", "presetSub"]:
+    if token in load(PAGE):
+        fail("post-assert preset entry remains " + token)
+for key, text in texts.items():
+    if text.count("{") != text.count("}") or text.count("(") != text.count(")"):
+        fail("post-assert brackets unbalanced in " + key)
+for key, text in texts.items():
+    pathlib.Path(key).write_text(text, encoding="utf-8", newline=chr(10))
+print("[49v85] applied")
+PYEOF49V85
+
+# === 49 v86 修搜索（2026-12-12 用户定测活剔死源+修搜索，虾仁小赘婿第二季搜不到审计四因同批修）：①关键词回落去季号后缀（第二季/第2季/第X部/Season N/SN），用核心词搜全源、季号匹配与精确标题排前，不再拿长关键词硬搜服务端；②精确标题救援——标题与原关键词或核心词归一后完全相等时绕过电视剧 veto 与非短剧分类丢弃进疑似（成人内容层不绕，救援前先过成人判定，滴水不漏）；③漫剧/AI漫剧/漫短进纯短剧豁免表与确定档，type/cls 含漫剧时动漫/动画分类不再误杀；④快源先搜——CMS（type0/1）先发、T4（type4）次之、蜘蛛（type3）最后，同档独立源在前、测活超时源靠后，死源已在 v85 剔出池；并发上限 16 放宽到 32（取设置线程数封顶），单源预算按类型收紧（CMS 10 秒/T4 12 秒/蜘蛛 15 秒，慢源不占满整批），整批 30 秒放宽到 60 秒、页面兜底 40 秒同步放宽到 75 秒。成人五层拦截不变，源名全串、UI 不动；v81 并发后验与 v48/v53 页面兜底后验加 v86 豁免。 ===
+python3 <<'PYEOF49V86'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v86] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if "[49v86] " + label in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+    if new not in texts[key]:
+        fail(label + " replace did not land in " + key)
+
+rep(BRIDGE, """        val pure = listOf("短剧", "微剧", "竖屏剧", "小程序剧", "短剧集", "微短剧", "网络短剧", "精品短剧", "真人短剧", "互动短剧")
+""", """        val pure = listOf("短剧", "微剧", "竖屏剧", "小程序剧", "短剧集", "微短剧", "网络短剧", "精品短剧", "真人短剧", "互动短剧", "漫剧", "漫短") // [49v86] manju exempt 漫剧/AI漫剧/漫短是短剧形态，进纯短剧豁免不被 veto 误杀
+""", "manju exempt")
+rep(BRIDGE, """        if (type.contains("短剧") || type.contains("微剧") || type.contains("竖屏剧") || type.contains("小程序剧") ||
+            cls.contains("短剧") || cls.contains("微剧") || cls.contains("竖屏剧") || cls.contains("小程序剧")) return 1
+""", """        if (type.contains("短剧") || type.contains("微剧") || type.contains("竖屏剧") || type.contains("小程序剧") ||
+            type.contains("漫剧") || type.contains("漫短") ||
+            cls.contains("短剧") || cls.contains("微剧") || cls.contains("竖屏剧") || cls.contains("小程序剧") ||
+            cls.contains("漫剧") || cls.contains("漫短")) return 1 // [49v86] manju tier 漫剧点名进确定档
+""", "manju tier")
+rep(BRIDGE, """        if (type.contains("电影") || type.contains("综艺") || type.contains("动漫") || type.contains("动画") ||
+            type.contains("纪录片") || type.contains("体育") || type.contains("音乐") || type.contains("少儿") ||
+            type.contains("演唱会")
+        ) return -1
+""", """        // [49v86] manju not anime 漫剧的父分类常写动漫/动画，含漫剧/漫短信号时不按动漫丢
+        val manjuSignal = type.contains("漫剧") || type.contains("漫短") ||
+            cls.contains("漫剧") || cls.contains("漫短")
+        if (type.contains("电影") || type.contains("综艺") ||
+            ((type.contains("动漫") || type.contains("动画")) && !manjuSignal) ||
+            type.contains("纪录片") || type.contains("体育") || type.contains("音乐") || type.contains("少儿") ||
+            type.contains("演唱会")
+        ) return -1
+""", "manju not anime")
+
+rep(BRIDGE, """    // [49v46] 识别匹配：返回命中档位（越小越像），-1 为不命中。
+""", """    // [49v86] season core keyword 关键词去季号后缀回落核心词：虾仁小赘婿第二季
+    // 拿全串硬搜服务端常零命中（源里只有第一季或标题写法不同），去季号搜核心词
+    // 全季都回来，季号匹配在整形时排前。核心词不足 2 字不回落（防搜太泛）。
+    private val seasonSuffixRegex = Regex(
+        "(第[0-9一二三四五六七八九十百]+[季部]|season[ ]*[0-9]+|s[0-9]+)$",
+        RegexOption.IGNORE_CASE,
+    )
+
+    fun coreKeywordOf(keyword: String): Pair<String, String> {
+        val trimmed = keyword.trim().trim('(', ')', '（', '）', '[', ']', ' ', '\\u3010', '\\u3011')
+        val match = seasonSuffixRegex.find(trimmed) ?: return keyword to ""
+        val core = trimmed.substring(0, match.range.first)
+            .trim('(', ')', '（', '）', '[', ']', ' ', '-', '_', '·', ':', '\\u3010', '\\u3011')
+        return if (core.length >= 2) core to match.value else keyword to ""
+    }
+
+    // [49v46] 识别匹配：返回命中档位（越小越像），-1 为不命中。
+""", "season core keyword")
+
+rep(BRIDGE, """    private fun classifyHomeVideos(data: AbsXml, sourceKey: String, sourceName: String, fromDramaSource: Boolean, fromExtra: Boolean = false): DramaParseResult { // [49v66] fromExtra 独立源跳过 veto
+""", """    private fun classifyHomeVideos(data: AbsXml, sourceKey: String, sourceName: String, fromDramaSource: Boolean, fromExtra: Boolean = false, rescueTitles: List<String> = emptyList()): DramaParseResult { // [49v66] fromExtra 独立源跳过 veto // [49v86] exact title rescue 参数：精确标题救援对照词（原关键词+核心词）
+""", "exact title rescue")
+rep(BRIDGE, """            when (shortDramaTier(v.type.orEmpty(), v.vodClass.orEmpty(), title, remark, fromDramaSource, fromExtra)) { // [49v55] vod_class 不再传空串（P1-2）[49v66] 独立源 skipVeto
+                1 -> out.add(item)
+                0 -> maybe.add(item)
+                else -> dropped++
+            }
+""", """            when (shortDramaTier(v.type.orEmpty(), v.vodClass.orEmpty(), title, remark, fromDramaSource, fromExtra)) { // [49v55] vod_class 不再传空串（P1-2）[49v66] 独立源 skipVeto
+                1 -> out.add(item)
+                0 -> maybe.add(item)
+                else -> {
+                    // [49v86] exact rescue apply 精确标题救援：标题与原关键词/核心词归一后
+                    // 完全相等，绕电视剧 veto 与非短剧分类丢弃进疑似；成人内容先判、
+                    // 不绕成人层（分类/标题/备注命中成人词照样丢，滴水不漏）。
+                    val normalizedTitle = normalizeTitle(title)
+                    val exactHit = normalizedTitle.isNotEmpty() && rescueTitles.any {
+                        normalizeTitle(it) == normalizedTitle
+                    }
+                    if (exactHit && !DramaExtraSources.isAdultContent(
+                            title, remark, v.type.orEmpty(), v.vodClass.orEmpty(),
+                        )
+                    ) {
+                        maybe.add(item)
+                    } else {
+                        dropped++
+                    }
+                }
+            }
+""", "exact rescue apply")
+rep(BRIDGE, """    suspend fun searchResult(
+        sourceKey: String,
+        keyword: String,
+        timeoutMs: Long = HOME_SEARCH_TIMEOUT_MS,
+    ): DramaCategoryResult = withContext(Dispatchers.IO) {
+""", """    suspend fun searchResult(
+        sourceKey: String,
+        keyword: String,
+        timeoutMs: Long = HOME_SEARCH_TIMEOUT_MS,
+        rescueKeyword: String = keyword, // [49v86] rescue keyword 精确救援对照原关键词（回落搜核心词时传全串）
+    ): DramaCategoryResult = withContext(Dispatchers.IO) {
+""", "rescue keyword")
+rep(BRIDGE, """            val parsed = classifyHomeVideos(data, sourceKey, sourceName, fromDramaSource, fromExtra) // [49v66]
+""", """            val parsed = classifyHomeVideos(data, sourceKey, sourceName, fromDramaSource, fromExtra, listOf(keyword, rescueKeyword).distinct()) // [49v66] // [49v86] rescue titles pass
+""", "rescue titles pass")
+
+rep(BRIDGE, """    private const val HOME_SEARCH_BATCH_MS = 30000L
+""", """    private const val HOME_SEARCH_BATCH_MS = 60000L // [49v86] batch 60s 整批放宽：196 源并发 32 也要搜得完，流式边搜边出不等整批
+""", "batch 60s")
+rep(PAGE, """        val outcome = withTimeoutOrNull(40000L) { SubDramaBridge.searchAllDrama(searchKeyword, onProgress = { progress -> if (gen == searchGen) { searchProgress = progress } }) } // [49v48] 页面兜底 40 秒，须大于桥接整批 30 秒（主页链路单源 30 秒预算）
+""", """        val outcome = withTimeoutOrNull(75000L) { SubDramaBridge.searchAllDrama(searchKeyword, onProgress = { progress -> if (gen == searchGen) { searchProgress = progress } }) } // [49v48] 页面兜底须大于桥接整批 // [49v86] page cap 75s 整批 60 秒、页面兜底 75 秒
+""", "page cap 75s")
+
+rep(BRIDGE, """        val order = beans.mapIndexed { idx, bean -> bean.key to idx }.toMap()
+""", """        val order = beans.mapIndexed { idx, bean -> bean.key to idx }.toMap()
+        // [49v86] search core dispatch 去季号搜核心词，季号只用于整形排前
+        val (coreKeyword, seasonToken) = coreKeywordOf(keyword)
+        val searchKeyword = coreKeyword
+""", "search core dispatch")
+rep(BRIDGE, """            val rankOf = { item: DramaItem ->
+                matchRecognized(item.title, keyword).let { if (it < 0) 99 else it }
+            }
+""", """            // [49v86] season rank first 精确全串/季号匹配排最前，其次识别档位（按核心词算）
+            val seasonRankOf = { item: DramaItem ->
+                val t = normalizeTitle(item.title)
+                when {
+                    t == normalizeTitle(keyword) -> 0
+                    seasonToken.isNotEmpty() && t.contains(normalizeTitle(seasonToken)) -> 1
+                    else -> 2
+                }
+            }
+            val rankOf = { item: DramaItem ->
+                matchRecognized(item.title, coreKeyword).let { if (it < 0) 99 else it }
+            }
+""", "season rank first")
+rep(BRIDGE, """            val sorted = if (extraKeys.isEmpty()) {
+                merged.sortedWith(compareBy(rankOf, { order[it.sourceKey] ?: Int.MAX_VALUE }))
+            } else {
+                merged.sortedWith(compareBy(rankOf, { if (it.sourceKey in extraKeys) 0 else 1 }, { order[it.sourceKey] ?: Int.MAX_VALUE }))
+            }
+""", """            val sorted = if (extraKeys.isEmpty()) {
+                merged.sortedWith(compareBy(seasonRankOf, rankOf, { order[it.sourceKey] ?: Int.MAX_VALUE })) // [49v86] season sort apply
+            } else {
+                merged.sortedWith(compareBy(seasonRankOf, rankOf, { if (it.sourceKey in extraKeys) 0 else 1 }, { order[it.sourceKey] ?: Int.MAX_VALUE }))
+            }
+""", "season sort apply")
+
+rep(BRIDGE, """        // [49v81] search pool limit 有独立源时并发上限 16，196 独立源不全量并发打满
+        val sem = Semaphore(
+            if (extraKeys.isEmpty()) {
+                SearchSettingsState.config.searchThreads.coerceAtLeast(1)
+            } else {
+                SearchSettingsState.config.searchThreads.coerceIn(1, 16)
+            }
+        )
+""", """        // [49v81] search pool limit 有独立源时并发上限（v86 放宽，见下行）
+        // [49v86] search concurrency 32 并发上限 16 放宽到 32：死源已剔、快源先搜，
+        // 196 源整批 60 秒内搜得完；仍取设置线程数封顶，不全量并发打满。
+        val sem = Semaphore(
+            if (extraKeys.isEmpty()) {
+                SearchSettingsState.config.searchThreads.coerceAtLeast(1)
+            } else {
+                SearchSettingsState.config.searchThreads.coerceIn(1, 32)
+            }
+        )
+""", "search concurrency 32")
+dispatch_start = "        // [49v81] search dispatch interleave"
+dispatch_end = "        // [49v50] 终包与流式同一整形"
+bridge_text = load(BRIDGE)
+if "[49v86] fastFirstDispatch" not in bridge_text:
+    if bridge_text.count(dispatch_start) != 1 or bridge_text.count(dispatch_end) != 1:
+        fail("fastFirstDispatch anchor count start=" + str(bridge_text.count(dispatch_start)) +
+             " end=" + str(bridge_text.count(dispatch_end)))
+    a = bridge_text.index(dispatch_start)
+    b = bridge_text.index(dispatch_end)
+    if b <= a:
+        fail("fastFirstDispatch anchor order")
+    new_dispatch = """        // [49v86] fastFirstDispatch 快源先搜：CMS（type0/1）先发、T4（type4）次之、
+        // 蜘蛛（type3）最后；同档独立源在前、测活超时源靠后（死源已在 v85 剔出池）。
+        // 结果独立优先仍由 shapeFound 排序保证，派发序只决定谁先占并发。
+        val probeMapForDispatch = probeStates()
+        val dispatchBeans = beans.sortedWith(
+            compareBy(
+                { bean: com.github.avbox.osc.bean.SourceBean ->
+                    when (bean.type) {
+                        0, 1 -> 0
+                        4 -> 1
+                        else -> 2
+                    }
+                },
+                { bean: com.github.avbox.osc.bean.SourceBean ->
+                    if ((bean.key ?: "") in extraKeys) 0 else 1
+                },
+                { bean: com.github.avbox.osc.bean.SourceBean ->
+                    if (probeMapForDispatch[bean.key ?: ""] == PROBE_TIMEOUT) 1 else 0
+                },
+                { bean: com.github.avbox.osc.bean.SourceBean -> order[bean.key] ?: Int.MAX_VALUE },
+            ),
+        )
+"""
+    texts[BRIDGE] = bridge_text[:a] + new_dispatch + bridge_text[b:]
+rep(BRIDGE, """                            val key = bean.key ?: ""
+                            try {
+                                val result = searchResult(key, keyword, timeoutMs)
+""", """                            val key = bean.key ?: ""
+                            try {
+                                // [49v86] per type timeout 单源预算按类型收紧（CMS 快、蜘蛛慢），
+                                // 慢源不占满整批；搜核心词、精确救援对照原关键词。
+                                val perSourceTimeoutMs = when (bean.type) {
+                                    0, 1 -> 10000L
+                                    4 -> 12000L
+                                    else -> 15000L
+                                }.coerceAtMost(timeoutMs)
+                                val result = searchResult(key, searchKeyword, perSourceTimeoutMs, keyword)
+""", "per type timeout")
+
+for key, tokens in {
+    BRIDGE: ["[49v86] manju exempt", "[49v86] season core keyword",
+             "[49v86] exact title rescue", "[49v86] fastFirstDispatch",
+             "[49v86] batch 60s", "coreKeywordOf", "coerceIn(1, 32)",
+             "isAdultContent"],
+    PAGE: ["[49v86] page cap 75s", "withTimeoutOrNull(75000L)"],
+}.items():
+    text = load(key)
+    for token in tokens:
+        if token not in text:
+            fail("post-assert missing " + token + " in " + key)
+for key, text in texts.items():
+    if text.count("{") != text.count("}") or text.count("(") != text.count(")"):
+        fail("post-assert brackets unbalanced in " + key)
+for key, text in texts.items():
+    pathlib.Path(key).write_text(text, encoding="utf-8", newline=chr(10))
+print("[49v86] applied")
+PYEOF49V86
