@@ -13709,13 +13709,13 @@ grep -q 'out.shuffle()' "$BRIDGE" || die "[49v27] 收尾：桥接返回前未打
 grep -q 'fun loadFeedDramas' "$BRIDGE" || die "[49v27] 收尾：桥接 loadFeedDramas 丢了（v13/v14 回归）"
 grep -q 'if (seen.add(item.sourceKey + "|" + item.id))' "$BRIDGE" || die "[49v27] 收尾：桥接去重丢了"
 grep -q '49v27' "$FEED_VM" || die "[49v27] 收尾：VM 无 49v27 标记"
-grep -q 'fun reshuffleQueue() {' "$FEED_VM" || die "[49v27] 收尾：VM 无 reshuffleQueue"
+grep -q 'fun reshuffleQueue' "$FEED_VM" || die "[49v27] 收尾：VM 无 reshuffleQueue" # [49v77] 签名带 refresh 参数
 grep -q 'dramaQueue.shuffle()' "$FEED_VM" || die "[49v27] 收尾：VM 未打乱 queue"
 grep -q 'rebuildPages()' "$FEED_VM" || die "[49v27] 收尾：VM 重排未重建页"
 grep -qE '_scrollRequests.tryEmit\(0\)|emitScroll\(0\)' "$FEED_VM" || die "[49v27] 收尾：VM 重排未滚到 0" # [49v38] 命令代次化后 emitScroll(0) 等价
 grep -q '49v27' "$HOME_ACTIVITY" || die "[49v27] 收尾：独立页无 49v27 标记"
 grep -q 'feedVm.reshuffleQueue()' "$HOME_ACTIVITY" || die "[49v27] 收尾：独立页未调 reshuffleQueue"
-[ "$(grep -c -F -x '                feedVm.reshuffleQueue()' "$HOME_ACTIVITY")" = "1" ] || die "[49v27] 收尾：独立页再点分支未调 reshuffleQueue"
+[ "$(grep -c -F '                feedVm.reshuffleQueue(' "$HOME_ACTIVITY")" = "1" ] || die "[49v27] 收尾：独立页再点分支未调 reshuffleQueue" # [49v77] 再点带 refresh=true
 [ "$(grep -c -F -x '            feedVm.reshuffleQueue()' "$HOME_ACTIVITY")" = "1" ] || die "[49v27] 收尾：独立页切回分支未调 reshuffleQueue"
 grep -q 'fun onFeedJumpToPlayer' "$HOME_ACTIVITY" || die "[49v27] 收尾：详情跳页丢了（v20）"
 grep -q 'val feedDes = currentPage?.vod?.des.orEmpty().trim()' "$FEED_PAGE" || die "[49v27] 收尾：feed 页简介丢了（v26）"
@@ -13734,7 +13734,7 @@ grep -q '49v28' "$FEED_ACTIVITY" || die "[49v28] 收尾：跳页无 49v28 标记
 grep -q 'applyDanmakuStatusBarTopMargin(this, container)' "$FEED_ACTIVITY" || die "[49v28] 收尾：跳页 ensurePlayContainer 未调 helper"
 grep -q 'isAppearanceLightStatusBars = false' "$FEED_ACTIVITY" || die "[49v28] 收尾：跳页白图标丢了"
 grep -q 'feedVm.reshuffleQueue()' "$HOME_ACTIVITY" || die "[49v28] 收尾：点推荐 tab 重排丢了（v27）"
-[ "$(grep -c -F -x '                feedVm.reshuffleQueue()' "$HOME_ACTIVITY")" = "1" ] || die "[49v28] 收尾：再点分支重排丢了（v27）"
+[ "$(grep -c -F '                feedVm.reshuffleQueue(' "$HOME_ACTIVITY")" = "1" ] || die "[49v28] 收尾：再点分支重排丢了（v27）" # [49v77] 再点带 refresh=true
 [ "$(grep -c -F -x '            feedVm.reshuffleQueue()' "$HOME_ACTIVITY")" = "1" ] || die "[49v28] 收尾：切回分支重排丢了（v27）"
 grep -q 'fun onFeedJumpToPlayer' "$HOME_ACTIVITY" || die "[49v28] 收尾：详情跳页丢了（v20）"
 grep -q 'val feedDes = currentPage?.vod?.des.orEmpty().trim()' "$FEED_PAGE" || die "[49v28] 收尾：feed 页简介丢了（v26）"
@@ -13769,7 +13769,7 @@ grep -q 'cachedDetailFor(dramaKey(firstItem))' "$FEED_VM" || die "[49v30] 收尾
 grep -Eq 'delay\(6000\)|6000L' "$FEED_VM" || die "[49v30] 收尾：VM detail 超时未缩短" # [49v42] detail 预算分级后为 6000L 形态
 [ "$(grep -c 'delay(15000)' "$FEED_VM")" = "0" ] || die "[49v30] 收尾：VM 旧 15s 等待还在"
 grep -q 'SubDramaBridge.prewarmFeed()' "$MS" || die "[49v30] 收尾：MainScreen 未挂预热"
-grep -q 'fun reshuffleQueue() {' "$FEED_VM" || die "[49v30] 收尾：VM 重排丢了（v27）"
+grep -q 'fun reshuffleQueue' "$FEED_VM" || die "[49v30] 收尾：VM 重排丢了（v27）" # [49v77] 签名带 refresh 参数
 
 info "[49v1] 短剧 tab（A 档）完成：枚举 $ENUM_N 项，分支 $BRANCH_N 项"
 
@@ -34849,3 +34849,73 @@ for key, text in texts.items():
     pathlib.Path(key).write_text(text, encoding="utf-8", newline=chr(10))
 print("[49v76] applied")
 PYEOF49V76
+
+# === 49 v77 推荐池扩宽（2026-12-12 用户问“订阅源能进推荐页吗、范围广一点、不要每次就推荐那么几部换着来”）：审计结论——独立源早已进 feed 源表（loadDramaSourcesFor 尾部追加）且 getSource 回落可解析，但取源按源表顺序 4 源一窗顺序推进、首批 6 部头窗即满、溢出池先吃头窗余量、每源固定取首页/分类头部、去重只认 sourceKey|id、点 tab 只打乱已加载队列、预热缓存 5 分钟喂同一批，独立源排尾部实际轮不到。改法：每代次独立源与主体源各打乱 1:1 交错轮换（同代次固定供游标、新代次换种子，不打全量 196 源、失败源窗内跳过不阻塞）、每源条目与分类顺序随机抽样、每源上限 24->12 防溢出池被少数源占满、跨源同剧名双键去重、已在推荐页再点 tab 作废预热缓存换一批重拉（切回 tab 仍只重排）；成人五层拦截一字不动，没加独立源时主体源打乱轮换。 ===
+python3 <<'PYEOF49V77'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v77] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+VM = "app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt"
+ACT = "app/src/main/java/com/github/avbox/osc/ui/DramaHomeActivity.kt"
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+rep(BRIDGE, '    private const val FEED_PER_SOURCE_LIMIT = 24\n', '    private const val FEED_PER_SOURCE_LIMIT = 12 // [49v77] 每源上限 24->12：溢出池不被头窗少数源占满，续拉更快轮到新源；深度靠随机续供页补\n', '77 per-source limit')
+rep(BRIDGE, '                for (item in items) {\n', '                for (item in items.shuffled()) { // [49v77] 每源随机抽样，不再每会话固定取首页/分类头部几部\n', '77 offer shuffle')
+rep(BRIDGE, '        jobs.addAll(classes.map { cls ->\n', '        jobs.addAll(classes.shuffled().map { cls -> // [49v77] 分类顺序随机，不同分类轮流进批\n', '77 classes shuffle')
+rep(BRIDGE, '        val seenKeys = HashSet<String>()\n', '        val seenKeys = HashSet<String>()\n        val seenTitles = HashSet<String>() // [49v77] 跨源同剧名去重（归一化剧名）\n', '77 seenTitles')
+rep(BRIDGE, '    private val feedOverflow = ArrayDeque<DramaItem>()\n', '    private val feedOverflow = ArrayDeque<DramaItem>()\n\n    // [49v77] 推荐源轮换顺序：独立订阅源与主体/手动源各打乱后 1:1 交错（独立源在前），\n    // 每代次固定一份供游标续拉（见 loadFeedDramasInternal），新代次换种子重排——独立源\n    // 不再排在源表尾部永远轮不到，首窗即混独立+主体，续拉逐窗轮换新源，不打全量源；\n    // 没加独立源时就是主体源打乱轮换，不再每会话固定头 4 个源。只在 feedOverflowLock 内读写。\n    private var feedOrder: List<SubSource> = emptyList()\n    private var feedOrderGen = -1\n    private var feedOrderFingerprint: String? = null\n\n    private fun rotatedFeedOrder(sources: List<SubSource>): List<SubSource> {\n        val extra = sources.filter { it.isExtra }.shuffled()\n        val main = sources.filter { !it.isExtra }.shuffled()\n        if (extra.isEmpty() || main.isEmpty()) return extra + main\n        val out = ArrayList<SubSource>(sources.size)\n        var e = 0\n        var m = 0\n        while (e < extra.size || m < main.size) {\n            if (e < extra.size) out.add(extra[e++])\n            if (m < main.size) out.add(main[m++])\n        }\n        return out\n    }\n', '77 rotated order')
+rep(BRIDGE, '    fun cachedFeedIfFresh(): FeedDramas? {\n', '    // [49v77] 用户主动刷新换一批时作废预热缓存，首批按新轮换种子重拉，不喂同一批 6 部。\n    fun invalidateFeedCache() {\n        cachedFeed = null\n        cachedFeedAtMs = 0L\n        cachedFeedFingerprint = null\n        cachedDetail = null\n        cachedDetailKey = null\n    }\n\n    fun cachedFeedIfFresh(): FeedDramas? {\n', '77 invalidate cache')
+rep(BRIDGE, '            val sources = snapshot.sources\n', '            val snapshotSources = snapshot.sources // [49v77] 源表原序只算指纹，取源顺序走本代次轮换表\n', '77 snapshot sources')
+rep(BRIDGE, '                val supplyMore = synchronized(feedOverflowLock) {\n                    feedSupplyHasMoreLocked(curGen, fingerprint, sources)\n                }\n                return@withContext FeedDramas(\n                    emptyList(), idx, idx < sources.size || supplyMore, curGen, fingerprint\n                )\n            }\n', '                val supplyMore = synchronized(feedOverflowLock) {\n                    feedSupplyHasMoreLocked(curGen, fingerprint, snapshotSources)\n                }\n                return@withContext FeedDramas(\n                    emptyList(), idx, idx < snapshotSources.size || supplyMore, curGen, fingerprint\n                )\n            }\n', '77 early return sources')
+rep(BRIDGE, '            staleJobs.forEach { it.cancel() }\n            // [49v42] seen 改会话级（本代次 supply 的 seenKeys，仍只在\n            // feedOverflowLock 内写）：跨批去重，随机续供不重复出已刷过的剧。\n            val seen = synchronized(feedOverflowLock) {\n                feedSupplyLocked(gen, fingerprint).seenKeys\n            }\n', '            staleJobs.forEach { it.cancel() }\n            // [49v42] seen 改会话级（本代次 supply 的 seenKeys，仍只在\n            // feedOverflowLock 内写）：跨批去重，随机续供不重复出已刷过的剧。\n            val seen = synchronized(feedOverflowLock) {\n                feedSupplyLocked(gen, fingerprint).seenKeys\n            }\n            // [49v77] 本代次轮换顺序：同代次同指纹复用（游标下标对齐），新代次换种子；\n            // 指纹仍按源表原序算（feedSnapshot），顺序只影响取源先后不影响缓存配对。\n            val sources = synchronized(feedOverflowLock) {\n                if (feedOrderGen == gen && feedOrderFingerprint == fingerprint &&\n                    feedOrder.size == snapshotSources.size\n                ) {\n                    feedOrder\n                } else {\n                    rotatedFeedOrder(snapshotSources).also {\n                        feedOrder = it\n                        feedOrderGen = gen\n                        feedOrderFingerprint = fingerprint\n                    }\n                }\n            }\n            val seenTitles = synchronized(feedOverflowLock) {\n                feedSupplyLocked(gen, fingerprint).seenTitles\n            }\n            // [49v77] 跨源同剧名去重：id 键与归一化剧名双键，调用方须已持 feedOverflowLock；\n            // 同名剧只留先到的一份，池中剧入池时已标记、drain 补标记返回 false 不判丢弃。\n            fun markSeen(item: DramaItem): Boolean {\n                val idKey = item.sourceKey + "|" + item.id\n                if (idKey in seen) return false\n                val titleKey = normalizeTitle(item.title)\n                if (titleKey.isNotEmpty() && titleKey in seenTitles) return false\n                seen.add(idKey)\n                if (titleKey.isNotEmpty()) seenTitles.add(titleKey)\n                return true\n            }\n', '77 order+markSeen')
+rep(BRIDGE, '                            seen.add(item.sourceKey + "|" + item.id)\n                            out.add(item)\n', '                            markSeen(item) // [49v77] 补标记走双键去重，返回值不判丢弃（入池时已标记）\n                            out.add(item)\n', '77 drain markSeen')
+rep(BRIDGE, '                                                if (seen.add(item.sourceKey + "|" + item.id)) {\n', '                                                if (markSeen(item)) { // [49v77] 双键去重\n', '77 collector markSeen')
+rep(BRIDGE, '                                    val isNew = synchronized(feedOverflowLock) {\n                                        seen.add(item.sourceKey + "|" + item.id)\n                                    }\n', '                                    val isNew = synchronized(feedOverflowLock) {\n                                        markSeen(item) // [49v77] 双键去重\n                                    }\n', '77 window markSeen')
+rep(BRIDGE, '                                                        if (seen.add(rest.sourceKey + "|" + rest.id)) {\n', '                                                        if (markSeen(rest)) { // [49v77] 双键去重\n', '77 rest markSeen')
+rep(BRIDGE, '                                result.items.shuffled().filter { item ->\n                                    seen.add(item.sourceKey + "|" + item.id)\n                                }\n', '                                result.items.shuffled().filter { item ->\n                                    markSeen(item) // [49v77] 双键去重\n                                }\n', '77 refill markSeen')
+rep(VM, '    fun reshuffleQueue() {\n        if (_singleDramaMode.value) return\n        if (dramaQueue.isEmpty()) return\n', '    fun reshuffleQueue(refresh: Boolean = false) { // [49v77] refresh=true 已在推荐页再点=换一批重拉\n        if (_singleDramaMode.value) return\n        if (refresh && dramaQueue.isNotEmpty()) {\n            // [49v77] 换一批：作废预热缓存后全量重拉，桥接新代次换轮换种子，\n            // 独立/主体源重新交错抽样，不再同一批剧换顺序轮换；切回 tab 仍只重排。\n            SubDramaBridge.invalidateFeedCache()\n            retryLoad()\n            return\n        }\n        if (dramaQueue.isEmpty()) return\n', '77 vm refresh')
+rep(ACT, '                feedVm.reshuffleQueue()\n', '                feedVm.reshuffleQueue(refresh = true) // [49v77] 已在推荐页再点=换一批重拉（新种子轮换源）\n', '77 activity refresh')
+
+bridge_text = load(BRIDGE)
+for token in ["[49v77]", "rotatedFeedOrder", "feedOrderGen", "seenTitles",
+              "normalizeTitle(item.title)", "fun invalidateFeedCache()",
+              "FEED_PER_SOURCE_LIMIT = 12", "for (item in items.shuffled())",
+              "classes.shuffled().map", "isAdultSource(bean)",
+              "isAdultContent(title", "isAdultText(it.name)"]:
+    if token not in bridge_text:
+        fail("post-assert missing " + token)
+if "val sources = snapshot.sources" in bridge_text:
+    fail("post-assert old sequential sources remains")
+if "reshuffleQueue(refresh: Boolean = false)" not in load(VM):
+    fail("post-assert vm refresh missing")
+if "invalidateFeedCache()" not in load(VM):
+    fail("post-assert vm invalidate missing")
+if "reshuffleQueue(refresh = true)" not in load(ACT):
+    fail("post-assert activity refresh missing")
+for key, text in texts.items():
+    if text.count("{") != text.count("}") or text.count("(") != text.count(")"):
+        fail("post-assert brackets unbalanced in " + key)
+for key, text in texts.items():
+    pathlib.Path(key).write_text(text, encoding="utf-8", newline=chr(10))
+print("[49v77] applied")
+PYEOF49V77
