@@ -4793,3 +4793,120 @@ PYEOF21V74
 echo "=== 21 v74 完成 ==="
 grep -q '21v74' app/src/main/java/com/github/avbox/osc/ui/LxPlayerManager.kt || { echo "X 21 v74 写入失败"; exit 1; }
 echo "OK 21 v74 锁屏切歌刷新＋歌词搬进 Manager 已写入"
+
+# === 21 v75: 切歌预取试听漏网修（用户确认修） ===
+# 漏网：v54 resolveUrlOnly() 按档位取第一个非空 URL 就缓存，从不调 probeAudio；
+# playCachedOrResolve() 命中缓存直接 play，绕过主链路逐档验货，试听半截歌被秒起。
+# 修法：① 预取取址时也验货——每档 URL 先 probeAudio（不达标换下一档），再判试听
+# （地址标记 + 文件极短），试听/不达标不进缓存；② 兜底播 bestUrl 前判试听，全网只剩
+# 试听时不静默播半截，改跳下一首、没得跳才提示“只有试听片段可用”。
+# 口径（48v35 同款，音乐专区无整曲时长故只做保守版）：地址标记整词匹配（_30s/_60s 段、
+# trial/preview/audition/try-listen、trial=1、type=trial）；文件时长只拦 ≤35 秒的极短
+# 文件（FLAC 用 STREAMINFO 精确时长，MP3 用总字节÷实测码率估算）；60 秒无标记试听与
+# 短歌无法区分、放行（fail-open，与 48v35“整曲≤90 秒放行”同款取舍）。探不到总字节/
+# 码率未知（AAC）/任何异常一律放行，宁可播一段试听也不误杀整曲。主链路逐档验货、
+# onSuccess 达标即播、tryAutoNextOnFailure 提示口径一律不动；正常整曲/短歌/切歌秒起不受影响。
+python3 << 'PYEOF21V75'
+import sys
+path = "app/src/main/java/com/github/avbox/osc/ui/LxPlayerManager.kt"
+s = open(path, encoding="utf-8").read()
+if "[21v75]" in s:
+    print("跳过（21 v75 切歌预取试听漏网已应用）"); sys.exit(0)
+def rep1(old, new, name):
+    global s
+    assert s.count(old) == 1, name
+    s = s.replace(old, new, 1)
+
+_old53 = s.count("[21v53]"); _old69 = s.count("[21v69]"); _old70 = s.count("[21v70]")
+_old71 = s.count("[21v71]"); _old72 = s.count("[21v72]"); _old74 = s.count("[21v74]")
+_oldGS = s.count("GlobalScope")
+
+# A) 试听判定 helpers：插在 v54 playCachedOrResolve 之前（同类成员函数，复用 probeBytes/flacStreamInfo/probeAudio/tierOfQuality）
+rep1("    private fun playCachedOrResolve(song: Map<String, String>): Boolean {",
+"""    // [21v75] 试听判定（48v35 同款口径的保守版：音乐专区 song map 无整曲时长，无法做“估算时长+5<整曲”比较）
+    private fun isTrialUrl(url: String): Boolean {
+        return try {
+            val uri = java.net.URI(url)
+            val path = uri.path ?: ""
+            val query = uri.query ?: ""
+            if (Regex("/[^/]*_(30|60)s([/.]|$)", RegexOption.IGNORE_CASE).containsMatchIn(path)) return true
+            if (Regex("/(trial|preview|audition|try-listen)([/?#]|$)", RegexOption.IGNORE_CASE).containsMatchIn(path)) return true
+            if (Regex("(^|&)(trial|preview)=(1|true|yes)($|&)", RegexOption.IGNORE_CASE).containsMatchIn(query)) return true
+            if (Regex("(^|&)type=(trial|preview)($|&)", RegexOption.IGNORE_CASE).containsMatchIn(query)) return true
+            false
+        } catch (_: Exception) { false }
+    }
+    private fun trialFileSeconds(url: String, kbps: Int): Long? {
+        return try {
+            val probed = probeBytes(url, 65536) ?: return null
+            val bytes = probed.first
+            val totalBytes = probed.second
+            val info = flacStreamInfo(bytes)
+            if (info != null && info.first > 0 && info.third > 0) return info.third / info.first
+            if (totalBytes > 0 && kbps > 0) return totalBytes * 8L / (kbps * 1000L)
+            null
+        } catch (_: Exception) { null }
+    }
+    private fun isTrialAudio(url: String, kbps: Int): Boolean {
+        if (isTrialUrl(url)) return true
+        val sec = try { trialFileSeconds(url, kbps) } catch (_: Exception) { null } ?: return false
+        return sec in 1L..35L
+    }
+    private fun playCachedOrResolve(song: Map<String, String>): Boolean {""", "试听判定 helpers")
+
+# B) resolveUrlOnly：每档 URL 先 probeAudio 验档位，再判试听；不达标/试听换下一档，全档无可用返回 null（不缓存）
+rep1("""                latch.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                if (found != null) return found""",
+"""                latch.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                if (found != null) {
+                    val probed = try { probeAudio(found) } catch (_: Exception) { Pair(-1, 0) } // [21v75] 预取验货：与主链路同口径，试听/不达标不进缓存
+                    val need = tierOfQuality(q)
+                    if (probed.first >= 0 && probed.first < need) {
+                        Log.w(TAG, "预取验货不达标(实测档${probed.first}<请求档$need)，换下一档: ${found.take(80)}")
+                    } else if (isTrialAudio(found, probed.second)) {
+                        Log.w(TAG, "预取命中试听片段，跳过不缓存: ${found.take(80)}")
+                    } else {
+                        return found
+                    }
+                }""", "预取取址验货")
+
+# C) 兜底 bestUrl：播之前判试听；是试听就不播，跳下一首、没得跳才提示（沿用 tryAutoNextOnFailure/setError 现有口径）
+rep1("""                        val fallbackUrl = bestUrl
+                        if (fallbackUrl != null) {
+                            val fbMeta = bestMeta
+                            Log.i(TAG, "无达标音质，降级播放备选（${tierLabel(bestTier)}）: ${fallbackUrl.take(80)}")""",
+"""                        val fallbackUrl = bestUrl
+                        if (fallbackUrl != null && isTrialAudio(fallbackUrl, bestKbps)) { // [21v75] 兜底备选是试听：不静默播半截，跳下一首、没得跳才提示
+                            Log.w(TAG, "兜底备选为试听片段，跳过不播: ${fallbackUrl.take(80)}")
+                            mainHandler.post {
+                                setLoading(false)
+                                if (!tryAutoNextOnFailure()) {
+                                    setError("只有试听片段可用，无法播放整曲")
+                                }
+                            }
+                        } else if (fallbackUrl != null) {
+                            val fbMeta = bestMeta
+                            Log.i(TAG, "无达标音质，降级播放备选（${tierLabel(bestTier)}）: ${fallbackUrl.take(80)}")""", "兜底试听门禁")
+
+assert s.count("[21v75]") == 3, "21v75 标记数异常"
+assert s.count("fun isTrialUrl(") == 1, "isTrialUrl 定义异常"
+assert s.count("fun trialFileSeconds(") == 1, "trialFileSeconds 定义异常"
+assert s.count("fun isTrialAudio(") == 1, "isTrialAudio 定义异常"
+assert s.count("isTrialAudio(") == 3, "isTrialAudio 调用数异常"
+assert s.count("只有试听片段可用，无法播放整曲") == 1, "试听提示文案异常"
+assert s.count("GlobalScope") == _oldGS, "v75 引入 GlobalScope"
+assert s.count("[21v53]") == _old53, "21v53 标记被动过"
+assert s.count("[21v69]") == _old69, "21v69 标记被动过"
+assert s.count("[21v70]") == _old70, "21v70 标记被动过"
+assert s.count("[21v71]") == _old71, "21v71 标记被动过"
+assert s.count("[21v72]") == _old72, "21v72 标记被动过"
+assert s.count("[21v74]") == _old74, "21v74 标记被动过"
+assert s.count("{") == s.count("}"), "花括号失衡"
+assert s.count("(") == s.count(")"), "圆括号失衡"
+assert s.count("[") == s.count("]"), "方括号失衡"
+open(path, "w", encoding="utf-8").write(s)
+print("OK 21 v75 切歌预取试听漏网已写")
+PYEOF21V75
+echo "=== 21 v75 完成 ==="
+grep -q '21v75' app/src/main/java/com/github/avbox/osc/ui/LxPlayerManager.kt || { echo "X 21 v75 写入失败"; exit 1; }
+echo "OK 21 v75 切歌预取试听漏网已写入"
