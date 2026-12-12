@@ -39256,3 +39256,278 @@ for k, t in texts.items():
     pathlib.Path(k).write_text(t, encoding="utf-8")
 print("[49v92] applied")
 PYEOF49V92
+
+# === 49 v93 成人存量/播放守卫+推荐过 tier+救援收紧（2026-12-12 再检查 P1-1/2/3+P2 成人词表）：历史/收藏读取过滤补 sourceKey 与当前 bean 强信号（源改名成人后存量不再展示，进历史页刷新 flow），播放直达（init/jump/loadInitial）成人判定拦截不播。推荐 feed 过 tier：综合源电视剧/电影分类条目不再进推荐，与剧库/搜索同口径（成人不变，漫剧豁免保留）。救援集数>=40 代理收紧：须带漫剧父分类（动漫/动画/漫）才算信号，无分类长剧全80集不再救，虾仁漫剧仍救、电视剧分类仍不救。成人词表补 r18/未满十八/限制级/探花/约炮/偷拍/裸聊，header 纳入强信号，判定先归一化（去分隔符/零宽/大小写，防 1 8 禁/r-18 绕过）。伦理弱词口径统一：tier/救援裸词表去掉伦理（伦理剧正常分类不整类丢，源身份层仍拦）。去季号 s 后缀加词界（class2 不误剥）。v82 过时注释订正。 ===
+python3 - <<'PYEOF49V93'
+import pathlib, sys
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+VM = "app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt"
+EXTRA = "app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt"
+HISTORY = "app/src/main/java/com/github/avbox/osc/ui/page/DramaHistoryPage.kt"
+texts = {}
+def load(k):
+    if k not in texts:
+        p = pathlib.Path(k)
+        if not p.is_file():
+            print("[49v93] FAIL missing " + k, file=sys.stderr); sys.exit(1)
+        texts[k] = p.read_text(encoding="utf-8")
+    return texts[k]
+def rep(k, old, new, label):
+    t = load(k)
+    if "[49v93] " + label in t:
+        return
+    if t.count(old) != 1:
+        print("[49v93] FAIL anchor " + label + " count=" + str(t.count(old)), file=sys.stderr); sys.exit(1)
+    texts[k] = t.replace(old, new, 1)
+
+# 93-A 历史读取过滤补全
+rep(BRIDGE, """        // [49v67] 历史存量拦截：成人源/成人标题条目不展示，下次写入顺带清出 KV。
+        return out.filterNot {
+            DramaExtraSources.isAdultText(it.sourceName) ||
+                DramaExtraSources.isAdultContent(it.title, "", "", "")
+        }""",
+"""        // [49v93] stock read guard 历史存量读取补全：旧源名+标题之外补 sourceKey
+        // 与当前 bean 强信号，源改名成人/api 变成人后存量不再展示。
+        return out.filterNot { isAdultEntry(it.sourceKey, it.title, it.sourceName) }""", "stock read guard")
+rep(BRIDGE, """        // [49v67] 收藏存量拦截：与历史同口径。
+        return out.filterNot {
+            DramaExtraSources.isAdultText(it.sourceName) ||
+                DramaExtraSources.isAdultContent(it.title, "", "", "")
+        }""",
+"""        // [49v93] stock read guard collect 收藏存量读取补全：与历史同口径。
+        return out.filterNot { isAdultEntry(it.sourceKey, it.title, it.sourceName) }""", "stock read guard collect")
+
+# 93-B 公开判定 + 存量刷新（isAdultEntry 后加）
+rep(BRIDGE, """        val bean = try { ApiConfig.get().getSource(sourceKey) } catch (_: Exception) { null }
+        return bean != null && DramaExtraSources.isAdultSource(bean)
+    }""",
+"""        val bean = try { ApiConfig.get().getSource(sourceKey) } catch (_: Exception) { null }
+        return bean != null && DramaExtraSources.isAdultSource(bean)
+    }
+
+    // [49v93] play guard 播放直达判定公开口：VM init/jump/loadInitial 共用。
+    fun isAdultDramaEntry(sourceKey: String, title: String, sourceName: String): Boolean =
+        isAdultEntry(sourceKey, title, sourceName)
+
+    // [49v93] stock refresh 进历史页重读存量刷 flow：源在会话内改名成人后，
+    // 已加载 flow 里的存量条目当场剔除，不等下次写入。
+    fun refreshDramaStock() {
+        synchronized(historyLock) { _dramaHistoryFlow.value = readDramaHistory() }
+        synchronized(collectLock) { _dramaCollectsFlow.value = readDramaCollects() }
+    }""", "play guard")
+rep(HISTORY, """                SubDramaBridge.migrateFromMainIfNeeded()
+                SubDramaBridge.loadDramaSources()""",
+"""                SubDramaBridge.migrateFromMainIfNeeded()
+                SubDramaBridge.refreshDramaStock() // [49v93] stock refresh 进页剔成人存量
+                SubDramaBridge.loadDramaSources()""", "stock refresh")
+
+# 93-C VM 播放守卫
+rep(VM, """        val start = startDrama
+        // [49v36] 条目6：单剧模式只解 start 剧，不拉全 feed（原先照拉首批6部+后台追加，白烧请求还可能串页）。""",
+"""        // [49v93] play guard 播放直达成人守卫：历史/收藏/剧库点开先判定，
+        // 成人条目不进队列不解 detail；单剧模式落空态，推荐模式只丢 start 剧。
+        val rawStart = startDrama
+        val start = rawStart?.takeIf {
+            !SubDramaBridge.isAdultDramaEntry(it.sourceKey, it.title, it.sourceName)
+        }
+        if (_singleDramaMode.value && rawStart != null && start == null) {
+            dramaQueue.clear()
+            noMoreSources = true
+            startApplied = true
+            maybeFinishLoading()
+            return
+        }
+        // [49v36] 条目6：单剧模式只解 start 剧，不拉全 feed（原先照拉首批6部+后台追加，白烧请求还可能串页）。""", "play guard")
+rep(VM, """    private fun jumpToDramaLocked(item: SubDramaBridge.DramaItem, resumeEpisode: Int = 0, resumePositionMs: Long = 0L) {""",
+"""    private fun jumpToDramaLocked(item: SubDramaBridge.DramaItem, resumeEpisode: Int = 0, resumePositionMs: Long = 0L) {
+        // [49v93] jump guard 跳剧成人守卫：成人条目不换剧、不清当前队列
+        if (SubDramaBridge.isAdultDramaEntry(item.sourceKey, item.title, item.sourceName)) return""", "jump guard")
+
+# 93-D feed 过 tier
+rep(BRIDGE, """    private suspend fun fetchFeedSource(""",
+"""    // [49v93] feed tier 推荐过 tier：与剧库/搜索同口径，综合源电视剧/电影分类
+    // 条目不进推荐；分类名作 type 兜底（条目 type 空时认分类），成人层在
+    // tier 函数头不变，漫剧豁免保留。疑似档（0）照常进推荐。
+    private fun feedTierOk(src: SubSource, item: DramaItem, className: String = ""): Boolean {
+        val bean = try {
+            ApiConfig.get().getSource(src.key)
+        } catch (_: Exception) {
+            null
+        }
+        val fromDrama = if (bean != null) isDramaSource(bean) else isDramaSource(src.rawName)
+        return shortDramaTier(
+            item.type.ifBlank { className }, item.vodClass, item.title, item.remark, fromDrama
+        ) >= 0
+    }
+
+    private suspend fun fetchFeedSource(""", "feed tier")
+rep(BRIDGE, """        suspend fun offer(items: List<DramaItem>, perBatchTake: Int): Boolean {
+            mutex.withLock {
+                if (taken >= FEED_PER_SOURCE_LIMIT) return true
+                val slice = mutableListOf<DramaItem>()
+                for (item in items.shuffled()) { // [49v77] 每源随机抽样，不再每会话固定取首页/分类头部几部""",
+"""        suspend fun offer(items: List<DramaItem>, perBatchTake: Int, className: String = ""): Boolean {
+            mutex.withLock {
+                if (taken >= FEED_PER_SOURCE_LIMIT) return true
+                val slice = mutableListOf<DramaItem>()
+                for (item in items.shuffled()) { // [49v77] 每源随机抽样，不再每会话固定取首页/分类头部几部
+                    if (!feedTierOk(src, item, className)) continue // [49v93] feed tier offer""", "feed tier offer")
+rep(BRIDGE, """                    if (result.error == DramaError.NONE && offer(result.items, FEED_CATEGORY_TAKE)) {""",
+"""                    if (result.error == DramaError.NONE && offer(result.items, FEED_CATEGORY_TAKE, cls.name)) { // [49v93] feed tier category 分类名作 type 兜底""", "feed tier category")
+rep(BRIDGE, """                            val allIdDuplicate = result.items.isNotEmpty() &&
+                                synchronized(feedOverflowLock) {
+                                    result.items.all { item ->
+                                        dramaEntryKey(item.sourceKey, item.id) in seen
+                                    }
+                                }
+                            val newItems = synchronized(feedOverflowLock) {
+                                result.items.shuffled().filter { item ->
+                                    markSeen(item) // [49v77] 双键去重
+                                }
+                            }
+                            if (cls != null) {
+                                recordFeedCategoryOutcome(
+                                    gen, fingerprint, result.task.src.key, cls.id,
+                                    result.task.page, result.error,
+                                    result.items.isEmpty(),
+                                    allIdDuplicate
+                                )
+                            }""",
+"""                            // [49v93] feed tier refill 续供同过 tier，分类名作 type 兜底
+                            val tierItems = result.items.filter { item ->
+                                feedTierOk(result.task.src, item, cls?.name.orEmpty())
+                            }
+                            val allIdDuplicate = tierItems.isNotEmpty() &&
+                                synchronized(feedOverflowLock) {
+                                    tierItems.all { item ->
+                                        dramaEntryKey(item.sourceKey, item.id) in seen
+                                    }
+                                }
+                            val newItems = synchronized(feedOverflowLock) {
+                                tierItems.shuffled().filter { item ->
+                                    markSeen(item) // [49v77] 双键去重
+                                }
+                            }
+                            if (cls != null) {
+                                recordFeedCategoryOutcome(
+                                    gen, fingerprint, result.task.src.key, cls.id,
+                                    result.task.page, result.error,
+                                    tierItems.isEmpty(),
+                                    allIdDuplicate
+                                )
+                            }""", "feed tier refill")
+
+# 93-E 救援收紧 + 伦理口径
+rep(BRIDGE, """                    val rescueEpisodeMax = Regex("([0-9]+)集").findAll(remark)
+                        .mapNotNull { it.groupValues[1].toIntOrNull() }.maxOrNull() ?: 0
+                    val rescueAllowed = exactHit && !rescueExplicitLong &&
+                        (rescueShortSignal || fromDramaSource || rescueEpisodeMax >= 40)""",
+"""                    val rescueEpisodeMax = Regex("([0-9]+)集").findAll(remark)
+                        .mapNotNull { it.groupValues[1].toIntOrNull() }.maxOrNull() ?: 0
+                    // [49v93] rescue episode proxy 集数代理收紧：>=40 集本身分不开
+                    // 长剧与漫剧（无分类长剧全80集曾靠它进疑似），须同时带漫剧
+                    // 父分类（动漫/动画/漫）才算信号——虾仁动漫全149集仍救，
+                    // 无分类长剧不再救，电视剧分类上方 veto 仍不救。取舍明说：
+                    // 无分类、非短剧源、非漫剧父分类的真短剧精确标题宁可漏。
+                    val rescueManjuParent = listOf("动漫", "动画", "漫").any {
+                        rescueType.contains(it) || rescueCls.contains(it)
+                    }
+                    val rescueAllowed = exactHit && !rescueExplicitLong &&
+                        (rescueShortSignal || fromDramaSource ||
+                            (rescueManjuParent && rescueEpisodeMax >= 40))""", "rescue episode proxy")
+rep(BRIDGE, """        val bareLongDrama = listOf("古装", "年代", "都市", "悬疑", "爱情", "武侠", "仙侠", "玄幻", "宫廷", "民国", "抗战", "谍战", "刑侦", "职场", "校园", "家庭", "言情", "神话", "历史", "青春", "励志", "商战", "乡村", "军旅", "科幻", "惊悚", "恐怖", "动作", "战争", "犯罪", "伦理")""",
+"""        // [49v93] ethics weak word 伦理弱词口径统一：裸词表去掉伦理（v81 定伦理剧是
+        // 正常分类、分类/标题层不整类丢；源身份层 ADULT_WORDS 仍保留宁可多拦）。
+        val bareLongDrama = listOf("古装", "年代", "都市", "悬疑", "爱情", "武侠", "仙侠", "玄幻", "宫廷", "民国", "抗战", "谍战", "刑侦", "职场", "校园", "家庭", "言情", "神话", "历史", "青春", "励志", "商战", "乡村", "军旅", "科幻", "惊悚", "恐怖", "动作", "战争", "犯罪")""", "ethics weak word")
+rep(BRIDGE, """                        "动作", "战争", "犯罪", "伦理",
+                    )""",
+"""                        "动作", "战争", "犯罪", // [49v93] ethics weak word rescue 救援裸词表同去伦理
+                    )""", "ethics weak word rescue")
+rep(BRIDGE, """        "(第[0-9一二三四五六七八九十百]+[季部]|season[ ]*[0-9]+|s[0-9]+)$",""",
+"""        // [49v93] season boundary s/season 前须非字母（class2 不误剥成 clas）
+        "(第[0-9一二三四五六七八九十百]+[季部]|(?<![a-z])season[ ]*[0-9]+|(?<![a-z])s[0-9]+)$",""", "season boundary")
+
+# 93-F 成人词表/归一化/header/注释
+rep(EXTRA, """        "一抖阁", "夜社", "禁果", "橙果", "51短剧", "51duanju", "91短剧", "57短剧",
+        "狂飙短剧", "河马影视", "adult", "porn", "nsfw", "xxx", "hentai", "jav",
+    )""",
+"""        "一抖阁", "夜社", "禁果", "橙果", "51短剧", "51duanju", "91短剧", "57短剧",
+        "狂飙短剧", "河马影视", "adult", "porn", "nsfw", "xxx", "hentai", "jav",
+        "r18", "未满十八", "限制级", "探花", "约炮", "偷拍", "裸聊", // [49v93] adult words gap 词表缺口补强
+    )""", "adult words gap")
+rep(EXTRA, """        "三级", "肉番", "里番", "工口", "擦边", "裸聊", "女优", "情欲",
+        "adult", "porn", "nsfw", "xxx", "hentai",
+    )""",
+"""        "三级", "肉番", "里番", "工口", "擦边", "裸聊", "女优", "情欲",
+        "adult", "porn", "nsfw", "xxx", "hentai",
+        "r18", "限制级", "探花", "约炮", "偷拍", // [49v93] adult content gap 内容层同步补强
+    )""", "adult content gap")
+rep(EXTRA, """        "xxx", "黄豆", "黄果", "色情", "情色", "女优", "擦边", "裸聊", "情欲", "三级片",
+    )""",
+"""        "xxx", "黄豆", "黄果", "色情", "情色", "女优", "擦边", "裸聊", "情欲", "三级片",
+        "r18", "未满十八", "限制级", "探花", "约炮", "偷拍", // [49v93] adult strong gap 强信号同步补强
+    )""", "adult strong gap")
+rep(EXTRA, """    fun isAdultText(text: String): Boolean {
+        if (text.isBlank()) return false
+        val t = text.lowercase()
+        return ADULT_WORDS.any { it in t }
+    }""",
+"""    // [49v93] adult normalize 判定归一化：小写+只留字母数字/+/非 ASCII（中文与
+    // 表情保留），分隔符/空格/零宽全剥——“1 8 禁”“r-18”“成·人”绕不过词表；
+    // 词表同口径归一（18+ 的 + 保留，不退化成裸 18 误杀）。
+    private fun normalizeAdultText(text: String): String =
+        text.lowercase().filter { it.isLetterOrDigit() || it == '+' || it.code > 127 }
+
+    private val ADULT_WORDS_N = ADULT_WORDS.map { normalizeAdultText(it) }
+    private val ADULT_CONTENT_WORDS_N = ADULT_CONTENT_WORDS.map { normalizeAdultText(it) }
+    private val ADULT_STRONG_WORDS_N = ADULT_STRONG_WORDS.map { normalizeAdultText(it) }
+    private val ADULT_WEAK_WORDS_N = ADULT_WEAK_WORDS.map { normalizeAdultText(it) }
+
+    fun isAdultText(text: String): Boolean {
+        if (text.isBlank()) return false
+        val t = normalizeAdultText(text)
+        return ADULT_WORDS_N.any { it in t }
+    }""", "adult normalize")
+rep(EXTRA, """        if (isAdultCategoryText(type) || isAdultCategoryText(vodClass)) return true
+        val t = (title + " " + remark).lowercase()
+        return ADULT_CONTENT_WORDS.any { it in t }""",
+"""        if (isAdultCategoryText(type) || isAdultCategoryText(vodClass)) return true
+        val t = normalizeAdultText(title + " " + remark) // [49v93] adult normalize content
+        return ADULT_CONTENT_WORDS_N.any { it in t }""", "adult normalize content")
+rep(EXTRA, """    private fun isAdultCategoryText(text: String): Boolean {
+        if (text.isBlank()) return false
+        val t = text.lowercase()
+        return ADULT_WORDS.any { it !in ADULT_WEAK_WORDS && it in t }
+    }""",
+"""    private fun isAdultCategoryText(text: String): Boolean {
+        if (text.isBlank()) return false
+        val t = normalizeAdultText(text) // [49v93] adult normalize category
+        return ADULT_WORDS_N.any { it !in ADULT_WEAK_WORDS_N && it in t }
+    }""", "adult normalize category")
+rep(EXTRA, """        val strong = ((bean.api ?: "") + " " + (bean.ext ?: "") + " " + (bean.jar ?: "") +
+            " " + (bean.playerUrl ?: "") + " " + (bean.icon ?: "") +
+            " " + (bean.clickSelector ?: "") + " " + (bean.style ?: "")).lowercase()
+        return ADULT_STRONG_WORDS.any { it in strong }""",
+"""        // [49v93] adult header signal header 键值纳入强信号（成人标记藏请求头也拦）
+        val headerText = bean.header?.entries?.joinToString(" ") { it.key + " " + it.value } ?: ""
+        val strong = normalizeAdultText(
+            (bean.api ?: "") + " " + (bean.ext ?: "") + " " + (bean.jar ?: "") +
+                " " + (bean.playerUrl ?: "") + " " + (bean.icon ?: "") +
+                " " + (bean.clickSelector ?: "") + " " + (bean.style ?: "") + " " + headerText
+        )
+        return ADULT_STRONG_WORDS_N.any { it in strong }""", "adult header signal")
+rep(EXTRA, """    // [49v82] adult category drop 源身份层：name/key 过全词表，宁可多拦（51短剧/狂飙短剧这类与成人版同平台名一并拦，
+    // categories 单个成人分类只丢分类、不拦整源（分类列表/feed/筛选/内容层照常拦成人）。
+    // 七猫/河马/红果等正常平台名不拦、只拦带 🔞 的成人变体）。""",
+"""    // [49v82] adult category drop 源身份层：name/key 过全词表，宁可多拦（51短剧/狂飙短剧这类与成人版同平台名一并拦）；
+    // categories 单个成人分类只丢分类、不拦整源（分类列表/feed/筛选/内容层照常拦成人）。
+    // 七猫/河马/红果等正常平台名不拦、只拦带 🔞 的成人变体。// [49v93] v82 comment fix 注释订正""", "v82 comment fix")
+rep(EXTRA, """    // （parseBeans 注册前剔除、分类列表/feed/筛选/内容层过滤），不再整源拦——""",
+"""    // （分类列表/feed/筛选/内容层过滤，独立源注册已拆），不再整源拦——// [49v93] v82 comment fix2""", "v82 comment fix2")
+
+for k, t in texts.items():
+    if t.count("{") != t.count("}"):
+        print("[49v93] FAIL brace balance " + k, file=sys.stderr); sys.exit(1)
+    pathlib.Path(k).write_text(t, encoding="utf-8")
+print("[49v93] applied")
+PYEOF49V93
