@@ -30480,6 +30480,9 @@ def rep(key, old, new, label):
     text = load(key)
     if new in text:
         return
+    # [49v64] 短路：v64 改了本 rep 的上报行并加 externalSourceKey 下传；v64 态跳过本 rep，fresh 树上无 v64 标记仍全量跑。
+    if label == "59 home library wiring" and "[49v64]" in text:
+        return
     # [49v63] 短路：v63 撤掉了本 rep 插入的初值 LaunchedEffect 并改了上提注释；v63 态跳过本 rep，fresh 树上无 v63 标记仍全量跑。
     if label == "59 home hoisted state" and "[49v63]" in text:
         return
@@ -31728,6 +31731,15 @@ def rep(key, old, new, label):
     text = load(key)
     if new in text:
         return
+    # [49v64] 短路：v64 替换了本 rep 的注释/effect 文本（初值上提独立页层）；v64 态跳过本 rep，fresh 树上无 v64 标记仍全量跑。
+    if label == "63-E cell no-fallback comment" and "[49v64]" in text:
+        return
+    # [49v64] 短路：v64 替换了本 rep 的注释/effect 文本（初值上提独立页层）；v64 态跳过本 rep，fresh 树上无 v64 标记仍全量跑。
+    if label == "63-C remove initial value and autocorrect" and "[49v64]" in text:
+        return
+    # [49v64] 短路：v64 替换了本 rep 的注释/effect 文本（初值上提独立页层）；v64 态跳过本 rep，fresh 树上无 v64 标记仍全量跑。
+    if label == "63-B hoisted comment" and "[49v64]" in text:
+        return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
     texts[key] = text.replace(old, new, 1)
@@ -31834,7 +31846,7 @@ if "if (emoji.isNotEmpty()) return emoji" not in texts[BRIDGE]:
     fail("post-assert new cellLabel emoji-first missing")
 if "LaunchedEffect(dramaSources, dramaSourceKey)" in texts[HOMEPAGE]:
     fail("post-assert v61 autocorrect effect still present")
-if "dramaSourceKey = list.firstOrNull { it.key == saved }" in texts[HOMEPAGE]:
+if "[49v64]" not in texts[HOMEPAGE] and "dramaSourceKey = list.firstOrNull { it.key == saved }" in texts[HOMEPAGE]: # [49v64] 初值上提独立页层后同形代码合法回归，v64 态豁免本断言
     fail("post-assert v59 initial-value pick still present")
 if "val currentSource = sources.firstOrNull { it.key == currentSourceKey }" not in texts[HOMEPAGE]:
     fail("post-assert cell no-fallback line missing")
@@ -31854,3 +31866,135 @@ for key, text in texts.items():
 
 print("[49v63] v63 block applied")
 PYEOF49V63
+
+# === 49 v64 选源状态上提独立页层（2026-12-12 用户定方案1，修每次进短剧底部中间格常驻“源”字）：v63 的单事实源前提写错——剧库页是访问过才组合的保活页，推荐页首进时不存在、永不上报，格子永远“源”字。修法：①选源状态上提到 DramaHomePage 层，初值用与 applySources 完全相同口径算一次（空表轮询约 12 秒等订阅就绪；KV 已选源命中就用已选源，每次进入直接命中显示其图标；没选过/KV 失效才首位）；这个首位是剧库真正会用的选中源，不是猜显示，不写 KV 固化，显式切源才写 KV（现有口径不变）。②剧库页改消费已选 key（新增 externalSourceKey 参数，其余调用点默认 null 行为不变）：applySources 先认外部已选 key，key 被删/归类变更不在表内时才按 saved/首位重选并上报；当前选中还在表内保持不动。③剧库首组合上报的空表/null 不冲掉独立页已选值（防格子闪回“源”）。源名全串、底部格图标、选择器、切源令牌一字不动。 ===
+
+python3 <<'PYEOF49V64'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v64] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+HOME = "app/src/main/java/com/github/avbox/osc/ui/page/DramaHomePage.kt"
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+
+# ===== 64-A 独立页：delay import（初值轮询等订阅就绪，剧库页同款） =====
+rep(HOME, '''import com.github.avbox.osc.ui.DramaHomeActivity
+''', '''import com.github.avbox.osc.ui.DramaHomeActivity
+import kotlinx.coroutines.delay // [49v64] 初值空表轮询等订阅就绪（剧库页初始加载同款）
+''', "64-A home delay import")
+
+# ===== 64-B 独立页：上提注释改口径（本层算初值，剧库消费） =====
+rep(HOME, '''    // [49v59] 源上提到独立页层：底栏中间格读当前源＋源表、点选切源；剧库页（ShortDramaPage）
+    // 仍是加载的唯一落点（applySources 认记住的源、loadHome 拉列表），本层只做上报中转与请求令牌，
+    // 不复制加载逻辑、不算初值；未上报前格内显示“源”，等剧库页 applySources 上报为准。''', '''    // [49v59] 源上提到独立页层：底栏中间格读当前源＋源表、点选切源。
+    // [49v64] 选源状态真正上提本层：初值在本层按 applySources 同口径算一次（见下），
+    // 剧库页（ShortDramaPage）消费已选 key 加载，不再独立选源；加载仍是 loadHome 唯一落点。''', "64-B hoisted comment")
+
+# ===== 64-C 独立页：初值 effect（KV 已选命中优先，没选过才首位，不写 KV） =====
+rep(HOME, '''    // [49v63] 独立页不算初值、不自纠：单一事实源只由剧库页 applySources 选，本层只镜像上报；
+    // v59 的初值 LaunchedEffect 与 v61 的 stale-key 自纠一并撤掉：列表未稳定前 key 对不上只显示“源”，
+    // 绝不回落首位、绝不写 KV 固化错源；等剧库页上报对上后格子自然有值。''', '''    // [49v64] 初值在本层算一次，与剧库页 applySources 完全相同口径：空表轮询约 12 秒等订阅就绪
+    // （剧库页初始加载同款）；KV 有已选源且还在表内就直接命中它（每次进入都显示已选源图标），
+    // 没选过或 KV 已失效才取首位。这个首位是剧库真正会用的选中源（经 externalSourceKey 下传），
+    // 不是猜显示；不写 KV 固化，显式切源才写 KV。已选值不被本 effect 覆盖（key 非空即跳过）。
+    LaunchedEffect(Unit) {
+        var list = SubDramaBridge.loadDramaSources().distinctBy { it.key }
+        var tries = 0
+        while (list.isEmpty() && tries < 12) {
+            delay(1000)
+            tries++
+            list = SubDramaBridge.loadDramaSources().distinctBy { it.key }
+        }
+        if (list.isNotEmpty() && dramaSourceKey == null) {
+            dramaSources = list
+            val saved = try { SubDramaBridge.getLastDramaSource() } catch (_: Exception) { null }
+            dramaSourceKey = list.firstOrNull { it.key == saved }?.key ?: list.firstOrNull()?.key
+        }
+    }''', "64-C home initial pick")
+
+# ===== 64-D 独立页：剧库上报不冲已选值＋下传已选 key =====
+rep(HOME, '''                    onSourcesChanged = { dramaSources = it },
+                    onSelectedSourceChanged = { dramaSourceKey = it },
+                    sourceSwitchRequest = sourceSwitchRequest,
+                    requestedSourceKey = requestedSourceKey,''', '''                    // [49v64] 剧库首组合上报的空表/null 不冲掉本层已选值（防格子闪回“源”）；
+                    // 真重选（key 被删/归类变更）上报的非空表与新 key 照常接。
+                    onSourcesChanged = { if (it.isNotEmpty()) dramaSources = it },
+                    onSelectedSourceChanged = { if (it != null) dramaSourceKey = it },
+                    sourceSwitchRequest = sourceSwitchRequest,
+                    requestedSourceKey = requestedSourceKey,
+                    externalSourceKey = dramaSourceKey,''', "64-D home library wiring")
+
+# ===== 64-E 独立页：中间格注释改新口径 =====
+rep(HOME, '''                        // [49v61] 中间格不静默回落首源：stale-key（源表已换、key 失效）时格内显示“源”，不靠回落掩盖错源。
+                        // [49v63] v61 的自纠 LaunchedEffect 已撤掉：列表未稳定前 key 对不上也不纠正、不写 KV，等剧库页上报对上。''', '''                        // [49v61][49v64] 中间格读本层已选源：KV 已选命中显示已选源图标，没选过显示首位源图标；
+                        // 只有源表为空/key 已失效且尚未重选时才显示“源”，不靠回落掩盖错源。''', "64-E cell comment")
+
+# ===== 64-F 剧库页：外部已选 key 参数（其余调用点默认 null，行为不变） =====
+rep(PAGE, '''    onSourcesChanged: ((List<SubDramaBridge.SubSource>) -> Unit)? = null,
+    onSelectedSourceChanged: ((String?) -> Unit)? = null,
+    sourceSwitchRequest: Int = 0,
+    requestedSourceKey: String? = null,
+) {''', '''    onSourcesChanged: ((List<SubDramaBridge.SubSource>) -> Unit)? = null,
+    onSelectedSourceChanged: ((String?) -> Unit)? = null,
+    sourceSwitchRequest: Int = 0,
+    requestedSourceKey: String? = null,
+    // [49v64] 独立页已选源 key（选源状态上提独立页层）：本页消费它加载，不再独立选源；
+    // 其余调用点不传参，默认 null，走原 saved/首位口径，行为一字不动。
+    externalSourceKey: String? = null,
+) {''', "64-F page external param")
+
+# ===== 64-G 剧库页：applySources 先认外部已选 key，失效才重选上报 =====
+rep(PAGE, '''        if (selectedSource != null && list.any { it.key == selectedSource }) return
+        val saved = try { SubDramaBridge.getLastDramaSource() } catch (_: Exception) { null }
+        val pick = list.firstOrNull { it.key == saved } ?: list.firstOrNull()''', '''        if (selectedSource != null && list.any { it.key == selectedSource }) return
+        // [49v64] 先认独立页已选 key（KV 已选命中即它，每次进入直接命中）；外部 key 已被删/
+        // 归类变更不在表内时，才按 saved/首位重选，重选结果经 onSelectedSourceChanged 上报独立页。
+        val external = externalSourceKey?.takeIf { key -> list.any { it.key == key } }
+        val saved = if (external == null) try { SubDramaBridge.getLastDramaSource() } catch (_: Exception) { null } else null
+        val pick = list.firstOrNull { it.key == external }
+            ?: list.firstOrNull { it.key == saved }
+            ?: list.firstOrNull()''', "64-G applySources consumes external")
+
+# ===== 收尾：写回 + 断言 =====
+if "list.firstOrNull { it.key == saved }?.key ?: list.firstOrNull()?.key" not in texts[HOME]:
+    fail("post-assert home initial pick missing")
+if "while (list.isEmpty() && tries < 12)" not in texts[HOME]:
+    fail("post-assert home empty-list polling missing")
+if texts[HOME].count("saveLastDramaSource") != 1:
+    fail("post-assert home KV write count != 1 (explicit switch only)")
+if "externalSourceKey = dramaSourceKey" not in texts[HOME]:
+    fail("post-assert external key not passed to library")
+if "if (it != null) dramaSourceKey = it" not in texts[HOME]:
+    fail("post-assert null report still overwrites picked key")
+if "externalSourceKey: String? = null" not in texts[PAGE]:
+    fail("post-assert page external param missing")
+if "externalSourceKey?.takeIf" not in texts[PAGE]:
+    fail("post-assert applySources does not consume external key")
+if "import kotlinx.coroutines.delay" not in texts[HOME]:
+    fail("post-assert delay import missing")
+
+for key, text in texts.items():
+    pathlib.Path(key).write_text(text, encoding="utf-8")
+
+print("[49v64] v64 block applied")
+PYEOF49V64
