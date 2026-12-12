@@ -32647,6 +32647,8 @@ def rep(key, old, new, label):
     text = load(key)
     if new and new in text:
         return
+    if label == "66-M add sub sheet" and "[49v68]" in text:
+        return
     if not new and old not in text:
         return
     if text.count(old) != 1:
@@ -33899,3 +33901,450 @@ for key, text in texts.items():
 
 print("[49v67] v67 block applied")
 PYEOF49V67
+
+# === 49 v68 短剧添加卡片照 myMusic“打开 pdone 音源合集”样（2026-12-12 用户确认）：添加卡片加“打开短剧订阅合集”链接入口（右对齐+外链图标，点开跳 GitHub 整理合集页 hebijunge tvbox-config 在线导航 https://hebijunge.github.io/tvbox-config/，挑链接复制回来粘贴添加，打不开真实 toast）；在线地址/本地文件双页签照截图（选中 primary 胶囊、未选 surfaceContainer）；订阅链接输入框尾部粘贴图标（读剪贴板填入、取消预置选中）；本地文件页签真导入（OpenDocument 选文件读全文、桥接 addExtraSubLocal 解析成功才落库，local://文件名/内容哈希 键存 KV、原文进既有缓存、冷启缓存加载、刷新跳过本地不拉网，成人拦截同 parseBeans 口径，已添加列表显示文件名可删）；预置公开订阅只在在线页签。按主体格式：颜色全走 colorScheme、字号 typography、间距 16/12/8、圆角 16/24，Composable 只调桥接不 import api/base/data，状态页内私有。 ===
+python3 <<'PYEOF49V68'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v68] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new and new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+HOME = "app/src/main/java/com/github/avbox/osc/ui/page/DramaHomePage.kt"
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+EXTRA = "app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt"
+STRINGS = "app/src/main/res/values/strings.xml"
+
+# ===== 68-A imports（外链/剪贴板/选文件，主体现成用法） =====
+rep(HOME, """import kotlinx.coroutines.launch // [49v66] 添加/删除独立订阅""",
+"""import kotlinx.coroutines.launch // [49v66] 添加/删除独立订阅
+import android.content.Intent // [49v68] 打开短剧订阅合集外链（主体 SettingsPage 同款）
+import android.net.Uri // [49v68] 合集链接 Uri
+import androidx.activity.compose.rememberLauncherForActivityResult // [49v68] 本地文件选择（主体 LxSourceSettings 同款）
+import androidx.activity.result.contract.ActivityResultContracts // [49v68] OpenDocument 选订阅文件
+import androidx.compose.ui.platform.LocalClipboardManager // [49v68] 粘贴图标读剪贴板（myMusic 同款）""",
+"68-A imports")
+
+# ===== 68-B 页内状态：页签/已选本地文件/剪贴板/文件选择器 =====
+rep(HOME, """    var adding by remember { mutableStateOf(false) }
+    var errorText by remember { mutableStateOf("") }""",
+"""    var adding by remember { mutableStateOf(false) }
+    var errorText by remember { mutableStateOf("") }
+    // [49v68] 在线地址/本地文件双页签（照 myMusic 添加自定义音源卡片），状态页内私有。
+    var addTab by remember { mutableStateOf(0) }
+    var pickedName by remember { mutableStateOf("") }
+    var pickedContent by remember { mutableStateOf("") }
+    val clipboard = LocalClipboardManager.current
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val content = context.contentResolver.openInputStream(uri)?.use { input ->
+                    input.bufferedReader().readText()
+                }
+                if (content.isNullOrBlank()) {
+                    errorText = context.getString(R.string.drama_extra_local_read_failed)
+                } else {
+                    pickedContent = content
+                    pickedName = uri.lastPathSegment?.substringAfterLast('/') ?: ""
+                    errorText = ""
+                }
+            } catch (_: Exception) {
+                errorText = context.getString(R.string.drama_extra_local_read_failed)
+            }
+        }
+    }""",
+"68-B state")
+
+# ===== 68-C 页签行 + 在线页签包裹（链接标签前插入） =====
+rep(HOME, """            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = stringResource(R.string.drama_extra_link_label),""",
+"""            Spacer(modifier = Modifier.height(16.dp))
+            // [49v68] 在线地址/本地文件页签：选中 primary 胶囊白字、未选 surfaceContainer，
+            // 照截图样子，颜色全走 colorScheme 不写死。
+            Row(modifier = Modifier.fillMaxWidth()) {
+                for (tab in 0..1) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(
+                                if (addTab == tab) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                },
+                            )
+                            .clickable(enabled = !adding) {
+                                addTab = tab
+                                errorText = ""
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = stringResource(
+                                if (tab == 0) {
+                                    R.string.drama_extra_tab_online
+                                } else {
+                                    R.string.drama_extra_tab_local
+                                },
+                            ),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (addTab == tab) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                    }
+                    if (tab == 0) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+            if (addTab == 0) {
+            Text(
+                text = stringResource(R.string.drama_extra_link_label),""",
+"68-C tabs")
+
+# ===== 68-D 输入框尾部粘贴图标 =====
+rep(HOME, """                shape = RoundedCornerShape(16.dp),
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = stringResource(R.string.drama_extra_or_preset),""",
+"""                shape = RoundedCornerShape(16.dp),
+                trailingIcon = {
+                    // [49v68] 粘贴图标：读剪贴板填入链接并取消预置选中（照截图输入框尾部图标）。
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable(enabled = !adding) {
+                                val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                                if (pasted.isNotEmpty()) {
+                                    link = pasted
+                                    presetSelected = false
+                                    errorText = ""
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_drama_paste),
+                            contentDescription = stringResource(R.string.drama_extra_paste),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                },
+            )
+            // [49v68] 打开短剧订阅合集：照 myMusic“打开 pdone 音源合集”右对齐链接+外链图标，
+            // 点开跳 GitHub 整理合集页挑链接复制回来粘贴；打不开真实 toast 不做摆设。
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = {
+                        try {
+                            context.startActivity(
+                                Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse(SubDramaBridge.EXTRA_COLLECTION_URL),
+                                ),
+                            )
+                        } catch (_: Exception) {
+                            Toast.makeText(
+                                context,
+                                R.string.toast_no_app_for_link,
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
+                    enabled = !adding,
+                ) {
+                    Text(text = stringResource(R.string.drama_extra_open_collection))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        painter = painterResource(R.drawable.ic_drama_open_external),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.drama_extra_or_preset),""",
+"68-D paste and collection link")
+
+# ===== 68-E 预置卡只在在线页签；本地页签选文件区（说明行前收口） =====
+rep(HOME, """            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = stringResource(R.string.drama_extra_note),""",
+"""            } else {
+                // [49v68] 本地文件页签：选文件读全文，添加时解析成功才落库（真导入不做摆设）。
+                OutlinedTextField(
+                    value = pickedName,
+                    onValueChange = {},
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    readOnly = true,
+                    enabled = !adding,
+                    placeholder = {
+                        Text(
+                            text = stringResource(R.string.drama_extra_local_hint),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    trailingIcon = {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable(enabled = !adding) {
+                                    filePicker.launch(arrayOf("*/*"))
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_file_choose),
+                                contentDescription = stringResource(R.string.drama_extra_local_pick),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    },
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.drama_extra_local_note),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = stringResource(R.string.drama_extra_note),""",
+"68-E local tab")
+
+# ===== 68-F 已添加列表本地订阅显示文件名 =====
+rep(HOME, """                                text = if (sub.isPreset) {
+                                    stringResource(R.string.drama_extra_preset_name)
+                                } else {
+                                    sub.url
+                                },""",
+"""                                text = when {
+                                    sub.isPreset -> stringResource(R.string.drama_extra_preset_name)
+                                    // [49v68] 本地订阅显示文件名（local://文件名/内容哈希）。
+                                    sub.url.startsWith("local://") ->
+                                        sub.url.removePrefix("local://").substringBeforeLast("/")
+                                    else -> sub.url
+                                },""",
+"68-F local display name")
+
+# ===== 68-G 添加按钮：本地页签走本地导入，启用条件分页签 =====
+rep(HOME, """                    onClick = {
+                        val url = if (presetSelected) {
+                            SubDramaBridge.PRESET_EXTRA_SUB_URL
+                        } else {
+                            link.trim()
+                        }
+                        adding = true
+                        errorText = ""
+                        scope.launch {
+                            val result = SubDramaBridge.addExtraSub(url)""",
+"""                    onClick = {
+                        adding = true
+                        errorText = ""
+                        scope.launch {
+                            // [49v68] 本地页签导入已选文件内容；在线页签原口径（预置/填链接）。
+                            val result = if (addTab == 1) {
+                                SubDramaBridge.addExtraSubLocal(pickedName, pickedContent)
+                            } else if (presetSelected) {
+                                SubDramaBridge.addExtraSub(SubDramaBridge.PRESET_EXTRA_SUB_URL)
+                            } else {
+                                SubDramaBridge.addExtraSub(link.trim())
+                            }""",
+"68-G add dispatch")
+
+rep(HOME, """                    enabled = !adding && (presetSelected || link.isNotBlank()),""",
+"""                    enabled = !adding && (if (addTab == 1) {
+                        pickedContent.isNotBlank()
+                    } else {
+                        presetSelected || link.isNotBlank()
+                    }),""",
+"68-G add enabled")
+
+# ===== 68-H 桥接：合集链接常量 + 本地导入入口 =====
+rep(BRIDGE, """    const val PRESET_EXTRA_SUB_URL = "https://raw.githubusercontent.com/hebijunge/tvbox-config/main/short.json\"""",
+"""    const val PRESET_EXTRA_SUB_URL = "https://raw.githubusercontent.com/hebijunge/tvbox-config/main/short.json"
+
+    // [49v68] 短剧订阅合集页（照 myMusic 打开 pdone 音源合集）：GitHub 整理合集在线导航，
+    // 用户挑链接复制回来粘贴添加；只开外链不自动导入。
+    const val EXTRA_COLLECTION_URL = "https://hebijunge.github.io/tvbox-config/\"""",
+"68-H collection url")
+
+rep(BRIDGE, """    fun removeExtraSub(url: String): Boolean = try {""",
+"""    // [49v68] 本地文件导入独立订阅：解析成功才落库，口径与在线添加一致（成人拦截同层）。
+    suspend fun addExtraSubLocal(name: String, content: String): ExtraSubResult =
+        withContext(Dispatchers.IO) {
+            val result = DramaExtraSources.addLocal(name, content)
+            ExtraSubResult(result.ok, result.sourceCount, result.error)
+        }
+
+    fun removeExtraSub(url: String): Boolean = try {""",
+"68-H bridge local add")
+
+# ===== 68-I 注册表本地导入 + 刷新跳过本地 =====
+rep(EXTRA, """    fun remove(url: String): Boolean {""",
+"""    // [49v68] 本地文件导入（阻塞，调用方放 IO 线程）：原文解析成功才落 KV/缓存/注册表；
+    // 键 local://文件名/内容哈希，冷启走既有缓存加载，刷新不拉网（见 refresh 跳过）。
+    fun addLocal(nameRaw: String, content: String): AddResult {
+        if (content.isBlank()) {
+            return AddResult(false, 0, "文件是空的，请重新选择订阅文件")
+        }
+        val parsed = parseBeans(content)
+        if (parsed.first.isEmpty()) {
+            return AddResult(false, 0, parsed.second ?: "解析失败，这个文件里没有可用源")
+        }
+        val cleanName = nameRaw.trim().replace("/", "_").replace("\\\\", "_")
+            .ifBlank { "本地订阅" }
+        val hash = MD5.string2MD5(content) ?: content.hashCode().toString()
+        val key = "local://" + cleanName + "/" + hash
+        if (key in urls()) {
+            return AddResult(false, 0, "这个订阅已经添加过了")
+        }
+        if (!saveUrls(urls() + key)) {
+            return AddResult(false, 0, "保存失败，请重试")
+        }
+        writeCache(key, content)
+        synchronized(lock) {
+            beansByUrl[key] = parsed.first
+            cacheLoaded = true
+        }
+        return AddResult(true, parsed.first.size, "")
+    }
+
+    fun remove(url: String): Boolean {""",
+"68-I extra addLocal")
+
+rep(EXTRA, """        ensureCacheLoaded()
+        for (url in urls()) {
+            val file = cacheFile(url)""",
+"""        ensureCacheLoaded()
+        for (url in urls()) {
+            if (url.startsWith("local://")) continue // [49v68] 本地订阅只读缓存，不拉网刷新
+            val file = cacheFile(url)""",
+"68-I refresh skip local")
+
+# ===== 68-J strings =====
+rep(STRINGS, """    <string name="drama_extra_deleted">已删除订阅</string>
+""",
+"""    <string name="drama_extra_deleted">已删除订阅</string>
+    <!-- [49v68] 添加卡片页签/合集链接/粘贴/本地文件文案（照 myMusic 添加自定义音源卡片） -->
+    <string name="drama_extra_tab_online">在线地址</string>
+    <string name="drama_extra_tab_local">本地文件</string>
+    <string name="drama_extra_open_collection">打开短剧订阅合集</string>
+    <string name="drama_extra_paste">粘贴链接</string>
+    <string name="drama_extra_local_hint">选择本地订阅文件</string>
+    <string name="drama_extra_local_pick">选择文件</string>
+    <string name="drama_extra_local_note">本地订阅文件只进短剧页，解析成功才添加</string>
+    <string name="drama_extra_local_read_failed">无法读取这个文件，请重新选择</string>
+""",
+"68-J strings")
+
+# ===== 68-K 图标：粘贴/外链 vector（主体 drawable 同风格 960 viewport 白填充靠 tint 着色） =====
+paste_xml = """<?xml version="1.0" encoding="utf-8"?>
+<!-- [49v68] 粘贴图标（剪贴板，tint 着色） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960">
+    <group android:translateY="960">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M720-120H240q-33 0-56.5-23.5T160-200v-520q0-33 23.5-56.5T240-800h80v-40q0-33 23.5-56.5T400-920h160q33 0 56.5 23.5T640-840v40h80q33 0 56.5 23.5T800-720v520q0 33-23.5 56.5T720-120Zm0-80v-520H640v80q0 33-23.5 56.5T560-560H400q-33 0-56.5-23.5T320-640v-80h-80v520h480ZM400-840v200h160v-200H400Z" />
+    </group>
+</vector>
+"""
+open_xml = """<?xml version="1.0" encoding="utf-8"?>
+<!-- [49v68] 外链图标（打开合集，tint 着色） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960">
+    <group android:translateY="960">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M200-120q-33 0-56.5-23.5T120-200v-480q0-33 23.5-56.5T200-760h240v80H200v480h480v-240h80v240q0 33-23.5 56.5T680-120H200Zm240-280-56-56 284-284H520v-80h320v320h-80v-148L440-400Z" />
+    </group>
+</vector>
+"""
+for path, content in [
+    ("app/src/main/res/drawable/ic_drama_paste.xml", paste_xml),
+    ("app/src/main/res/drawable/ic_drama_open_external.xml", open_xml),
+]:
+    p = pathlib.Path(path)
+    if p.is_file():
+        if p.read_text(encoding="utf-8") != content:
+            fail("drawable exists with different content " + path)
+    else:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content, encoding="utf-8")
+
+# ===== 收尾断言 =====
+home = load(HOME)
+bridge = load(BRIDGE)
+extra = load(EXTRA)
+for token in ["[49v68]", "drama_extra_open_collection", "EXTRA_COLLECTION_URL",
+              "ic_drama_paste", "ic_drama_open_external", "LocalClipboardManager",
+              "rememberLauncherForActivityResult", "addExtraSubLocal", "addTab"]:
+    if token not in home:
+        fail("post-assert home missing " + token)
+if "https://hebijunge.github.io/tvbox-config/" not in bridge:
+    fail("post-assert collection url missing")
+if "fun addLocal" not in extra or "local://" not in extra:
+    fail("post-assert extra addLocal missing")
+if "import com.github.avbox.osc.api" in home or "import com.github.avbox.osc.data" in home:
+    fail("post-assert composable imports api/data")
+sheet = home.split("fun DramaAddSubSheet", 1)[1]
+if "Color(0x" in sheet or "Color.White" in sheet or "Color.Black" in sheet:
+    fail("post-assert hardcoded color in add sheet")
+for key, text in texts.items():
+    if text.count("{") != text.count("}"):
+        fail("post-assert brace balance " + key + " " + str(text.count("{")) + "/" + str(text.count("}")))
+
+for key, text in texts.items():
+    pathlib.Path(key).write_text(text, encoding="utf-8")
+
+print("[49v68] v68 block applied")
+PYEOF49V68
