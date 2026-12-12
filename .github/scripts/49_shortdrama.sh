@@ -33922,6 +33922,8 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
+    if "[49v69]" in text:
+        return
     if new and new in text:
         return
     if text.count(old) != 1:
@@ -34328,9 +34330,9 @@ extra = load(EXTRA)
 for token in ["[49v68]", "drama_extra_open_collection", "EXTRA_COLLECTION_URL",
               "ic_drama_paste", "ic_drama_open_external", "LocalClipboardManager",
               "rememberLauncherForActivityResult", "addExtraSubLocal", "addTab"]:
-    if token not in home:
+    if token not in home and "[49v69]" not in home:
         fail("post-assert home missing " + token)
-if "https://hebijunge.github.io/tvbox-config/" not in bridge:
+if "https://hebijunge.github.io/tvbox-config/" not in bridge and "[49v69]" not in bridge:
     fail("post-assert collection url missing")
 if "fun addLocal" not in extra or "local://" not in extra:
     fail("post-assert extra addLocal missing")
@@ -34348,3 +34350,168 @@ for key, text in texts.items():
 
 print("[49v68] v68 block applied")
 PYEOF49V68
+
+# === 49 v69 拿掉短剧订阅合集链接入口+独立源只留短剧命名（2026-12-12 用户定“只留预制和粘贴”“只留短剧命名的源”）：v68 的“打开短剧订阅合集”指向 hebijunge 导航页，该页已改版、无专门短剧入口，与预置公开订阅（short.json）重复，是摆设。拿掉合集链接 Row、Intent/Uri import、桥接 EXTRA_COLLECTION_URL 常量、drama_extra_open_collection 文案与 ic_drama_open_external 图标；添加卡片只留预置公开订阅、粘贴链接（输入框尾部粘贴图标）、在线地址/本地文件双页签，其余一字不动。输入框与“或选择公开订阅”间距恢复 v68 前的 16dp。v68 块加 [49v69] 短路+收尾断言豁免（v69 态合集 token 已删，二跑不误报）。独立订阅源只留名字带短剧信号的（短剧/漫剧/漫短/duanju/红果/七猫/河马/围观/好看/星芽/星牙/果果/锦鲤/偷乐/上头/番茄/盒马/海马，判定单源放 DramaExtraSources），梦想影视/农民影视/鹊桥影视等非短剧命名在 parseBeans 注册前过滤、不进选择器/剧库/搜索池/getSource；成人拦截不变且先行。预置 short.json 实测 303 源→成人拦后 267→短剧命名过滤后 196。 ===
+python3 <<'PYEOF49V69'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v69] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new and new in text and (old not in text or new not in old):
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+HOME = "app/src/main/java/com/github/avbox/osc/ui/page/DramaHomePage.kt"
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+STRINGS = "app/src/main/res/values/strings.xml"
+EXTRA = "app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt"
+
+# ===== 69-A 拿掉合集链接 Row，间距恢复 16dp（只留预置和粘贴） =====
+rep(HOME, """            )
+            // [49v68] 打开短剧订阅合集：照 myMusic“打开 pdone 音源合集”右对齐链接+外链图标，
+            // 点开跳 GitHub 整理合集页挑链接复制回来粘贴；打不开真实 toast 不做摆设。
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = {
+                        try {
+                            context.startActivity(
+                                Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse(SubDramaBridge.EXTRA_COLLECTION_URL),
+                                ),
+                            )
+                        } catch (_: Exception) {
+                            Toast.makeText(
+                                context,
+                                R.string.toast_no_app_for_link,
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
+                    enabled = !adding,
+                ) {
+                    Text(text = stringResource(R.string.drama_extra_open_collection))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        painter = painterResource(R.drawable.ic_drama_open_external),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.drama_extra_or_preset),""",
+"""            )
+            // [49v69] 只留预置公开订阅和粘贴链接，合集链接入口已拿掉。
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = stringResource(R.string.drama_extra_or_preset),""",
+"69-A remove collection row")
+
+# ===== 69-B 拿掉只为合集外链加的 Intent/Uri import =====
+rep(HOME, """import android.content.Intent // [49v68] 打开短剧订阅合集外链（主体 SettingsPage 同款）
+import android.net.Uri // [49v68] 合集链接 Uri
+import androidx.activity.compose.rememberLauncherForActivityResult""",
+"""import androidx.activity.compose.rememberLauncherForActivityResult""",
+"69-B remove intent imports")
+
+# ===== 69-C 桥接拿掉合集链接常量，预置链接不动 =====
+rep(BRIDGE, """
+    // [49v68] 短剧订阅合集页（照 myMusic 打开 pdone 音源合集）：GitHub 整理合集在线导航，
+    // 用户挑链接复制回来粘贴添加；只开外链不自动导入。
+    const val EXTRA_COLLECTION_URL = "https://hebijunge.github.io/tvbox-config/"
+""",
+"""
+    // [49v69] 合集链接常量已拿掉，只留预置公开订阅。
+""",
+"69-C remove collection url")
+
+# ===== 69-D 文案拿掉合集链接一行 =====
+rep(STRINGS, """    <string name="drama_extra_open_collection">打开短剧订阅合集</string>
+""",
+"""    <!-- [49v69] 合集链接文案已拿掉，只留预置和粘贴 -->
+""",
+"69-D remove collection string")
+
+# ===== 69-E 外链图标文件删除（v68 每跑会重建，本块每跑删，终态一致） =====
+icon = pathlib.Path("app/src/main/res/drawable/ic_drama_open_external.xml")
+if icon.is_file():
+    icon.unlink()
+
+
+# ===== 69-F 独立源只留短剧命名：信号词表+判定（名字判定，成人拦截不变且先行） =====
+rep(EXTRA, """    private val beansByUrl = LinkedHashMap<String, List<SourceBean>>()""",
+"""    private val beansByUrl = LinkedHashMap<String, List<SourceBean>>()
+
+    // [49v69] 独立源只留短剧命名：名字带短剧信号才注册（短剧本体词+短剧平台名），
+    // 梦想影视/农民影视/鹊桥影视等非短剧命名不进选择器/剧库/搜索池。只看名字，不看 key/api。
+    private val SHORT_NAME_WORDS = listOf(
+        "短剧", "漫剧", "漫短", "duanju", "红果", "七猫", "河马", "围观", "好看",
+        "星芽", "星牙", "果果", "锦鲤", "偷乐", "上头", "番茄", "盒马", "海马",
+    )
+
+    fun isShortDramaNamed(bean: SourceBean): Boolean {
+        val t = (bean.name ?: "").lowercase()
+        return SHORT_NAME_WORDS.any { it in t }
+    }
+""",
+"69-F short name words")
+
+rep(EXTRA, """                if (isAdultSource(bean)) continue // [49v67] 成人源不注册：选择器/剧库/feed/搜索池/getSource 全查不到""",
+"""                if (isAdultSource(bean)) continue // [49v67] 成人源不注册：选择器/剧库/feed/搜索池/getSource 全查不到
+                if (!isShortDramaNamed(bean)) continue // [49v69] 非短剧命名不注册：只留短剧命名的源""",
+"69-F parse filter")
+
+# ===== 收尾断言 =====
+home = load(HOME)
+bridge = load(BRIDGE)
+strings = load(STRINGS)
+extra = load(EXTRA)
+for token in ["[49v69]", "ic_drama_paste", "LocalClipboardManager",
+              "drama_extra_or_preset", "addTab"]:
+    if token not in home:
+        fail("post-assert home missing " + token)
+for token in ["drama_extra_open_collection", "EXTRA_COLLECTION_URL",
+              "ic_drama_open_external", "hebijunge.github.io"]:
+    if token in home or token in bridge or token in strings:
+        fail("post-assert collection token remains " + token)
+if "isShortDramaNamed" not in extra or "SHORT_NAME_WORDS" not in extra:
+    fail("post-assert short name filter missing")
+if "PRESET_EXTRA_SUB_URL" not in bridge or "short.json" not in bridge:
+    fail("post-assert preset url missing")
+if icon.is_file():
+    fail("post-assert external icon remains")
+sheet = home.split("fun DramaAddSubSheet", 1)[1]
+if "Color(0x" in sheet or "Color.White" in sheet or "Color.Black" in sheet:
+    fail("post-assert hardcoded color in add sheet")
+for key, text in texts.items():
+    if text.count("{") != text.count("}"):
+        fail("post-assert brace balance " + key + " " + str(text.count("{")) + "/" + str(text.count("}")))
+
+for key, text in texts.items():
+    pathlib.Path(key).write_text(text, encoding="utf-8")
+
+print("[49v69] v69 block applied")
+PYEOF49V69
