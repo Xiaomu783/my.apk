@@ -33683,3 +33683,219 @@ for key, text in texts.items():
 
 print("[49v66] v66 block applied")
 PYEOF49V66
+
+# === 49 v67 成人源/成人内容分层全拦截（2026-12-12 用户截图选择源列表含 [短剧]51短剧🔞/一抖阁🔞/狂飙短剧🔞/黄豆短剧🔞 定“成人的全部拦截”，并强调不只命名、要全拦截到位、成人源即使改名也要拦）：判定单源放 DramaExtraSources（api 包，桥接已 import，词表只此一份不漂移），分五层——①源身份：name/key/categories 命中成人词表（🔞👙🍆/成人/18禁/黄豆黄果黄剧/色情情色涩瑟/伦理福利午夜三级/肉番里番工口绅士老司机/擦边魅惑裸女优/情欲欲望/一抖阁夜社禁果橙果/51短剧51duanju91短剧57短剧狂飙短剧河马影视/adult porn nsfw xxx hentai jav，宁可多拦）即成人源；②api/ext/jar 强信号：🔞成人18禁adult porn nsfw hentai xxx 黄豆黄果色情情色女优擦边裸聊情欲三级片，改名源靠这层拦（ext 里“伦理/福利”弱词不拦源——正常影视源 ext 分类表也带这两词，改在内容/分类层拦条目，不误杀整源）；③内容条目：type/vod_class 过全词表、标题/备注过内容词表，搜索结果（shortDramaTier 函数头，独立源 skipVeto 也不豁免）、剧库三处 localTier、feed/剧库 home/category 条目解析（parseItemList/parseXmlItems）全丢成人条目；④分类：home 分类（JSON/XML 两路）与小分类选项成人名不进列表、feedClassesFor 不取成人分类，成人分类点不到也拉不到；⑤入口与存量：homeResult/categoryResult/searchResult 对成人源直接回 SOURCE_MISSING（已选/历史直达也进不去），历史/收藏读取过滤成人源名/成人标题条目（下次写入顺带清出 KV），归类页不列成人源、手动名单里的成人源不进源表、diagnose 计数不含成人源。落点汇总：独立源 parseBeans 注册前拦（添加计数即拦截后真实数、getSource 回落查不到）、主体源 dramaBeans/手动并集/搜索池 mainBeans 拦，选择器/剧库/推荐 feed（feedSnapshot 走 loadDramaSourcesFor）/搜索池全无成人源；已选源是成人源时不在源表内，独立页初值与剧库 applySources 按既有口径回落已记住非成人源/首位，不写 KV 固化。主体影视订阅/主页搜索/详情播放主体链路一字不动（只拦短剧页内）。 ===
+python3 <<'PYEOF49V67'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v67] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new and new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+EXTRA = "app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt"
+
+# ===== 67-A 判定单源：词表 + isAdultText/isAdultContent/isAdultSource（api 包） =====
+rep(EXTRA, '''    private val lock = Any()''', '''    // [49v67] 成人拦截判定单源（词表只此一份，独立源注册与桥接主体源/内容/分类共用，不漂移）。
+    // 源身份层：name/key/categories 过全词表，宁可多拦（51短剧/狂飙短剧这类与成人版同平台名一并拦，
+    // 七猫/河马/红果等正常平台名不拦、只拦带 🔞 的成人变体）。
+    private val ADULT_WORDS = listOf(
+        "🔞", "👙", "🍆", "成人", "18禁", "十八禁", "禁18", "18+", "未成年禁止",
+        "黄豆", "黄果", "黄剧", "黄片", "黄色", "色情", "情色", "涩", "瑟",
+        "伦理", "福利", "午夜", "三级", "肉番", "里番", "工口", "绅士", "老司机",
+        "擦边", "魅惑", "裸", "女优", "情欲", "欲望",
+        "一抖阁", "夜社", "禁果", "橙果", "51短剧", "51duanju", "91短剧", "57短剧",
+        "狂飙短剧", "河马影视", "adult", "porn", "nsfw", "xxx", "hentai", "jav",
+    )
+
+    // [49v67] 内容层标题/备注词表：只收强成人词（裸/午夜/欲望等单字弱词不进标题层，
+    // 《裸婚时代》这类正常剧名不误杀；分类字段 type/vod_class 仍过全词表）。
+    private val ADULT_CONTENT_WORDS = listOf(
+        "🔞", "👙", "🍆", "成人", "18禁", "十八禁", "未成年禁止",
+        "黄豆", "黄果", "黄剧", "黄片", "色情", "情色", "涩", "瑟",
+        "伦理", "福利", "三级", "肉番", "里番", "工口", "擦边", "裸聊", "女优", "情欲",
+        "adult", "porn", "nsfw", "xxx", "hentai",
+    )
+
+    // [49v67] api/ext/jar 强信号层：成人源改名也拦（api 文件名/路径、ext 配置里的成人标记）。
+    // ext 里“伦理/福利”弱词不进这层——正常影视源 ext 分类表也带这两词，拦源会误杀整源；
+    // 弱词改在内容/分类层拦条目与分类名。
+    private val ADULT_STRONG_WORDS = listOf(
+        "🔞", "成人", "18禁", "十八禁", "未成年禁止", "adult", "porn", "nsfw", "hentai",
+        "xxx", "黄豆", "黄果", "色情", "情色", "女优", "擦边", "裸聊", "情欲", "三级片",
+    )
+
+    fun isAdultText(text: String): Boolean {
+        if (text.isBlank()) return false
+        val t = text.lowercase()
+        return ADULT_WORDS.any { it in t }
+    }
+
+    // [49v67] 内容条目判定：分类字段过全词表，标题/备注过内容词表。
+    fun isAdultContent(title: String, remark: String, type: String, vodClass: String): Boolean {
+        if (isAdultText(type) || isAdultText(vodClass)) return true
+        val t = (title + " " + remark).lowercase()
+        return ADULT_CONTENT_WORDS.any { it in t }
+    }
+
+    // [49v67] 源判定：身份（name/key/categories）全词表 + api/ext/jar 强信号，任一命中即成人源。
+    fun isAdultSource(bean: SourceBean): Boolean {
+        if (isAdultText(bean.name ?: "") || isAdultText(bean.key ?: "")) return true
+        if (bean.categories?.any { isAdultText(it) } == true) return true
+        val strong = ((bean.api ?: "") + " " + (bean.ext ?: "") + " " + (bean.jar ?: "")).lowercase()
+        return ADULT_STRONG_WORDS.any { it in strong }
+    }
+
+    private val lock = Any()''', "67-A adult predicate")
+
+# ===== 67-B 独立源注册前拦截：parseBeans 不收成人源（计数/getSource 同口径） =====
+rep(EXTRA, '''                if (key.isBlank() || api.isBlank() || !seen.add(key)) continue''', '''                if (key.isBlank() || api.isBlank() || !seen.add(key)) continue
+                if (isAdultSource(bean)) continue // [49v67] 成人源不注册：选择器/剧库/feed/搜索池/getSource 全查不到''', "67-B extra parse filter")
+
+# ===== 67-C 主体源表拦截：dramaBeans（选择器/剧库/feed 源表） =====
+rep(BRIDGE, '''                .filter { isDramaSource(it) } // [49v42] 含 categories 声明口径''', '''                .filter { isDramaSource(it) && !DramaExtraSources.isAdultSource(it) } // [49v42] 含 categories 声明口径；[49v67] 成人源不进短剧源表''', "67-C dramaBeans filter")
+
+# ===== 67-D 手动名单并集拦截：手动勾过的成人源也不进源表 =====
+rep(BRIDGE, '''                val bean = beansByKey[key] ?: continue''', '''                val bean = beansByKey[key] ?: continue
+                if (DramaExtraSources.isAdultSource(bean)) continue // [49v67] 手动名单里的成人源同样拦截''', "67-D manual filter")
+
+# ===== 67-E 归类页不列成人源 =====
+rep(BRIDGE, '''            ApiConfig.get().switchSourceBeanList().map {''', '''            ApiConfig.get().switchSourceBeanList()
+                .filter { !DramaExtraSources.isAdultSource(it) } // [49v67] 归类页不列成人源，勾不进来
+                .map {''', "67-E classify rows filter")
+
+# ===== 67-F diagnose 计数不含成人源 =====
+rep(BRIDGE, '''                nameMatched = all.count { isDramaSource(it) && (it.key ?: "") !in getExcludedKeys() }''', '''                nameMatched = all.count { isDramaSource(it) && !DramaExtraSources.isAdultSource(it) && (it.key ?: "") !in getExcludedKeys() } // [49v67] 计数不含成人源''', "67-F diagnose count")
+
+# ===== 67-G 搜索池主体源拦截（独立源已在注册层拦） =====
+rep(BRIDGE, '''                .filter { it.isSearchable() }''', '''                .filter { it.isSearchable() && !DramaExtraSources.isAdultSource(it) } // [49v67] 成人源不进短剧搜索池''', "67-G search pool filter")
+
+# ===== 67-H 内容层：tier 函数头成人条目直接丢（搜索结果+剧库 localTier，skipVeto 不豁免） =====
+rep(BRIDGE, '''        val type = typeName.trim()
+        val cls = vodClass.trim()''', '''        val type = typeName.trim()
+        val cls = vodClass.trim()
+        // [49v67] 成人内容拦截在所有分档之前：分类/标题/备注命中成人词直接丢，
+        // 独立源 skipVeto（不过电视剧 veto）不豁免这一层。
+        if (DramaExtraSources.isAdultContent(title, remarks, type, cls)) return -1''', "67-H tier adult guard")
+
+# ===== 67-I 条目解析层：feed/剧库 home/category 条目成人标题/分类不进列表 =====
+rep(BRIDGE, '''            val id = o.optString("vod_id")
+            val title = o.optString("vod_name")
+            if (id.isBlank() || title.isBlank()) continue''', '''            val id = o.optString("vod_id")
+            val title = o.optString("vod_name")
+            if (id.isBlank() || title.isBlank()) continue
+            // [49v67] feed/剧库条目成人拦截（标题/备注/分类），与 tier 内容层同口径。
+            if (DramaExtraSources.isAdultContent(title, o.optString("vod_remarks"), o.optString("type_name"), o.optString("vod_class"))) continue''', "67-I parseItemList filter")
+
+rep(BRIDGE, '''            val id = xmlField(block, "id")
+            val title = xmlField(block, "name")
+            if (id.isBlank() || title.isBlank()) continue''', '''            val id = xmlField(block, "id")
+            val title = xmlField(block, "name")
+            if (id.isBlank() || title.isBlank()) continue
+            // [49v67] XML 条目成人拦截，与 JSON 条目同口径。
+            if (DramaExtraSources.isAdultContent(title, xmlField(block, "note"), xmlField(block, "type"), xmlField(block, "class"))) continue''', "67-I parseXmlItems filter")
+
+# ===== 67-J 分类层：home 分类成人名不进列表（JSON/XML 两路）+ 小分类选项 =====
+rep(BRIDGE, '''                    if (id.isNotBlank() && name.isNotBlank()) classes.add(DramaClass(id, name, filterMap[id].orEmpty()))''', '''                    if (id.isNotBlank() && name.isNotBlank() && !DramaExtraSources.isAdultText(name)) classes.add(DramaClass(id, name, filterMap[id].orEmpty())) // [49v67] 成人分类不进剧库分类列表''', "67-J home json class filter")
+
+rep(BRIDGE, '''            if (id.isNotBlank() && name.isNotBlank()) classes.add(DramaClass(id, name))''', '''            if (id.isNotBlank() && name.isNotBlank() && !DramaExtraSources.isAdultText(name)) classes.add(DramaClass(id, name)) // [49v67] 成人分类不进列表（XML 路）''', "67-J home xml class filter")
+
+rep(BRIDGE, '''                        if (vName.isBlank()) continue''', '''                        if (vName.isBlank() || DramaExtraSources.isAdultText(vName)) continue // [49v67] 小分类成人选项不进筛选''', "67-J filter option filter")
+
+rep(BRIDGE, '''        val usable = classes.filter { !it.name.contains("非短剧") }''', '''        val usable = classes.filter { !it.name.contains("非短剧") && !DramaExtraSources.isAdultText(it.name) } // [49v67] feed 不取成人分类''', "67-J feed classes filter")
+
+# ===== 67-K 入口守卫：成人源直达 home/category/search 一律 SOURCE_MISSING =====
+rep(BRIDGE, '''                val bean = ApiConfig.get().getSource(sourceKey)
+                    ?: return@withContext DramaHomeResult(
+                        DramaHome(emptyList(), emptyList()), DramaError.SOURCE_MISSING
+                    )''', '''                val bean = ApiConfig.get().getSource(sourceKey)
+                    ?: return@withContext DramaHomeResult(
+                        DramaHome(emptyList(), emptyList()), DramaError.SOURCE_MISSING
+                    )
+                // [49v67] 成人源入口守卫：已选/历史直达也进不去（源表已拦，这里兜直达调用）。
+                if (DramaExtraSources.isAdultSource(bean)) {
+                    return@withContext DramaHomeResult(DramaHome(emptyList(), emptyList()), DramaError.SOURCE_MISSING)
+                }''', "67-K home guard")
+
+rep(BRIDGE, '''            val bean = ApiConfig.get().getSource(sourceKey)
+                ?: return@withContext DramaCategoryResult(emptyList(), DramaError.SOURCE_MISSING)
+            val bodyResult = fetchCategoryBody(bean, tid, page, extend, timeoutMs)''', '''            val bean = ApiConfig.get().getSource(sourceKey)
+                ?: return@withContext DramaCategoryResult(emptyList(), DramaError.SOURCE_MISSING)
+            if (DramaExtraSources.isAdultSource(bean)) {
+                return@withContext DramaCategoryResult(emptyList(), DramaError.SOURCE_MISSING) // [49v67] 成人源分类入口守卫
+            }
+            val bodyResult = fetchCategoryBody(bean, tid, page, extend, timeoutMs)''', "67-K category guard")
+
+rep(BRIDGE, '''            // [49v66] 独立独有源：按短剧源分档且跳过电视剧 veto；主体同 key 时按主体源口径。
+            val fromExtra = isExtraOnlyKey(sourceKey)''', '''            // [49v67] 成人源单源搜索守卫（搜索池已拦，这里兜直达调用）。
+            if (DramaExtraSources.isAdultSource(bean)) {
+                logSearchDiag(sourceKey, bean.type, DramaError.SOURCE_MISSING, 0, 0, 0, 0)
+                return@withContext DramaCategoryResult(emptyList(), DramaError.SOURCE_MISSING)
+            }
+            // [49v66] 独立独有源：按短剧源分档且跳过电视剧 veto；主体同 key 时按主体源口径。
+            val fromExtra = isExtraOnlyKey(sourceKey)''', "67-K search guard")
+
+# ===== 67-L 存量拦截：历史/收藏读取过滤成人条目（下次写入顺带清出 KV） =====
+rep(BRIDGE, '''        return out
+    }
+
+    private fun dramaCollectToJson''', '''        // [49v67] 历史存量拦截：成人源/成人标题条目不展示，下次写入顺带清出 KV。
+        return out.filterNot {
+            DramaExtraSources.isAdultText(it.sourceName) ||
+                DramaExtraSources.isAdultContent(it.title, "", "", "")
+        }
+    }
+
+    private fun dramaCollectToJson''', "67-L history filter")
+
+rep(BRIDGE, '''        return out
+    }
+
+    private val _dramaHistoryFlow''', '''        // [49v67] 收藏存量拦截：与历史同口径。
+        return out.filterNot {
+            DramaExtraSources.isAdultText(it.sourceName) ||
+                DramaExtraSources.isAdultContent(it.title, "", "", "")
+        }
+    }
+
+    private val _dramaHistoryFlow''', "67-L collect filter")
+
+# ===== 收尾断言 =====
+extra = load(EXTRA)
+bridge = load(BRIDGE)
+for token in ["[49v67]", "fun isAdultSource", "fun isAdultContent", "fun isAdultText", "ADULT_WORDS", "ADULT_STRONG_WORDS"]:
+    if token not in extra:
+        fail("post-assert extra missing " + token)
+if bridge.count("isAdultSource") < 7:
+    fail("post-assert bridge isAdultSource wiring count=" + str(bridge.count("isAdultSource")))
+if bridge.count("isAdultContent") < 5:
+    fail("post-assert bridge isAdultContent wiring count=" + str(bridge.count("isAdultContent")))
+if bridge.count("isAdultText") < 5:
+    fail("post-assert bridge isAdultText wiring count=" + str(bridge.count("isAdultText")))
+for key, text in texts.items():
+    if text.count("{") != text.count("}"):
+        fail("post-assert brace balance " + key + " " + str(text.count("{")) + "/" + str(text.count("}")))
+
+for key, text in texts.items():
+    pathlib.Path(key).write_text(text, encoding="utf-8")
+
+print("[49v67] v67 block applied")
+PYEOF49V67
