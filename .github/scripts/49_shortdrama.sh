@@ -34919,3 +34919,326 @@ for key, text in texts.items():
     pathlib.Path(key).write_text(text, encoding="utf-8", newline=chr(10))
 print("[49v77] applied")
 PYEOF49V77
+# === 49 v78 审计整改批1（2026-12-12 用户定“修”；P0 成人存量迁移复活＋P1 删独立订阅被后台刷新复活/缓存缺失同步等拉取/本地订阅缓存写失败报假成功）：P0 根因是历史/收藏只在读取时过滤成人条目，saveDramaHistory/addDramaCollect 写入不判定且 flow 直赋绕过读过滤，主体历史迁移只要求源名含短剧，「51短剧🔞」成人源条目迁进短剧历史当场展示可点播放；修法是写入入口统一成人判定（源名/key 全词表＋标题内容词表＋源 bean 身份/api/ext 强信号），迁移入口对历史与收藏两路都先判定再拷，成人条目不进 store、不进 flow。独立订阅：fetchAndRegister/ensureCacheLoaded 注册前复查 KV 仍含该链接，删后在途刷新/缓存加载不得复活；refresh 缓存缺失改后台拉取＋失败负缓存 10 分钟，进页/搜索/feed 不再同步等最长 15 秒乘订阅数；writeCache 回 Boolean，添加（在线/本地）缓存写失败回滚 KV 并真实报错，不报假成功；拉取原文与本地导入加 8MB 体积上限、缓存文件超限不读。源名全串、成人五层其余口径、UI 一字不动。 ===
+python3 <<'PYEOF49V78'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v78] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+EXTRA = "app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt"
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if "[49v78] " + label in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+    if new not in texts[key]:
+        fail(label + " replace did not land in " + key)
+
+# ---- P0: 写入判定 helper + save/add 入口 + 迁移入口 ----
+rep(BRIDGE, """    fun saveDramaHistory(
+""", """    // [49v78] P0 adult entry guard 成人写入判定：历史/收藏写入与迁移共用一处，成人条目不进 store 不进 flow
+    // （旧口径只在读取过滤，写入直赋 flow 绕过过滤，迁移的成人源条目当场展示可点播放）。
+    // 判定三路：源名/key 过全词表、标题过内容词表、源 bean 身份/api/ext/jar 强信号。
+    private fun isAdultEntry(sourceKey: String, title: String, sourceName: String): Boolean {
+        if (DramaExtraSources.isAdultText(sourceName)) return true
+        if (DramaExtraSources.isAdultText(sourceKey)) return true
+        if (DramaExtraSources.isAdultContent(title, "", "", "")) return true
+        val bean = try { ApiConfig.get().getSource(sourceKey) } catch (_: Exception) { null }
+        return bean != null && DramaExtraSources.isAdultSource(bean)
+    }
+
+    fun saveDramaHistory(
+""", "P0 adult entry guard")
+
+rep(BRIDGE, """        if (sourceKey.isBlank() || id.isBlank()) return
+        // [49v65] 历史写盘锁：与 clear/remove/batch 共用 historyLock（调用点零改）。
+""", """        if (sourceKey.isBlank() || id.isBlank()) return
+        if (isAdultEntry(sourceKey, title, sourceName)) return // [49v78] P0 save history guard 成人条目不写历史
+        // [49v65] 历史写盘锁：与 clear/remove/batch 共用 historyLock（调用点零改）。
+""", "P0 save history guard")
+
+rep(BRIDGE, """        if (sourceKey.isBlank() || vodId.isBlank()) return
+        // [49v61] 收藏写盘锁：读-改-写三步在同一 synchronized 内原子化（调用点零改）。
+""", """        if (sourceKey.isBlank() || vodId.isBlank()) return
+        if (isAdultEntry(sourceKey, title, sourceName)) return // [49v78] P0 add collect guard 成人条目不写收藏
+        // [49v61] 收藏写盘锁：读-改-写三步在同一 synchronized 内原子化（调用点零改）。
+""", "P0 add collect guard")
+
+rep(BRIDGE, """                if (key !in dramaKeys && !isDramaSource(item.sourceName)) continue
+""", """                if (key !in dramaKeys && !isDramaSource(item.sourceName)) continue
+                // [49v78] P0 migrate history guard 迁移入口判定：源名含短剧不等于非成人，成人源/成人标题条目不迁
+                if (isAdultEntry(key, item.name.orEmpty(), item.sourceName)) continue
+""", "P0 migrate history guard")
+
+rep(BRIDGE, """                if (key !in dramaKeys && key + "|" + vid !in historyKeys) continue
+""", """                if (key !in dramaKeys && key + "|" + vid !in historyKeys) continue
+                // [49v78] P0 migrate collect guard 迁移收藏判定：与历史同口径，成人条目不迁
+                if (isAdultEntry(key, c.name.orEmpty(), resolveRawSourceName(key))) continue
+""", "P0 migrate collect guard")
+
+# ---- P1-1/2/4 + 体积上限: DramaExtraSources ----
+rep(EXTRA, """    private const val FETCH_TIMEOUT_MS = 15000L
+""", """    private const val FETCH_TIMEOUT_MS = 15000L
+    private const val MAX_CONTENT_CHARS = 8 * 1024 * 1024 // [49v78] extra limits 订阅原文体积上限，超限拒绝防爆内存
+    private const val NEGATIVE_CACHE_MS = 10L * 60L * 1000L // [49v78] 拉取失败负缓存，10 分钟内不重复同步等
+""", "extra limits")
+
+rep(EXTRA, """    @Volatile
+    private var cacheLoaded = false
+""", """    private val fetchFailedAt = HashMap<String, Long>() // [49v78] extra negative cache state 负缓存时间戳，只在 lock 内读写
+    private val fetchInFlight = HashSet<String>() // [49v78] 后台拉取单飞，只在 lock 内读写
+
+    @Volatile
+    private var cacheLoaded = false
+""", "extra negative cache state")
+
+rep(EXTRA, """                val file = cacheFile(url) ?: continue
+                if (!file.isFile) continue
+""", """                val file = cacheFile(url) ?: continue
+                if (!file.isFile) continue
+                if (file.length() > MAX_CONTENT_CHARS) continue // [49v78] extra cache size cap 缓存超限不整读
+""", "extra cache size cap")
+
+rep(EXTRA, """                val parsed = parseBeans(content)
+                if (parsed.first.isNotEmpty()) {
+                    beansByUrl[url] = parsed.first
+                }
+""", """                val parsed = parseBeans(content)
+                // [49v78] extra cache load resurrect guard 注册前复查 KV：加载途中被删的订阅不得复活
+                if (parsed.first.isNotEmpty() && url in urls()) {
+                    beansByUrl[url] = parsed.first
+                }
+""", "extra cache load resurrect guard")
+
+rep(EXTRA, """    // 阻塞刷新（调用方放 IO 线程）：缓存缺失的订阅同步拉取（添加时已缓存，缺失只在
+    // 缓存被清时发生）；缓存超 24 小时的后台拉取更新，不阻塞进页，失败保留旧源。
+    fun refresh() {
+        ensureCacheLoaded()
+        for (url in urls()) {
+            if (url.startsWith("local://")) continue // [49v68] 本地订阅只读缓存，不拉网刷新
+            val file = cacheFile(url)
+            val loaded = synchronized(lock) { beansByUrl.containsKey(url) }
+            if (!loaded) {
+                fetchAndRegister(url)
+            } else if (file != null && file.isFile &&
+                System.currentTimeMillis() - file.lastModified() > CACHE_STALE_MS
+            ) {
+                val staleUrl = url
+                Thread {
+                    try {
+                        fetchAndRegister(staleUrl)
+                    } catch (_: Exception) {
+                        // 后台刷新失败保留旧源，下次进页再试
+                    }
+                }.apply { isDaemon = true }.start()
+            }
+        }
+    }
+""", """    // [49v78] extra refresh background 刷新不阻塞调用方：缓存缺失与超 24 小时都走后台拉取（单飞＋失败负缓存），
+    // 进页/搜索/feed 不再同步等最长 15 秒乘订阅数；后台拉到后下一次取源表即生效，
+    // 失败保留旧源（缺失时该订阅暂无源，添加卡片显示未加载），负缓存期内不重复拉。
+    fun refresh() {
+        ensureCacheLoaded()
+        for (url in urls()) {
+            if (url.startsWith("local://")) continue // [49v68] 本地订阅只读缓存，不拉网刷新
+            val file = cacheFile(url)
+            val loaded = synchronized(lock) { beansByUrl.containsKey(url) }
+            val stale = file != null && file.isFile &&
+                System.currentTimeMillis() - file.lastModified() > CACHE_STALE_MS
+            if (!loaded || stale) fetchInBackground(url)
+        }
+    }
+
+    private fun fetchInBackground(url: String) {
+        val shouldStart = synchronized(lock) {
+            val failedAt = fetchFailedAt[url] ?: 0L
+            if (url in fetchInFlight) {
+                false
+            } else if (System.currentTimeMillis() - failedAt < NEGATIVE_CACHE_MS) {
+                false
+            } else {
+                fetchInFlight.add(url)
+                true
+            }
+        }
+        if (!shouldStart) return
+        Thread {
+            try {
+                if (!fetchAndRegister(url)) {
+                    synchronized(lock) { fetchFailedAt[url] = System.currentTimeMillis() }
+                } else {
+                    synchronized(lock) { fetchFailedAt.remove(url) }
+                }
+            } catch (_: Exception) {
+                synchronized(lock) { fetchFailedAt[url] = System.currentTimeMillis() }
+            } finally {
+                synchronized(lock) { fetchInFlight.remove(url) }
+            }
+        }.apply { isDaemon = true }.start()
+    }
+""", "extra refresh background")
+
+rep(EXTRA, """        if (!saveUrls(urls() + url)) {
+            return AddResult(false, 0, "保存失败，请重试")
+        }
+        writeCache(url, content)
+        synchronized(lock) {
+            beansByUrl[url] = parsed.first
+            cacheLoaded = true
+        }
+        return AddResult(true, parsed.first.size, "")
+""", """        if (!saveUrls(urls() + url)) {
+            return AddResult(false, 0, "保存失败，请重试")
+        }
+        // [49v78] extra add cache write truth 缓存写失败不报假成功：回滚 KV 并真实报错（冷启无缓存等于没添加）
+        if (!writeCache(url, content)) {
+            saveUrls(urls() - url)
+            return AddResult(false, 0, "保存失败，请重试")
+        }
+        synchronized(lock) {
+            beansByUrl[url] = parsed.first
+            cacheLoaded = true
+        }
+        return AddResult(true, parsed.first.size, "")
+""", "extra add cache write truth")
+
+rep(EXTRA, """    fun addLocal(nameRaw: String, content: String): AddResult {
+        if (content.isBlank()) {
+            return AddResult(false, 0, "文件是空的，请重新选择订阅文件")
+        }
+""", """    fun addLocal(nameRaw: String, content: String): AddResult {
+        if (content.isBlank()) {
+            return AddResult(false, 0, "文件是空的，请重新选择订阅文件")
+        }
+        if (content.length > MAX_CONTENT_CHARS) { // [49v78] extra local size cap 本地订阅体积上限
+            return AddResult(false, 0, "文件太大了，请选择订阅文件")
+        }
+""", "extra local size cap")
+
+rep(EXTRA, """        if (!saveUrls(urls() + key)) {
+            return AddResult(false, 0, "保存失败，请重试")
+        }
+        writeCache(key, content)
+        synchronized(lock) {
+            beansByUrl[key] = parsed.first
+            cacheLoaded = true
+        }
+        return AddResult(true, parsed.first.size, "")
+""", """        if (!saveUrls(urls() + key)) {
+            return AddResult(false, 0, "保存失败，请重试")
+        }
+        // [49v78] extra local cache write truth 本地订阅只有缓存一份，写失败回滚 KV 真实报错，不报假成功
+        if (!writeCache(key, content)) {
+            saveUrls(urls() - key)
+            return AddResult(false, 0, "保存失败，请重试")
+        }
+        synchronized(lock) {
+            beansByUrl[key] = parsed.first
+            cacheLoaded = true
+        }
+        return AddResult(true, parsed.first.size, "")
+""", "extra local cache write truth")
+
+rep(EXTRA, """    fun remove(url: String): Boolean {
+        if (!saveUrls(urls() - url)) return false
+        synchronized(lock) {
+            beansByUrl.remove(url)
+        }
+""", """    fun remove(url: String): Boolean {
+        if (!saveUrls(urls() - url)) return false
+        synchronized(lock) {
+            beansByUrl.remove(url)
+            fetchFailedAt.remove(url) // [49v78] extra remove clears negative 删订阅清负缓存，重新添加可立即拉取
+        }
+""", "extra remove clears negative")
+
+rep(EXTRA, """    private fun fetchAndRegister(url: String): Boolean {
+        val content = fetchContent(url) ?: return false
+        val parsed = parseBeans(content)
+        if (parsed.first.isEmpty()) return false
+        writeCache(url, content)
+        synchronized(lock) {
+            beansByUrl[url] = parsed.first
+        }
+        return true
+    }
+""", """    private fun fetchAndRegister(url: String): Boolean {
+        val content = fetchContent(url) ?: return false
+        val parsed = parseBeans(content)
+        if (parsed.first.isEmpty()) return false
+        // [49v78] extra fetch resurrect guard 注册前复查 KV：在途拉取期间被删的订阅不得写缓存/注册复活
+        if (url !in urls()) return false
+        writeCache(url, content)
+        synchronized(lock) {
+            if (url in urls()) beansByUrl[url] = parsed.first
+        }
+        return true
+    }
+""", "extra fetch resurrect guard")
+
+rep(EXTRA, """            val body = OkHttp.string(resolved.url, FETCH_TIMEOUT_MS)
+            if (body.isBlank()) return null
+""", """            val body = OkHttp.string(resolved.url, FETCH_TIMEOUT_MS)
+            if (body.isBlank()) return null
+            if (body.length > MAX_CONTENT_CHARS) return null // [49v78] extra fetch size cap 在线拉取体积上限
+""", "extra fetch size cap")
+
+rep(EXTRA, """    private fun writeCache(url: String, content: String) {
+        try {
+            val file = cacheFile(url) ?: return
+            file.parentFile?.mkdirs()
+            file.writeText(content, Charsets.UTF_8)
+        } catch (_: Exception) {
+            // 缓存写失败不拦添加（本次已注册可用，下次进页重新拉取）
+        }
+    }
+""", """    // [49v78] extra writeCache boolean 回 Boolean 供添加路径判真假成功；后台刷新路径忽略返回值（内存注册仍可用）。
+    private fun writeCache(url: String, content: String): Boolean {
+        return try {
+            val file = cacheFile(url) ?: return false
+            file.parentFile?.mkdirs()
+            file.writeText(content, Charsets.UTF_8)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+""", "extra writeCache boolean")
+
+bridge_text = load(BRIDGE)
+extra_text = load(EXTRA)
+for token in ["[49v78]", "isAdultEntry(sourceKey, title, sourceName)",
+              "isAdultEntry(key, item.name.orEmpty(), item.sourceName)",
+              "isAdultEntry(key, c.name.orEmpty(), resolveRawSourceName(key))",
+              "isAdultSource(bean)"]:
+    if token not in bridge_text:
+        fail("post-assert bridge missing " + token)
+for token in ["[49v78]", "fetchInBackground(url)", "NEGATIVE_CACHE_MS",
+              "MAX_CONTENT_CHARS", "if (url !in urls()) return false",
+              "private fun writeCache(url: String, content: String): Boolean"]:
+    if token not in extra_text:
+        fail("post-assert extra missing " + token)
+if "fetchAndRegister(url)\n            } else if" in extra_text:
+    fail("post-assert synchronous fetch remains")
+for key, text in texts.items():
+    if text.count("{") != text.count("}") or text.count("(") != text.count(")"):
+        fail("post-assert brackets unbalanced in " + key)
+for key, text in texts.items():
+    pathlib.Path(key).write_text(text, encoding="utf-8", newline=chr(10))
+print("[49v78] applied")
+PYEOF49V78
