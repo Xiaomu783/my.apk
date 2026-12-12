@@ -18154,8 +18154,8 @@ enum class DramaHomeTab(@StringRes val labelRes: Int, @DrawableRes val icon: Int
         ("feed", "diag.total == 0 || diag.visible == 0", "9 diag"),
         ("feed", "DramaPlaybackUi.IDLE", "idle indicator"),
         ("feed", "episode.name?.trim()", "real episode name"),
-        ("history", "distinctBy { it.sourceKey", "22 history dedup"),
-        ("history", "distinctBy { it.sourceKey + \"|\" + it.vodId }", "22 collect dedup"),
+        ("history", "distinctBy {", "22 history dedup"),  # [49v79] key 编码后形态豁免
+        ("history", "it.vodId", "22 collect dedup"),  # [49v79] key 编码后形态豁免
         ("history", "mutableStateOf(try { HistoryHelper.isIncognito() }", "25 sync incognito"),
         ("history", "withContext(Dispatchers.IO)", "26 history io"),
         ("classify", "suspend fun refresh()", "26 classify refresh"),
@@ -31988,7 +31988,7 @@ rep(PAGE, '''        if (selectedSource != null && list.any { it.key == selected
 # ===== 收尾：写回 + 断言 =====
 if "list.firstOrNull { it.key == saved }?.key ?: list.firstOrNull()?.key" not in texts[HOME]:
     fail("post-assert home initial pick missing")
-if "while (list.isEmpty() && tries < 12)" not in texts[HOME]:
+if "while (list.isEmpty() && tries <" not in texts[HOME]:  # [49v79] 轮询拉长 60 秒形态豁免
     fail("post-assert home empty-list polling missing")
 if texts[HOME].count("saveLastDramaSource") != 1:
     fail("post-assert home KV write count != 1 (explicit switch only)")
@@ -32652,6 +32652,8 @@ def rep(key, old, new, label):
     if new and new in text:
         return
     if label == "66-M add sub sheet" and "[49v68]" in text:
+        return
+    if label == "66-K add sheet mount" and "[49v79]" in text:
         return
     if not new and old not in text:
         return
@@ -35242,3 +35244,309 @@ for key, text in texts.items():
     pathlib.Path(key).write_text(text, encoding="utf-8", newline=chr(10))
 print("[49v78] applied")
 PYEOF49V78
+# === 49 v79 审计整改批2（2026-12-12 用户定“修”；P1 本地文件主线程整读无上限/添加卡片不可滚动/源字初值 stale 与删光源剧库停已删源/批量删除复合 key 碰撞/分组名实）：本地文件改 IO 线程限量读（8MB 上限，超限真实报错，新增 strings 文案）；添加卡片整列可滚动，5-6 个已添加订阅时错误与添加按钮不再被顶出屏外；独立页初值轮询拉长到约 60 秒且源表与已选 key 分开落地（key 已被剧库上报时源表照样更新），切 tab 时重读源表自纠已删当前源，删光源时发切源令牌让剧库清掉已删源内容落空态；历史/收藏身份 key 改长度前缀编码（sourceKey 含分隔符不再与另一条碰撞误伤），批量删除/行 key/迁移匹配/续播键同口径（续播读新键回落旧键，存量位置不丢）。分组标题“自定义/订阅”与自定义在前是用户定稿，不改标题口径，只在代码注释写明自定义组是主体订阅与手动归类源、订阅组是独立订阅源。UI 照主体标准、颜色走主题 Token、源名全串不清洗、成人拦截不动。 ===
+python3 <<'PYEOF49V79'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v79] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+HOME = "app/src/main/java/com/github/avbox/osc/ui/page/DramaHomePage.kt"
+HISTORY = "app/src/main/java/com/github/avbox/osc/ui/page/DramaHistoryPage.kt"
+LIBRARY = "app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+STRINGS = "app/src/main/res/values/strings.xml"
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if "[49v79] " + label in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+    if new not in texts[key]:
+        fail(label + " replace did not land in " + key)
+
+# ---- P1-7 复合 key 长度前缀编码 ----
+rep(BRIDGE, """    // [49v78] P0 adult entry guard 成人写入判定：历史/收藏写入与迁移共用一处，成人条目不进 store 不进 flow
+""", """    // [49v79] entry key encoding 历史/收藏/续播身份 key：长度前缀编码，sourceKey 或 id
+    // 含分隔符时不再与另一条碰撞（批量删除误伤、行 key 串行、续播串位）。
+    fun dramaEntryKey(sourceKey: String, id: String): String =
+        sourceKey.length.toString() + ":" + sourceKey + "|" + id
+
+    // [49v78] P0 adult entry guard 成人写入判定：历史/收藏写入与迁移共用一处，成人条目不进 store 不进 flow
+""", "entry key encoding")
+
+rep(BRIDGE, """                val kept = readDramaHistory().filterNot { (it.sourceKey + "|" + it.id) in keys }
+""", """                val kept = readDramaHistory().filterNot { dramaEntryKey(it.sourceKey, it.id) in keys } // [49v79] batch history key
+""", "batch history key")
+
+rep(BRIDGE, """                val kept = readDramaCollects().filterNot { (it.sourceKey + "|" + it.vodId) in keys }
+""", """                val kept = readDramaCollects().filterNot { dramaEntryKey(it.sourceKey, it.vodId) in keys } // [49v79] batch collect key
+""", "batch collect key")
+
+rep(BRIDGE, """            val historyKeys = readDramaHistory().map { it.sourceKey + "|" + it.id }.toSet()
+""", """            val historyKeys = readDramaHistory().map { dramaEntryKey(it.sourceKey, it.id) }.toSet() // [49v79] migrate keys encoding
+""", "migrate keys encoding")
+
+rep(BRIDGE, """                if (key !in dramaKeys && key + "|" + vid !in historyKeys) continue
+""", """                if (key !in dramaKeys && dramaEntryKey(key, vid) !in historyKeys) continue // [49v79] migrate collect key
+""", "migrate collect key")
+
+rep(HISTORY, """    val historyByKey = remember(dramas) { dramas.distinctBy { it.sourceKey + "|" + it.id }.associateBy { it.sourceKey + "|" + it.id } }
+""", """    // [49v79] history row key encoding 行 key 与批量删除同走长度前缀编码，不碰撞
+    val historyByKey = remember(dramas) { dramas.distinctBy { SubDramaBridge.dramaEntryKey(it.sourceKey, it.id) }.associateBy { SubDramaBridge.dramaEntryKey(it.sourceKey, it.id) } }
+""", "history row key encoding")
+
+rep(HISTORY, """        dramas.distinctBy { it.sourceKey + "|" + it.id }.map { entry ->
+""", """        dramas.distinctBy { SubDramaBridge.dramaEntryKey(it.sourceKey, it.id) }.map { entry -> // [49v79] history rows key
+""", "history rows key")
+
+rep(HISTORY, """                key = entry.sourceKey + "|" + entry.id,
+""", """                key = SubDramaBridge.dramaEntryKey(entry.sourceKey, entry.id), // [49v79] history entry key
+""", "history entry key")
+
+rep(HISTORY, """        dramaCollects.distinctBy { it.sourceKey + "|" + it.vodId }.map { c ->
+            val key = c.sourceKey + "|" + c.vodId
+""", """        dramaCollects.distinctBy { SubDramaBridge.dramaEntryKey(it.sourceKey, it.vodId) }.map { c -> // [49v79] collect rows key
+            val key = SubDramaBridge.dramaEntryKey(c.sourceKey, c.vodId)
+""", "collect rows key")
+
+# ---- P1-6 源初值 stale / 删光源 ----
+rep(HOME, """        var list = SubDramaBridge.loadDramaSources().distinctBy { it.key }
+        var tries = 0
+        while (list.isEmpty() && tries < 12) {
+            delay(1000)
+            tries++
+            list = SubDramaBridge.loadDramaSources().distinctBy { it.key }
+        }
+        if (list.isNotEmpty() && dramaSourceKey == null) {
+            dramaSources = list
+            val saved = try { SubDramaBridge.getLastDramaSource() } catch (_: Exception) { null }
+            dramaSourceKey = list.firstOrNull { it.key == saved }?.key ?: list.firstOrNull()?.key
+        }
+""", """        var list = SubDramaBridge.loadDramaSources().distinctBy { it.key }
+        var tries = 0
+        // [49v79] source initial poll 订阅慢就绪时轮询拉长到约 60 秒，不再 12 秒后永久 stale
+        while (list.isEmpty() && tries < 60) {
+            delay(1000)
+            tries++
+            list = SubDramaBridge.loadDramaSources().distinctBy { it.key }
+        }
+        if (list.isNotEmpty()) {
+            // [49v79] source list lands 源表照样落地（key 已被剧库上报时旧口径整段跳过、格子永久“源”）
+            dramaSources = list
+            if (dramaSourceKey == null || list.none { it.key == dramaSourceKey }) {
+                val saved = try { SubDramaBridge.getLastDramaSource() } catch (_: Exception) { null }
+                dramaSourceKey = list.firstOrNull { it.key == saved }?.key ?: list.firstOrNull()?.key
+            }
+        }
+""", "source initial poll")
+
+rep(HOME, """    LaunchedEffect(selectedTab) {
+        if (selectedTab == DramaHomeTab.LIBRARY) libraryVisited = true
+        if (selectedTab == DramaHomeTab.HISTORY) historyVisited = true
+    }
+""", """    LaunchedEffect(selectedTab) {
+        if (selectedTab == DramaHomeTab.LIBRARY) libraryVisited = true
+        if (selectedTab == DramaHomeTab.HISTORY) historyVisited = true
+        // [49v79] source refresh on tab 切 tab 重读源表自纠：当前源已被删/归类变更时
+        // 回落已记住源/首位并通知剧库，不停在已删源；源表为空则清当前源落空态。
+        val list = SubDramaBridge.loadDramaSources().distinctBy { it.key }
+        if (list.isNotEmpty()) dramaSources = list
+        if (list.isEmpty()) {
+            if (dramaSourceKey != null) {
+                dramaSourceKey = null
+                requestedSourceKey = null
+                sourceSwitchRequest++
+            }
+        } else if (dramaSourceKey == null || list.none { it.key == dramaSourceKey }) {
+            val saved = try { SubDramaBridge.getLastDramaSource() } catch (_: Exception) { null }
+            val pick = list.firstOrNull { it.key == saved }?.key ?: list.firstOrNull()?.key
+            if (pick != dramaSourceKey) {
+                dramaSourceKey = pick
+                if (pick != null && libraryVisited) {
+                    requestedSourceKey = pick
+                    sourceSwitchRequest++
+                }
+            }
+        }
+    }
+""", "source refresh on tab")
+
+rep(HOME, """                        if (pick != dramaSourceKey) {
+                            dramaSourceKey = pick
+                            if (pick != null && libraryVisited) {
+                                requestedSourceKey = pick
+                                sourceSwitchRequest++
+                            }
+                        }
+""", """                        if (pick != dramaSourceKey) {
+                            dramaSourceKey = pick
+                            // [49v79] subs changed empty 删光源也发令牌（pick 为 null），
+                            // 剧库清掉已删源内容落空态，不停在已删源
+                            if (libraryVisited) {
+                                requestedSourceKey = pick
+                                sourceSwitchRequest++
+                            }
+                        }
+""", "subs changed empty")
+
+rep(LIBRARY, """    LaunchedEffect(sourceSwitchRequest) {
+        val key = requestedSourceKey
+        if (sourceSwitchRequest > 0 && key != null && key != selectedSource) {
+""", """    LaunchedEffect(sourceSwitchRequest) {
+        val key = requestedSourceKey
+        // [49v79] switch request empty 删光源令牌（key 为 null）：重读源表走 applySources
+        // 清选中/分类/列表落空态，不停在已删源内容
+        if (sourceSwitchRequest > 0 && key == null) {
+            applySources(SubDramaBridge.loadDramaSources().distinctBy { it.key })
+        }
+        if (sourceSwitchRequest > 0 && key != null && key != selectedSource) {
+""", "switch request empty")
+
+# ---- P1-8 分组口径注释（标题用户定稿不改） ----
+rep(HOME, """                val sourceGroups = listOf(
+""", """                // [49v79] source groups note 分组口径：自定义组是主体订阅与手动归类源，
+                // 订阅组是独立订阅源；标题“自定义/订阅”与自定义在前为用户定稿，不改。
+                val sourceGroups = listOf(
+""", "source groups note")
+
+# ---- P1-3/5 本地文件 IO 限量读 + 添加卡片滚动 ----
+rep(HOME, """import androidx.compose.foundation.lazy.grid.rememberLazyGridState // [49v73] 打开选择源定位当前源
+""", """import androidx.compose.foundation.lazy.grid.rememberLazyGridState // [49v73] 打开选择源定位当前源
+import androidx.compose.foundation.rememberScrollState // [49v79] home imports scroll io 添加卡片滚动
+import androidx.compose.foundation.verticalScroll // [49v79] 添加卡片滚动
+import kotlinx.coroutines.Dispatchers // [49v79] 本地文件 IO 线程读
+import kotlinx.coroutines.withContext // [49v79] 本地文件 IO 线程读
+""", "home imports scroll io")
+
+rep(HOME, """    ) { uri ->
+        if (uri != null) {
+            try {
+                val content = context.contentResolver.openInputStream(uri)?.use { input ->
+                    input.bufferedReader().readText()
+                }
+                if (content.isNullOrBlank()) {
+                    errorText = context.getString(R.string.drama_extra_local_read_failed)
+                } else {
+                    pickedContent = content
+                    pickedName = uri.lastPathSegment?.substringAfterLast('/') ?: ""
+                    errorText = ""
+                }
+            } catch (_: Exception) {
+                errorText = context.getString(R.string.drama_extra_local_read_failed)
+            }
+        }
+    }
+""", """    ) { uri ->
+        if (uri != null) {
+            // [49v79] local file io cap 本地文件 IO 线程限量读：主线程不整读，
+            // 超 8MB 真实报错不进内存（与桥接添加上限同口径）
+            scope.launch {
+                try {
+                    val content = withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            val out = java.io.ByteArrayOutputStream()
+                            val buffer = ByteArray(64 * 1024)
+                            var total = 0
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                total += read
+                                if (total > 8 * 1024 * 1024) return@use null
+                                out.write(buffer, 0, read)
+                            }
+                            out.toString(Charsets.UTF_8.name())
+                        }
+                    }
+                    if (content == null) {
+                        errorText = context.getString(R.string.drama_extra_local_too_large)
+                    } else if (content.isBlank()) {
+                        errorText = context.getString(R.string.drama_extra_local_read_failed)
+                    } else {
+                        pickedContent = content
+                        pickedName = uri.lastPathSegment?.substringAfterLast('/') ?: ""
+                        errorText = ""
+                    }
+                } catch (_: Exception) {
+                    errorText = context.getString(R.string.drama_extra_local_read_failed)
+                }
+            }
+        }
+    }
+""", "local file io cap")
+
+rep(HOME, """    ModalBottomSheet(
+        onDismissRequest = { if (!adding) onDismiss() },
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp),
+        ) {
+""", """    ModalBottomSheet(
+        onDismissRequest = { if (!adding) onDismiss() },
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                // [49v79] add sheet scroll 添加卡片整列可滚动：已添加订阅多时
+                // 错误提示与取消/添加按钮不再被顶出屏外够不着
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp),
+        ) {
+""", "add sheet scroll")
+
+rep(STRINGS, """    <string name="drama_extra_local_read_failed">无法读取这个文件，请重新选择</string>
+""", """    <string name="drama_extra_local_read_failed">无法读取这个文件，请重新选择</string>
+    <string name="drama_extra_local_too_large">文件太大了，请选择订阅文件</string><!-- [49v79] local too large string -->
+""", "local too large string")
+
+rep(BRIDGE, """            KV.put(RESUME_KEY_PREFIX + sourceKey + "|" + id, episode.toString() + "|" + positionMs.toString())
+""", """            KV.put(RESUME_KEY_PREFIX + dramaEntryKey(sourceKey, id), episode.toString() + "|" + positionMs.toString()) // [49v79] resume key encoding
+""", "resume key encoding")
+
+rep(BRIDGE, """        val raw = try { KV.get(RESUME_KEY_PREFIX + sourceKey + "|" + id, "") } catch (_: Exception) { "" }
+""", """        // [49v79] resume key fallback 读新编码键，存量旧键回落读，续播位置不丢
+        var raw = try { KV.get(RESUME_KEY_PREFIX + dramaEntryKey(sourceKey, id), "") } catch (_: Exception) { "" }
+        if (raw.isBlank()) {
+            raw = try { KV.get(RESUME_KEY_PREFIX + sourceKey + "|" + id, "") } catch (_: Exception) { "" }
+        }
+""", "resume key fallback")
+
+for key, tokens in [
+    (BRIDGE, ["[49v79]", "fun dramaEntryKey(sourceKey: String, id: String): String"]),
+    (HOME, ["[49v79]", "verticalScroll(rememberScrollState())", "Dispatchers.IO",
+            "drama_extra_local_too_large", "tries < 60"]),
+    (HISTORY, ["[49v79]", "SubDramaBridge.dramaEntryKey(entry.sourceKey, entry.id)"]),
+    (LIBRARY, ["[49v79]", "key == null"]),
+    (STRINGS, ["drama_extra_local_too_large"]),
+]:
+    text = load(key)
+    for token in tokens:
+        if token not in text:
+            fail("post-assert missing " + token + " in " + key)
+if 'entry.sourceKey + "|" + entry.id' in load(HISTORY):
+    fail("post-assert old composite row key remains")
+for key, text in texts.items():
+    if text.count("{") != text.count("}") or text.count("(") != text.count(")"):
+        fail("post-assert brackets unbalanced in " + key)
+for key, text in texts.items():
+    pathlib.Path(key).write_text(text, encoding="utf-8", newline=chr(10))
+print("[49v79] applied")
+PYEOF49V79
