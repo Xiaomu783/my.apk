@@ -38756,3 +38756,37 @@ for token in ["[49v88] deep page random", "[49v88] recent titles",
 p.write_text(text, encoding="utf-8")
 print("[49v88] applied")
 PYEOF49V88
+
+# === 49 v89 构建红修：applySources 本地函数前向引用（CI ShortDramaPage.kt:434 Unresolved reference 'applySources'）===
+# v79 在 LaunchedEffect(sourceSwitchRequest) 里调用 applySources，但其本地函数定义在该 effect 之后；
+# Kotlin 本地函数不允许前向引用。把 applySources 定义整块移到该 effect 之前，逻辑一字不动。
+python3 - <<'PYEOF49V89'
+import pathlib, sys
+p = pathlib.Path("app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt")
+if not p.exists():
+    print("[49v89] FAIL target missing", file=sys.stderr); sys.exit(1)
+text = p.read_text(encoding="utf-8")
+if "[49v89] applySources hoisted" in text:
+    print("[49v89] already applied"); sys.exit(0)
+start_anchor = "    // [49v40] 31/32 源列表落地统一口径"
+end_anchor = "    // [49v2] 归类 Dialog 关掉后重载源列表"
+call_anchor = "    LaunchedEffect(sourceSwitchRequest) {"
+for a in (start_anchor, end_anchor, call_anchor):
+    if text.count(a) != 1:
+        print("[49v89] FAIL anchor count", a, text.count(a), file=sys.stderr); sys.exit(1)
+s = text.index(start_anchor); e = text.index(end_anchor); c = text.index(call_anchor)
+if not (c < s < e):
+    print("[49v89] FAIL unexpected order", c, s, e, file=sys.stderr); sys.exit(1)
+block = text[s:e]
+if "fun applySources(list: List<SubDramaBridge.SubSource>)" not in block:
+    print("[49v89] FAIL block missing applySources", file=sys.stderr); sys.exit(1)
+rest = text[:s] + text[e:]
+c2 = rest.index(call_anchor)
+moved = "    // [49v89] applySources hoisted 定义移到调用 effect 之前（本地函数禁前向引用）\n" + block
+text = rest[:c2] + moved + rest[c2:]
+# 后验：定义必须在调用之前
+if text.index("fun applySources(") > text.index("applySources(SubDramaBridge.loadDramaSources()"):
+    print("[49v89] FAIL still forward reference", file=sys.stderr); sys.exit(1)
+p.write_text(text, encoding="utf-8")
+print("[49v89] applied")
+PYEOF49V89
