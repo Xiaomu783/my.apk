@@ -38585,3 +38585,174 @@ for key, text in texts.items():
     pathlib.Path(key).write_text(text, encoding="utf-8", newline=chr(10))
 print("[49v87] applied")
 PYEOF49V87
+
+# === 49 v88 推荐不老几部：分类深处随机翻页+跨会话最近剧名降权+每源上限收紧 ===
+python3 <<'PYEOF49V88'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v88] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+p = pathlib.Path(BRIDGE)
+if not p.is_file():
+    fail("missing " + BRIDGE)
+text = p.read_text(encoding="utf-8")
+
+def rep(old, new, label):
+    global text
+    if "[49v88] " + label in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1")
+    text = text.replace(old, new, 1)
+    if new not in text:
+        fail(label + " replace did not land")
+
+# 1) 每源上限 12->8，溢出池更快轮到新源/续供深页
+rep(
+    "    private const val FEED_PER_SOURCE_LIMIT = 12 // [49v77] 每源上限 24->12：溢出池不被头窗少数源占满，续拉更快轮到新源；深度靠随机续供页补",
+    "    private const val FEED_PER_SOURCE_LIMIT = 8 // [49v77][49v88] per source limit 每源上限 12->8，池不被少数源头部占满，续拉更快进分类深页",
+    "per source limit",
+)
+
+# 2) 分类随机翻页深抽：不再固定第1页，1..6页随机，空/错回落第1页
+rep(
+    """                    recordFeedCategoryAttempt(gen, fingerprint, src.key, cls.id, 1) // [49v42]
+                    val result = categoryResult(src.key, cls.id, 1, emptyMap(), 2500L) // [49v80] slow source category timeout
+                    recordFeedCategoryOutcome(
+                        gen, fingerprint, src.key, cls.id, 1,
+                        result.error, result.items.isEmpty(), false
+                    ) // [49v42]""",
+    """                    val deepPage = (1..6).random() // [49v88] deep page random 分类深处随机翻页，不只第一页头部
+                    recordFeedCategoryAttempt(gen, fingerprint, src.key, cls.id, deepPage) // [49v42]
+                    var result = categoryResult(src.key, cls.id, deepPage, emptyMap(), 2500L) // [49v80] slow source category timeout
+                    recordFeedCategoryOutcome(
+                        gen, fingerprint, src.key, cls.id, deepPage,
+                        result.error, result.items.isEmpty(), false
+                    ) // [49v42]
+                    if (deepPage > 1 && (result.error != DramaError.NONE || result.items.isEmpty())) {
+                        recordFeedCategoryAttempt(gen, fingerprint, src.key, cls.id, 1) // [49v88] deep page fallback 深页空回落第一页不丢量
+                        result = categoryResult(src.key, cls.id, 1, emptyMap(), 2500L)
+                        recordFeedCategoryOutcome(
+                            gen, fingerprint, src.key, cls.id, 1,
+                            result.error, result.items.isEmpty(), false
+                        )
+                    }""",
+    "deep page random",
+)
+
+# 3) 跨会话最近剧名记忆（KV 持久，归一化剧名，cap 90）
+rep(
+    """    private fun rotatedFeedOrder(sources: List<SubSource>): List<SubSource> =
+        // [49v87] feed order plain 推荐轮换只主体源打乱（每代次换种子口径不变）
+        sources.shuffled()""",
+    """    private fun rotatedFeedOrder(sources: List<SubSource>): List<SubSource> =
+        // [49v87] feed order plain 推荐轮换只主体源打乱（每代次换种子口径不变）
+        sources.shuffled()
+
+    // [49v88] recent titles 跨会话最近推荐剧名：进过推荐批的归一化剧名记 KV（cap 90），
+    // 下次进页/换一批时降权沉池尾，新剧优先；池里只剩最近剧时照常出，不饿死。
+    private val feedRecentTitles = ArrayDeque<String>()
+    private var feedRecentLoaded = false
+    private fun loadFeedRecentLocked() {
+        if (feedRecentLoaded) return
+        feedRecentLoaded = true
+        val raw = try { KV.get("drama_feed_recent_titles", "") } catch (_: Exception) { "" }
+        raw.split("\\n").filter { it.isNotEmpty() }.takeLast(90)
+            .forEach { feedRecentTitles.addLast(it) }
+    }
+    private fun isRecentFeedTitle(item: DramaItem): Boolean = synchronized(feedOverflowLock) {
+        loadFeedRecentLocked()
+        val key = normalizeTitle(item.title)
+        key.isNotEmpty() && key in feedRecentTitles
+    }
+    private fun rememberFeedTitle(item: DramaItem) {
+        synchronized(feedOverflowLock) {
+            loadFeedRecentLocked()
+            val key = normalizeTitle(item.title)
+            if (key.isEmpty()) return
+            feedRecentTitles.remove(key)
+            feedRecentTitles.addLast(key)
+            while (feedRecentTitles.size > 90) feedRecentTitles.removeFirst()
+            try {
+                KV.put("drama_feed_recent_titles", feedRecentTitles.joinToString("\\n"))
+            } catch (_: Exception) {
+            }
+        }
+    }""",
+    "recent titles",
+)
+
+# 4) acceptToOut 记最近剧名
+rep(
+    """            fun acceptToOut(item: DramaItem): Boolean {
+                val count = acceptedBySource[item.sourceKey] ?: 0
+                if (count >= perSourceBatchCap) return false
+                acceptedBySource[item.sourceKey] = count + 1
+                out.add(item)
+                return true
+            }""",
+    """            fun acceptToOut(item: DramaItem): Boolean {
+                val count = acceptedBySource[item.sourceKey] ?: 0
+                if (count >= perSourceBatchCap) return false
+                acceptedBySource[item.sourceKey] = count + 1
+                out.add(item)
+                rememberFeedTitle(item) // [49v88] remember accepted 进批即记最近，下次降权
+                return true
+            }""",
+    "remember accepted",
+)
+
+# 5) drain 降权：最近剧轮转池尾，新剧先出；轮转耗尽照常接受
+rep(
+    """                            val item = feedOverflow.removeFirst()
+                            if ((acceptedBySource[item.sourceKey] ?: 0) >= perSourceBatchCap) {
+                                feedOverflow.addLast(item)
+                                rotations++
+                                continue
+                            }""",
+    """                            val item = feedOverflow.removeFirst()
+                            if ((acceptedBySource[item.sourceKey] ?: 0) >= perSourceBatchCap ||
+                                (isRecentFeedTitle(item) && rotations < poolAtStart) // [49v88] drain recent demote 最近剧沉池尾
+                            ) {
+                                feedOverflow.addLast(item)
+                                rotations++
+                                continue
+                            }""",
+    "drain recent demote",
+)
+
+# 6) 窗内最近剧不进首批、入池尾等新剧
+rep(
+    """                                    if (isNew) {
+                                        // [49v80] window source cap 窗内按源封顶，超额入池
+                                        if (!acceptToOut(item)) {""",
+    """                                    if (isNew) {
+                                        // [49v80] window source cap 窗内按源封顶，超额入池
+                                        // [49v88] window recent demote 最近剧不占本批，入池尾
+                                        if (isRecentFeedTitle(item) || !acceptToOut(item)) {""",
+    "window recent demote",
+)
+
+# 7) 收尾 drain：源/续供走完仍不够时吃池（最近剧此时才出，不饿死）
+rep(
+    """            out.shuffle()
+            // [49v42] 游标轮次编码（见 nextIndexNow），hasMore 含供给口径。""",
+    """            if (out.size < limit) drainOverflow() // [49v88] final drain 收尾吃池，最近剧兜底出不饿死
+            out.shuffle()
+            // [49v42] 游标轮次编码（见 nextIndexNow），hasMore 含供给口径。""",
+    "final drain",
+)
+
+for token in ["[49v88] deep page random", "[49v88] recent titles",
+              "[49v88] drain recent demote", "[49v88] final drain",
+              "drama_feed_recent_titles", "(1..6).random()",
+              "FEED_PER_SOURCE_LIMIT = 8"]:
+    if token not in text:
+        fail("post-assert missing " + token)
+p.write_text(text, encoding="utf-8")
+print("[49v88] applied")
+PYEOF49V88
