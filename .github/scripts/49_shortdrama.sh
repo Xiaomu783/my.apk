@@ -39036,3 +39036,223 @@ for good in ["[49v91] rescue gate", "rescueExplicitLong", "rescueEpisodeMax >= 4
         print("[49v91] FAIL missing", good, file=sys.stderr); sys.exit(1)
 print("[49v91] applied")
 PYEOF49V91
+
+# === 49 v92 推荐池饿死与降权整改（2026-12-12 再检查 P0+P1-4/5/6）：P0 drain 最近剧条件恒真（rotations<poolAtStart 与循环守卫同式）池只剩最近剧时永远 drain 不出、append 空批 hasMore=true、VM 空批游标推进不计连击无延迟热循环。drain 改三阶段：非最近+按源封顶→最近+封顶→本批全空才破封顶兜底，池有货必出。续供 refill 同走最近降权（最近剧入池不占本批，最终 drain 兜底）。进批即记最近改滑到当前页才记（后台预拉 30 部没滑到不再全记 90 上限）。深页回落串行最坏 5 秒超首批窗 3.5 秒：深页尝试 1.2 秒、只对快速空页回落第 1 页（2 秒）、超时不串行回落；深页概率加权（第 1 页 3/8）；maxPage 空页收紧后边界页成功逐步恢复。VM 空批 hasMore 加 800ms 退避防热循环。成人/tier/源名口径不动。 ===
+python3 - <<'PYEOF49V92'
+import pathlib, sys
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+VM = "app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt"
+texts = {}
+def load(k):
+    if k not in texts:
+        p = pathlib.Path(k)
+        if not p.is_file():
+            print("[49v92] FAIL missing " + k, file=sys.stderr); sys.exit(1)
+        texts[k] = p.read_text(encoding="utf-8")
+    return texts[k]
+def rep(k, old, new, label):
+    t = load(k)
+    if "[49v92] " + label in t:
+        return
+    if t.count(old) != 1:
+        print("[49v92] FAIL anchor " + label + " count=" + str(t.count(old)), file=sys.stderr); sys.exit(1)
+    texts[k] = t.replace(old, new, 1)
+
+# 92-A acceptToOut: force 参数 + 不再进批即记
+rep(BRIDGE, """            fun acceptToOut(item: DramaItem): Boolean {
+                val count = acceptedBySource[item.sourceKey] ?: 0
+                if (count >= perSourceBatchCap) return false
+                acceptedBySource[item.sourceKey] = count + 1
+                out.add(item)
+                rememberFeedTitle(item) // [49v88] remember accepted 进批即记最近，下次降权
+                return true
+            }""",
+"""            fun acceptToOut(item: DramaItem, force: Boolean = false): Boolean { // [49v92] accept force drain 兜底破封顶
+                val count = acceptedBySource[item.sourceKey] ?: 0
+                if (!force && count >= perSourceBatchCap) return false
+                acceptedBySource[item.sourceKey] = count + 1
+                out.add(item)
+                // [49v92] remember on view 不再进批即记：滑到当前页才记最近（VM syncCurrentPageState）
+                return true
+            }""", "accept force")
+
+# 92-B remember 改公开按剧名（VM 滑到才记）
+rep(BRIDGE, """    private fun rememberFeedTitle(item: DramaItem) {
+        synchronized(feedOverflowLock) {
+            loadFeedRecentLocked()
+            val key = normalizeTitle(item.title)""",
+"""    // [49v92] remember on view 滑到当前页才记最近：后台预拉/进批未滑到的不记，
+    // 90 上限只装真正看过的，下次降权不误伤没看过的剧。
+    fun rememberFeedTitleByName(title: String) {
+        synchronized(feedOverflowLock) {
+            loadFeedRecentLocked()
+            val key = normalizeTitle(title)""", "remember on view")
+
+# 92-C drain 三阶段（P0）
+rep(BRIDGE, """                        var removedAny = false
+                        // [49v80] drain source cap drain 同按源封顶，超额轮转回池尾不丢不死循环
+                        var rotations = 0
+                        val poolAtStart = feedOverflow.size
+                        while (out.size < limit && feedOverflow.isNotEmpty() && rotations < poolAtStart) {
+                            val item = feedOverflow.removeFirst()
+                            if ((acceptedBySource[item.sourceKey] ?: 0) >= perSourceBatchCap ||
+                                (isRecentFeedTitle(item) && rotations < poolAtStart) // [49v88] drain recent demote 最近剧沉池尾
+                            ) {
+                                feedOverflow.addLast(item)
+                                rotations++
+                                continue
+                            }
+                            removedAny = true
+                            // [49v38] seen 只在 feedOverflowLock 内写（前台/后台/drain 同锁）。
+                            // [49v42] seen 会话级后池中剧入池时已标记，drain 无条件
+                            // 取出（取消回池头的剧同理），只补标记不判重复丢弃。
+                            markSeen(item) // [49v77] 补标记走双键去重，返回值不判丢弃（入池时已标记）
+                            acceptToOut(item)
+                        }""",
+"""                        // [49v92] drain phases 三阶段防饿死：旧条件 isRecent&&rotations<poolAtStart
+                        // 与循环守卫同式恒真，池只剩最近剧时永远 drain 不出、append 空批
+                        // hasMore=true 热循环。阶段一非最近+封顶、阶段二最近+封顶（降权
+                        // 只排序不饿死）、阶段三本批全空才破封顶兜底（池有货必出）。
+                        val pool = feedOverflow.toList()
+                        feedOverflow.clear()
+                        val rest = pool.toMutableList()
+                        val taken = mutableListOf<DramaItem>()
+                        fun drainPhase(allowRecent: Boolean, respectCap: Boolean) {
+                            val iter = rest.iterator()
+                            while (iter.hasNext() && out.size + taken.size < limit) {
+                                val item = iter.next()
+                                if (!allowRecent && isRecentFeedTitle(item)) continue
+                                if (respectCap) {
+                                    val inBatch = (acceptedBySource[item.sourceKey] ?: 0) +
+                                        taken.count { it.sourceKey == item.sourceKey }
+                                    if (inBatch >= perSourceBatchCap) continue
+                                }
+                                iter.remove()
+                                taken.add(item)
+                            }
+                        }
+                        drainPhase(allowRecent = false, respectCap = true)
+                        if (out.size + taken.size < limit) drainPhase(allowRecent = true, respectCap = true)
+                        if (out.isEmpty() && taken.isEmpty()) drainPhase(allowRecent = true, respectCap = false)
+                        for (item in rest) feedOverflow.addLast(item)
+                        var removedAny = false
+                        for (item in taken) {
+                            removedAny = true
+                            // [49v38] seen 只在 feedOverflowLock 内写（前台/后台/drain 同锁）。
+                            markSeen(item) // [49v77] 补标记走双键去重，返回值不判丢弃（入池时已标记）
+                            acceptToOut(item, force = true)
+                        }""", "drain phases")
+
+# 92-D refill 最近降权
+rep(BRIDGE, """                            var index = 0
+                            while (index < newItems.size && out.size < limit &&
+                                index < FEED_REFILL_PER_TASK_TAKE &&
+                                acceptToOut(newItems[index]) // [49v80] refill source cap
+                            ) {
+                                index++
+                            }
+                            if (index < newItems.size) {
+                                synchronized(feedOverflowLock) {
+                                    if (feedOverflowGen == gen &&
+                                        feedOverflowFingerprint == fingerprint
+                                    ) {
+                                        while (index < newItems.size) {
+                                            feedOverflow.addLast(newItems[index])
+                                            index++
+                                        }
+                                    }
+                                }
+                            }""",
+"""                            // [49v92] refill recent demote 续供同走最近降权：最近剧排后入池
+                            // 不占本批，最终 drain 阶段二兜底出，不饿死。
+                            val ordered = newItems.sortedBy {
+                                if (isRecentFeedTitle(it)) 1 else 0
+                            }
+                            var index = 0
+                            var acceptedHere = 0
+                            while (index < ordered.size && out.size < limit &&
+                                acceptedHere < FEED_REFILL_PER_TASK_TAKE &&
+                                !isRecentFeedTitle(ordered[index]) &&
+                                acceptToOut(ordered[index]) // [49v80] refill source cap
+                            ) {
+                                index++
+                                acceptedHere++
+                            }
+                            if (index < ordered.size) {
+                                synchronized(feedOverflowLock) {
+                                    if (feedOverflowGen == gen &&
+                                        feedOverflowFingerprint == fingerprint
+                                    ) {
+                                        while (index < ordered.size) {
+                                            feedOverflow.addLast(ordered[index])
+                                            index++
+                                        }
+                                    }
+                                }
+                            }""", "refill recent demote")
+
+# 92-E 深页预算与概率
+rep(BRIDGE, """                    val deepPage = (1..6).random() // [49v88] deep page random 分类深处随机翻页，不只第一页头部
+                    recordFeedCategoryAttempt(gen, fingerprint, src.key, cls.id, deepPage) // [49v42]
+                    var result = categoryResult(src.key, cls.id, deepPage, emptyMap(), 2500L) // [49v80] slow source category timeout
+                    recordFeedCategoryOutcome(
+                        gen, fingerprint, src.key, cls.id, deepPage,
+                        result.error, result.items.isEmpty(), false
+                    ) // [49v42]
+                    if (deepPage > 1 && (result.error != DramaError.NONE || result.items.isEmpty())) {
+                        recordFeedCategoryAttempt(gen, fingerprint, src.key, cls.id, 1) // [49v88] deep page fallback 深页空回落第一页不丢量
+                        result = categoryResult(src.key, cls.id, 1, emptyMap(), 2500L)""",
+"""                    // [49v92] deep page weighted 深页概率加权：第 1 页 3/8、深处 2..6 页 5/8，
+                    // 不再均匀 1/6 才抽到头部；深页尝试 1.2 秒，只对快速空页串行回落
+                    // 第 1 页（2 秒），超时/报错不回落——串行最坏 3.2 秒不超首批窗 3.5 秒
+                    // （旧 2.5+2.5=5 秒必超窗，深页源首批永远赶不上）。
+                    val deepPage = listOf(1, 1, 1, 2, 3, 4, 5, 6).random()
+                    recordFeedCategoryAttempt(gen, fingerprint, src.key, cls.id, deepPage) // [49v42]
+                    var result = categoryResult(src.key, cls.id, deepPage, emptyMap(), 1200L)
+                    recordFeedCategoryOutcome(
+                        gen, fingerprint, src.key, cls.id, deepPage,
+                        result.error, result.items.isEmpty(), false
+                    ) // [49v42]
+                    if (deepPage > 1 && result.error == DramaError.NONE && result.items.isEmpty()) {
+                        recordFeedCategoryAttempt(gen, fingerprint, src.key, cls.id, 1) // [49v88] deep page fallback 深页空回落第一页不丢量
+                        result = categoryResult(src.key, cls.id, 1, emptyMap(), 2000L)""", "deep page weighted")
+
+# 92-F maxPage 恢复
+rep(BRIDGE, """                    else -> cursor.badStreak = 0""",
+"""                    else -> {
+                        cursor.badStreak = 0
+                        // [49v92] max page restore 空页收紧不永久：边界页成功逐步放宽
+                        // 一页（瞬时空页误收紧可恢复；已试页不重抽，供给仍收敛）。
+                        if (page >= cursor.maxPage && cursor.maxPage < FEED_MAX_PAGE) {
+                            cursor.maxPage++
+                        }
+                    }""", "max page restore")
+
+# 92-G VM 滑到才记
+rep(VM, """        currentVod = page.vod
+        currentSourceKey = page.vod.sourceKey ?: \"\"""",
+"""        currentVod = page.vod
+        // [49v92] remember on view 真正滑到当前页才记最近（单剧模式不记推荐降权）
+        if (!_singleDramaMode.value) {
+            SubDramaBridge.rememberFeedTitleByName(page.vod.name.orEmpty())
+        }
+        currentSourceKey = page.vod.sourceKey ?: \"\"""", "remember on view")
+
+# 92-H VM 空批退避
+rep(VM, """                } else {
+                    appendEmptyStreak = 0
+                }
+                maybeFinishLoading()""",
+"""                } else {
+                    appendEmptyStreak = 0
+                    // [49v92] empty batch backoff 空批但 hasMore 加退避，残余空转路径不热循环
+                    if (more.items.isEmpty() && more.hasMore && needMorePages()) delay(800L)
+                }
+                maybeFinishLoading()""", "empty batch backoff")
+
+for k, t in texts.items():
+    if t.count("{") != t.count("}"):
+        print("[49v92] FAIL brace balance " + k, file=sys.stderr); sys.exit(1)
+    pathlib.Path(k).write_text(t, encoding="utf-8")
+print("[49v92] applied")
+PYEOF49V92
