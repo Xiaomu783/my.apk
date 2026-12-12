@@ -30489,6 +30489,9 @@ def rep(key, old, new, label):
     # [49v61] 短路：v61 C6a 已把格内 currentSource 改为不回落首源，v59 的 new 文本在 v61 态下已不存在；v61 态跳过本 rep，fresh 树上无 v61 标记仍全量跑。
     if label == "59 home middle source cell" and "[49v61]" in text:
         return
+    # [49v66] 短路：v66 在选择器调用里加了 onAddSource；v66 态跳过本 rep，fresh 树上无 v66 标记仍全量跑。
+    if label == "59 home sheet call" and "[49v66]" in text:
+        return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
     texts[key] = text.replace(old, new, 1)
@@ -31890,6 +31893,9 @@ def rep(key, old, new, label):
     text = load(key)
     if new in text:
         return
+    # [49v66] 短路：v66 在本 rep 写的初值 effect 里加了 refreshExtraSources()；v66 态跳过本 rep，fresh 树上无 v66 标记仍全量跑。
+    if label == "64-C home initial pick" and "[49v66]" in text:
+        return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
     texts[key] = text.replace(old, new, 1)
@@ -32618,3 +32624,1062 @@ for key, text in texts.items():
 
 print("[49v65] v65 block applied")
 PYEOF49V65
+
+# === 49 v66 短剧独立订阅（2026-12-12 用户定稿效果图：选择源卡片标题行右上角 + 入口，点 + 弹添加短剧订阅卡片——填链接输入框／或选预置公开订阅／取消／添加；添加的源只进短剧页、不进主体影视订阅；搜索时独立源结果放前面、独立源不过电视剧 veto；补充口径：没加独立源时搜索逻辑/排序/veto 与现在完全一致零变化，加了源才独立优先）：独立订阅注册表放 api 包新文件 DramaExtraSources（KV 存订阅链接列表 drama_extra_subs_v1，拉取走主体口径 configUrl 解析 ;pk;/clan、FindResult 解密、fixContentPath 修相对路径，解析走主体 ConfigParser.parseSites 同一口径含 ext 对象/header/categories；顶层 spider 在 site jar 为空且 api 为 csp_ 类时填进 bean.jar，走 JarLoader per-site jar 加载，不顶替主体主 jar；解析结果缓存到 filesDir/drama_extra，冷启缓存优先、超 24 小时后台刷新，添加时先拉取解析成功才落 KV，失败真实报错不落库）。隔离口径：ApiConfig.getSource 只在主体源表查不到时回落独立注册表（push_agent 合成源优先不变），getSourceBeanList/switchSourceBeanList/getSearchSourceBeanList 一字不动——主体首页/影视订阅/主页搜索枚举不到独立源，只有短剧页源表（loadDramaSources 追加、与主体按 key 去重主体优先）、短剧搜索池、详情/播放按 key 解析能用到。搜索：池=现行全订阅可搜源（口径不变）＋独立可搜源按 key 去重，独立源排池首先发、整形同识别档位内独立结果在前；没加独立源时 extraBeans 为空、beans 即原 mainBeans、shapeFound 走原排序分支、tier skipVeto 恒 false，零变化。独立源结果跳过电视剧 veto 与裸词长剧表/电影综艺类丢弃，只过确定/疑似分档（分类点名短剧进确定、空分类按短剧源进确定、其余带信号进疑似）；剧库 localTier 同口径。删除入口在添加卡片内已添加列表（每条删除钮，删后源表/当前源同步回落）。按主体格式：颜色全走 MaterialTheme.colorScheme、字号 typography、间距 16/12/8、圆角 16/24、图标用主体 ic_subscribe_add/player_ic_close/ic_delete，Composable 只调桥接不 import api/base/data，状态页内 private remember，源名全串不清洗。 ===
+python3 <<'PYEOF49V66'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v66] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new and new in text:
+        return
+    if not new and old not in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+HOME = "app/src/main/java/com/github/avbox/osc/ui/page/DramaHomePage.kt"
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+APICONFIG = "app/src/main/java/com/github/avbox/osc/api/ApiConfig.kt"
+EXTRA = "app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt"
+STRINGS = "app/src/main/res/values/strings.xml"
+
+# ===== 66-A 新文件：独立订阅注册表（api 包，不依赖 ui；主体枚举口径不动） =====
+extra_path = pathlib.Path(EXTRA)
+if extra_path.is_file() and "[49v66]" in extra_path.read_text(encoding="utf-8"):
+    texts[EXTRA] = extra_path.read_text(encoding="utf-8")
+else:
+    if extra_path.is_file():
+        fail("66-A DramaExtraSources.kt exists without [49v66] marker")
+    texts[EXTRA] = '''package com.github.avbox.osc.api
+
+// [49v66] 短剧独立订阅注册表：用户在短剧页添加的订阅只进短剧页，不进主体影视订阅。
+// 隔离口径：本表只被 ApiConfig.getSource 在主体源表查不到时回落查询（详情/播放/搜索
+// 按 key 解析用），getSourceBeanList/switchSourceBeanList/getSearchSourceBeanList
+// 一字不动——主体首页、影视订阅列表、主页搜索枚举不到这里的源。
+// 拉取解析全走主体口径：ConfigParser.configUrl 解析 ;pk;/clan 链接形态，
+// ApiConfig.FindResult 解密，fixContentPath 修 ./ ../ 相对路径（api/jar/ext/spider），
+// ConfigParser.parseSites 解析 sites（含 ext 对象、header、categories、searchable）。
+// 顶层 spider：site 的 jar 为空且 api 是 csp_ 类时把顶层 spider 填进 bean.jar，
+// 走 JarLoader 的 per-site jar 加载，不顶替主体主 jar；js/py 源不填（各自 loader 按 api 走）。
+// 持久化：KV 只存订阅链接列表；解析前的订阅原文缓存到 filesDir/drama_extra，
+// 冷启缓存优先（断网也能用上次的源），缓存超 24 小时后台刷新、不阻塞进页；
+// 添加时先拉取解析、成功才落 KV 与缓存，失败真实报错、什么都不落。
+
+import com.github.avbox.osc.bean.SourceBean
+import com.github.avbox.osc.util.AppContextHolder
+import com.github.avbox.osc.util.DefaultConfig
+import com.github.avbox.osc.util.KV
+import com.github.avbox.osc.util.MD5
+import com.github.catvod.net.OkHttp
+import com.google.gson.Gson
+import com.google.gson.JsonObject
+import java.io.File
+import java.util.function.Supplier
+import org.json.JSONArray
+
+object DramaExtraSources {
+
+    private const val KV_KEY = "drama_extra_subs_v1"
+    private const val CACHE_STALE_MS = 24L * 60L * 60L * 1000L
+    private const val FETCH_TIMEOUT_MS = 15000L
+
+    data class SubInfo(val url: String, val sourceCount: Int)
+
+    data class AddResult(val ok: Boolean, val sourceCount: Int, val error: String)
+
+    private val lock = Any()
+    private val beansByUrl = LinkedHashMap<String, List<SourceBean>>()
+
+    @Volatile
+    private var cacheLoaded = false
+
+    fun urls(): List<String> {
+        return try {
+            val raw = KV.get(KV_KEY, "")
+            if (raw.isBlank()) return emptyList()
+            val arr = JSONArray(raw)
+            val out = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val url = arr.optString(i).trim()
+                if (url.isNotEmpty() && url !in out) out.add(url)
+            }
+            out
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun saveUrls(list: List<String>): Boolean {
+        return try {
+            if (list.isEmpty()) {
+                KV.delete(KV_KEY)
+            } else {
+                KV.put(KV_KEY, JSONArray(list).toString())
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    // 按 key 查独立源（主体源表没有这个 key 时才会被 ApiConfig.getSource 调到）。
+    fun bean(key: String?): SourceBean? {
+        if (key.isNullOrBlank()) return null
+        ensureCacheLoaded()
+        synchronized(lock) {
+            for (list in beansByUrl.values) {
+                for (bean in list) {
+                    if (bean.key == key) return bean
+                }
+            }
+        }
+        return null
+    }
+
+    // 全部独立源（按订阅添加顺序、订阅内原顺序，key 去重先到先得）。
+    fun beans(): List<SourceBean> {
+        ensureCacheLoaded()
+        synchronized(lock) {
+            val seen = HashSet<String>()
+            val out = mutableListOf<SourceBean>()
+            for (list in beansByUrl.values) {
+                for (bean in list) {
+                    val key = bean.key ?: ""
+                    if (key.isNotBlank() && seen.add(key)) out.add(bean)
+                }
+            }
+            return out
+        }
+    }
+
+    fun subInfos(): List<SubInfo> {
+        ensureCacheLoaded()
+        return urls().map { url ->
+            val count = synchronized(lock) { beansByUrl[url]?.size ?: -1 }
+            SubInfo(url, count)
+        }
+    }
+
+    fun ensureCacheLoaded() {
+        if (cacheLoaded) return
+        synchronized(lock) {
+            if (cacheLoaded) return
+            for (url in urls()) {
+                val file = cacheFile(url) ?: continue
+                if (!file.isFile) continue
+                val content = try {
+                    file.readText(Charsets.UTF_8)
+                } catch (_: Exception) {
+                    continue
+                }
+                val parsed = parseBeans(content)
+                if (parsed.first.isNotEmpty()) {
+                    beansByUrl[url] = parsed.first
+                }
+            }
+            cacheLoaded = true
+        }
+    }
+
+    // 阻塞刷新（调用方放 IO 线程）：缓存缺失的订阅同步拉取（添加时已缓存，缺失只在
+    // 缓存被清时发生）；缓存超 24 小时的后台拉取更新，不阻塞进页，失败保留旧源。
+    fun refresh() {
+        ensureCacheLoaded()
+        for (url in urls()) {
+            val file = cacheFile(url)
+            val loaded = synchronized(lock) { beansByUrl.containsKey(url) }
+            if (!loaded) {
+                fetchAndRegister(url)
+            } else if (file != null && file.isFile &&
+                System.currentTimeMillis() - file.lastModified() > CACHE_STALE_MS
+            ) {
+                val staleUrl = url
+                Thread {
+                    try {
+                        fetchAndRegister(staleUrl)
+                    } catch (_: Exception) {
+                        // 后台刷新失败保留旧源，下次进页再试
+                    }
+                }.apply { isDaemon = true }.start()
+            }
+        }
+    }
+
+    // 添加订阅（阻塞，调用方放 IO 线程）：先拉取解析，成功才落 KV/缓存/注册表。
+    fun add(urlRaw: String): AddResult {
+        val url = urlRaw.trim()
+        if (!url.startsWith("http://") && !url.startsWith("https://") && !url.startsWith("clan://")) {
+            return AddResult(false, 0, "链接不对，请粘贴 http 开头的订阅链接")
+        }
+        if (url in urls()) {
+            return AddResult(false, 0, "这个订阅已经添加过了")
+        }
+        val content = fetchContent(url)
+            ?: return AddResult(false, 0, "拉取失败，请检查链接和网络后重试")
+        val parsed = parseBeans(content)
+        if (parsed.first.isEmpty()) {
+            return AddResult(false, 0, parsed.second ?: "解析失败，这个链接里没有可用源")
+        }
+        if (!saveUrls(urls() + url)) {
+            return AddResult(false, 0, "保存失败，请重试")
+        }
+        writeCache(url, content)
+        synchronized(lock) {
+            beansByUrl[url] = parsed.first
+            cacheLoaded = true
+        }
+        return AddResult(true, parsed.first.size, "")
+    }
+
+    fun remove(url: String): Boolean {
+        if (!saveUrls(urls() - url)) return false
+        synchronized(lock) {
+            beansByUrl.remove(url)
+        }
+        try {
+            cacheFile(url)?.delete()
+        } catch (_: Exception) {
+            // 缓存文件删不掉不影响删除结果（KV 已无此链接，不会再加载）
+        }
+        return true
+    }
+
+    private fun fetchAndRegister(url: String): Boolean {
+        val content = fetchContent(url) ?: return false
+        val parsed = parseBeans(content)
+        if (parsed.first.isEmpty()) return false
+        writeCache(url, content)
+        synchronized(lock) {
+            beansByUrl[url] = parsed.first
+        }
+        return true
+    }
+
+    // 拉取口径照主体 ConfigLoader.fetchConfigAsync：configUrl 解析链接形态，
+    // FindResult 解密，clan 修正，fixContentPath 修相对路径。
+    private fun fetchContent(url: String): String? {
+        return try {
+            val resolved = ConfigParser.configUrl(url, Supplier { ApiConfig.localFileBase() })
+            val body = OkHttp.string(resolved.url, FETCH_TIMEOUT_MS)
+            if (body.isBlank()) return null
+            var result = ApiConfig.FindResult(body, resolved.key) ?: return null
+            if (url.startsWith("clan")) {
+                result = ConfigParser.clanContentFix(
+                    ConfigParser.clanToAddress(url, Supplier { ApiConfig.localFileBase() }),
+                    result,
+                )
+            }
+            result = ConfigParser.fixContentPath(url, result, Supplier { ApiConfig.localFileBase() })
+            result
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    // 解析口径照主体 ApiConfig.parseJson 的 sites 段：parseSites 同一函数；
+    // 顶层 spider 填进 jar 为空的 csp_ 源（per-site jar），其余字段不改写。
+    private fun parseBeans(content: String): Pair<List<SourceBean>, String?> {
+        return try {
+            val json = ConfigParser.trimJsonObject(content)
+            if (json.isBlank()) return emptyList<SourceBean>() to "解析失败，这个链接里没有可用源"
+            val infoJson = Gson().fromJson(json, JsonObject::class.java)
+                ?: return emptyList<SourceBean>() to "解析失败，这个链接里没有可用源"
+            if (ConfigParser.isDepotJson(infoJson)) {
+                return emptyList<SourceBean>() to "这是订阅合集链接，请填单个短剧订阅链接"
+            }
+            if (!infoJson.has("sites") || !infoJson.get("sites").isJsonArray) {
+                return emptyList<SourceBean>() to "解析失败，这个链接里没有可用源"
+            }
+            val spider = DefaultConfig.safeJsonString(infoJson, "spider", "")
+            val sites = ConfigParser.parseSites(infoJson)
+            val seen = HashSet<String>()
+            val out = mutableListOf<SourceBean>()
+            for (bean in sites) {
+                val key = bean.key ?: ""
+                val api = bean.api ?: ""
+                if (key.isBlank() || api.isBlank() || !seen.add(key)) continue
+                if ((bean.jar ?: "").isBlank() && bean.type == 3 &&
+                    api.startsWith("csp_") && spider.isNotBlank()
+                ) {
+                    bean.jar = spider
+                }
+                out.add(bean)
+            }
+            if (out.isEmpty()) {
+                emptyList<SourceBean>() to "解析失败，这个链接里没有可用源"
+            } else {
+                out to null
+            }
+        } catch (_: Exception) {
+            emptyList<SourceBean>() to "解析失败，这个链接里没有可用源"
+        }
+    }
+
+    private fun cacheFile(url: String): File? {
+        val dir = try {
+            AppContextHolder.context()?.filesDir
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        val name = MD5.string2MD5(url) ?: url.hashCode().toString()
+        return File(File(dir, "drama_extra"), name + ".json")
+    }
+
+    private fun writeCache(url: String, content: String) {
+        try {
+            val file = cacheFile(url) ?: return
+            file.parentFile?.mkdirs()
+            file.writeText(content, Charsets.UTF_8)
+        } catch (_: Exception) {
+            // 缓存写失败不拦添加（本次已注册可用，下次进页重新拉取）
+        }
+    }
+}
+'''
+
+# ===== 66-B ApiConfig.getSource 回落独立注册表（枚举口径不动，主体隔离） =====
+rep(APICONFIG, '''            return null
+        }
+        return sourceBeanList[key]
+    }
+''', '''            // [49v66] 短剧独立订阅回落：主体源表查不到才查独立注册表（详情/播放/搜索
+            // 按 key 解析用）；getSourceBeanList/switchSourceBeanList/getSearchSourceBeanList
+            // 不含独立源，主体首页/影视订阅/主页搜索枚举不到。没加独立源时恒回 null，零变化。
+            return DramaExtraSources.bean(key)
+        }
+        return sourceBeanList[key]
+    }
+''', "66-B getSource fallback")
+
+# ===== 66-C 桥接 import + 独立订阅 API（页面只调桥接） =====
+rep(BRIDGE, '''import com.github.avbox.osc.api.ApiConfig
+''', '''import com.github.avbox.osc.api.ApiConfig
+import com.github.avbox.osc.api.DramaExtraSources // [49v66] 短剧独立订阅注册表（api 包，页面不直连）
+''', "66-C bridge import")
+
+rep(BRIDGE, '''    fun getLastDramaSource(): String? {
+        val raw = try { KV.get(LAST_SOURCE_KEY, "") } catch (_: Exception) { "" }
+        return raw.takeIf { it.isNotBlank() }
+    }
+''', '''    fun getLastDramaSource(): String? {
+        val raw = try { KV.get(LAST_SOURCE_KEY, "") } catch (_: Exception) { "" }
+        return raw.takeIf { it.isNotBlank() }
+    }
+
+    // [49v66] 短剧独立订阅：预置公开订阅链接（添加卡片单选行）；添加的源只进短剧页
+    // 源表与短剧搜索池，不进主体影视订阅（隔离口径见 DramaExtraSources）。
+    const val PRESET_EXTRA_SUB_URL = "https://raw.githubusercontent.com/hebijunge/tvbox-config/main/short.json"
+
+    data class ExtraSubInfo(val url: String, val sourceCount: Int, val isPreset: Boolean)
+
+    data class ExtraSubResult(val ok: Boolean, val sourceCount: Int, val error: String)
+
+    fun extraSubs(): List<ExtraSubInfo> = try {
+        DramaExtraSources.subInfos().map {
+            ExtraSubInfo(it.url, it.sourceCount, it.url == PRESET_EXTRA_SUB_URL)
+        }
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    // [49v66] 加载独立订阅（缓存优先、缺失才拉取、过期后台刷新）；没加独立源时立即返回。
+    suspend fun refreshExtraSources() {
+        withContext(Dispatchers.IO) {
+            try {
+                DramaExtraSources.refresh()
+            } catch (_: Exception) {
+                // 独立订阅加载失败不拦短剧页（源表回落主体源，添加卡片里能看到未加载）
+            }
+        }
+    }
+
+    // [49v66] 添加独立订阅：先拉取解析、成功才落库；失败回真实原因，页面原样提示。
+    suspend fun addExtraSub(url: String): ExtraSubResult = withContext(Dispatchers.IO) {
+        val result = DramaExtraSources.add(url)
+        ExtraSubResult(result.ok, result.sourceCount, result.error)
+    }
+
+    fun removeExtraSub(url: String): Boolean = try {
+        DramaExtraSources.remove(url)
+    } catch (_: Exception) {
+        false
+    }
+
+    // [49v66] 是否独立独有源：注册表有、主体源表没有（同 key 时主体优先，独立那份被
+    // 去重挡住，按主体源口径走 veto/排序）；没加独立源时恒 false。
+    private fun isExtraOnlyKey(key: String): Boolean {
+        if (DramaExtraSources.bean(key) == null) return false
+        return try {
+            ApiConfig.get().getSourceBeanList().none { it.key == key }
+        } catch (_: Exception) {
+            true
+        }
+    }
+''', "66-C bridge extra api")
+
+# ===== 66-D 源表追加独立源（主体优先、按 key 去重、源名全串） =====
+rep(BRIDGE, '''        return out.distinctBy { it.key } // [49v36] 入口去重保险，防 LazyRow key 重复
+''', '''        // [49v66] 独立订阅源追加到短剧源表末尾：与主体按 key 去重（主体同 key 优先，
+        // 独立那份不进表）；源名全串显示不清洗。没加独立源时 beans 为空，源表零变化。
+        try {
+            val mainKeys = ApiConfig.get().getSourceBeanList().mapNotNull { it.key }.toSet()
+            for (bean in DramaExtraSources.beans()) {
+                val key = bean.key ?: ""
+                if (key.isBlank() || key in mainKeys || !seen.add(key)) continue
+                out.add(SubSource(key, displayName(bean.name ?: ""), bean.name ?: ""))
+            }
+        } catch (_: Exception) {
+            // 独立源表读取失败只丢独立源，主体源表照常返回
+        }
+        return out.distinctBy { it.key } // [49v36] 入口去重保险，防 LazyRow key 重复
+''', "66-D source table append extra")
+
+# ===== 66-E tier 跳过 veto 参数（独立源只过确定/疑似分档） =====
+rep(BRIDGE, '''    private fun shortDramaTier(typeName: String, vodClass: String, title: String, remarks: String, fromDramaSource: Boolean): Int {
+''', '''    // [49v66] skipVeto：独立订阅源不过电视剧 veto（用户定稿，独立源本身就是短剧订阅），
+    // 只过确定/疑似分档；主源与没加独立源时恒 false，判定口径零变化。
+    private fun shortDramaTier(typeName: String, vodClass: String, title: String, remarks: String, fromDramaSource: Boolean, skipVeto: Boolean = false): Int {
+''', "66-E tier signature")
+rep(BRIDGE, '''        if ((!isPureShortDramaType(type) && (
+''', '''        if (!skipVeto && ((!isPureShortDramaType(type) && (
+''', "66-E tier veto guard")
+rep(BRIDGE, '''        if (!isPureShortDramaType(type) && bareLongDrama.any { type.contains(it) || cls.contains(it) }) return -1
+''', '''        if (!skipVeto && !isPureShortDramaType(type) && bareLongDrama.any { type.contains(it) || cls.contains(it) }) return -1 // [49v66] 独立源跳过裸词长剧表
+''', "66-E tier bare guard")
+rep(BRIDGE, '''        if (type.contains("电影") || type.contains("综艺") || type.contains("动漫") || type.contains("动画") ||
+''', '''        if (!skipVeto && (type.contains("电影") || type.contains("综艺") || type.contains("动漫") || type.contains("动画") ||
+''', "66-E tier media guard open")
+rep(BRIDGE, '''            type.contains("演唱会")
+        ) return -1
+''', '''            type.contains("演唱会")
+        )) return -1 // [49v66] 独立源跳过电影/综艺类丢弃，只过确定/疑似分档
+''', "66-E tier media guard close")
+rep(BRIDGE, '''    fun localTier(item: DramaItem): Int =
+        shortDramaTier(item.type, item.vodClass, item.title, item.remark, isDramaSource(item.sourceName))
+''', '''    fun localTier(item: DramaItem): Int {
+        // [49v66] 独立源剧库列表同搜索口径：不过电视剧 veto，只过确定/疑似分档；
+        // 没加独立源时 fromExtra 恒 false，判定零变化。
+        val fromExtra = isExtraOnlyKey(item.sourceKey)
+        return shortDramaTier(item.type, item.vodClass, item.title, item.remark, isDramaSource(item.sourceName) || fromExtra, fromExtra)
+    }
+''', "66-E localTier extra")
+
+# ===== 66-F 搜索结果分类带独立标记 =====
+rep(BRIDGE, '''    private fun classifyHomeVideos(data: AbsXml, sourceKey: String, sourceName: String, fromDramaSource: Boolean): DramaParseResult {
+''', '''    private fun classifyHomeVideos(data: AbsXml, sourceKey: String, sourceName: String, fromDramaSource: Boolean, fromExtra: Boolean = false): DramaParseResult { // [49v66] fromExtra 独立源跳过 veto
+''', "66-F classify signature")
+rep(BRIDGE, '''            when (shortDramaTier(v.type.orEmpty(), v.vodClass.orEmpty(), title, remark, fromDramaSource)) { // [49v55] vod_class 不再传空串（P1-2）
+''', '''            when (shortDramaTier(v.type.orEmpty(), v.vodClass.orEmpty(), title, remark, fromDramaSource, fromExtra)) { // [49v55] vod_class 不再传空串（P1-2）[49v66] 独立源 skipVeto
+''', "66-F classify tier call")
+rep(BRIDGE, '''            val fromDramaSource = isDramaSource(bean)
+            val sourceName = displayName(bean.name ?: "")
+            val data = homeSearchOne(sourceKey, keyword, timeoutMs)
+''', '''            // [49v66] 独立独有源：按短剧源分档且跳过电视剧 veto；主体同 key 时按主体源口径。
+            val fromExtra = isExtraOnlyKey(sourceKey)
+            val fromDramaSource = isDramaSource(bean) || fromExtra
+            val sourceName = displayName(bean.name ?: "")
+            val data = homeSearchOne(sourceKey, keyword, timeoutMs)
+''', "66-F searchResult extra flag")
+rep(BRIDGE, '''            val parsed = classifyHomeVideos(data, sourceKey, sourceName, fromDramaSource)
+''', '''            val parsed = classifyHomeVideos(data, sourceKey, sourceName, fromDramaSource, fromExtra) // [49v66]
+''', "66-F searchResult classify call")
+
+rep(BRIDGE, '''            cls.contains("电视") || cls.endsWith("剧") || cls.contains("剧情") || cls.endsWith("片") || cls.contains("剧场版")
+        ))) return -1
+''', '''            cls.contains("电视") || cls.endsWith("剧") || cls.contains("剧情") || cls.endsWith("片") || cls.contains("剧场版")
+        )))) return -1 // [49v66] skipVeto 守卫闭合（独立源不过电视剧 veto）
+''', "66-E tier veto guard close")
+
+# ===== 66-G 搜索池加独立源（没加时零变化）+ 整形独立优先 =====
+rep(BRIDGE, '''    suspend fun searchAllDrama(keyword: String, timeoutMs: Long = HOME_SEARCH_TIMEOUT_MS, onProgress: ((DramaSearchProgress) -> Unit)? = null): DramaSearchOutcome {
+        val beans = try {
+            val home = ApiConfig.get().homeSourceBean()
+            // [49v57] 搜全源：只认 isSearchable，不认主页已勾选 pickedKeys（主页搜索的勾选不带到短剧搜索；
+            // 否则没在主页勾选的源永远搜不到，搜到的又像“当前分类下的内容”）。
+            ApiConfig.get().getSourceBeanList()
+                .filter { it.isSearchable() }
+                .sortedBy { it.key != home.key }
+                .filter { (it.key ?: "").isNotBlank() }.distinctBy { it.key }
+        } catch (_: Exception) {
+            return DramaSearchOutcome()
+        }
+        if (beans.isEmpty() || keyword.isBlank()) return DramaSearchOutcome()
+''', '''    suspend fun searchAllDrama(keyword: String, timeoutMs: Long = HOME_SEARCH_TIMEOUT_MS, onProgress: ((DramaSearchProgress) -> Unit)? = null): DramaSearchOutcome {
+        // [49v66] 先加载独立订阅（缓存优先）；没加独立源时立即返回，下面池子口径零变化。
+        refreshExtraSources()
+        val mainBeans = try {
+            val home = ApiConfig.get().homeSourceBean()
+            // [49v57] 搜全源：只认 isSearchable，不认主页已勾选 pickedKeys（主页搜索的勾选不带到短剧搜索；
+            // 否则没在主页勾选的源永远搜不到，搜到的又像“当前分类下的内容”）。
+            ApiConfig.get().getSourceBeanList()
+                .filter { it.isSearchable() }
+                .sortedBy { it.key != home.key }
+                .filter { (it.key ?: "").isNotBlank() }.distinctBy { it.key }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        // [49v66] 搜索池＝现行全订阅可搜源＋独立可搜源按 key 去重（主体同 key 优先）；
+        // 独立源排池首先发（用户定稿：独立源结果放前面，因为会快一点）。
+        // 没加独立源时 extraBeans 为空、beans 就是原 mainBeans，逻辑/排序/veto 零变化；
+        // 主体订阅为空但有独立源时只搜独立源（新能力，不影响没加源的旧口径）。
+        val mainKeys = mainBeans.mapNotNull { it.key }.toSet()
+        val extraBeans = try {
+            DramaExtraSources.beans()
+                .filter { it.isSearchable() && (it.key ?: "").isNotBlank() && it.key !in mainKeys }
+                .distinctBy { it.key }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val beans = if (extraBeans.isEmpty()) mainBeans else extraBeans + mainBeans
+        val extraKeys = extraBeans.mapNotNull { it.key }.toSet()
+        if (beans.isEmpty() || keyword.isBlank()) return DramaSearchOutcome()
+''', "66-G search pool extra")
+rep(BRIDGE, '''            val merged = (synchronized(found) { found.toList() } + synchronized(foundMaybe) { foundMaybe.toList() })
+                .distinctBy { it.sourceKey + "_" + it.id }
+                .sortedWith(compareBy(rankOf, { order[it.sourceKey] ?: Int.MAX_VALUE }))
+                .take(130)
+            return merged to emptyList()
+''', '''            val merged = (synchronized(found) { found.toList() } + synchronized(foundMaybe) { foundMaybe.toList() })
+                .distinctBy { it.sourceKey + "_" + it.id }
+            // [49v66] 加了独立源才独立优先：同识别档位内独立源结果排在主体结果前面
+            // （档位仍是第一序，标题最像的不会被独立源的模糊命中压下去）；
+            // 没加独立源时 extraKeys 为空、走原排序分支，排序零变化。
+            val sorted = if (extraKeys.isEmpty()) {
+                merged.sortedWith(compareBy(rankOf, { order[it.sourceKey] ?: Int.MAX_VALUE }))
+            } else {
+                merged.sortedWith(compareBy(rankOf, { if (it.sourceKey in extraKeys) 0 else 1 }, { order[it.sourceKey] ?: Int.MAX_VALUE }))
+            }
+            return sorted.take(130) to emptyList()
+''', "66-G shapeFound extra first")
+
+# ===== 66-H feed 先加载独立订阅（源表/指纹自动含独立源） =====
+rep(BRIDGE, '''        withContext(Dispatchers.IO) {
+            // [49v38] sources 与 fingerprint 同一快照读，不各读一遍错配。
+            val snapshot = feedSnapshot()
+''', '''        withContext(Dispatchers.IO) {
+            // [49v66] feed 取源前先加载独立订阅（缓存优先）；没加独立源时立即返回零变化。
+            refreshExtraSources()
+            // [49v38] sources 与 fingerprint 同一快照读，不各读一遍错配。
+            val snapshot = feedSnapshot()
+''', "66-H feed refresh extra")
+
+# ===== 66-I DramaHomePage imports（主体同款组件，不 import api/base/data） =====
+rep(HOME, '''import kotlinx.coroutines.delay // [49v64] 初值空表轮询等订阅就绪（剧库页初始加载同款）
+''', '''import kotlinx.coroutines.delay // [49v64] 初值空表轮询等订阅就绪（剧库页初始加载同款）
+import android.widget.Toast // [49v66] 添加/删除独立订阅结果提示（历史页同款）
+import androidx.compose.material3.Button // [49v66] 添加卡片添加按钮（主体同款）
+import androidx.compose.material3.OutlinedTextField // [49v66] 订阅链接输入框（主体 ConfigManagePage 同款）
+import androidx.compose.material3.RadioButton // [49v66] 预置订阅单选（主体 SettingsGroup 同款）
+import androidx.compose.material3.TextButton // [49v66] 添加卡片取消按钮（主体同款）
+import androidx.compose.runtime.rememberCoroutineScope // [49v66] 添加订阅协程（页内私有）
+import androidx.compose.ui.platform.LocalContext // [49v66] toast 用（历史页同款）
+import androidx.compose.ui.text.style.TextOverflow // [49v66] 已添加订阅链接单行省略
+import kotlinx.coroutines.launch // [49v66] 添加/删除独立订阅
+''', "66-I home imports")
+
+# ===== 66-J 初值先加载独立订阅 + 添加卡片状态 =====
+rep(HOME, '''    var showSourceSheet by remember { mutableStateOf(false) }
+''', '''    var showSourceSheet by remember { mutableStateOf(false) }
+    var showAddSheet by remember { mutableStateOf(false) } // [49v66] 添加短剧订阅卡片
+''', "66-J add sheet state")
+rep(HOME, '''    LaunchedEffect(Unit) {
+        var list = SubDramaBridge.loadDramaSources().distinctBy { it.key }
+''', '''    LaunchedEffect(Unit) {
+        // [49v66] 初值算之前先加载独立订阅（缓存优先），已选独立源每次进入直接命中；
+        // 没加独立源时立即返回，初值口径零变化。
+        SubDramaBridge.refreshExtraSources()
+        var list = SubDramaBridge.loadDramaSources().distinctBy { it.key }
+''', "66-J initial refresh extra")
+
+# ===== 66-K 选择器调用加 + 入口回调 + 添加卡片挂载 =====
+rep(HOME, '''            DramaSourceSheet(
+                sources = dramaSources,
+                currentSourceKey = dramaSourceKey,
+                onDismiss = { showSourceSheet = false },
+''', '''            DramaSourceSheet(
+                sources = dramaSources,
+                currentSourceKey = dramaSourceKey,
+                onDismiss = { showSourceSheet = false },
+                onAddSource = { showAddSheet = true }, // [49v66] 标题行右上角 + 入口
+''', "66-K sheet add callback")
+rep(HOME, '''                        activity.selectHomeTab(DramaHomeTab.LIBRARY)
+                    }
+                },
+            )
+        }
+    }
+}
+''', '''                        activity.selectHomeTab(DramaHomeTab.LIBRARY)
+                    }
+                },
+            )
+        }
+        if (showAddSheet) {
+            // [49v66] 添加/删除独立订阅后同步源表；当前源被删时回落已记住源/首位，
+            // 剧库已组合时发切源令牌重拉（剧库 effect 会先重读源表再切）。
+            DramaAddSubSheet(
+                onDismiss = { showAddSheet = false },
+                onSubsChanged = {
+                    val list = SubDramaBridge.loadDramaSources().distinctBy { it.key }
+                    dramaSources = list
+                    if (dramaSourceKey == null || list.none { it.key == dramaSourceKey }) {
+                        val saved = try { SubDramaBridge.getLastDramaSource() } catch (_: Exception) { null }
+                        val pick = list.firstOrNull { it.key == saved }?.key ?: list.firstOrNull()?.key
+                        if (pick != dramaSourceKey) {
+                            dramaSourceKey = pick
+                            if (pick != null && libraryVisited) {
+                                requestedSourceKey = pick
+                                sourceSwitchRequest++
+                            }
+                        }
+                    }
+                },
+            )
+        }
+    }
+}
+''', "66-K add sheet mount")
+
+# ===== 66-L 选择器标题行右上角 +（效果图定稿） =====
+rep(HOME, '''private fun DramaSourceSheet(
+    sources: List<SubDramaBridge.SubSource>,
+    currentSourceKey: String?,
+    onDismiss: () -> Unit,
+    onSelectSource: (String) -> Unit,
+) {
+''', '''private fun DramaSourceSheet(
+    sources: List<SubDramaBridge.SubSource>,
+    currentSourceKey: String?,
+    onDismiss: () -> Unit,
+    onSelectSource: (String) -> Unit,
+    onAddSource: () -> Unit = {}, // [49v66] 标题行右上角 + 入口（效果图定稿）
+) {
+''', "66-L sheet signature")
+rep(HOME, '''            Text(
+                text = "选择源",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+''', '''            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "选择源",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                // [49v66] 标题行右上角 + 入口（效果图定稿）：点开添加短剧订阅卡片；
+                // 图标用主体 ic_subscribe_add，40dp 点击区，颜色走主题 token。
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable { onAddSource() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_subscribe_add),
+                        contentDescription = stringResource(R.string.drama_extra_add_title),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+''', "66-L sheet title plus")
+
+# ===== 66-M 添加短剧订阅卡片（效果图定稿：标题+X／链接输入框／预置单选／说明／取消+添加） =====
+rep(HOME, '''            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+''', '''            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+// [49v66] 添加短剧订阅卡片（效果图定稿）：标题行右上角 X 关闭；订阅链接输入框；
+// 或选择公开订阅（预置单选卡，选中 primaryContainer 底）；说明行；取消/添加。
+// 输入链接与预置单选互斥（打字取消预置选中，点预置卡清空输入）；添加先拉取解析、
+// 成功才落库，失败在卡片内真实报错不关卡；已添加订阅在卡片下方列出、每条可删
+// （删除入口不做摆设，删后经 onSubsChanged 同步源表与当前源）。
+// 按主体格式：间距 16/12/8、圆角 16/24、字号 typography、颜色全走 colorScheme，
+// 图标主体 player_ic_close/ic_delete，只调桥接不 import api/base/data，状态页内私有。
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DramaAddSubSheet(
+    onDismiss: () -> Unit,
+    onSubsChanged: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var subs by remember { mutableStateOf(SubDramaBridge.extraSubs()) }
+    val presetSub = subs.firstOrNull { it.isPreset }
+    var link by remember { mutableStateOf("") }
+    var presetSelected by remember { mutableStateOf(presetSub == null) }
+    var adding by remember { mutableStateOf(false) }
+    var errorText by remember { mutableStateOf("") }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = { if (!adding) onDismiss() },
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.drama_extra_add_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable(enabled = !adding) { onDismiss() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.player_ic_close),
+                        contentDescription = stringResource(R.string.common_cancel),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = stringResource(R.string.drama_extra_link_label),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = link,
+                onValueChange = {
+                    link = it
+                    if (it.isNotBlank()) presetSelected = false
+                    errorText = ""
+                },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                enabled = !adding,
+                placeholder = {
+                    Text(
+                        text = stringResource(R.string.drama_extra_link_hint),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                shape = RoundedCornerShape(16.dp),
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = stringResource(R.string.drama_extra_or_preset),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        if (presetSelected) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainer
+                        },
+                    )
+                    .clickable(enabled = !adding && presetSub == null) {
+                        presetSelected = true
+                        link = ""
+                        errorText = ""
+                    }
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(
+                    selected = presetSelected || presetSub != null,
+                    onClick = null,
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.drama_extra_preset_name),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = if (presetSub != null && presetSub.sourceCount >= 0) {
+                            stringResource(R.string.drama_extra_preset_added, presetSub.sourceCount)
+                        } else {
+                            stringResource(R.string.drama_extra_preset_desc)
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = stringResource(R.string.drama_extra_note),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (subs.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = stringResource(R.string.drama_extra_added_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                for (sub in subs) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (sub.isPreset) {
+                                    stringResource(R.string.drama_extra_preset_name)
+                                } else {
+                                    sub.url
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (sub.sourceCount >= 0) {
+                                    stringResource(R.string.drama_extra_sub_count, sub.sourceCount)
+                                } else {
+                                    stringResource(R.string.drama_extra_sub_not_loaded)
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable(enabled = !adding) {
+                                    if (SubDramaBridge.removeExtraSub(sub.url)) {
+                                        subs = SubDramaBridge.extraSubs()
+                                        if (sub.isPreset) presetSelected = true
+                                        onSubsChanged()
+                                        Toast.makeText(
+                                            context,
+                                            R.string.drama_extra_deleted,
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    } else {
+                                        errorText = context.getString(R.string.drama_write_failed)
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_delete),
+                                contentDescription = stringResource(R.string.drama_extra_delete),
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            if (errorText.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = errorText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = { onDismiss() },
+                    enabled = !adding,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(text = stringResource(R.string.common_cancel))
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Button(
+                    onClick = {
+                        val url = if (presetSelected) {
+                            SubDramaBridge.PRESET_EXTRA_SUB_URL
+                        } else {
+                            link.trim()
+                        }
+                        adding = true
+                        errorText = ""
+                        scope.launch {
+                            val result = SubDramaBridge.addExtraSub(url)
+                            adding = false
+                            if (result.ok) {
+                                subs = SubDramaBridge.extraSubs()
+                                onSubsChanged()
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.drama_extra_added, result.sourceCount),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                                onDismiss()
+                            } else {
+                                errorText = result.error
+                            }
+                        }
+                    },
+                    enabled = !adding && (presetSelected || link.isNotBlank()),
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (adding) R.string.drama_extra_adding else R.string.drama_extra_add,
+                        ),
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+''', "66-M add sub sheet")
+
+# ===== 66-N 剧库页：初始先加载独立订阅；切源 key 不在旧源表时先重读源表 =====
+rep(PAGE, '''        val gen = ++sourcesGen
+        var list = SubDramaBridge.loadDramaSources().distinctBy { it.key } // [49v36] 源去重防 key 重复
+''', '''        val gen = ++sourcesGen
+        // [49v66] 初始加载先加载独立订阅（缓存优先），已选独立源直接命中不回落首位；
+        // 没加独立源时立即返回，初始口径零变化。
+        SubDramaBridge.refreshExtraSources()
+        var list = SubDramaBridge.loadDramaSources().distinctBy { it.key } // [49v36] 源去重防 key 重复
+''', "66-N library initial refresh extra")
+rep(PAGE, '''    LaunchedEffect(sourceSwitchRequest) {
+        val key = requestedSourceKey
+        if (sourceSwitchRequest > 0 && key != null && key != selectedSource && sources.any { it.key == key }) {
+            selectedSource = key
+            SubDramaBridge.saveLastDramaSource(key)
+            loadHome(key)
+        }
+    }
+''', '''    LaunchedEffect(sourceSwitchRequest) {
+        val key = requestedSourceKey
+        if (sourceSwitchRequest > 0 && key != null && key != selectedSource) {
+            // [49v66] 切源 key 不在旧源表时先重读源表（刚添加的独立源不在旧表里，
+            // 旧口径直接不切、点新源没反应）；key 已在表内时口径一字不动。
+            if (sources.none { it.key == key }) {
+                sources = SubDramaBridge.loadDramaSources().distinctBy { it.key }
+            }
+            if (sources.any { it.key == key }) {
+                selectedSource = key
+                SubDramaBridge.saveLastDramaSource(key)
+                loadHome(key)
+            }
+        }
+    }
+''', "66-N switch reload sources")
+
+# ===== 66-O strings（取消/保存失败用主体现成） =====
+rep(STRINGS, '''    <string name="drama_delete_selected_count">删除已选（%1$d部）</string>
+''', '''    <string name="drama_delete_selected_count">删除已选（%1$d部）</string>
+    <!-- [49v66] 短剧独立订阅添加卡片文案（取消用主体 common_cancel，保存失败用 drama_write_failed） -->
+    <string name="drama_extra_add_title">添加短剧订阅</string>
+    <string name="drama_extra_link_label">订阅链接</string>
+    <string name="drama_extra_link_hint">粘贴短剧订阅链接</string>
+    <string name="drama_extra_or_preset">或选择公开订阅</string>
+    <string name="drama_extra_preset_name">公开短剧订阅</string>
+    <string name="drama_extra_preset_desc">预置公开订阅 · 添加后只进短剧页</string>
+    <string name="drama_extra_preset_added">已添加 · %1$d 个短剧源</string>
+    <string name="drama_extra_note">添加的源只进短剧页，不影响主体影视订阅</string>
+    <string name="drama_extra_add">添加</string>
+    <string name="drama_extra_adding">添加中…</string>
+    <string name="drama_extra_added">已添加 %1$d 个短剧源</string>
+    <string name="drama_extra_added_title">已添加的订阅</string>
+    <string name="drama_extra_sub_count">%1$d 个源</string>
+    <string name="drama_extra_sub_not_loaded">未加载，检查网络后重进短剧页</string>
+    <string name="drama_extra_delete">删除订阅</string>
+    <string name="drama_extra_deleted">已删除订阅</string>
+''', "66-O strings")
+
+# ===== 收尾：写回 + 断言 =====
+bridge = texts[BRIDGE]
+home = texts[HOME]
+page = texts[PAGE]
+extra = texts[EXTRA]
+apiconfig = texts[APICONFIG]
+if "object DramaExtraSources" not in extra or "drama_extra_subs_v1" not in extra:
+    fail("post-assert extra registry missing")
+if "ConfigParser.parseSites" not in extra or "bean.jar = spider" not in extra:
+    fail("post-assert extra parse/spider jar missing")
+if "return DramaExtraSources.bean(key)" not in apiconfig:
+    fail("post-assert getSource fallback missing")
+if "getSourceBeanList(): List<SourceBean>" not in apiconfig:
+    fail("post-assert source list enumeration changed")
+if "PRESET_EXTRA_SUB_URL" not in bridge or "fun addExtraSub" not in bridge:
+    fail("post-assert bridge extra api missing")
+if "extraBeans.isEmpty()) mainBeans else extraBeans + mainBeans" not in bridge:
+    fail("post-assert search pool merge missing")
+if "if (extraKeys.isEmpty())" not in bridge:
+    fail("post-assert no-extra shape branch missing")
+if bridge.count("skipVeto") < 5:
+    fail("post-assert skipVeto wiring incomplete")
+if "ic_subscribe_add" not in home or "fun DramaAddSubSheet" not in home:
+    fail("post-assert add entry/sheet missing")
+if "removeExtraSub" not in home:
+    fail("post-assert delete entry missing")
+if "Color(0x" in home.split("DramaAddSubSheet")[1]:
+    fail("post-assert hardcoded color in add sheet")
+if "import com.github.avbox.osc.api" in home or "import com.github.avbox.osc.data" in home:
+    fail("post-assert composable imports api/data")
+if "refreshExtraSources" not in page:
+    fail("post-assert library refresh missing")
+if "drama_extra_add_title" not in texts[STRINGS]:
+    fail("post-assert strings missing")
+
+for key, text in texts.items():
+    pathlib.Path(key).write_text(text, encoding="utf-8")
+
+print("[49v66] v66 block applied")
+PYEOF49V66
