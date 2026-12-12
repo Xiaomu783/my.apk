@@ -39660,3 +39660,48 @@ for k, t in texts.items():
     pathlib.Path(k).write_text(t, encoding="utf-8")
 print("[49v94] applied")
 PYEOF49V94
+
+# === 49 v95 构建红修（2026-12-12 CI：DramaFeedViewModel.kt:1587 rememberFeedTitleByName 未解析、DramaClassifyPage.kt:6 api 语法错）：v92-B 改名被 92-A 同名标记 [49v92] remember on view 短路、定义没改只有调用改；v94 未用 import 标记按首个 import 子串插入，命中注释里的 import 字样把注释劈成代码行。v95 补改名定义+修复劈开的注释行。 ===
+python3 - <<'PYEOF49V95'
+import pathlib, sys
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+CLASSIFY = "app/src/main/java/com/github/avbox/osc/ui/page/DramaClassifyPage.kt"
+texts = {}
+def load(k):
+    if k not in texts:
+        p = pathlib.Path(k)
+        if not p.is_file():
+            print("[49v95] FAIL missing " + k, file=sys.stderr); sys.exit(1)
+        texts[k] = p.read_text(encoding="utf-8")
+    return texts[k]
+def rep(k, old, new, label):
+    t = load(k)
+    if "[49v95] " + label in t:
+        return
+    if t.count(old) != 1:
+        print("[49v95] FAIL anchor " + label + " count=" + str(t.count(old)), file=sys.stderr); sys.exit(1)
+    texts[k] = t.replace(old, new, 1)
+
+rep(BRIDGE, """    private fun rememberFeedTitle(item: DramaItem) {
+        synchronized(feedOverflowLock) {
+            loadFeedRecentLocked()
+            val key = normalizeTitle(item.title)""",
+"""    // [49v95] remember by name v92-B 改名补落：92-A 先插入同名标记致 92-B 短路，
+    // 定义仍是 private rememberFeedTitle、VM 调用 rememberFeedTitleByName 未解析。
+    fun rememberFeedTitleByName(title: String) {
+        synchronized(feedOverflowLock) {
+            loadFeedRecentLocked()
+            val key = normalizeTitle(title)""", "remember by name")
+
+rep(CLASSIFY, """// 页面只读桥接，不碰 ApiConfig/KV（见 avbox AGENTS.md 第 5 条：Composable 不得 // [49v94] unused imports 订阅期未用 import 已清
+import api/base/data）。""",
+"""// 页面只读桥接，不碰 ApiConfig/KV（见 avbox AGENTS.md 第 5 条：Composable 不得
+// import api/base/data）。// [49v95] classify comment fix v94 标记劈开注释行已修复
+// [49v94] unused imports 订阅期未用 import 已清""", "classify comment fix")
+
+for k, t in texts.items():
+    if t.count("{") != t.count("}"):
+        print("[49v95] FAIL brace balance " + k, file=sys.stderr); sys.exit(1)
+    pathlib.Path(k).write_text(t, encoding="utf-8")
+print("[49v95] applied")
+PYEOF49V95
