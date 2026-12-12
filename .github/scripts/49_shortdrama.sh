@@ -39531,3 +39531,132 @@ for k, t in texts.items():
     pathlib.Path(k).write_text(t, encoding="utf-8")
 print("[49v93] applied")
 PYEOF49V93
+
+# === 49 v94 订阅残留清净+P2 收尾（2026-12-12 再检查 P1-7+P2）：strings 24 条 drama_extra_* 与死 drawable ic_drama_paste 安全删净（代码零引用先断言；旧块 v66/v68/v69/v79 二跑会重加、v94 尾部再删，终态干净且幂等空 diff，不破旧块锚点）。clearStock 空值键也删（旧口径只删非空，空串存量永不清）。未用 import 清（ShortDramaPage Intent/stringResource、DramaClassifyPage background/RoundedCornerShape/clip、DramaHistoryPage roundToInt；by 委托的 getValue/setValue 保留）。选择源长全串放宽到两行（源名全串不清洗，长名不再一行截断）。过时注释订正（轮换顺序/skipVeto/判定单源）。v93 归一化修正：中文标点 code>127 曾被保留，改只留字母数字/+/代理对（表情保留、·，。分隔符真剥）。 ===
+python3 - <<'PYEOF49V94'
+import pathlib, re, sys
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+EXTRA = "app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt"
+HOME = "app/src/main/java/com/github/avbox/osc/ui/page/DramaHomePage.kt"
+STRINGS = "app/src/main/res/values/strings.xml"
+texts = {}
+def load(k):
+    if k not in texts:
+        p = pathlib.Path(k)
+        if not p.is_file():
+            print("[49v94] FAIL missing " + k, file=sys.stderr); sys.exit(1)
+        texts[k] = p.read_text(encoding="utf-8")
+    return texts[k]
+def rep(k, old, new, label):
+    t = load(k)
+    if "[49v94] " + label in t:
+        return
+    if t.count(old) != 1:
+        print("[49v94] FAIL anchor " + label + " count=" + str(t.count(old)), file=sys.stderr); sys.exit(1)
+    texts[k] = t.replace(old, new, 1)
+
+# 94-A 归一化代理对修正
+rep(EXTRA, """        text.lowercase().filter { it.isLetterOrDigit() || it == '+' || it.code > 127 }""",
+"""        // [49v94] normalize surrogate 只留字母数字/+/代理对：中文标点真剥、表情保留
+        text.lowercase().filter {
+            it.isLetterOrDigit() || it == '+' || it.isHighSurrogate() || it.isLowSurrogate()
+        }""", "normalize surrogate")
+
+# 94-B clearStock 空值也删
+rep(EXTRA, """                if (KV.get(key, "").isNotBlank()) KV.delete(key)""",
+"""                KV.delete(key) // [49v94] clear stock empty 空值键也删，不留空串存量""", "clear stock empty")
+
+# 94-C strings 删净（先断言代码零引用）
+for p in pathlib.Path("app/src/main/java").rglob("*.kt"):
+    body = p.read_text(encoding="utf-8", errors="ignore")
+    if "R.string.drama_extra_" in body or "R.drawable.ic_drama_paste" in body:
+        print("[49v94] FAIL live reference in " + str(p), file=sys.stderr); sys.exit(1)
+st = load(STRINGS)
+lines = st.split("\n")
+kept = []
+removed = 0
+for line in lines:
+    if 'name="drama_extra_' in line:
+        removed += 1
+        continue
+    if "[49v66] 短剧独立订阅添加卡片文案" in line or "[49v68] 添加卡片页签" in line or "[49v69] 合集链接文案已拿掉" in line:
+        continue
+    kept.append(line)
+if removed not in (0, 24):
+    print("[49v94] FAIL drama_extra strings count=" + str(removed), file=sys.stderr); sys.exit(1)
+st = "\n".join(kept)
+if "[49v94] drama extra strings removed" not in st:
+    anchor = '    <string name="drama_delete_selected_count">删除已选（%1$d部）</string>\n'
+    if st.count(anchor) != 1:
+        print("[49v94] FAIL strings marker anchor", file=sys.stderr); sys.exit(1)
+    st = st.replace(anchor, anchor + "    <!-- [49v94] drama extra strings removed 独立订阅文案已删净（旧块二跑重加后此处再删，终态干净） -->\n", 1)
+texts[STRINGS] = st
+for drawable in ["app/src/main/res/drawable/ic_drama_paste.xml",
+                 "app/src/main/res/drawable/ic_drama_open_external.xml"]:
+    dp = pathlib.Path(drawable)
+    if dp.is_file():
+        dp.unlink()
+
+# 94-D 未用 import
+for path, imports in [
+    ("app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt",
+     ["import android.content.Intent", "import androidx.compose.ui.res.stringResource"]),
+    ("app/src/main/java/com/github/avbox/osc/ui/page/DramaClassifyPage.kt",
+     ["import androidx.compose.foundation.background",
+      "import androidx.compose.foundation.shape.RoundedCornerShape",
+      "import androidx.compose.ui.draw.clip"]),
+    ("app/src/main/java/com/github/avbox/osc/ui/page/DramaHistoryPage.kt",
+     ["import kotlin.math.roundToInt"]),
+]:
+    t = load(path)
+    for imp in imports:
+        t = t.replace(imp + "\n", "", 1)
+        if imp in t:
+            print("[49v94] FAIL unused import remains " + imp, file=sys.stderr); sys.exit(1)
+    if "[49v94] unused imports" not in t:
+        # 标记放首个 import 前，幂等守卫
+        idx = t.find("import ")
+        t = t[:idx] + "// [49v94] unused imports 订阅期未用 import 已清\n" + t[idx:]
+    texts[path] = t
+
+# 94-E 选择源长全串两行
+rep(HOME, """                                    Text(
+                                        text = src.rawName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )""",
+"""                                    Text(
+                                        text = src.rawName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        // [49v94] source name two lines 长全串放宽两行不截断
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )""", "source name two lines")
+
+# 94-F 过时注释
+rep(BRIDGE, """        // 独立源 skipVeto（不过电视剧 veto）不豁免这一层。""",
+"""        // 成人层不豁免任何源。// [49v94] stale comment fix 过时注释订正""", "stale comment fix")
+rep(BRIDGE, """        // [49v81] skip veto tighten 独立源 skipVeto 收紧：明确非短剧分类独立源也丢，
+        // 不再近全放行（电视剧 veto 与裸词表仍跳过，短剧订阅的剧类口径不变）""",
+"""        // [49v81] non-drama category drop 明确非短剧分类丢弃（电影/综艺/动漫等）；
+        // [49v94] stale comment fix2 独立源口径已退役，注释按现行主体源口径""", "stale comment fix2")
+rep(EXTRA, """    // [49v67] 成人拦截判定单源（词表只此一份，独立源注册与桥接主体源/内容/分类共用，不漂移）。""",
+"""    // [49v67] 成人拦截判定单源（词表只此一份，桥接主体源/内容/分类共用，不漂移）。// [49v94] stale comment fix3""", "stale comment fix3")
+
+rep(BRIDGE, """    // [49v77] 推荐源轮换顺序：独立订阅源与主体/手动源各打乱后 1:1 交错（独立源在前），
+    // 每代次固定一份供游标续拉（见 loadFeedDramasInternal），新代次换种子重排——独立源
+    // 不再排在源表尾部永远轮不到，首窗即混独立+主体，续拉逐窗轮换新源，不打全量源；
+    // 没加独立源时就是主体源打乱轮换，不再每会话固定头 4 个源。只在 feedOverflowLock 内读写。""",
+"""    // [49v77] 推荐源轮换顺序：主体源每代次打乱一份供游标续拉（见
+    // loadFeedDramasInternal），新代次换种子重排，不再每会话固定头 4 个源。
+    // [49v94] stale comment fix4 独立源交错口径已退役。只在 feedOverflowLock 内读写。""", "stale comment fix4")
+
+for k, t in texts.items():
+    if k.endswith(".kt") and t.count("{") != t.count("}"):
+        print("[49v94] FAIL brace balance " + k, file=sys.stderr); sys.exit(1)
+    pathlib.Path(k).write_text(t, encoding="utf-8")
+print("[49v94] applied")
+PYEOF49V94
