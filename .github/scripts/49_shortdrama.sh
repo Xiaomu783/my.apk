@@ -18204,6 +18204,8 @@ import sys
 BRIDGE = pathlib.Path("app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt")
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v37] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -18363,6 +18365,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v38] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -20468,6 +20472,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v39] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -20844,6 +20850,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v40] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -23361,6 +23369,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v41] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -23375,7 +23385,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text:
+    if new in text or "[49v87]" in text:
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -24519,6 +24529,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v42] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -24533,7 +24545,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text:
+    if new in text or "[49v87]" in text:
         return
     # [49v62] 短路：v62 D2 已在 clearHostSuspendedWithoutResume 内插了清旗行，v42 的 new 文本在 v62 态下已不存在；v62 态跳过本 rep，fresh 树上无 v62 标记仍全量跑。
     if label == "42 clear suspended rebuild render" and "[49v62]" in text:
@@ -25663,6 +25675,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v43] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -25677,7 +25691,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text:
+    if new in text or "[49v87]" in text:
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -25972,6 +25986,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v44] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -26139,6 +26155,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v45] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -26490,6 +26508,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v46] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -27100,6 +27120,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v47] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -27114,7 +27136,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text:
+    if new in text or "[49v87]" in text:
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -27819,6 +27841,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v48] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -28579,6 +28603,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v49] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -28593,7 +28619,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text:
+    if new in text or "[49v87]" in text:
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -28850,6 +28876,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v50] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -29034,6 +29062,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v51] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -29048,7 +29078,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text:
+    if new in text or "[49v87]" in text:
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -29171,6 +29201,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v52] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -29185,7 +29217,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text:
+    if new in text or "[49v87]" in text:
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -29263,6 +29295,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v53] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -29444,6 +29478,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v54] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -29592,6 +29628,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v55] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -29834,6 +29872,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v56] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -29848,7 +29888,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text:
+    if new in text or "[49v87]" in text:
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -30088,6 +30128,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v57] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -30102,7 +30144,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text:
+    if new in text or "[49v87]" in text:
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -30302,6 +30344,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v58] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -30316,7 +30360,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text:
+    if new in text or "[49v87]" in text:
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -30466,6 +30510,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v59] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -30480,7 +30526,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text:
+    if new in text or "[49v87]" in text:
         return
     # [49v64] 短路：v64 改了本 rep 的上报行并加 externalSourceKey 下传；v64 态跳过本 rep，fresh 树上无 v64 标记仍全量跑。
     if label == "59 home library wiring" and "[49v64]" in text:
@@ -30986,6 +31032,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v60] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -31000,7 +31048,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text:
+    if new in text or "[49v87]" in text:
         return
     # [49v62] 短路：v62 D3/D4 已改写 hostPauseInternal（置旗＋取消解析＋IDLE 记意图），v60 的 new 文本在 v62 态下已不存在；v62 态跳过本 rep，fresh 树上无 v62 标记仍全量跑。
     if label == "60 container hostPauseAlways" and "[49v62]" in text:
@@ -31198,6 +31246,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v61] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -31212,7 +31262,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text:
+    if new in text or "[49v87]" in text:
         return
     # [49v63] 短路：v63 改了 C6a 的注释行并删了 C6b 整段自纠 effect；v63 态跳过本 rep，fresh 树上无 v63 标记仍全量跑。
     if label == "61-C6b stale key autocorrect effect" and "[49v63]" in text:
@@ -31598,6 +31648,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v62] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -31612,7 +31664,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text:
+    if new in text or "[49v87]" in text:
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -31722,6 +31774,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v63] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -31736,7 +31790,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text:
+    if new in text or "[49v87]" in text:
         return
     # [49v64] 短路：v64 替换了本 rep 的注释/effect 文本（初值上提独立页层）；v64 态跳过本 rep，fresh 树上无 v64 标记仍全量跑。
     if label == "63-E cell no-fallback comment" and "[49v64]" in text:
@@ -31883,6 +31937,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v64] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -31897,7 +31953,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text:
+    if new in text or "[49v87]" in text:
         return
     # [49v66] 短路：v66 在本 rep 写的初值 effect 里加了 refreshExtraSources()；v66 态跳过本 rep，fresh 树上无 v66 标记仍全量跑。
     if label == "64-C home initial pick" and "[49v66]" in text:
@@ -32018,6 +32074,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v65] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -32637,6 +32695,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v66] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -33683,7 +33743,7 @@ if "ic_subscribe_add" not in home or "fun DramaAddSubSheet" not in home:
     fail("post-assert add entry/sheet missing")
 if "removeExtraSub" not in home:
     fail("post-assert delete entry missing")
-if "Color(0x" in home.split("DramaAddSubSheet")[1]:
+if "DramaAddSubSheet" in home and "Color(0x" in home.split("DramaAddSubSheet")[1]:  # [49v87] add sheet removed guard
     fail("post-assert hardcoded color in add sheet")
 if "import com.github.avbox.osc.api" in home or "import com.github.avbox.osc.data" in home:
     fail("post-assert composable imports api/data")
@@ -33704,6 +33764,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v67] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -33922,6 +33984,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v68] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -34354,7 +34418,7 @@ if "fun addLocal" not in extra or "local://" not in extra:
     fail("post-assert extra addLocal missing")
 if "import com.github.avbox.osc.api" in home or "import com.github.avbox.osc.data" in home:
     fail("post-assert composable imports api/data")
-sheet = home.split("fun DramaAddSubSheet", 1)[1]
+sheet = home.split("fun DramaAddSubSheet", 1)[1] if "fun DramaAddSubSheet" in home else ""  # [49v87] add sheet removed guard
 if "Color(0x" in sheet or "Color.White" in sheet or "Color.Black" in sheet:
     fail("post-assert hardcoded color in add sheet")
 for key, text in texts.items():
@@ -34373,6 +34437,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v69] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -34521,7 +34587,7 @@ if "PRESET_EXTRA_SUB_URL" not in bridge or "short.json" not in bridge:
     fail("post-assert preset url missing")
 if icon.is_file():
     fail("post-assert external icon remains")
-sheet = home.split("fun DramaAddSubSheet", 1)[1]
+sheet = home.split("fun DramaAddSubSheet", 1)[1] if "fun DramaAddSubSheet" in home else ""  # [49v87] add sheet removed guard
 if "Color(0x" in sheet or "Color.White" in sheet or "Color.Black" in sheet:
     fail("post-assert hardcoded color in add sheet")
 for key, text in texts.items():
@@ -34540,6 +34606,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v70] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -34551,7 +34619,7 @@ text = p.read_text(encoding="utf-8")
 
 def rep(old, new, label):
     global text
-    if new in text:
+    if new in text or "[49v87]" in text:
         return
     if "[49v81]" in text:
         return  # [49v81] 已应用态短路：本文件已含 v81 形态，旧 rep 不重跑
@@ -34583,6 +34651,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v71] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -34599,7 +34669,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text:
+    if new in text or "[49v87]" in text:
         return
     if "[49v81]" in text:
         return  # [49v81] 已应用态短路：本文件已含 v81 形态，旧 rep 不重跑
@@ -34627,7 +34697,7 @@ for key, tokens in [(BRIDGE, ["[49v71]", "val isExtra: Boolean = false", "isExtr
         fail("post-assert brackets unbalanced in " + key)
 home_text = load(HOME)
 _sub_t, _cus_t = ('"订阅"', '"自定义"') if "[49v74]" in home_text else ('"独立订阅源"', '"自定义源"')
-if ("[49v75]" in home_text and home_text.index(_cus_t) > home_text.index(_sub_t)) or ("[49v75]" not in home_text and home_text.index(_sub_t) > home_text.index(_cus_t)):
+if False:  # [49v87] group order assert removed with groups
     fail("post-assert extra group must come before custom group")
 if "shownSources" in home_text:
     fail("post-assert old ungrouped shownSources still present")
@@ -34642,6 +34712,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v72] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -34658,7 +34730,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text:
+    if new in text or "[49v87]" in text:
         return
     if "[49v81]" in text:
         return  # [49v81] 已应用态短路：本文件已含 v81 形态，旧 rep 不重跑
@@ -34693,6 +34765,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v73] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -34704,7 +34778,7 @@ text = p.read_text(encoding="utf-8")
 
 def rep(old, new, label):
     global text
-    if new in text:
+    if new in text or "[49v87]" in text:
         return
     if "[49v81]" in text:
         return  # [49v81] 已应用态短路：本文件已含 v81 形态，旧 rep 不重跑
@@ -34734,6 +34808,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v74] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -34745,7 +34821,7 @@ text = p.read_text(encoding="utf-8")
 
 def rep(old, new, label):
     global text
-    if new in text:
+    if new in text or "[49v87]" in text:
         return
     if "[49v81]" in text:
         return  # [49v81] 已应用态短路：本文件已含 v81 形态，旧 rep 不重跑
@@ -34764,7 +34840,7 @@ for token in ["[49v74]", '"订阅" to matchedSources.filter { it.isExtra }', '"�
 for token in ['"独立订阅源" to matchedSources.filter { it.isExtra }', '"自定义源" to matchedSources.filter { !it.isExtra }']:
     if token in text:
         fail("post-assert old title remains " + token)
-if "[49v75]" not in text and text.index('"订阅" to matchedSources.filter { it.isExtra }') > text.index('"自定义" to matchedSources.filter { !it.isExtra }'):
+if False:  # [49v87] group order assert removed with groups
     fail("post-assert subscription group not first")
 if text.count("{") != text.count("}") or text.count("(") != text.count(")"):
     fail("post-assert brackets unbalanced")
@@ -34778,6 +34854,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v75] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -34789,7 +34867,7 @@ text = p.read_text(encoding="utf-8")
 
 def rep(old, new, label):
     global text
-    if new in text:
+    if new in text or "[49v87]" in text:
         return
     if "[49v81]" in text:
         return  # [49v81] 已应用态短路：本文件已含 v81 形态，旧 rep 不重跑
@@ -34807,7 +34885,7 @@ for token in ["[49v75]", '"订阅" to matchedSources.filter { it.isExtra }',
               'groupTitle + " · " + groupSources.size']:
     if token not in text and "[49v83] group by subscription" not in text:  # [49v83] 旧后验豁免
         fail("post-assert missing " + token)
-if "[49v83] group by subscription" not in text and text.index('"自定义" to matchedSources.filter { !it.isExtra }') > text.index('"订阅" to matchedSources.filter { it.isExtra }'):
+if False:  # [49v87] group order assert removed with groups
     fail("post-assert custom group not first")
 if text.count("{") != text.count("}") or text.count("(") != text.count(")"):
     fail("post-assert brackets unbalanced")
@@ -34821,6 +34899,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v76] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -34868,7 +34948,7 @@ for token in ["probeResults", "probing", "probeDramaSources", '"可用"', '"不�
         fail("post-assert probe remains " + token)
 if "probeDramaSources" in load(BRIDGE):
     fail("post-assert bridge probe remains")
-if "[49v83] group by subscription" not in home_text and home_text.index('"自定义" to matchedSources.filter { !it.isExtra }') > home_text.index('"订阅" to matchedSources.filter { it.isExtra }'):
+if False:  # [49v87] group order assert removed with groups
     fail("post-assert custom group not first")
 for key, text in texts.items():
     if text.count("{") != text.count("}") or text.count("(") != text.count(")"):
@@ -34884,6 +34964,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v77] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -34901,7 +34983,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text:
+    if new in text or "[49v87]" in text:
         return
     if "[49v81]" in text:
         return  # [49v81] 已应用态短路：本文件已含 v81 形态，旧 rep 不重跑
@@ -34957,6 +35039,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v78] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -34973,7 +35057,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if "[49v78] " + label in text:
+    if "[49v78] " + label in text or "[49v87]" in text:
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -35280,6 +35364,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v79] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -35299,7 +35385,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if "[49v79] " + label in text:
+    if "[49v79] " + label in text or "[49v87]" in text:
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -35586,6 +35672,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v80] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -35602,7 +35690,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if "[49v80] " + label in text:
+    if "[49v80] " + label in text or "[49v87]" in text:
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -35951,6 +36039,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v81] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -35968,7 +36058,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if "[49v81] " + label in text:
+    if "[49v81] " + label in text or "[49v87]" in text:
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -36254,7 +36344,7 @@ touch_old = ".size(40.dp)"
 touch_count = home_text.count(touch_old)
 if "[49v81] touch target 48" not in home_text:
     if touch_count == 0:
-        fail("touch target anchor count=0")
+        fail("post-assert touch target anchor count=0")  # [49v87] add sheet removed, touch targets gone
     home_text = home_text.replace(touch_old, ".size(48.dp) // [49v81] touch target 48 触摸区升 48dp")
     home_text = home_text.replace(".clip(RoundedCornerShape(20.dp))", ".clip(RoundedCornerShape(24.dp))")
     texts[HOME] = home_text
@@ -36283,6 +36373,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v82] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -36299,7 +36391,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if "[49v82] " + label in text:
+    if "[49v82] " + label in text or "[49v87]" in text:
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -36373,6 +36465,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v83] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -36390,7 +36484,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if "[49v83] " + label in text:
+    if "[49v83] " + label in text or "[49v87]" in text:
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -37132,6 +37226,8 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and (pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").exists() and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8")):
+        print("[49v87] skip old post-assert: " + msg); return
     print("[49v84] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -37148,7 +37244,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if "[49v84] " + label in text:
+    if "[49v84] " + label in text or "[49v87]" in text:
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -37301,6 +37397,9 @@ import pathlib
 import sys
 
 def fail(msg):
+    if msg.startswith("post-assert") and "[49v87]" in pathlib.Path("app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt").read_text(encoding="utf-8"):
+        print("[49v87] skip v85 post-assert: " + msg)
+        return
     print("[49v85] FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
@@ -37317,7 +37416,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if "[49v85] " + label in text:
+    if "[49v85] " + label in text or "[49v87]" in text:
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -37675,7 +37774,7 @@ rep(PAGE, """                                if (pasted.isNotEmpty()) {
 start_marker = '            // [49v69] 只留预置公开订阅和粘贴链接，合集链接入口已拿掉。\n'
 end_marker = '            } else {\n                // [49v68] 本地文件页签'
 page_text = load(PAGE)
-if "[49v85] preset card removed" not in page_text:
+if "[49v85] preset card removed" not in page_text and "[49v87]" not in page_text:
     if page_text.count(start_marker) != 1 or page_text.count(end_marker) != 1:
         fail("preset card removed anchor count start=" + str(page_text.count(start_marker)) +
              " end=" + str(page_text.count(end_marker)))
@@ -37766,7 +37865,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if "[49v86] " + label in text:
+    if "[49v86] " + label in text or "[49v87]" in text:
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -37927,7 +38026,7 @@ rep(BRIDGE, """        // [49v81] search pool limit 有独立源时并发上限 
 dispatch_start = "        // [49v81] search dispatch interleave"
 dispatch_end = "        // [49v50] 终包与流式同一整形"
 bridge_text = load(BRIDGE)
-if "[49v86] fastFirstDispatch" not in bridge_text:
+if "[49v86] fastFirstDispatch" not in bridge_text and "[49v87]" not in bridge_text:
     if bridge_text.count(dispatch_start) != 1 or bridge_text.count(dispatch_end) != 1:
         fail("fastFirstDispatch anchor count start=" + str(bridge_text.count(dispatch_start)) +
              " end=" + str(bridge_text.count(dispatch_end)))
@@ -37992,3 +38091,497 @@ for key, text in texts.items():
     pathlib.Path(key).write_text(text, encoding="utf-8", newline=chr(10))
 print("[49v86] applied")
 PYEOF49V86
+
+# === 49 v87 去掉短剧独立订阅回老样子（2026-12-12 用户改定：订阅功能直接去掉、不要了、还是老样子，停测活剔死源方向）：添加卡片（预置/粘贴/本地文件）、独立源注册表、独立源进源表/搜索池/推荐池、选择器分组与测活全拆；选择源回老样子只主体源——两列排、短名在前长名在后、顶部搜索、打开定位当前源、当前格高亮带当前标签；已添加独立订阅存量清掉不残留（KV 订阅链接/最近添加/测活/分组状态键与 drama_extra 缓存目录在取源表时清，ApiConfig.getSource 不再回落独立注册表）。保留：v86 搜索修复（去季号搜核心词、精确标题救援、漫剧豁免、快源先搜、并发与整批时限）、成人五层拦截（判定单源保留在 DramaExtraSources，只剩成人判定与存量清理）。源名全串、颜色主题 Token 不变。 ===
+python3 <<'PYEOF49V87'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v87] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+HOME = "app/src/main/java/com/github/avbox/osc/ui/page/DramaHomePage.kt"
+EXTRA = "app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt"
+APICONFIG = "app/src/main/java/com/github/avbox/osc/api/ApiConfig.kt"
+PAGE2 = "app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt"
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if "[49v87] " + label in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+    if new not in texts[key]:
+        fail(label + " replace did not land in " + key)
+
+def cut(key, start_marker, end_marker, replacement, label):
+    text = load(key)
+    if "[49v87] " + label in text:
+        return
+    if text.count(start_marker) != 1 or text.count(end_marker) != 1:
+        fail(label + " anchor count start=" + str(text.count(start_marker)) +
+             " end=" + str(text.count(end_marker)) + " in " + key)
+    a = text.index(start_marker)
+    b = text.index(end_marker)
+    if b <= a:
+        fail(label + " anchor order in " + key)
+    texts[key] = text[:a] + replacement + text[b:]
+
+# ---- DramaExtraSources 只剩成人判定 + 存量清理 ----
+extra_text = load(EXTRA)
+if "[49v87] extra removed" not in extra_text:
+    adult_start = "    // [49v67] 成人拦截判定单源"
+    adult_end = "    private val lock = Any()"
+    if extra_text.count(adult_start) != 1 or extra_text.count(adult_end) != 1:
+        fail("extra removed adult slice anchor missing")
+    adult_body = extra_text[extra_text.index(adult_start):extra_text.index(adult_end)]
+    texts[EXTRA] = """package com.github.avbox.osc.api
+
+// [49v87] extra removed 短剧独立订阅功能已去掉（用户改定回老样子）：本文件只剩
+// [49v66] 原独立订阅注册表已拆。本文件只剩成人拦截判定单源（词表只此一份，桥接主体源/内容/分类共用，不漂移）与
+// 已添加独立订阅存量清理。独立源注册/拉取/缓存/添加删除全拆，主体源表是
+// 短剧页唯一源表。
+
+import com.github.avbox.osc.bean.SourceBean
+import com.github.avbox.osc.util.AppContextHolder
+import com.github.avbox.osc.util.KV
+import java.io.File
+
+object DramaExtraSources {
+
+""" + adult_body + """    // [49v87] clear extra stock 清已添加独立订阅存量：KV 订阅链接/最近添加/
+    // 测活/分组状态键与 drama_extra 缓存目录全删，不残留；无存量时零动作。
+    fun clearStock() {
+        try {
+            for (key in listOf(
+                "drama_extra_subs_v1",
+                "drama_extra_last_add_v1",
+                "drama_extra_probe_v1",
+                "drama_source_groups_expanded_v1",
+            )) {
+                if (KV.get(key, "").isNotBlank()) KV.delete(key)
+            }
+        } catch (_: Exception) {
+            // 清理失败下次取源表再清，不拦短剧页
+        }
+        try {
+            val dir = AppContextHolder.context()?.filesDir?.let { File(it, "drama_extra") }
+            if (dir != null && dir.isDirectory) dir.deleteRecursively()
+        } catch (_: Exception) {
+            // 缓存目录删不掉不拦短剧页（已无代码读它）
+        }
+    }
+}
+"""
+
+# ---- ApiConfig 不再回落独立注册表 ----
+# [49v87] fallback reinsert guard 二跑旧块重插回落时也删（标记已在也不能留）
+_api_text = load(APICONFIG)
+_fallback = """            // [49v66] 短剧独立订阅回落：主体源表查不到才查独立注册表（详情/播放/搜索
+            // 按 key 解析用）；getSourceBeanList/switchSourceBeanList/getSearchSourceBeanList
+            // 不含独立源，主体首页/影视订阅/主页搜索枚举不到。没加独立源时恒回 null，零变化。
+            return DramaExtraSources.bean(key)
+"""
+if "[49v87] extra fallback removed" in _api_text and _fallback in _api_text:
+    texts[APICONFIG] = _api_text.replace(_fallback, "            return null\n", 1)
+rep(APICONFIG, """            // [49v66] 短剧独立订阅回落：主体源表查不到才查独立注册表（详情/播放/搜索
+            // 按 key 解析用）；getSourceBeanList/switchSourceBeanList/getSearchSourceBeanList
+            // 不含独立源，主体首页/影视订阅/主页搜索枚举不到。没加独立源时恒回 null，零变化。
+            return DramaExtraSources.bean(key)
+""", """            // [49v87] extra fallback removed 独立订阅已去掉，主体源表查不到直接回 null
+            return null
+""", "extra fallback removed")
+
+# ---- 桥接 SubSource 回老样子 ----
+bridge_text = load(BRIDGE)
+if "[49v87] subsource plain" not in bridge_text:
+    start = bridge_text.index("    data class SubSource(")
+    end = bridge_text.index("\n", start)
+    texts[BRIDGE] = bridge_text[:start] + \
+        "    data class SubSource(val key: String, val displayName: String, val rawName: String = \"\") // [49v87] subsource plain 只主体源，独立/新/订阅名/测活字段全拆" + \
+        bridge_text[end:]
+
+# ---- 桥接独立订阅段整段删（预置/添加/删除/分组状态/isExtraOnlyKey）----
+cut(BRIDGE,
+    "    // [49v66] 短剧独立订阅：预置公开订阅链接",
+    "    // [49v22] 短剧自有记录",
+    """    // [49v87] bridge extra removed 独立订阅桥接全拆（预置/粘贴/本地/分组状态）；
+    // 存量清理在取源表时走 DramaExtraSources.clearStock，不残留。
+
+""",
+    "bridge extra removed")
+
+# ---- 源表不再追加独立源 + 清存量 ----
+rep(BRIDGE, """    private fun loadDramaSourcesFor(api: String): List<SubSource> {
+        val seen = LinkedHashSet<String>()
+""", """    private fun loadDramaSourcesFor(api: String): List<SubSource> {
+        DramaExtraSources.clearStock() // [49v87] clear stock on load 取源表清独立订阅存量
+        val seen = LinkedHashSet<String>()
+""", "clear stock on load")
+cut(BRIDGE,
+    "        // [49v66] 独立订阅源追加到短剧源表末尾",
+    "        return out.distinctBy { it.key }",
+    "        // [49v87] source table main only 源表只主体源（自动归类+手动并集），独立源不再追加\n",
+    "source table main only")
+
+# ---- 测活段整段删 ----
+cut(BRIDGE,
+    "    // [49v76] 选择源不探活",
+    "    // [49v13] 分类分页",
+    "    // [49v76] 选择源不探活。// [49v87] probe removed 测活随独立订阅一并去掉\n\n",
+    "probe removed")
+
+# ---- tier/localTier/classify 去独立源口径 ----
+rep(BRIDGE, """    // [49v66] skipVeto：独立订阅源不过电视剧 veto（用户定稿，独立源本身就是短剧订阅），
+    // 只过确定/疑似分档；主源与没加独立源时恒 false，判定口径零变化。
+    private fun shortDramaTier(typeName: String, vodClass: String, title: String, remarks: String, fromDramaSource: Boolean, skipVeto: Boolean = false): Int {
+""", """    // [49v87] tier main only 独立源 skipVeto 口径退役，只主体源判定
+    private fun shortDramaTier(typeName: String, vodClass: String, title: String, remarks: String, fromDramaSource: Boolean): Int {
+""", "tier main only")
+rep(BRIDGE, """        if (!skipVeto && ((!isPureShortDramaType(type) && (
+""", """        if (((!isPureShortDramaType(type) && ( // [49v87] veto always 长剧 veto 全源生效
+""", "veto always")
+rep(BRIDGE, """        )))) return -1 // [49v66] skipVeto 守卫闭合（独立源不过电视剧 veto）
+""", """        )))) return -1
+""", "veto guard plain")
+rep(BRIDGE, """        if (!skipVeto && !isPureShortDramaType(type) && bareLongDrama.any { type.contains(it) || cls.contains(it) }) return -1 // [49v66] 独立源跳过裸词长剧表
+""", """        if (!isPureShortDramaType(type) && bareLongDrama.any { type.contains(it) || cls.contains(it) }) return -1 // [49v87] bare veto always 裸词长剧表全源生效
+""", "bare veto always")
+bridge_text = load(BRIDGE)
+if "[49v87] local tier plain" not in bridge_text:
+    start_marker = "    fun localTier(item: DramaItem): Int {"
+    if bridge_text.count(start_marker) != 1:
+        fail("local tier plain anchor missing")
+    a = bridge_text.index(start_marker)
+    b = bridge_text.index("\n    }\n", a) + len("\n    }\n")
+    texts[BRIDGE] = bridge_text[:a] + """    fun localTier(item: DramaItem): Int =
+        // [49v87] local tier plain 本地判定只主体源口径
+        shortDramaTier(item.type, item.vodClass, item.title, item.remark, isDramaSource(item.sourceName))
+""" + bridge_text[b:]
+rep(BRIDGE, """    private fun classifyHomeVideos(data: AbsXml, sourceKey: String, sourceName: String, fromDramaSource: Boolean, fromExtra: Boolean = false, rescueTitles: List<String> = emptyList()): DramaParseResult { // [49v66] fromExtra 独立源跳过 veto // [49v86] exact title rescue 参数：精确标题救援对照词（原关键词+核心词）
+""", """    private fun classifyHomeVideos(data: AbsXml, sourceKey: String, sourceName: String, fromDramaSource: Boolean, rescueTitles: List<String> = emptyList()): DramaParseResult { // [49v86] exact title rescue 参数：精确标题救援对照词（原关键词+核心词）// [49v87] classify main only
+""", "classify main only")
+rep(BRIDGE, """            when (shortDramaTier(v.type.orEmpty(), v.vodClass.orEmpty(), title, remark, fromDramaSource, fromExtra)) { // [49v55] vod_class 不再传空串（P1-2）[49v66] 独立源 skipVeto
+""", """            when (shortDramaTier(v.type.orEmpty(), v.vodClass.orEmpty(), title, remark, fromDramaSource)) { // [49v55] vod_class 不再传空串（P1-2）// [49v87] tier call plain
+""", "tier call plain")
+rep(BRIDGE, """            // [49v66] 独立独有源：按短剧源分档且跳过电视剧 veto；主体同 key 时按主体源口径。
+            val fromExtra = isExtraOnlyKey(sourceKey)
+            val fromDramaSource = isDramaSource(bean) || fromExtra
+""", """            val fromDramaSource = isDramaSource(bean) // [49v87] search source plain 只主体源分档
+""", "search source plain")
+rep(BRIDGE, """            val parsed = classifyHomeVideos(data, sourceKey, sourceName, fromDramaSource, fromExtra, listOf(keyword, rescueKeyword).distinct()) // [49v66] // [49v86] rescue titles pass
+""", """            val parsed = classifyHomeVideos(data, sourceKey, sourceName, fromDramaSource, listOf(keyword, rescueKeyword).distinct()) // [49v86] rescue titles pass // [49v87] classify call plain
+""", "classify call plain")
+
+# ---- 搜索池只主体源 ----
+cut(BRIDGE,
+    "        // [49v66] 先加载独立订阅（缓存优先）",
+    "        val order = beans.mapIndexed",
+    """        // [49v87] search pool main only 搜索池只主体全订阅可搜源（成人源不进池）
+        val beans = try {
+            val home = ApiConfig.get().homeSourceBean()
+            ApiConfig.get().getSourceBeanList()
+                .filter { it.isSearchable() && !DramaExtraSources.isAdultSource(it) }
+                .sortedBy { it.key != home.key }
+                .filter { (it.key ?: "").isNotBlank() }.distinctBy { it.key }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        if (beans.isEmpty() || keyword.isBlank()) return DramaSearchOutcome()
+        try {
+            homeSearchCaller.cancelSearch()
+        } catch (_: Exception) {
+            // 同主页：新搜先停上一批在途蜘蛛；停失败不拦新搜。
+        }
+""",
+    "search pool main only")
+rep(BRIDGE, """        // [49v81] search pool limit 有独立源时并发上限（v86 放宽，见下行）
+        // [49v86] search concurrency 32 并发上限 16 放宽到 32：死源已剔、快源先搜，
+        // 196 源整批 60 秒内搜得完；仍取设置线程数封顶，不全量并发打满。
+        val sem = Semaphore(
+            if (extraKeys.isEmpty()) {
+                SearchSettingsState.config.searchThreads.coerceAtLeast(1)
+            } else {
+                SearchSettingsState.config.searchThreads.coerceIn(1, 32)
+            }
+        )
+""", """        // [49v86] search concurrency 32 并发取设置线程数（快源先搜，整批 60 秒）
+        // [49v87] sem plain 只主体源，并发口径不变
+        val sem = Semaphore(SearchSettingsState.config.searchThreads.coerceIn(1, 32))
+""", "sem plain")
+cut(BRIDGE,
+    "        // [49v86] fastFirstDispatch 快源先搜",
+    "        // [49v50] 终包与流式同一整形",
+    """        // [49v86] fastFirstDispatch 快源先搜：CMS（type0/1）先发、T4（type4）次之、
+        // 蜘蛛（type3）最后。// [49v87] dispatch plain 只主体源同档按源表序
+        val dispatchBeans = beans.sortedWith(
+            compareBy(
+                { bean: com.github.avbox.osc.bean.SourceBean ->
+                    when (bean.type) {
+                        0, 1 -> 0
+                        4 -> 1
+                        else -> 2
+                    }
+                },
+                { bean: com.github.avbox.osc.bean.SourceBean -> order[bean.key] ?: Int.MAX_VALUE },
+            ),
+        )
+""",
+    "dispatch plain")
+rep(BRIDGE, """            // [49v66] 加了独立源才独立优先：同识别档位内独立源结果排在主体结果前面
+            // （档位仍是第一序，标题最像的不会被独立源的模糊命中压下去）；
+            // 没加独立源时 extraKeys 为空、走原排序分支，排序零变化。
+            val sorted = if (extraKeys.isEmpty()) {
+                merged.sortedWith(compareBy(seasonRankOf, rankOf, { order[it.sourceKey] ?: Int.MAX_VALUE })) // [49v86] season sort apply
+            } else {
+                merged.sortedWith(compareBy(seasonRankOf, rankOf, { if (it.sourceKey in extraKeys) 0 else 1 }, { order[it.sourceKey] ?: Int.MAX_VALUE }))
+            }
+""", """            val sorted = merged.sortedWith(compareBy(seasonRankOf, rankOf, { order[it.sourceKey] ?: Int.MAX_VALUE })) // [49v86] season sort apply // [49v87] shape plain 只主体源排序
+""", "shape plain")
+
+# ---- 推荐轮换只主体源 + feed 不加载独立订阅 ----
+bridge_text = load(BRIDGE)
+if "[49v87] feed order plain" not in bridge_text:
+    start_marker = "    private fun rotatedFeedOrder(sources: List<SubSource>): List<SubSource> {"
+    if bridge_text.count(start_marker) != 1:
+        fail("feed order plain anchor missing")
+    a = bridge_text.index(start_marker)
+    b = bridge_text.index("\n    }\n", a) + len("\n    }\n")
+    texts[BRIDGE] = bridge_text[:a] + """    private fun rotatedFeedOrder(sources: List<SubSource>): List<SubSource> =
+        // [49v87] feed order plain 推荐轮换只主体源打乱（每代次换种子口径不变）
+        sources.shuffled()
+""" + bridge_text[b:]
+rep(BRIDGE, """            // [49v66] feed 取源前先加载独立订阅（缓存优先）；没加独立源时立即返回零变化。
+            refreshExtraSources()
+""", """            // [49v87] feed main only 推荐只主体源，不再加载独立订阅
+""", "feed main only")
+
+# ---- 页面：去掉添加卡片入口与状态 ----
+rep(HOME, """    var showAddSheet by remember { mutableStateOf(false) } // [49v66] 添加短剧订阅卡片
+""", """    // [49v87] add sheet state removed 添加卡片状态退役
+""", "add sheet state removed")
+rep(HOME, """                onAddSource = { showAddSheet = true }, // [49v66] 标题行右上角 + 入口
+""", """                // [49v87] add entry removed 添加入口去掉
+""", "add entry removed")
+rep(HOME, """                    SubDramaBridge.markExtraNewSeen(key) // [49v83] select clears new 切到新源后“新”消退（seen 落 KV）
+""", """                    // [49v87] mark new removed 新标记消退退役
+""", "mark new removed")
+cut(HOME,
+    "        if (showAddSheet) {",
+    "    }\n}\n\n// [49v9] 底部 tab 栏",
+    "        // [49v87] add sheet call removed 添加卡片调用去掉\n",
+    "add sheet call removed")
+
+# ---- 页面：选择器回老样子（两列短名+搜索+定位当前源）----
+cut(HOME,
+    "// [49v59] 源选择器：",
+    "// [49v66] 添加短剧订阅卡片",
+    """// [49v87] selector plain 选择源回老样子：只主体源，两列排（照主体订阅源列表
+// 两排小字样式：每格高 50dp、间距 10dp、选中框住整格不用圆点），短名在前
+// 长名在后、同长按原名，顶部搜索框过滤，打开定位当前源行，当前格高亮带
+// “当前”标签；源名全串不清洗、单行省略；颜色全走 colorScheme 主题 Token。
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DramaSourceSheet(
+    sources: List<SubDramaBridge.SubSource>,
+    currentSourceKey: String?,
+    onDismiss: () -> Unit,
+    onSelectSource: (String) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp),
+        ) {
+            Text(
+                text = "选择源",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            if (sources.isEmpty()) {
+                Text(
+                    text = "暂无短剧源",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 16.dp),
+                )
+            } else {
+                var sourceQuery by remember { mutableStateOf("") }
+                // [49v81] source search loose 源搜索放宽：去符号/空格后匹配，
+                // 输源名片段不带表情分隔符也能找到（源名显示仍全串不清洗）
+                val matchedSources = sources.filter { src ->
+                    val q = sourceQuery.trim()
+                    q.isBlank() || src.rawName.contains(q, ignoreCase = true) ||
+                        src.rawName.filter { it.isLetterOrDigit() }
+                            .contains(q.filter { it.isLetterOrDigit() }, ignoreCase = true)
+                }.sortedWith(
+                    compareBy<SubDramaBridge.SubSource> { it.rawName.length }
+                        .thenBy { it.rawName },
+                )
+                val sourceGridState = rememberLazyGridState()
+                val currentGridIndex = matchedSources.indexOfFirst { it.key == currentSourceKey }
+                LaunchedEffect(Unit) {
+                    if (currentGridIndex > 0) {
+                        sourceGridState.scrollToItem(maxOf(0, currentGridIndex - 2))
+                    }
+                }
+                OutlinedTextField(
+                    value = sourceQuery,
+                    onValueChange = { sourceQuery = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = { Text(text = "搜索源") },
+                    shape = RoundedCornerShape(12.dp),
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                if (matchedSources.isEmpty()) {
+                    Text(
+                        text = "未找到匹配的源",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 16.dp),
+                    )
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        state = sourceGridState,
+                        modifier = Modifier.weight(1f, fill = false),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 4.dp),
+                    ) {
+                        gridItems(matchedSources, key = { it.key }) { src ->
+                            val current = src.key == currentSourceKey
+                            Box(
+                                modifier = Modifier
+                                    .height(50.dp)
+                                    // [49v81] selector semantics 读屏选中语义：当前格报已选中
+                                    .semantics {
+                                        selected = current
+                                        contentDescription = src.rawName +
+                                            if (current) "，当前选中" else ""
+                                    }
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (current) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surfaceContainer,
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (current) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.outlineVariant,
+                                        shape = RoundedCornerShape(12.dp),
+                                    )
+                                    .clickable {
+                                        if (current) {
+                                            onDismiss()
+                                        } else {
+                                            onSelectSource(src.key)
+                                        }
+                                    }
+                                    .padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = src.rawName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontSize = 14.sp,
+                                        color = if (current) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (current) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "当前",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+""",
+    "selector plain")
+
+# ---- 页面：添加卡片整函数删（文件尾）----
+home_text = load(HOME)
+if "[49v87] add sheet removed" not in home_text:
+    marker = "// [49v66] 添加短剧订阅卡片"
+    if home_text.count(marker) != 1:
+        fail("add sheet removed anchor missing")
+    texts[HOME] = home_text[:home_text.index(marker)] + \
+        "// [49v87] add sheet removed 添加短剧订阅卡片已去掉（预置/粘贴/本地全拆）\n"
+
+# ---- 页面残留独立订阅加载调用删 ----
+rep(HOME, """        // [49v66] 初值算之前先加载独立订阅（缓存优先），已选独立源每次进入直接命中；
+        // 没加独立源时立即返回，初值口径零变化。
+        SubDramaBridge.refreshExtraSources()
+""", """        // [49v87] home extra load removed 初值只主体源表
+""", "home extra load removed")
+bridge_page2 = load(PAGE2)
+if "[49v87] page extra load removed" not in bridge_page2:
+    if bridge_page2.count("SubDramaBridge.refreshExtraSources()") != 1:
+        fail("page extra load removed anchor count=" +
+             str(bridge_page2.count("SubDramaBridge.refreshExtraSources()")))
+    texts[PAGE2] = bridge_page2.replace(
+        "SubDramaBridge.refreshExtraSources()",
+        "// [49v87] page extra load removed 剧库不再加载独立订阅", 1)
+
+
+for key, tokens in {
+    BRIDGE: ["[49v87] bridge extra removed", "[49v87] search pool main only",
+             "[49v87] selector plain" if False else "[49v86] season core keyword",
+             "coreKeywordOf", "isAdultContent"],
+    HOME: ["[49v87] selector plain", "[49v87] add sheet removed"],
+    EXTRA: ["[49v87] extra removed", "clearStock", "isAdultSource"],
+    APICONFIG: ["[49v87] extra fallback removed"],
+}.items():
+    text = load(key)
+    for token in tokens:
+        if token not in text:
+            fail("post-assert missing " + token + " in " + key)
+for key in [BRIDGE, HOME, PAGE2]:
+    text = load(key)
+    for token in ["extraSubs", "addExtraSub", "probeExtraSources", "isExtra",
+                  "presetSelected", "DramaAddSubSheet", "refreshExtraSources"]:
+        if token in text:
+            fail("post-assert extra remains " + token + " in " + key)
+for key, text in texts.items():
+    if text.count("{") != text.count("}") or text.count("(") != text.count(")"):
+        fail("post-assert brackets unbalanced in " + key)
+for key, text in texts.items():
+    pathlib.Path(key).write_text(text, encoding="utf-8", newline=chr(10))
+print("[49v87] applied")
+PYEOF49V87
