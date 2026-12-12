@@ -31270,6 +31270,9 @@ def rep(key, old, new, label):
     # [49v63] 短路：v63 改了 C6a 的注释行并删了 C6b 整段自纠 effect；v63 态跳过本 rep，fresh 树上无 v63 标记仍全量跑。
     if label == "61-C6a cell no silent fallback" and "[49v63]" in text:
         return
+    # [49v96] 短路：v96 在轨道钩内加揭盖行，v61 new 文本在 v96 态已不存在；v96 态跳过。
+    if label == "61-A3-2 engine tracks hook attach" and "[49v96]" in text:
+        return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
     texts[key] = text.replace(old, new, 1)
@@ -39705,3 +39708,76 @@ for k, t in texts.items():
     pathlib.Path(k).write_text(t, encoding="utf-8")
 print("[49v95] applied")
 PYEOF49V95
+
+# === 49 v96 黑屏有声音根治（2026-12-12 用户报一直修不好）：v60 撤销分支走不到——updateMusicSession 里 audioOnlyIntent 为真时 audioOnly 恒真，真实视频轨已到也恒判纯音频，CONFIRMED 锁死、封面黑底盖视频、切 Texture；ensureRenderViewMatchesConfig 以已被 switchRenderToTexture 改掉的工厂为基准，视频到后永远不还原配置渲染。修：真实视频轨压过意图（有视频轨即 audioOnly=false 撤销确认清封面）、桥接还原按配置值 alignRenderViewToConfig、轨道变化且非纯音频时揭黑盖清封面。真纯音频无视频轨口径不变。 ===
+python3 - <<'PYEOF49V96'
+import pathlib, sys
+DELEGATE = "app/src/main/java/com/github/avbox/osc/player/MusicSessionDelegate.kt"
+ENGINE = "app/src/main/java/com/github/avbox/osc/player/PlaybackEngine.kt"
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/player/PlayContainerViewBridge.kt"
+texts = {}
+def load(k):
+    if k not in texts:
+        p = pathlib.Path(k)
+        if not p.is_file():
+            print("[49v96] FAIL missing " + k, file=sys.stderr); sys.exit(1)
+        texts[k] = p.read_text(encoding="utf-8")
+    return texts[k]
+def rep(k, old, new, label):
+    t = load(k)
+    if "[49v96] " + label in t:
+        return
+    if t.count(old) != 1:
+        print("[49v96] FAIL anchor " + label + " count=" + str(t.count(old)), file=sys.stderr); sys.exit(1)
+    texts[k] = t.replace(old, new, 1)
+
+rep(DELEGATE, """        val audioOnly: Boolean? = if (audioOnlyIntent && java.lang.Boolean.TRUE == hasAudio) {
+            true
+        } else if (trackInfo == null || trackInfo.audio.isEmpty()) {""",
+"""        // [49v96] video track wins 真实视频轨压过纯音频意图：意图残留时恒判纯音频
+        // 会让 v60 撤销分支永远走不到，CONFIRMED 锁死、封面黑底盖住视频帧黑屏有声音。
+        val audioOnly: Boolean? = if (trackInfo != null && trackInfo.video.isNotEmpty()) {
+            false
+        } else if (audioOnlyIntent && java.lang.Boolean.TRUE == hasAudio) {
+            true
+        } else if (trackInfo == null || trackInfo.audio.isEmpty()) {""", "video track wins")
+
+rep(BRIDGE, """    override fun ensureRenderViewMatchesConfig() {
+        container.kernelView?.ensureRenderViewMatchesConfig()
+    }""",
+"""    override fun ensureRenderViewMatchesConfig() {
+        // [49v96] restore by config 按配置值还原：工厂已被 switchRenderToTexture
+        // 改成 Texture，以工厂为基准永远不还原；配置口径与 KernelConfigApplier 一致。
+        val view = container.kernelView ?: return
+        val renderType = try {
+            container.scheduler.playerCfg()?.optInt("pr", 1) ?: 1
+        } catch (ignored: Throwable) {
+            1
+        }
+        view.alignRenderViewToConfig(renderType)
+    }""", "restore by config")
+
+rep(ENGINE, """                main.post {
+                    if (!released) {
+                        controller.updateMusicSession()
+                        controller.ensureAudioOnlyRender()
+                    }
+                }""",
+"""                main.post {
+                    if (!released) {
+                        controller.updateMusicSession()
+                        controller.ensureAudioOnlyRender()
+                        // [49v96] uncover on tracks 视频轨晚到且已在播：揭黑盖清封面，
+                        // 不等下一次 PLAYING 跳变（状态不变时不会再发射）。
+                        if (!controller.isConfirmedAudioOnly() && videoView.isPlaying) {
+                            videoView.showVideoFrame()
+                        }
+                    }
+                }""", "uncover on tracks")
+
+for k, t in texts.items():
+    if t.count("{") != t.count("}"):
+        print("[49v96] FAIL brace balance " + k, file=sys.stderr); sys.exit(1)
+    pathlib.Path(k).write_text(t, encoding="utf-8")
+print("[49v96] applied")
+PYEOF49V96
