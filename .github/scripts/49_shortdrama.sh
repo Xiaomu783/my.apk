@@ -36277,3 +36277,93 @@ for key, text in texts.items():
     pathlib.Path(key).write_text(text, encoding="utf-8", newline=chr(10))
 print("[49v81] applied")
 PYEOF49V81
+# === 49 v82 categories 成人分类只丢分类不拦整源（2026-12-12 用户报 amygo 短剧点播链接报“解析失败，这个链接里没有可用源”：源 name/key 干净、categories 11 项含一个“擦边短剧”，被 isAdultSource 的 categories 任一成人整源拦掉）。定稿口径：categories 里单个成人分类只丢分类、不拦整源；源身份 name/key 成人仍整源拦，api/ext/jar/playerUrl 等强信号不变，内容层成人拦截不变。丢分类落点：独立源 parseBeans 注册前剔除成人 categories（下游声明分类/feed/认源看不到成人分类名）；主体源分类列表（JSON/XML 两路）、feedClassesFor、筛选组/选项既有成人过滤不变，另补 feed 声明分类与 isDramaSource 认源信号的成人过滤——成人分类不进分类列表、点不到拉不到、不作认源信号，成人条目内容层照常丢弃。源名全串不清洗、UI 不动。 ===
+python3 <<'PYEOF49V82'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v82] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+EXTRA = "app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt"
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if "[49v82] " + label in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+    if new not in texts[key]:
+        fail(label + " replace did not land in " + key)
+
+rep(EXTRA, """    // 源身份层：name/key/categories 过全词表，宁可多拦（51短剧/狂飙短剧这类与成人版同平台名一并拦，
+""", """    // [49v82] adult category drop 源身份层：name/key 过全词表，宁可多拦（51短剧/狂飙短剧这类与成人版同平台名一并拦，
+    // categories 单个成人分类只丢分类、不拦整源（分类列表/feed/筛选/内容层照常拦成人）。
+""", "adult category drop")
+
+rep(EXTRA, """    // [49v67] 源判定：身份（name/key/categories）全词表 + api/ext/jar 强信号，任一命中即成人源。
+    fun isAdultSource(bean: SourceBean): Boolean {
+        if (isAdultText(bean.name ?: "") || isAdultText(bean.key ?: "")) return true
+        if (bean.categories?.any { isAdultText(it) } == true) return true
+""", """    // [49v67] 源判定：身份（name/key）全词表 + api/ext/jar 强信号，任一命中即成人源。
+    // [49v82] categories adult not whole source categories 里单个成人分类只丢分类
+    // （parseBeans 注册前剔除、分类列表/feed/筛选/内容层过滤），不再整源拦——
+    // 正常短剧源带一个擦边分类（如 amygo 短剧点播）照常注册。
+    fun isAdultSource(bean: SourceBean): Boolean {
+        if (isAdultText(bean.name ?: "") || isAdultText(bean.key ?: "")) return true
+""", "categories adult not whole source")
+
+rep(EXTRA, """                out.add(bean)
+""", """                // [49v82] strip adult categories 注册前剔除成人 categories，只丢分类不拦整源；
+                // 剔除后下游声明分类/feed/认源逻辑都看不到成人分类名。
+                bean.categories = bean.categories
+                    ?.filter { !isAdultText(it) }
+                    ?.let { ArrayList(it) }
+                out.add(bean)
+""", "strip adult categories")
+
+rep(BRIDGE, """            bean.categories?.any { it.contains("短剧") && !it.contains("非短剧") } == true
+""", """            // [49v82] adult category not drama signal 成人分类不作短剧认源信号
+            bean.categories?.any {
+                it.contains("短剧") && !it.contains("非短剧") && !DramaExtraSources.isAdultText(it)
+            } == true
+""", "adult category not drama signal")
+
+rep(BRIDGE, """        val declaredDrama = declared.filter { it.contains("短剧") && !it.contains("非短剧") }
+""", """        // [49v82] feed declared adult filter 声明分类先剔成人，feed 不取成人分类
+        val declaredDrama = declared.filter {
+            it.contains("短剧") && !it.contains("非短剧") && !DramaExtraSources.isAdultText(it)
+        }
+""", "feed declared adult filter")
+
+for key, tokens in [
+    (EXTRA, ["[49v82] strip adult categories", "bean.categories = bean.categories",
+             "isAdultText(bean.name"]),
+    (BRIDGE, ["[49v82] adult category not drama signal",
+              "[49v82] feed declared adult filter",
+              "!DramaExtraSources.isAdultText(name)) classes.add(DramaClass(id, name, filterMap"]),
+]:
+    text = load(key)
+    for token in tokens:
+        if token not in text:
+            fail("post-assert missing " + token + " in " + key)
+if "bean.categories?.any { isAdultText(it) } == true) return true" in load(EXTRA):
+    fail("post-assert categories whole-source block remains")
+for key, text in texts.items():
+    if text.count("{") != text.count("}") or text.count("(") != text.count(")"):
+        fail("post-assert brackets unbalanced in " + key)
+for key, text in texts.items():
+    pathlib.Path(key).write_text(text, encoding="utf-8", newline=chr(10))
+print("[49v82] applied")
+PYEOF49V82
