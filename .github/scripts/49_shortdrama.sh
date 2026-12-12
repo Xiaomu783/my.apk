@@ -38790,3 +38790,172 @@ if text.index("fun applySources(") > text.index("applySources(SubDramaBridge.loa
 p.write_text(text, encoding="utf-8")
 print("[49v89] applied")
 PYEOF49V89
+
+# === 49 v90 选择源卡片恢复订阅前样子+订阅期残留清干净（2026-12-12 用户截图两格带搜索框问没恢复、提醒仔细逐项核对）===
+# 恢复 v65 前形态：单列行（源名全串 titleMedium、当前行 ✓+当前标签、行间分割线），
+# 去订阅期排版：搜索框、两列网格、短名排序、打开定位、格高亮；源序原序。
+# 残留清：DramaHomePage 订阅期未用 import；strings drama_extra_* 惰性无引用、删破旧块二跑，保留。
+python3 - <<'PYEOF49V90'
+import pathlib, sys
+p = pathlib.Path("app/src/main/java/com/github/avbox/osc/ui/page/DramaHomePage.kt")
+if not p.exists():
+    print("[49v90] FAIL target missing", file=sys.stderr); sys.exit(1)
+text = p.read_text(encoding="utf-8")
+if "[49v90] selector restored" in text and "搜索源" not in text and "lazy.grid.LazyVerticalGrid" not in text:
+    print("[49v90] already applied"); sys.exit(0)
+start_anchor = "// [49v87] selector plain"
+end_anchor = "// [49v87] add sheet removed"
+for a in (start_anchor, end_anchor):
+    if text.count(a) != 1:
+        print("[49v90] FAIL anchor count", a, text.count(a), file=sys.stderr); sys.exit(1)
+s = text.index(start_anchor); e = text.index(end_anchor)
+old = text[s:e]
+for token in ["搜索源", "LazyVerticalGrid", "sourceQuery"]:
+    if token not in old:
+        print("[49v90] FAIL old sheet missing", token, file=sys.stderr); sys.exit(1)
+new_sheet = '''// [49v90] selector restored 选择源卡片恢复加订阅之前的样子（v65 前形态）：
+// [49v87] selector plain 已被 v90 取代（守卫标记保留防二跑误报）
+// 单列行、源名全串不清洗、当前行右侧 ✓＋“当前”标签、行间分割线；
+// 订阅期的搜索框/两列网格/短名排序/打开定位/格高亮全去掉，源序按源表原序。
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DramaSourceSheet(
+    sources: List<SubDramaBridge.SubSource>,
+    currentSourceKey: String?,
+    onDismiss: () -> Unit,
+    onSelectSource: (String) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp),
+        ) {
+            Text(
+                text = "选择源",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            if (sources.isEmpty()) {
+                Text(
+                    text = "暂无短剧源",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 16.dp),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f, fill = false),
+                ) {
+                    itemsIndexed(sources, key = { _, src -> src.key }) { index, src ->
+                        val current = src.key == currentSourceKey
+                        Column {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .semantics {
+                                        selected = current
+                                        contentDescription = src.rawName +
+                                            if (current) "，当前选中" else ""
+                                    }
+                                    .clickable {
+                                        if (current) {
+                                            onDismiss()
+                                        } else {
+                                            onSelectSource(src.key)
+                                        }
+                                    }
+                                    .padding(vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(
+                                        text = src.rawName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (current) {
+                                    Text(
+                                        text = "✓",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(20.dp))
+                                            .background(MaterialTheme.colorScheme.primaryContainer)
+                                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                                    ) {
+                                        Text(
+                                            text = "当前",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        )
+                                    }
+                                }
+                            }
+                            if (index != sources.lastIndex) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+'''
+text = text[:s] + new_sheet + text[e:]
+text = text.replace(end_anchor + " 添加短剧订阅卡片已去掉（预置/粘贴/本地全拆）\n", end_anchor + "\n", 1)
+drop_imports = [
+    "import android.widget.Toast // [49v66]",
+    "import androidx.compose.material3.Button // [49v66]",
+    "import androidx.compose.material3.OutlinedTextField // [49v66]",
+    "import androidx.compose.material3.RadioButton // [49v66]",
+    "import androidx.compose.material3.TextButton // [49v66]",
+    "import androidx.compose.runtime.rememberCoroutineScope // [49v66]",
+    "import androidx.compose.ui.platform.LocalContext // [49v66]",
+    "import kotlinx.coroutines.launch // [49v66]",
+    "import androidx.activity.compose.rememberLauncherForActivityResult // [49v68]",
+    "import androidx.activity.result.contract.ActivityResultContracts // [49v68]",
+    "import androidx.compose.ui.platform.LocalClipboardManager // [49v68]",
+    "import androidx.compose.foundation.lazy.grid.GridCells // [49v70]",
+    "import androidx.compose.foundation.lazy.grid.LazyVerticalGrid // [49v70]",
+    "import androidx.compose.foundation.lazy.grid.items as gridItems // [49v70]",
+    "import androidx.compose.foundation.lazy.grid.GridItemSpan // [49v71]",
+    "import androidx.compose.foundation.lazy.grid.rememberLazyGridState // [49v73]",
+    "import androidx.compose.foundation.rememberScrollState // [49v79]",
+    "import androidx.compose.foundation.verticalScroll // [49v79]",
+    "import androidx.compose.ui.draw.rotate // [49v83]",
+]
+for imp in drop_imports:
+    lines = [l for l in text.splitlines(True) if l.startswith(imp)]
+    if len(lines) != 1:
+        print("[49v90] FAIL import count", imp, len(lines), file=sys.stderr); sys.exit(1)
+    text = text.replace(lines[0], "", 1)
+p.write_text(text, encoding="utf-8")
+chk = p.read_text(encoding="utf-8")
+for bad in ["搜索源", "sourceQuery", "LazyVerticalGrid", "rememberLazyGridState",
+            "添加短剧订阅", "公开短剧订阅"]:
+    if bad in chk:
+        print("[49v90] FAIL residue", bad, file=sys.stderr); sys.exit(1)
+for good in ["[49v90] selector restored", "itemsIndexed(sources", "HorizontalDivider"]:
+    if good not in chk:
+        print("[49v90] FAIL missing", good, file=sys.stderr); sys.exit(1)
+print("[49v90] applied")
+PYEOF49V90
