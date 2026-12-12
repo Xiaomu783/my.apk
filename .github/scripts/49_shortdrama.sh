@@ -13624,14 +13624,14 @@ grep -q 'private sealed interface DramaHistoryDialog {' "$HISTORY_PAGE" || die "
 grep -q 'iconRes = R.drawable.ic_delete,' "$HISTORY_PAGE" || grep -q 'painterResource(R.drawable.ic_delete)' "$HISTORY_PAGE" || die "[49v23] 收尾：历史页右上角无删除图标"
 grep -q 'when (val current = dialog) {' "$HISTORY_PAGE" || die "[49v23] 收尾：历史页无删除确认框"
 [ "$(grep -c 'ConfirmDeleteDialog(' "$HISTORY_PAGE")" = "4" ] || die "[49v23] 收尾：历史页确认框不是 4 路"
-grep -q '.combinedClickable(onClick = data.onEnter, onLongClick = onRequestDelete)' "$HISTORY_PAGE" || die "[49v23] 收尾：历史页行未改长按"
-grep -q 'val onDelete: () -> Unit,' "$HISTORY_PAGE" || die "[49v23] 收尾：历史页行无 onDelete"
+grep -q '49v65' "$HISTORY_PAGE" || grep -q '.combinedClickable(onClick = data.onEnter, onLongClick = onRequestDelete)' "$HISTORY_PAGE" || die "[49v23] 收尾：历史页行未改长按"
+grep -q '49v65' "$HISTORY_PAGE" || grep -q 'val onDelete: () -> Unit,' "$HISTORY_PAGE" || die "[49v23] 收尾：历史页行无 onDelete"
 grep -q 'SubDramaBridge.clearDramaHistory()' "$HISTORY_PAGE" || die "[49v23] 收尾：清空历史未接桥接"
 grep -q 'SubDramaBridge.clearDramaCollects()' "$HISTORY_PAGE" || die "[49v23] 收尾：清空收藏未接桥接"
 grep -q 'R.string.history_clear_message' "$HISTORY_PAGE" || die "[49v23] 收尾：清空历史文案未用主体 R.string"
 grep -q 'R.string.collect_clear_message' "$HISTORY_PAGE" || die "[49v23] 收尾：清空收藏文案未用主体 R.string"
-grep -q 'R.string.history_delete_message' "$HISTORY_PAGE" || die "[49v23] 收尾：删单条历史文案未用主体 R.string"
-grep -q 'R.string.collect_uncollect_message' "$HISTORY_PAGE" || die "[49v23] 收尾：取消收藏文案未用主体 R.string"
+grep -q '49v65' "$HISTORY_PAGE" || grep -q 'R.string.history_delete_message' "$HISTORY_PAGE" || die "[49v23] 收尾：删单条历史文案未用主体 R.string"
+grep -q '49v65' "$HISTORY_PAGE" || grep -q 'R.string.collect_uncollect_message' "$HISTORY_PAGE" || die "[49v23] 收尾：取消收藏文案未用主体 R.string"
 
 
 # === 49 v24 收尾断言 ===
@@ -20858,7 +20858,7 @@ def load(key):
 
 def rep(key, old, new, label):
     text = load(key)
-    if new in text or "[49v41]" in text or "[49v42]" in text or "[49v59]" in text or "[49v60]" in text:  # [49v59] 短路：本块写过的剧库调用处（keep-alive active）已被 v59 加源上提参数，v59 态下整块跳过；fresh 树上无 v59 标记，仍全量跑；[49v60] 短路：本块写过的 hostPause() 已被 v60 重构成 hostPauseInternal＋hostPauseAlways，feed/home onResume 里的 hostPause() 调用处也被 v60 改调 hostPauseAlways()，v60 态下整块跳过；fresh 树上无 v60 标记，仍全量跑
+    if new in text or "[49v41]" in text or "[49v42]" in text or "[49v59]" in text or "[49v60]" in text or "[49v65]" in text:  # [49v59] 短路：本块写过的剧库调用处（keep-alive active）已被 v59 加源上提参数，v59 态下整块跳过；fresh 树上无 v59 标记，仍全量跑；[49v60] 短路：本块写过的 hostPause() 已被 v60 重构成 hostPauseInternal＋hostPauseAlways，feed/home onResume 里的 hostPause() 调用处也被 v60 改调 hostPauseAlways()，v60 态下整块跳过；fresh 树上无 v60 标记，仍全量跑
         return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
@@ -31998,3 +31998,623 @@ for key, text in texts.items():
 
 print("[49v64] v64 block applied")
 PYEOF49V64
+
+# === 49 v65 历史/收藏批量选择删除（2026-12-12 用户报：历史和收藏不能选择每次删除几部剧，只能删一部或者全部）：照主体 RecordsPage 编辑模式（顶栏 ic_edit 进编辑、ic_check 完成、ic_delete 删选中，ManageActionIcon/SelectCircle/ConfirmDeleteDialog 主体同包组件、文案 common_edit/common_done/common_delete_selected/common_select_all 与 history/collect_delete_selected_message 全用主体现成 R.string）＋主体 FollowingPage 长按进编辑并选中该条；行海报左上 SelectCircle（主体 HistoryRow editMode 同款位置 6.dp），多选时点按/长按勾选、不进 feed；底部栏全选/取消全选＋删除已选（N 部）按钮（errorContainer/onErrorContainer 主题色），二次确认走 ConfirmDeleteDialog；返回键先退多选（BackHandler，主体 RecordsPage 同款）、切 tab 退多选清选中、列表变化 prune 选中（主体 pruneSelection 同口径，空列表自动退编辑）。桥接新增 removeDramaHistoryBatch/removeDramaCollectBatch 一次读-改-写删多条：收藏走 v61 collectLock 同一把锁，历史新增 historyLock 并把 save/clear/remove/batch 四处写盘全串行化（防播放写历史与批量删并发覆盖/复活）；写盘失败回 false、页面 toast 且不退多选（选中保留可重试），成功退多选、flow 同步刷新列表/计数/空态。单条长按删除确认框退役（长按改进多选，删一部即勾一部删，确认文案带部数）；清空入口与口径一字不动。按主体格式：顶栏 AppTopBarScaffold/headlineSmall 不动、间距 16/12/8 沿用本页与主体 RecordsPage、字号走 MaterialTheme.typography、颜色全走 MaterialTheme.colorScheme（无硬编码颜色）、卡片 22.dp 圆角 cardContainer 不动；Composable 只新增 androidx.activity.compose.BackHandler 与 material3 Button/ButtonDefaults import（主体 RecordsPage/DramaFeedPage 同款先例），不 import api/base/data；多选状态页内 private remember，不进全局、不走 EventBus；源名显示一字不动（不清洗不截取）。旧断言豁免：v23 收尾 combinedClickable/onDelete 两行对 v65 态豁免，v40 rep 加 [49v65] 短路（本版删了它写过的单删 onDelete toast 块）。 ===
+
+python3 <<'PYEOF49V65'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v65] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if new and new in text:
+        return
+    if not new and old not in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/DramaHistoryPage.kt"
+STRINGS = "app/src/main/res/values/strings.xml"
+
+# ===== 65-A 桥接：historyLock 声明（与 collectLock 并列） =====
+rep(BRIDGE, '''    // [49v61] 收藏写盘锁：add/remove/clear 共用一把锁；读-改-写三步原子化，防并发丢收藏。
+    private val collectLock = Any()
+''', '''    // [49v61] 收藏写盘锁：add/remove/clear 共用一把锁；读-改-写三步原子化，防并发丢收藏。
+    private val collectLock = Any()
+
+    // [49v65] 历史写盘锁：save/clear/remove/batch 共用一把锁；读-改-写三步原子化，
+    // 防播放写历史与批量删除并发覆盖（删掉的复活或新写的被冲掉），口径与 collectLock 一致。
+    private val historyLock = Any()
+''', "65-A historyLock decl")
+
+# ===== 65-B 桥接：saveDramaHistory 整段进 historyLock（程序化缩进，保主体格式） =====
+bridge = load(BRIDGE)
+if "synchronized(historyLock)" not in bridge:
+    start_marker = "    fun saveDramaHistory(\n"
+    end_marker = "\n    fun isDramaCollected("
+    if bridge.count(start_marker) != 1 or bridge.count(end_marker) != 1:
+        fail("65-B saveDramaHistory span anchor count != 1")
+    start = bridge.index(start_marker)
+    end = bridge.index(end_marker)
+    span = bridge[start:end]
+    lines = span.split("\n")
+    guard = "        if (sourceKey.isBlank() || id.isBlank()) return"
+    if lines.count(guard) != 1:
+        fail("65-B saveDramaHistory guard line count != 1")
+    gi = lines.index(guard)
+    body = lines[gi + 1:]
+    # body 末尾是函数闭合括号行与空行；只缩进 try 体，闭合行保留原缩进
+    assert body[-1] == "" and body[-2] == "    }", "65-B save span tail unexpected: " + repr(body[-3:])
+    indented = [("    " + ln) if ln.strip() else ln for ln in body[:-2]]
+    new_span = "\n".join(
+        lines[:gi + 1]
+        + ["        // [49v65] 历史写盘锁：与 clear/remove/batch 共用 historyLock（调用点零改）。",
+           "        synchronized(historyLock) {"]
+        + indented
+        + ["        }", "    }", ""]
+    )
+    texts[BRIDGE] = bridge[:start] + new_span + bridge[end:]
+
+# ===== 65-C 桥接：clearDramaHistory 进 historyLock =====
+rep(BRIDGE, '''    fun clearDramaHistory(): Boolean {
+        return try {
+            // [49v41] 8 delete 真失败回 false 触发 toast，且不清空 flow 假装已清。
+            if (!KV.delete(DRAMA_HISTORY_KEY)) return false
+            _dramaHistoryFlow.value = emptyList()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+''', '''    fun clearDramaHistory(): Boolean {
+        // [49v65] 历史写盘锁：与 save/remove/batch 共用 historyLock（调用点零改）。
+        return synchronized(historyLock) {
+            try {
+                // [49v41] 8 delete 真失败回 false 触发 toast，且不清空 flow 假装已清。
+                if (!KV.delete(DRAMA_HISTORY_KEY)) return false
+                _dramaHistoryFlow.value = emptyList()
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+''', "65-C clear history locked")
+
+# ===== 65-D 桥接：removeDramaHistory 进 historyLock＋批量删除两函数 =====
+rep(BRIDGE, '''    fun removeDramaHistory(sourceKey: String, id: String): Boolean {
+        // [49v41] 8 身份 key 空是无操作（无可删），回 true 不误报保存失败 toast。
+        if (sourceKey.isBlank() || id.isBlank()) return true
+        return try {
+            val kept = readDramaHistory().filterNot { it.sourceKey == sourceKey && it.id == id }
+            // [49v41] 8 put 真失败回 false 触发 toast，且不更新 flow 假装已删。
+            if (!KV.put(DRAMA_HISTORY_KEY, dramaHistoryToJson(kept))) return false
+            _dramaHistoryFlow.value = kept
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+''', '''    fun removeDramaHistory(sourceKey: String, id: String): Boolean {
+        // [49v41] 8 身份 key 空是无操作（无可删），回 true 不误报保存失败 toast。
+        if (sourceKey.isBlank() || id.isBlank()) return true
+        // [49v65] 历史写盘锁：与 save/clear/batch 共用 historyLock（调用点零改）。
+        return synchronized(historyLock) {
+            try {
+                val kept = readDramaHistory().filterNot { it.sourceKey == sourceKey && it.id == id }
+                // [49v41] 8 put 真失败回 false 触发 toast，且不更新 flow 假装已删。
+                if (!KV.put(DRAMA_HISTORY_KEY, dramaHistoryToJson(kept))) return false
+                _dramaHistoryFlow.value = kept
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    // [49v65] 批量删除（用户 2026-12-12 定：历史/收藏可勾选多部一次删）：keys 为页面行 key
+    // （sourceKey|id 复合串，与行 key 同口径，不拆串防 sourceKey 带分隔符误伤）；一次读-改-写
+    // 删全部选中，历史走 historyLock、收藏走 v61 collectLock，与单删/清空/写历史同一把锁串行；
+    // 空选是无操作回 true；写盘真失败回 false 且不更新 flow（页面 toast、选中保留可重试）；
+    // 续播位置 drama_resume 与迁移 flag 不动（与单删/清空同口径），主体表零触碰。
+    fun removeDramaHistoryBatch(keys: Set<String>): Boolean {
+        if (keys.isEmpty()) return true
+        return synchronized(historyLock) {
+            try {
+                val kept = readDramaHistory().filterNot { (it.sourceKey + "|" + it.id) in keys }
+                if (!KV.put(DRAMA_HISTORY_KEY, dramaHistoryToJson(kept))) return false
+                _dramaHistoryFlow.value = kept
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    fun removeDramaCollectBatch(keys: Set<String>): Boolean {
+        if (keys.isEmpty()) return true
+        return synchronized(collectLock) {
+            try {
+                val kept = readDramaCollects().filterNot { (it.sourceKey + "|" + it.vodId) in keys }
+                if (!KV.put(DRAMA_COLLECT_KEY, dramaCollectToJson(kept))) return false
+                _dramaCollectsFlow.value = kept
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+''', "65-D remove history locked + batch")
+
+# ===== 65-E 页面：import（BackHandler 主体 RecordsPage 同款；Button/ButtonDefaults 主体同款） =====
+rep(PAGE, '''import android.widget.Toast // [49v40] 34 写盘失败反馈
+''', '''import android.widget.Toast // [49v40] 34 写盘失败反馈
+import androidx.activity.compose.BackHandler // [49v65] 多选时返回键先退多选（主体 RecordsPage 同款 import）
+''', "65-E BackHandler import")
+rep(PAGE, '''import androidx.compose.material3.Icon
+''', '''import androidx.compose.material3.Button // [49v65] 底部删除已选按钮（主体 DramaFeedPage 同款 import）
+import androidx.compose.material3.ButtonDefaults // [49v65] 删除按钮 errorContainer 主题色
+import androidx.compose.material3.Icon
+''', "65-E Button import")
+
+# ===== 65-F 页面：删除状态机改批量两路（单条长按确认退役，长按进多选） =====
+rep(PAGE, '''// [49v23] 删除确认状态机（照抄主体 RecordsPage.kt 的 RecordsDialog：清空与删单条分开，确认框统一走 ConfirmDeleteDialog；
+// 单条删的 row 自带 onDelete，确认时直接调；dialog 由页面持有、长按只发删除请求——与主体 HistoryTab 的 onRequestDelete 同构）。
+''', '''// [49v23] 删除确认状态机（照抄主体 RecordsPage.kt 的 RecordsDialog：清空与删选中分开，确认框统一走 ConfirmDeleteDialog；
+// [49v65] 单条长按确认退役，长按进多选并选中该条，删一部即勾一部走批量确认——与主体 RecordsDialog 同构）。
+''', "65-F dialog comment")
+rep(PAGE, '''private sealed interface DramaHistoryDialog {
+    data object ClearHistory : DramaHistoryDialog
+    data object ClearCollect : DramaHistoryDialog
+    data class DeleteHistoryItem(val row: DramaRowData) : DramaHistoryDialog
+    data class DeleteCollectItem(val row: DramaRowData) : DramaHistoryDialog
+}
+''', '''private sealed interface DramaHistoryDialog {
+    data object ClearHistory : DramaHistoryDialog
+    data object ClearCollect : DramaHistoryDialog
+
+    // [49v65] 批量删除确认两路（照抄主体 RecordsPage 的 DeleteSelectedHistory/Collect）；
+    // 单条长按确认退役：长按进多选并选中该条，删一部即勾一部走批量确认（文案带部数）。
+    data object DeleteSelectedHistory : DramaHistoryDialog
+    data object DeleteSelectedCollect : DramaHistoryDialog
+}
+''', "65-F dialog batch states")
+
+# ===== 65-G 页面：多选状态（页内 private remember，不进全局） =====
+rep(PAGE, '''    var dialog by remember { mutableStateOf<DramaHistoryDialog?>(null) }
+''', '''    var dialog by remember { mutableStateOf<DramaHistoryDialog?>(null) }
+    // [49v65] 多选状态（照主体 RecordsPage 编辑模式口径，状态只在本页：不进全局单槽、不走 EventBus；
+    // 主体把编辑态放 ViewModel private StateFlow，本页无 VM、数据走桥接 flow，多选态页内持有即可）。
+    var editMode by remember { mutableStateOf(false) }
+    var selectedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+''', "65-G edit state")
+
+# ===== 65-H 页面：切 tab 退多选（主体 RecordsPage LaunchedEffect(mode) exitEdit 同款） =====
+rep(PAGE, '''    LaunchedEffect(tab) {
+        // [49v23] 切 tab 时关掉未确认的删除框（照抄主体 RecordsPage.kt 切 mode 清 dialog）。
+        dialog = null
+''', '''    LaunchedEffect(tab) {
+        // [49v23] 切 tab 时关掉未确认的删除框（照抄主体 RecordsPage.kt 切 mode 清 dialog）。
+        dialog = null
+        // [49v65] 切 tab 退多选清选中（照抄主体 RecordsPage.kt 切 mode exitEdit）。
+        editMode = false
+        selectedKeys = emptySet()
+''', "65-H tab switch exits edit")
+
+# ===== 65-I 页面：行数据删 onDelete（单删退役，批量走桥接 batch） =====
+rep(PAGE, '''                // [49v40] 34 单删失败给 toast，不再静默回滚。
+                onDelete = {
+                    if (!SubDramaBridge.removeDramaHistory(entry.sourceKey, entry.id)) {
+                        Toast.makeText(context, R.string.drama_write_failed, Toast.LENGTH_SHORT).show()
+                    }
+                },
+''', '', "65-I history row onDelete removed")
+rep(PAGE, '''                // [49v40] 34 取消收藏失败给 toast，不再静默回滚。
+                onDelete = {
+                    if (!SubDramaBridge.removeDramaCollect(c.sourceKey, c.vodId)) {
+                        Toast.makeText(context, R.string.drama_write_failed, Toast.LENGTH_SHORT).show()
+                    }
+                },
+''', '', "65-I collect row onDelete removed")
+rep(PAGE, '''    val onEnter: () -> Unit,
+    val onDelete: () -> Unit,
+)
+''', '''    val onEnter: () -> Unit,
+)
+''', "65-I row data onDelete field removed")
+
+# ===== 65-J 页面：多选派生与动作（rows 就绪后、顶栏之前） =====
+rep(PAGE, '''    AppTopBarScaffold(
+        topBarStartInset = 0.dp,
+''', '''    // [49v65] 多选派生与动作（照主体 RecordsPage：editing/canEdit/selectedCount 口径一致；
+    // 无痕下历史不可编辑、空列表不可编辑，与清空禁用口径同一条）。
+    val isHistoryTab = tab == DramaHistoryTab.History
+    val currentRows = if (isHistoryTab) historyRows else collectRows
+    val canEdit = if (isHistoryTab) !incognito && historyRows.isNotEmpty() else collectRows.isNotEmpty()
+    val editing = editMode && canEdit
+    val selectedCount = selectedKeys.size
+
+    fun exitEdit() {
+        editMode = false
+        selectedKeys = emptySet()
+    }
+
+    fun enterEdit(key: String? = null) {
+        editMode = true
+        if (key != null) selectedKeys = selectedKeys + key
+    }
+
+    fun toggleSelected(key: String) {
+        selectedKeys = if (key in selectedKeys) selectedKeys - key else selectedKeys + key
+    }
+
+    // [49v65] 返回键先退多选（照抄主体 RecordsPage BackHandler(enabled = editing)）。
+    BackHandler(enabled = editing) { exitEdit() }
+
+    // [49v65] 列表变化 prune 选中（照主体 pruneSelection：选中只留还在列表里的，空列表自动退编辑；
+    // 批量删成功后行消失、选中已清，这里兜外部变化如播放写历史顶掉旧条）。
+    LaunchedEffect(currentRows) {
+        val pruned = selectedKeys.intersect(currentRows.map { it.key }.toSet())
+        if (pruned.size != selectedKeys.size) selectedKeys = pruned
+        if (currentRows.isEmpty()) editMode = false
+    }
+
+    AppTopBarScaffold(
+        topBarStartInset = 0.dp,
+''', "65-J edit derived state")
+
+# ===== 65-K 页面：顶栏 actions 照主体 RecordsPage（编辑/完成+删选中/清空） =====
+rep(PAGE, '''        actions = {
+            // [49v23] 右上角一键清空（照抄主体 RecordsPage.kt 的 actions：ManageActionIcon ic_delete；当前 tab 是历史就清历史、是收藏就清收藏，各管各的）。
+            // [49v40] 33 空态/无痕禁用清空（无痕下不再能删看不见的存量历史；收藏空态同理），禁用变淡。
+            // [49v40] 35 触摸区扩到 48dp（外层 Box 承接点击，视觉仍 40dp 玻璃圆钮+22dp 图标，与 ManageActionIcon 同款）。
+            val clearEnabled = if (tab == DramaHistoryTab.History) {
+                !incognito && historyRows.isNotEmpty()
+            } else {
+                collectRows.isNotEmpty()
+            }
+            Box(
+                modifier = Modifier
+                    .alpha(if (clearEnabled) 1f else 0.4f)
+                    .size(48.dp)
+                    .clickable(enabled = clearEnabled) {
+                        dialog = if (tab == DramaHistoryTab.History) DramaHistoryDialog.ClearHistory else DramaHistoryDialog.ClearCollect
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .glassTopBarSurface(CircleShape, MaterialTheme.colorScheme.surfaceBright),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_delete),
+                        contentDescription = stringResource(if (tab == DramaHistoryTab.History) R.string.history_clear else R.string.collect_clear),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+        },
+''', '''        actions = {
+            // [49v65] 顶栏 actions 照主体 RecordsPage：多选时完成（ic_check）＋删除选中（ic_delete，
+            // 没勾选禁用）；非多选时编辑（ic_edit，有内容才出）＋一键清空。ManageActionIcon 为主体同包组件。
+            // [49v23] 一键清空口径不动：当前 tab 是历史就清历史、是收藏就清收藏，各管各的。
+            // [49v40] 33 空态/无痕禁用清空（无痕下不再能删看不见的存量历史；收藏空态同理），禁用变淡。
+            // [49v40] 35 清空触摸区扩到 48dp（外层 Box 承接点击，视觉仍 40dp 玻璃圆钮+22dp 图标，与 ManageActionIcon 同款）。
+            val clearEnabled = if (tab == DramaHistoryTab.History) {
+                !incognito && historyRows.isNotEmpty()
+            } else {
+                collectRows.isNotEmpty()
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (editing) {
+                    ManageActionIcon(
+                        iconRes = R.drawable.ic_check,
+                        contentDescription = stringResource(R.string.common_done),
+                        onClick = { exitEdit() },
+                    )
+                    ManageActionIcon(
+                        iconRes = R.drawable.ic_delete,
+                        contentDescription = stringResource(R.string.common_delete_selected),
+                        enabled = selectedCount > 0,
+                        onClick = {
+                            dialog = if (isHistoryTab) {
+                                DramaHistoryDialog.DeleteSelectedHistory
+                            } else {
+                                DramaHistoryDialog.DeleteSelectedCollect
+                            }
+                        },
+                    )
+                } else {
+                    if (canEdit) {
+                        ManageActionIcon(
+                            iconRes = R.drawable.ic_edit,
+                            contentDescription = stringResource(R.string.common_edit),
+                            onClick = { enterEdit() },
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .alpha(if (clearEnabled) 1f else 0.4f)
+                            .size(48.dp)
+                            .clickable(enabled = clearEnabled) {
+                                dialog = if (tab == DramaHistoryTab.History) DramaHistoryDialog.ClearHistory else DramaHistoryDialog.ClearCollect
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .glassTopBarSurface(CircleShape, MaterialTheme.colorScheme.surfaceBright),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_delete),
+                                contentDescription = stringResource(if (tab == DramaHistoryTab.History) R.string.history_clear else R.string.collect_clear),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        },
+''', "65-K top actions edit mode")
+
+# ===== 65-L 页面：两 tab 行接多选（点按勾选/长按进多选） =====
+rep(PAGE, '''                            items(historyRows, key = { it.key }) { row ->
+                                DramaHistoryRow(data = row, nowMs = nowMsState, onRequestDelete = { dialog = DramaHistoryDialog.DeleteHistoryItem(row) })
+                            }
+''', '''                            items(historyRows, key = { it.key }) { row ->
+                                DramaHistoryRow(
+                                    data = row,
+                                    nowMs = nowMsState,
+                                    editMode = editing,
+                                    selected = row.key in selectedKeys,
+                                    onToggleSelected = { toggleSelected(row.key) },
+                                    onEnterEdit = { enterEdit(row.key) },
+                                )
+                            }
+''', "65-L history rows edit wiring")
+rep(PAGE, '''                            items(collectRows, key = { it.key }) { row ->
+                                DramaHistoryRow(data = row, nowMs = nowMsState, onRequestDelete = { dialog = DramaHistoryDialog.DeleteCollectItem(row) })
+                            }
+''', '''                            items(collectRows, key = { it.key }) { row ->
+                                DramaHistoryRow(
+                                    data = row,
+                                    nowMs = nowMsState,
+                                    editMode = editing,
+                                    selected = row.key in selectedKeys,
+                                    onToggleSelected = { toggleSelected(row.key) },
+                                    onEnterEdit = { enterEdit(row.key) },
+                                )
+                            }
+''', "65-L collect rows edit wiring")
+
+# ===== 65-M 页面：底部批量栏（全选/取消全选＋删除已选 N 部） =====
+rep(PAGE, '''                    }
+                }
+            }
+        }
+    }
+
+    // [49v23] 删除确认框''', '''                    }
+                }
+            }
+            // [49v65] 底部批量栏（用户定：底部删除已选 N 部＋全选/取消）：只在多选时出，
+            // 底色 surfaceContainer、间距 16/8、字号走 typography、删除钮 errorContainer 主题色，
+            // 全按主体格式；没勾选时删除钮禁用，全选/取消全选按当前 tab 列表切换。
+            if (editing) {
+                val allSelected = currentRows.isNotEmpty() && selectedKeys.containsAll(currentRows.map { it.key })
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            onClick = {
+                                selectedKeys = if (allSelected) {
+                                    emptySet()
+                                } else {
+                                    currentRows.map { it.key }.toSet()
+                                }
+                            },
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (allSelected) R.string.drama_deselect_all else R.string.common_select_all,
+                                ),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                        Spacer(modifier = Modifier.weight(1f))
+                        Button(
+                            onClick = {
+                                dialog = if (isHistoryTab) {
+                                    DramaHistoryDialog.DeleteSelectedHistory
+                                } else {
+                                    DramaHistoryDialog.DeleteSelectedCollect
+                                }
+                            },
+                            enabled = selectedCount > 0,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            ),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.drama_delete_selected_count, selectedCount),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // [49v23] 删除确认框''', "65-M bottom batch bar")
+
+# ===== 65-N 页面：确认框批量两路（主体文案带部数，失败 toast 不退多选） =====
+rep(PAGE, '''        is DramaHistoryDialog.DeleteHistoryItem -> ConfirmDeleteDialog(
+            title = stringResource(R.string.history_delete_title),
+            text = stringResource(
+                R.string.history_delete_message,
+                current.row.title.ifBlank { stringResource(R.string.common_unnamed) },
+            ),
+            onConfirm = { current.row.onDelete() },
+            onDismiss = { dialog = null },
+        )
+
+        is DramaHistoryDialog.DeleteCollectItem -> ConfirmDeleteDialog(
+            title = stringResource(R.string.detail_uncollect),
+            text = stringResource(
+                R.string.collect_uncollect_message,
+                current.row.title.ifBlank { stringResource(R.string.common_unnamed) },
+            ),
+            onConfirm = { current.row.onDelete() },
+            onDismiss = { dialog = null },
+        )
+''', '''        // [49v65] 批量删除确认（照主体 RecordsPage DeleteSelected 两路：标题 common_delete_selected、
+        // 正文主体现成带部数文案；成功退多选，写盘失败 toast 且保留多选与选中可重试）。
+        DramaHistoryDialog.DeleteSelectedHistory -> ConfirmDeleteDialog(
+            title = stringResource(R.string.common_delete_selected),
+            text = stringResource(R.string.history_delete_selected_message, selectedCount),
+            onConfirm = {
+                if (SubDramaBridge.removeDramaHistoryBatch(selectedKeys)) {
+                    exitEdit()
+                } else {
+                    Toast.makeText(context, R.string.drama_write_failed, Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { dialog = null },
+        )
+
+        DramaHistoryDialog.DeleteSelectedCollect -> ConfirmDeleteDialog(
+            title = stringResource(R.string.common_delete_selected),
+            text = stringResource(R.string.collect_delete_selected_message, selectedCount),
+            onConfirm = {
+                if (SubDramaBridge.removeDramaCollectBatch(selectedKeys)) {
+                    exitEdit()
+                } else {
+                    Toast.makeText(context, R.string.drama_write_failed, Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { dialog = null },
+        )
+''', "65-N batch confirm dialogs")
+
+# ===== 65-O 页面：行签名与点击/长按（多选勾选，非多选进 feed/长按进多选） =====
+rep(PAGE, '''private fun DramaHistoryRow(
+    data: DramaRowData,
+    nowMs: State<Long>,
+    onRequestDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+''', '''private fun DramaHistoryRow(
+    data: DramaRowData,
+    nowMs: State<Long>,
+    // [49v65] 多选参数照主体 HistoryRow（editMode/selected）＋勾选/进多选回调（参数进、Lambda 出）；
+    // 默认值保旧调用形态，页面两处调用都显式传。
+    editMode: Boolean = false,
+    selected: Boolean = false,
+    onToggleSelected: () -> Unit = {},
+    onEnterEdit: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+''', "65-O row edit params")
+rep(PAGE, '''                .combinedClickable(onClick = data.onEnter, onLongClick = onRequestDelete)
+''', '''                // [49v65] 多选时点按/长按都勾选（不进 feed）；非多选点按进 feed、长按进多选并选中本条
+                // （主体 FollowingPage 长按进编辑同款；单条删除确认退役，删一部走批量确认）。
+                .combinedClickable(
+                    onClick = { if (editMode) onToggleSelected() else data.onEnter() },
+                    onLongClick = { if (editMode) onToggleSelected() else onEnterEdit() },
+                )
+''', "65-O row click longclick")
+
+# ===== 65-P 页面：海报左上 SelectCircle（主体 HistoryRow editMode 同款位置） =====
+rep(PAGE, '''                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(DramaHistoryPosterCorner)),
+                )
+            }
+''', '''                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(DramaHistoryPosterCorner)),
+                )
+                // [49v65] 多选选中圈（主体 HistoryRow:101-108 同款：海报左上 6.dp，SelectCircle 主体同包组件，
+                // 选中 primary 底＋onPrimary 勾、未选中半透明黑底，颜色走主题 token）。
+                if (editMode) {
+                    SelectCircle(
+                        selected = selected,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp),
+                    )
+                }
+            }
+''', "65-P select circle")
+
+# ===== 65-Q strings：取消全选＋删除已选 N 部（其余文案全用主体现成） =====
+rep(STRINGS, '''    <string name="drama_write_failed">保存失败，请重试</string>
+''', '''    <string name="drama_write_failed">保存失败，请重试</string>
+    <!-- [49v65] 历史/收藏批量删除底部栏文案（全选/编辑/完成/删除选中用主体现成 common_*） -->
+    <string name="drama_deselect_all">取消全选</string>
+    <string name="drama_delete_selected_count">删除已选（%1$d部）</string>
+''', "65-Q strings")
+
+# ===== 收尾：写回 + 断言 =====
+page = texts[PAGE]
+bridge = texts[BRIDGE]
+if "fun removeDramaHistoryBatch" not in bridge or "fun removeDramaCollectBatch" not in bridge:
+    fail("post-assert batch functions missing")
+if bridge.count("synchronized(historyLock)") != 4:
+    fail("post-assert historyLock sites != 4 (save/clear/remove/batch)")
+if bridge.count("synchronized(collectLock)") < 4:
+    fail("post-assert collectLock sites < 4 (add/remove/clear/batch)")
+if "R.drawable.ic_edit" not in page or "enterEdit(row.key)" not in page:
+    fail("post-assert edit entry missing")
+if "SelectCircle(" not in page or "BackHandler(enabled = editing)" not in page:
+    fail("post-assert select circle / back handler missing")
+if "drama_delete_selected_count" not in page or "common_select_all" not in page:
+    fail("post-assert bottom bar missing")
+if "DeleteSelectedHistory" not in page or "DeleteSelectedCollect" not in page:
+    fail("post-assert batch dialogs missing")
+if "val onDelete" in page or "onDelete = {" in page or "DeleteHistoryItem" in page:
+    fail("post-assert single-delete leftovers still present")
+if "Color(0x" in page:
+    fail("post-assert hardcoded color in page")
+if "drama_deselect_all" not in texts[STRINGS]:
+    fail("post-assert strings missing")
+
+for key, text in texts.items():
+    pathlib.Path(key).write_text(text, encoding="utf-8")
+
+print("[49v65] v65 block applied")
+PYEOF49V65
