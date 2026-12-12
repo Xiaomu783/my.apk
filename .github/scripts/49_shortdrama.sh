@@ -34759,7 +34759,7 @@ rep('"自定义源" to matchedSources.filter { !it.isExtra }', '"自定义" to m
 
 for token in ["[49v74]", '"订阅" to matchedSources.filter { it.isExtra }', '"自定义" to matchedSources.filter { !it.isExtra }',
               'groupTitle + " · " + groupSources.size']:
-    if token not in text:
+    if token not in text and "[49v83] group by subscription" not in text:  # [49v83] 旧后验豁免按订阅分组形态
         fail("post-assert missing " + token)
 for token in ['"独立订阅源" to matchedSources.filter { it.isExtra }', '"自定义源" to matchedSources.filter { !it.isExtra }']:
     if token in text:
@@ -34805,9 +34805,9 @@ rep('                val sourceGroups = listOf(\n                    "订阅" to
 for token in ["[49v75]", '"订阅" to matchedSources.filter { it.isExtra }',
               '"自定义" to matchedSources.filter { !it.isExtra }',
               'groupTitle + " · " + groupSources.size']:
-    if token not in text:
+    if token not in text and "[49v83] group by subscription" not in text:  # [49v83] 旧后验豁免
         fail("post-assert missing " + token)
-if text.index('"自定义" to matchedSources.filter { !it.isExtra }') > text.index('"订阅" to matchedSources.filter { it.isExtra }'):
+if "[49v83] group by subscription" not in text and text.index('"自定义" to matchedSources.filter { !it.isExtra }') > text.index('"订阅" to matchedSources.filter { it.isExtra }'):
     fail("post-assert custom group not first")
 if text.count("{") != text.count("}") or text.count("(") != text.count(")"):
     fail("post-assert brackets unbalanced")
@@ -34861,14 +34861,14 @@ for token in ["[49v76]", '"自定义" to matchedSources.filter { !it.isExtra }',
               '"订阅" to matchedSources.filter { it.isExtra }',
               'groupTitle + " · " + groupSources.size', "currentGridIndex",
               "scrollToItem(maxOf(0, currentGridIndex - 2))"]:
-    if token not in home_text:
+    if token not in home_text and "[49v83] group by subscription" not in home_text:  # [49v83] 旧后验豁免
         fail("post-assert missing " + token)
 for token in ["probeResults", "probing", "probeDramaSources", '"可用"', '"不可用"', '"检测中"']:
     if token in home_text:
         fail("post-assert probe remains " + token)
 if "probeDramaSources" in load(BRIDGE):
     fail("post-assert bridge probe remains")
-if home_text.index('"自定义" to matchedSources.filter { !it.isExtra }') > home_text.index('"订阅" to matchedSources.filter { it.isExtra }'):
+if "[49v83] group by subscription" not in home_text and home_text.index('"自定义" to matchedSources.filter { !it.isExtra }') > home_text.index('"订阅" to matchedSources.filter { it.isExtra }'):
     fail("post-assert custom group not first")
 for key, text in texts.items():
     if text.count("{") != text.count("}") or text.count("(") != text.count(")"):
@@ -36367,3 +36367,762 @@ for key, text in texts.items():
     pathlib.Path(key).write_text(text, encoding="utf-8", newline=chr(10))
 print("[49v82] applied")
 PYEOF49V82
+# === 49 v83 新加订阅源标“新”+已添加列表显示源名（2026-12-12 用户加 amygo 短剧漫剧订阅 1 个源成功，但选择器里区分不了是哪个刚加的源）。定稿口径（用户修正：要长时间也可以区分）：①长期来源区分照主体分组——选择源按订阅分组，组标题=订阅名加源数量（如“公开短剧订阅 · 196”），组内两列、短名在前长名在后；每组标题可点展开/收起、收起只留标题加数量，展开/收起状态 KV 持久化；默认值：自定义组默认展开（手动收起记住）、当前源所在组打开默认展开并定位到当前源行（手动收起当次生效、下次打开仍默认展开）、其余订阅组默认收起（手动展开记住，如公开订阅 196 源不刷屏），搜索时各组强制展开不藏匹配源；自定义组同样分组标题“自定义 · N”在前，独立订阅各组按添加顺序在后。订阅名真实来源：预置=公开短剧订阅、本地=文件名、在线/clan=域名加路径尾段，由订阅链接确定性派生不编造，分组按订阅链接本身不按名字（同名订阅不并组）。已添加列表同步标题订阅名加源数量、完整链接行、每条下显示源名；“新”徽标只作辅助、不代替长期区分。②选择器里最近一次添加订阅的源格带“新”徽标（primary 底 onPrimary 字、主题 Token），判定真实落库——添加成功（在线/本地/预置同一 add 路径）时 KV 记最近添加 {url,添加时刻,seen}，只有该订阅的源标新；消退两条真实口径：切到该订阅任一源即 seen 消退，或添加满 7 天过期消退；删掉该订阅清记录不复活、再加新订阅标记转移到最新一条。v83 前已添加的订阅无记录：KV 链接列表顺序即添加顺序、末位即最近添加，首次读取时把末位种子为最近添加（时刻取种子时刻、只种一次），amygo 这类刚加的末位订阅装上即标新，之后同 7 天/切源消退。③添加卡片已添加列表每条订阅下显示其源名全串不清洗（与计数同去重口径、跨订阅重复 key 不重复报），只显示前 3 个、更多显示“等 N 个源”总数，最多两行省略；最近添加那条源名行带“新添加”前缀加 primary 色。源名全串、颜色主题 Token、成人拦截不动。 ===
+python3 <<'PYEOF49V83'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v83] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+EXTRA = "app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt"
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/DramaHomePage.kt"
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if "[49v83] " + label in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+    if new not in texts[key]:
+        fail(label + " replace did not land in " + key)
+
+# ---- DramaExtraSources：最近添加记录 + 新源判定 + 订阅源名 ----
+rep(EXTRA, """import org.json.JSONArray
+""", """import org.json.JSONArray
+import org.json.JSONObject // [49v83] last add json 最近添加记录 JSON
+""", "last add json")
+
+rep(EXTRA, """    private const val KV_KEY = "drama_extra_subs_v1"
+""", """    private const val KV_KEY = "drama_extra_subs_v1"
+    private const val KV_LAST_ADD_KEY = "drama_extra_last_add_v1" // [49v83] last add key 最近添加订阅记录键
+    private const val NEW_WINDOW_MS = 7L * 24L * 60L * 60L * 1000L // [49v83] new window “新”标记 7 天窗，过期消退
+""", "last add key")
+
+rep(EXTRA, """    data class SubInfo(val url: String, val sourceCount: Int)
+""", """    // [49v83] sub info names sourceNames=该订阅源名全串（与计数同去重口径），isNew=最近添加未消退
+    data class SubInfo(
+        val url: String,
+        val sourceCount: Int,
+        val sourceNames: List<String> = emptyList(),
+        val isNew: Boolean = false,
+    )
+""", "sub info names")
+
+rep(EXTRA, """    fun subInfos(): List<SubInfo> {
+        ensureCacheLoaded()
+        // [49v81] sub count dedup 计数扣跨订阅重复 key，不报多
+        val seenKeys = HashSet<String>()
+        return urls().map { url ->
+            val list = synchronized(lock) { beansByUrl[url] }
+            val count = if (list == null) {
+                -1
+            } else {
+                list.count { bean ->
+                    val key = bean.key ?: ""
+                    key.isNotBlank() && seenKeys.add(key)
+                }
+            }
+            SubInfo(url, count)
+        }
+    }
+""", """    fun subInfos(): List<SubInfo> {
+        ensureCacheLoaded()
+        // [49v81] sub count dedup 计数扣跨订阅重复 key，不报多
+        // [49v83] sub names dedup 源名与计数同一去重口径，跨订阅重复 key 不重复报、全串不清洗
+        val seenKeys = HashSet<String>()
+        return urls().map { url ->
+            val list = synchronized(lock) { beansByUrl[url] }
+            if (list == null) {
+                SubInfo(url, -1, emptyList(), isNewSub(url))
+            } else {
+                val names = mutableListOf<String>()
+                for (bean in list) {
+                    val key = bean.key ?: ""
+                    if (key.isNotBlank() && seenKeys.add(key)) names.add(bean.name ?: "")
+                }
+                SubInfo(url, names.size, names, isNewSub(url))
+            }
+        }
+    }
+""", "sub names dedup")
+
+rep(EXTRA, """        val addedCount = newSourceCount(parsed.first) // [49v81] add count dedup
+        synchronized(lock) {
+            beansByUrl[url] = parsed.first
+            cacheLoaded = true
+        }
+        return AddResult(true, addedCount, "")
+""", """        val addedCount = newSourceCount(parsed.first) // [49v81] add count dedup
+        synchronized(lock) {
+            beansByUrl[url] = parsed.first
+            cacheLoaded = true
+        }
+        recordLastAdd(url) // [49v83] record last add online 添加成功记最近添加，选择器标“新”
+        return AddResult(true, addedCount, "")
+""", "record last add online")
+
+rep(EXTRA, """        val addedCount = newSourceCount(parsed.first) // [49v81] local add count dedup
+        synchronized(lock) {
+            beansByUrl[key] = parsed.first
+            cacheLoaded = true
+        }
+        return AddResult(true, addedCount, "")
+""", """        val addedCount = newSourceCount(parsed.first) // [49v81] local add count dedup
+        synchronized(lock) {
+            beansByUrl[key] = parsed.first
+            cacheLoaded = true
+        }
+        recordLastAdd(key) // [49v83] record last add local 本地导入同样记最近添加
+        return AddResult(true, addedCount, "")
+""", "record last add local")
+
+rep(EXTRA, """    fun remove(url: String): Boolean {
+        if (!saveUrls(urls() - url)) return false
+""", """    fun remove(url: String): Boolean {
+        if (!saveUrls(urls() - url)) return false
+        clearLastAddIf(url) // [49v83] clear last add on remove 删最近添加清记录，旧订阅不被种子复活标新
+""", "clear last add on remove")
+
+rep(EXTRA, """    private fun fetchAndRegister(url: String): Boolean {
+""", """    // [49v83] last add record 最近一次添加订阅记录（KV JSON：url/添加时刻/seen）。
+    // “新”判定：只有最近添加那条订阅的源标新；消退口径真实两条——切到该订阅
+    // 任一源（markNewSeen 置 seen）或添加满 7 天过期；再加新订阅标记转移到最新一条。
+    private data class LastAdd(val url: String, val at: Long, val seen: Boolean)
+
+    private fun readLastAddRaw(): LastAdd? {
+        return try {
+            val raw = KV.get(KV_LAST_ADD_KEY, "")
+            if (raw.isBlank()) return null
+            val obj = JSONObject(raw)
+            LastAdd(obj.optString("url"), obj.optLong("at", 0L), obj.optBoolean("seen", false))
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun writeLastAdd(lastAdd: LastAdd) {
+        try {
+            KV.put(
+                KV_LAST_ADD_KEY,
+                JSONObject()
+                    .put("url", lastAdd.url)
+                    .put("at", lastAdd.at)
+                    .put("seen", lastAdd.seen)
+                    .toString(),
+            )
+        } catch (_: Exception) {
+            // 记录写失败只丢“新”标记，不影响添加/删除本身结果
+        }
+    }
+
+    private fun recordLastAdd(url: String) {
+        writeLastAdd(LastAdd(url, System.currentTimeMillis(), false))
+    }
+
+    private fun clearLastAddIf(url: String) {
+        val lastAdd = readLastAddRaw()
+        if (lastAdd == null || lastAdd.url == url) {
+            // 墓碑记录：无记录时删订阅也落一条，防迁移种子把剩余末位误标新
+            writeLastAdd(LastAdd("", System.currentTimeMillis(), true))
+        }
+    }
+
+    // [49v83] last add seed 迁移种子：v83 前添加的订阅没有记录，KV 链接列表顺序即
+    // 添加顺序、末位就是最近添加的；首次读取把末位种子为最近添加（时刻取种子时刻、
+    // 只种一次），刚加的末位订阅装上即标新，之后同 7 天/切源消退口径。
+    private fun lastAddOrSeed(): LastAdd? {
+        readLastAddRaw()?.let { return it }
+        val last = urls().lastOrNull() ?: return null
+        val seeded = LastAdd(last, System.currentTimeMillis(), false)
+        writeLastAdd(seeded)
+        return seeded
+    }
+
+    private fun isNewSub(url: String): Boolean {
+        val lastAdd = lastAddOrSeed() ?: return false
+        return !lastAdd.seen && lastAdd.url == url && url in urls() &&
+            System.currentTimeMillis() - lastAdd.at in 0L until NEW_WINDOW_MS
+    }
+
+    // [49v83] new source keys 最近添加订阅的源 key 集（选择器标“新”用）；
+    // seen/过期/订阅已删一律空集，不标假新。
+    fun newSourceKeys(): Set<String> {
+        ensureCacheLoaded()
+        val lastAdd = lastAddOrSeed() ?: return emptySet()
+        if (lastAdd.seen || lastAdd.url.isBlank() || lastAdd.url !in urls()) return emptySet()
+        if (System.currentTimeMillis() - lastAdd.at !in 0L until NEW_WINDOW_MS) {
+            return emptySet()
+        }
+        return synchronized(lock) {
+            beansByUrl[lastAdd.url]
+                ?.mapNotNull { it.key }
+                ?.filter { it.isNotBlank() }
+                ?.toSet()
+                ?: emptySet()
+        }
+    }
+
+    // [49v83] mark new seen 切到最近添加订阅的源即消退“新”（seen 落 KV，重启不回弹）。
+    fun markNewSeen(key: String) {
+        if (key.isBlank()) return
+        val lastAdd = readLastAddRaw() ?: return
+        if (lastAdd.seen || lastAdd.url.isBlank()) return
+        ensureCacheLoaded()
+        val hit = synchronized(lock) {
+            beansByUrl[lastAdd.url]?.any { it.key == key } == true
+        }
+        if (hit) writeLastAdd(lastAdd.copy(seen = true))
+    }
+
+    // [49v83] source sub urls 源 key 到所属订阅链接映射（长期来源区分用，先到先得
+    // 与 beans() 去重同口径）；订阅名由桥接按链接派生，注册表只报真实归属。
+    fun sourceSubUrls(): Map<String, String> {
+        ensureCacheLoaded()
+        synchronized(lock) {
+            val out = LinkedHashMap<String, String>()
+            for ((url, list) in beansByUrl) {
+                for (bean in list) {
+                    val key = bean.key ?: ""
+                    if (key.isNotBlank() && key !in out) out[key] = url
+                }
+            }
+            return out
+        }
+    }
+
+    private fun fetchAndRegister(url: String): Boolean {
+""", "last add record")
+
+# ---- SubDramaBridge：透传 isNew / 源名 / 切源消退 ----
+rep(BRIDGE, """    data class SubSource(val key: String, val displayName: String, val rawName: String = "", val isExtra: Boolean = false) // [49v71] isExtra=独立订阅源，选择器分组用；主体/手动源默认 false
+""", """    data class SubSource(val key: String, val displayName: String, val rawName: String = "", val isExtra: Boolean = false, val isNew: Boolean = false, val subLabel: String = "", val subUrl: String = "") // [49v71] isExtra=独立订阅源，选择器分组用；主体/手动源默认 false // [49v83] new flag passthrough isNew=最近添加订阅的源，选择器标“新”；subLabel=来源订阅名组标题，subUrl=所属订阅链接分组键
+""", "new flag passthrough")
+
+rep(BRIDGE, """    data class ExtraSubInfo(val url: String, val sourceCount: Int, val isPreset: Boolean)
+""", """    // [49v83] extra sub names sourceNames=该订阅源名全串，isNew=最近添加未消退（添加卡片显示用）
+    data class ExtraSubInfo(
+        val url: String,
+        val sourceCount: Int,
+        val isPreset: Boolean,
+        val sourceNames: List<String> = emptyList(),
+        val isNew: Boolean = false,
+        val subLabel: String = "",
+    )
+""", "extra sub names")
+
+rep(BRIDGE, """            ExtraSubInfo(it.url, it.sourceCount, it.url == PRESET_EXTRA_SUB_URL)
+""", """            ExtraSubInfo(it.url, it.sourceCount, it.url == PRESET_EXTRA_SUB_URL, it.sourceNames, it.isNew, extraSubLabel(it.url)) // [49v83] extra sub names passthrough
+""", "extra sub names passthrough")
+
+rep(BRIDGE, """    fun removeExtraSub(url: String): Boolean = try {
+        DramaExtraSources.remove(url)
+    } catch (_: Exception) {
+        false
+    }
+""", """    fun removeExtraSub(url: String): Boolean = try {
+        DramaExtraSources.remove(url)
+    } catch (_: Exception) {
+        false
+    }
+
+    // [49v83] mark extra new seen 切到最近添加订阅的源后“新”消退（页面切源回调调）
+    fun markExtraNewSeen(key: String) {
+        try {
+            DramaExtraSources.markNewSeen(key)
+        } catch (_: Exception) {
+            // 消退标记失败不拦切源
+        }
+    }
+""", "mark extra new seen")
+
+rep(BRIDGE, """            val mainKeys = ApiConfig.get().getSourceBeanList().mapNotNull { it.key }.toSet()
+            for (bean in DramaExtraSources.beans()) {
+                val key = bean.key ?: ""
+                if (key.isBlank() || key in mainKeys || !seen.add(key)) continue
+                out.add(SubSource(key, displayName(bean.name ?: ""), bean.name ?: "", isExtra = true)) // [49v71] 独立订阅源标记
+""", """            val mainKeys = ApiConfig.get().getSourceBeanList().mapNotNull { it.key }.toSet()
+            val newKeys = DramaExtraSources.newSourceKeys() // [49v83] new keys in source table 最近添加源 key 集
+            val subUrls = DramaExtraSources.sourceSubUrls() // [49v83] sub urls in source table 源归属订阅链接（长期来源副行）
+            for (bean in DramaExtraSources.beans()) {
+                val key = bean.key ?: ""
+                if (key.isBlank() || key in mainKeys || !seen.add(key)) continue
+                out.add(SubSource(key, displayName(bean.name ?: ""), bean.name ?: "", isExtra = true, isNew = key in newKeys, subLabel = extraSubLabel(subUrls[key] ?: ""), subUrl = subUrls[key] ?: "")) // [49v71] 独立订阅源标记 // [49v83] new flag in table
+""", "new keys in source table")
+
+# ---- DramaHomePage：选择器“新”徽标 + 已添加源名 + 切源消退 ----
+rep(PAGE, """                onSelectSource = { key ->
+                    showSourceSheet = false
+""", """                onSelectSource = { key ->
+                    SubDramaBridge.markExtraNewSeen(key) // [49v83] select clears new 切到新源后“新”消退（seen 落 KV）
+                    showSourceSheet = false
+""", "select clears new")
+
+rep(PAGE, """                                    // [49v81] selector semantics 读屏选中语义：当前格报已选中
+                                    .semantics {
+                                        selected = current
+                                        contentDescription = src.rawName +
+                                            if (current) "，当前选中" else ""
+                                    }
+""", """                                    // [49v81] selector semantics 读屏选中语义：当前格报已选中
+                                    // [49v83] new semantics 新源格读屏报新添加
+                                    .semantics {
+                                        selected = current
+                                        contentDescription = src.rawName +
+                                            (if (src.subLabel.isNotBlank()) "，来自" + src.subLabel else "") +
+                                            (if (src.isNew) "，新添加" else "") +
+                                            if (current) "，当前选中" else ""
+                                    }
+""", "new semantics")
+
+rep(PAGE, """                                    if (current) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "当前",
+""", """                                    if (src.isNew) {
+                                        // [49v83] new badge 最近添加订阅的源格带“新”徽标，颜色走主题 Token
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(MaterialTheme.colorScheme.primary)
+                                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                                        ) {
+                                            Text(
+                                                text = "新",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimary,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                    if (current) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "当前",
+""", "new badge")
+
+rep(PAGE, """                            Text(
+                                text = if (sub.sourceCount >= 0) {
+                                    stringResource(R.string.drama_extra_sub_count, sub.sourceCount)
+                                } else {
+                                    stringResource(R.string.drama_extra_sub_not_loaded)
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+""", """                            Text(
+                                text = if (sub.sourceCount >= 0) {
+                                    stringResource(R.string.drama_extra_sub_count, sub.sourceCount)
+                                } else {
+                                    stringResource(R.string.drama_extra_sub_not_loaded)
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (sub.isNew || sub.sourceNames.isNotEmpty()) {
+                                // [49v83] added sub source names 已添加列表显示源名全串不清洗：
+                                // 前 3 个、更多报总数，最多两行；最近添加带“新添加”前缀加 primary 色
+                                Text(
+                                    text = (if (sub.isNew) "新添加 · " else "") +
+                                        sub.sourceNames.take(3).joinToString("、") +
+                                        if (sub.sourceNames.size > 3) {
+                                            " 等" + sub.sourceNames.size + "个源"
+                                        } else {
+                                            ""
+                                        },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (sub.isNew) {
+                                        FontWeight.Bold
+                                    } else {
+                                        FontWeight.Normal
+                                    },
+                                    color = if (sub.isNew) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+""", "added sub source names")
+
+rep(BRIDGE, """    // [49v66] 是否独立独有源：注册表有、主体源表没有（同 key 时主体优先，独立那份被
+""", """    // [49v83] extra sub label 来源订阅名（长期区分）：订阅本身无名字段，按真实链接
+    // 确定性派生不编造——预置=公开短剧订阅（同 strings 文案）、本地=文件名、
+    // 在线/clan=域名加路径尾段（多段带父目录防同名文件撞名）。
+    fun extraSubLabel(url: String): String {
+        if (url == PRESET_EXTRA_SUB_URL) return "公开短剧订阅"
+        if (url.startsWith("local://")) {
+            return url.removePrefix("local://").substringBeforeLast("/")
+                .ifBlank { "本地订阅" }
+        }
+        val stripped = url.substringAfter("://", url)
+            .substringBefore("?").substringBefore("#").trim('/')
+        if (stripped.isBlank()) return url
+        val parts = stripped.split("/").filter { it.isNotBlank() }
+        return when {
+            parts.size <= 1 -> stripped
+            parts.size == 2 -> parts[0] + "/" + parts[1]
+            else -> parts[0] + "/…/" + parts[parts.size - 2] + "/" + parts.last()
+        }
+    }
+
+    // [49v66] 是否独立独有源：注册表有、主体源表没有（同 key 时主体优先，独立那份被
+""", "extra sub label")
+
+rep(PAGE, """                                    // [49v68] 本地订阅显示文件名（local://文件名/内容哈希）。
+                                    sub.url.startsWith("local://") ->
+                                        sub.url.removePrefix("local://").substringBeforeLast("/")
+                                    else -> sub.url
+                                },
+""", """                                    // [49v68] 本地订阅显示文件名（local://文件名/内容哈希）。
+                                    sub.url.startsWith("local://") ->
+                                        sub.url.removePrefix("local://").substringBeforeLast("/")
+                                    // [49v83] added sub label title 标题长期显示来源订阅名（域名加路径尾段），完整链接另行
+                                    else -> sub.subLabel.ifBlank { sub.url }
+                                },
+""", "added sub label title")
+
+rep(PAGE, """                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (sub.sourceCount >= 0) {
+""", """                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (!sub.isPreset && !sub.url.startsWith("local://")) {
+                                // [49v83] added sub url line 完整链接小字行，删订阅前可核对是哪条
+                                Text(
+                                    text = sub.url,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Text(
+                                text = if (sub.sourceCount >= 0) {
+""", "added sub url line")
+
+rep(PAGE, """                // [49v79] source groups note 分组口径：自定义组是主体订阅与手动归类源，
+                // 订阅组是独立订阅源；标题“自定义/订阅”与自定义在前为用户定稿，不改。
+                val sourceGroups = listOf(
+                    "自定义" to matchedSources.filter { !it.isExtra }
+                        .sortedWith(compareBy<SubDramaBridge.SubSource> { it.rawName.length }.thenBy { it.rawName }),
+                    "订阅" to matchedSources.filter { it.isExtra }
+                        .sortedWith(compareBy<SubDramaBridge.SubSource> { it.rawName.length }.thenBy { it.rawName }),
+                )
+""", """                // [49v79] source groups note 分组口径：自定义组是主体订阅与手动归类源。
+                // [49v83] group by subscription 照主体按订阅分组：自定义组在前，独立订阅
+                // 各成一组（按订阅链接分组、同名不并组，组序=源表出现序即添加顺序），
+                // 组标题=订阅名加源数量，组内短名在前长名在后，长期区分来源。
+                val sourceGroups = buildList {
+                    add(
+                        Triple(
+                            "custom",
+                            "自定义",
+                            matchedSources.filter { !it.isExtra }
+                                .sortedWith(compareBy<SubDramaBridge.SubSource> { it.rawName.length }.thenBy { it.rawName }),
+                        ),
+                    )
+                    val extraBySub = LinkedHashMap<String, MutableList<SubDramaBridge.SubSource>>()
+                    for (src in matchedSources.filter { it.isExtra }) {
+                        extraBySub.getOrPut(src.subUrl) { mutableListOf() }.add(src)
+                    }
+                    for ((subUrl, groupSources) in extraBySub) {
+                        add(
+                            Triple(
+                                "extra_" + subUrl,
+                                groupSources.first().subLabel.ifBlank { "订阅" },
+                                groupSources.sortedWith(
+                                    compareBy<SubDramaBridge.SubSource> { it.rawName.length }
+                                        .thenBy { it.rawName },
+                                ),
+                            ),
+                        )
+                    }
+                }
+""", "group by subscription")
+
+rep(PAGE, """                    for ((_, groupSources) in sourceGroups) {
+""", """                    for ((_, _, groupSources) in sourceGroups) { // [49v83] group index triple
+""", "group index triple")
+
+rep(PAGE, """                        for ((groupTitle, groupSources) in sourceGroups) {
+                            if (groupSources.isEmpty()) continue
+                            item(key = "group_" + groupTitle, span = { GridItemSpan(maxLineSpan) }) {
+""", """                        for ((groupKey, groupTitle, groupSources) in sourceGroups) {
+                            if (groupSources.isEmpty()) continue
+                            // [49v83] group header key 组标题键按订阅链接，同名订阅组不撞 key
+                            item(key = "group_" + groupKey, span = { GridItemSpan(maxLineSpan) }) {
+""", "group header key")
+
+rep(PAGE, """                                    else -> sub.subLabel.ifBlank { sub.url }
+                                },
+""", """                                    else -> sub.subLabel.ifBlank { sub.url }
+                                } + if (sub.sourceCount >= 0) {
+                                    // [49v83] added title count 已添加标题同步订阅名加源数量
+                                    " · " + sub.sourceCount
+                                } else {
+                                    ""
+                                },
+""", "added title count")
+
+rep(PAGE, """                            Text(
+                                text = if (sub.sourceCount >= 0) {
+                                    stringResource(R.string.drama_extra_sub_count, sub.sourceCount)
+                                } else {
+                                    stringResource(R.string.drama_extra_sub_not_loaded)
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+""", """                            if (sub.sourceCount < 0) {
+                                // [49v83] added not loaded only 数量已进标题，此行只报未加载
+                                Text(
+                                    text = stringResource(R.string.drama_extra_sub_not_loaded),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+""", "added not loaded only")
+
+rep(BRIDGE, """    // [49v66] 是否独立独有源：注册表有、主体源表没有（同 key 时主体优先，独立那份被
+""", """    // [49v83] collapsed groups persist 选择源分组展开/收起状态持久化（KV JSON 存
+    // expanded/collapsed 两组键集：custom 或 extra_ 加订阅链接）。默认值不在此定：
+    // 页面口径自定义默认展开、当前源组打开默认展开、其余订阅组默认收起，
+    // 手动展开/收起都落这里记住；删订阅的旧组键无害残留。
+    private const val GROUP_STATES_KEY = "drama_source_groups_expanded_v1"
+
+    fun sourceGroupStates(): Pair<Set<String>, Set<String>> = try {
+        val raw = KV.get(GROUP_STATES_KEY, "")
+        if (raw.isBlank()) {
+            emptySet<String>() to emptySet()
+        } else {
+            val obj = JSONObject(raw)
+            fun readSet(name: String): Set<String> {
+                val arr = obj.optJSONArray(name) ?: return emptySet()
+                val out = mutableSetOf<String>()
+                for (i in 0 until arr.length()) {
+                    val key = arr.optString(i)
+                    if (key.isNotBlank()) out.add(key)
+                }
+                return out
+            }
+            readSet("expanded") to readSet("collapsed")
+        }
+    } catch (_: Exception) {
+        emptySet<String>() to emptySet()
+    }
+
+    fun setSourceGroupExpanded(groupKey: String, expanded: Boolean) {
+        try {
+            val (expandedKeys, collapsedKeys) = sourceGroupStates()
+            val nextExpanded = expandedKeys.toMutableSet()
+            val nextCollapsed = collapsedKeys.toMutableSet()
+            if (expanded) {
+                nextExpanded.add(groupKey)
+                nextCollapsed.remove(groupKey)
+            } else {
+                nextCollapsed.add(groupKey)
+                nextExpanded.remove(groupKey)
+            }
+            KV.put(
+                GROUP_STATES_KEY,
+                JSONObject()
+                    .put("expanded", JSONArray(nextExpanded.toList()))
+                    .put("collapsed", JSONArray(nextCollapsed.toList()))
+                    .toString(),
+            )
+        } catch (_: Exception) {
+            // 展开状态写失败只丢记忆，不拦展开/收起本身
+        }
+    }
+
+    // [49v66] 是否独立独有源：注册表有、主体源表没有（同 key 时主体优先，独立那份被
+""", "collapsed groups persist")
+
+rep(PAGE, """import androidx.compose.ui.semantics.semantics // [49v81] 选择器格读屏语义
+""", """import androidx.compose.ui.semantics.semantics // [49v81] 选择器格读屏语义
+import androidx.compose.ui.draw.rotate // [49v83] group arrow rotate 组标题展开箭头旋转
+""", "group arrow rotate")
+
+rep(PAGE, """                val sourceGridState = rememberLazyGridState()
+                val currentGridIndex = run {
+                    var index = 0
+                    var found = -1
+                    for ((_, _, groupSources) in sourceGroups) { // [49v83] group index triple
+                        if (groupSources.isEmpty()) continue
+                        index += 1
+                        val pos = groupSources.indexOfFirst { it.key == currentSourceKey }
+                        if (pos >= 0) {
+                            found = index + pos
+                            break
+                        }
+                        index += groupSources.size
+                    }
+                    found
+                }
+""", """                // [49v83] collapsed groups state 展开/收起组键读 KV 持久化。默认值：
+                // 自定义组默认展开（手动收起记住）、当前源所在组打开默认展开（手动收起
+                // 当次生效）、其余订阅组默认收起（手动展开记住）；搜索时强制展开。
+                var expandedGroups by remember {
+                    mutableStateOf(SubDramaBridge.sourceGroupStates().first)
+                }
+                var collapsedGroups by remember {
+                    mutableStateOf(SubDramaBridge.sourceGroupStates().second)
+                }
+                var currentGroupForceExpanded by remember { mutableStateOf(true) }
+                val currentGroupKey = sourceGroups.firstOrNull { (_, _, groupSources) ->
+                    groupSources.any { it.key == currentSourceKey }
+                }?.first
+                fun isGroupExpanded(groupKey: String): Boolean =
+                    sourceQuery.isNotBlank() || groupKey in expandedGroups ||
+                        (groupKey == currentGroupKey && currentGroupForceExpanded) ||
+                        (groupKey == "custom" && groupKey !in collapsedGroups)
+                val sourceGridState = rememberLazyGridState()
+                val currentGridIndex = run {
+                    var index = 0
+                    var found = -1
+                    for ((groupKey, _, groupSources) in sourceGroups) { // [49v83] group index triple
+                        if (groupSources.isEmpty()) continue
+                        index += 1
+                        if (!isGroupExpanded(groupKey)) continue
+                        val pos = groupSources.indexOfFirst { it.key == currentSourceKey }
+                        if (pos >= 0) {
+                            found = index + pos
+                            break
+                        }
+                        index += groupSources.size
+                    }
+                    found
+                }
+""", "collapsed groups state")
+
+rep(PAGE, """                        for ((groupKey, groupTitle, groupSources) in sourceGroups) {
+                            if (groupSources.isEmpty()) continue
+                            // [49v83] group header key 组标题键按订阅链接，同名订阅组不撞 key
+                            item(key = "group_" + groupKey, span = { GridItemSpan(maxLineSpan) }) {
+                                Text(
+                                    text = groupTitle + " · " + groupSources.size,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 6.dp),
+                                )
+                            }
+                            gridItems(groupSources, key = { it.key }) { src ->
+""", """                        for ((groupKey, groupTitle, groupSources) in sourceGroups) {
+                            if (groupSources.isEmpty()) continue
+                            val groupExpanded = isGroupExpanded(groupKey)
+                            // [49v83] group header key 组标题键按订阅链接，同名订阅组不撞 key
+                            // [49v83] group collapse header 组标题可点展开/收起，收起只留标题加数量
+                            item(key = "group_" + groupKey, span = { GridItemSpan(maxLineSpan) }) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(enabled = sourceQuery.isBlank()) {
+                                            val nextCollapsed = groupExpanded
+                                            if (nextCollapsed) {
+                                                collapsedGroups = collapsedGroups + groupKey
+                                                expandedGroups = expandedGroups - groupKey
+                                            } else {
+                                                expandedGroups = expandedGroups + groupKey
+                                                collapsedGroups = collapsedGroups - groupKey
+                                            }
+                                            if (groupKey == currentGroupKey) {
+                                                currentGroupForceExpanded = !nextCollapsed
+                                            }
+                                            SubDramaBridge.setSourceGroupExpanded(
+                                                groupKey,
+                                                !nextCollapsed,
+                                            )
+                                        }
+                                        .semantics {
+                                            contentDescription = groupTitle + "，" +
+                                                groupSources.size + "个源，" +
+                                                if (groupExpanded) "已展开，点按收起" else "已收起，点按展开"
+                                        }
+                                        .padding(top = 6.dp, bottom = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = groupTitle + " · " + groupSources.size,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_arrow_down),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .rotate(if (groupExpanded) 180f else 0f),
+                                    )
+                                }
+                            }
+                            if (groupExpanded) {
+                            gridItems(groupSources, key = { it.key }) { src ->
+""", "group collapse header")
+
+rep(PAGE, """                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                            }
+                        }
+""", """                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                            }
+                            } // [49v83] group collapse end 收起组不画源格
+                        }
+""", "group collapse end")
+
+for key, tokens in {
+    EXTRA: ["[49v83] last add record", "[49v83] new source keys", "[49v83] mark new seen",
+            "recordLastAdd(url)", "recordLastAdd(key)", "clearLastAddIf(url)",
+            "[49v83] source sub urls"],
+    BRIDGE: ["[49v83] new flag passthrough", "[49v83] extra sub names",
+             "[49v83] mark extra new seen", "isNew = key in newKeys",
+             "[49v83] extra sub label", "subLabel = extraSubLabel",
+             "[49v83] collapsed groups persist"],
+    PAGE: ["[49v83] new badge", "[49v83] added sub source names",
+           "[49v83] select clears new", "[49v83] group by subscription",
+           "[49v83] added sub label title", "[49v83] added title count",
+           "[49v83] group collapse header", "[49v83] collapsed groups state"],
+}.items():
+    text = load(key)
+    for token in tokens:
+        if token not in text:
+            fail("post-assert missing " + token + " in " + key)
+for key, text in texts.items():
+    if text.count("{") != text.count("}") or text.count("(") != text.count(")"):
+        fail("post-assert brackets unbalanced in " + key)
+for key, text in texts.items():
+    pathlib.Path(key).write_text(text, encoding="utf-8", newline=chr(10))
+print("[49v83] applied")
+PYEOF49V83
