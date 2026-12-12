@@ -24538,6 +24538,8 @@ def rep(key, old, new, label):
     # [49v62] 短路：v62 D2 已在 clearHostSuspendedWithoutResume 内插了清旗行，v42 的 new 文本在 v62 态下已不存在；v62 态跳过本 rep，fresh 树上无 v62 标记仍全量跑。
     if label == "42 clear suspended rebuild render" and "[49v62]" in text:
         return
+    if label == "6 append timeout 20s" and "[49v80]" in text:
+        return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
     texts[key] = text.replace(old, new, 1)
@@ -34877,6 +34879,8 @@ def rep(key, old, new, label):
     text = load(key)
     if new in text:
         return
+    if label == "77 vm refresh" and "[49v80]" in text:
+        return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
     texts[key] = text.replace(old, new, 1)
@@ -35550,3 +35554,368 @@ for key, text in texts.items():
     pathlib.Path(key).write_text(text, encoding="utf-8", newline=chr(10))
 print("[49v79] applied")
 PYEOF49V79
+# === 49 v80 审计整改批3（2026-12-12 用户定“修”；P1 推荐轮换与换一批七项）：首批混源保证——本批接受按源封顶（首批每源至多 2 部、续拉每源至多 6 部，超额入溢出池不丢），快源不再填满首批 6 部，轮换表首窗的独立/主体源都有机会进首批；慢/死源拖窗收紧——首批窗超时 5 秒改 3.5 秒、单源 home 4 秒改 3 秒、分类 3 秒改 2.5 秒，慢源余量仍后台进池。换一批三边角：空队列再点也重拉（不再无反应）；start 剧不再回队首、同名剧不再借 start 绕过同名去重；作废缓存同时取消在途预热并递增作废代次，预热晚到不回填旧批、首批单飞不 join 作废前的预热结果。跨代次旧 append 守卫：append 带期望代次，桥接代次已换时旧 append 不吃新池不标记新 seen。续供分类死亡判定只认 id 全重复，同名去重误杀不再连击判分类死亡。成人拦截、源名全串、UI 一字不动。 ===
+python3 <<'PYEOF49V80'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v80] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+VM = "app/src/main/java/com/github/avbox/osc/ui/DramaFeedViewModel.kt"
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if "[49v80] " + label in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+    if new not in texts[key]:
+        fail(label + " replace did not land in " + key)
+
+# ---- P1-10 慢/死源拖窗收紧 ----
+rep(BRIDGE, """            homeResult(src.key, 4000L)
+""", """            homeResult(src.key, 3000L) // [49v80] slow source home timeout 慢/死源不拖窗
+""", "slow source home timeout")
+
+rep(BRIDGE, """                    val result = categoryResult(src.key, cls.id, 1, emptyMap(), 3000L)
+""", """                    val result = categoryResult(src.key, cls.id, 1, emptyMap(), 2500L) // [49v80] slow source category timeout
+""", "slow source category timeout")
+
+rep(BRIDGE, """                        withTimeoutOrNull(5000L) {
+""", """                        // [49v80] first window timeout 首批窗 3.5 秒收尾，慢源余量后台进池不拖首屏
+                        withTimeoutOrNull(if (effectiveStart == 0) 3500L else 5000L) {
+""", "first window timeout")
+
+# ---- P1-13 作废缓存取消预热 + 作废代次 ----
+rep(BRIDGE, """    @Volatile private var prewarmJob: Job? = null
+""", """    @Volatile private var prewarmJob: Job? = null
+    @Volatile private var feedInvalidateGen = 0 // [49v80] invalidate gen 作废代次，预热晚到不回填旧批
+""", "invalidate gen")
+
+rep(BRIDGE, """    // [49v77] 用户主动刷新换一批时作废预热缓存，首批按新轮换种子重拉，不喂同一批 6 部。
+    fun invalidateFeedCache() {
+        cachedFeed = null
+        cachedFeedAtMs = 0L
+        cachedFeedFingerprint = null
+        cachedDetail = null
+        cachedDetailKey = null
+    }
+""", """    // [49v77] 用户主动刷新换一批时作废预热缓存，首批按新轮换种子重拉，不喂同一批 6 部。
+    // [49v80] invalidate cancels prewarm 作废同时取消在途预热并递增作废代次，
+    // 预热晚到完成也不回填旧批缓存，换一批不喂回旧批。
+    fun invalidateFeedCache() {
+        feedInvalidateGen++
+        prewarmJob?.cancel()
+        prewarmJob = null
+        cachedFeed = null
+        cachedFeedAtMs = 0L
+        cachedFeedFingerprint = null
+        cachedDetail = null
+        cachedDetailKey = null
+    }
+""", "invalidate cancels prewarm")
+
+rep(BRIDGE, """        val gate = CompletableDeferred<Unit>()
+        prewarmGate = gate
+""", """        val gate = CompletableDeferred<Unit>()
+        prewarmGate = gate
+        val invalidateGenAtStart = feedInvalidateGen // [49v80] prewarm gen capture
+""", "prewarm gen capture")
+
+rep(BRIDGE, """                if (feed.items.isNotEmpty() && poolPaired &&
+                    feed.fingerprint != null && feedFingerprint() == feed.fingerprint
+                ) {
+""", """                if (feed.items.isNotEmpty() && poolPaired &&
+                    feedInvalidateGen == invalidateGenAtStart &&
+                    feed.fingerprint != null && feedFingerprint() == feed.fingerprint
+                ) { // [49v80] prewarm stale check 作废后晚到的预热不回填缓存
+""", "prewarm stale check")
+
+rep(BRIDGE, """    private var feedFirstFlightPrewarm = false
+""", """    private var feedFirstFlightPrewarm = false
+    private var feedFirstFlightInvalidateGen = -1 // [49v80] flight invalidate gen 单飞所属作废代次
+""", "flight invalidate gen")
+
+rep(BRIDGE, """            var existingPrewarm = false
+            synchronized(feedOverflowLock) {
+                val flight = feedFirstFlight
+                if (flight != null) {
+                    existing = flight
+                    existingLimit = feedFirstFlightLimit
+                    existingFingerprint = feedFirstFlightFingerprint
+                    existingPrewarm = feedFirstFlightPrewarm
+                } else {
+                    feedFirstFlight = mine
+                    feedFirstFlightLimit = limit
+                    feedFirstFlightFingerprint = fingerprint
+                    feedFirstFlightPrewarm = prewarm
+                }
+            }
+""", """            var existingPrewarm = false
+            var existingInvalidateGen = -1
+            synchronized(feedOverflowLock) {
+                val flight = feedFirstFlight
+                if (flight != null) {
+                    existing = flight
+                    existingLimit = feedFirstFlightLimit
+                    existingFingerprint = feedFirstFlightFingerprint
+                    existingPrewarm = feedFirstFlightPrewarm
+                    existingInvalidateGen = feedFirstFlightInvalidateGen
+                } else {
+                    feedFirstFlight = mine
+                    feedFirstFlightLimit = limit
+                    feedFirstFlightFingerprint = fingerprint
+                    feedFirstFlightPrewarm = prewarm
+                    feedFirstFlightInvalidateGen = feedInvalidateGen // [49v80] flight gen record
+                }
+            }
+""", "flight gen record")
+
+rep(BRIDGE, """                if (joined != null && existingLimit == limit &&
+                    existingFingerprint == fingerprint &&
+                    joined.gen >= 0 && joined.fingerprint == fingerprint &&
+                    feedFingerprint() == fingerprint &&
+                    (!prewarm || existingPrewarm)
+                ) {
+""", """                if (joined != null && existingLimit == limit &&
+                    existingFingerprint == fingerprint &&
+                    joined.gen >= 0 && joined.fingerprint == fingerprint &&
+                    feedFingerprint() == fingerprint &&
+                    // [49v80] flight stale join 作废前的预热单飞结果不喂换一批
+                    (!existingPrewarm || existingInvalidateGen == feedInvalidateGen) &&
+                    (!prewarm || existingPrewarm)
+                ) {
+""", "flight stale join")
+
+# ---- P1-9 首批混源按源封顶 + P1-15 同名误杀 + id key 编码 ----
+rep(BRIDGE, """            fun markSeen(item: DramaItem): Boolean {
+                val idKey = item.sourceKey + "|" + item.id
+""", """            fun markSeen(item: DramaItem): Boolean {
+                val idKey = dramaEntryKey(item.sourceKey, item.id) // [49v80] feed seen key encoding
+""", "feed seen key encoding")
+
+rep(BRIDGE, """            var i = effectiveStart.coerceIn(0, sources.size)
+""", """            // [49v80] per source batch cap 本批按源封顶：首批每源至多 2 部、续拉至多 6 部，
+            // 快源不填满首批，轮换首窗独立/主体源都有机会进批；超额入溢出池不丢。
+            val perSourceBatchCap = if (limit <= 6) 2 else 6
+            val acceptedBySource = HashMap<String, Int>()
+            fun acceptToOut(item: DramaItem): Boolean {
+                val count = acceptedBySource[item.sourceKey] ?: 0
+                if (count >= perSourceBatchCap) return false
+                acceptedBySource[item.sourceKey] = count + 1
+                out.add(item)
+                return true
+            }
+            var i = effectiveStart.coerceIn(0, sources.size)
+""", "per source batch cap")
+
+rep(BRIDGE, """                    if (feedOverflowGen == gen && feedOverflowFingerprint == fingerprint) {
+                        var removedAny = false
+                        while (out.size < limit && feedOverflow.isNotEmpty()) {
+                            val item = feedOverflow.removeFirst()
+                            removedAny = true
+                            // [49v38] seen 只在 feedOverflowLock 内写（前台/后台/drain 同锁）。
+                            // [49v42] seen 会话级后池中剧入池时已标记，drain 无条件
+                            // 取出（取消回池头的剧同理），只补标记不判重复丢弃。
+                            markSeen(item) // [49v77] 补标记走双键去重，返回值不判丢弃（入池时已标记）
+                            out.add(item)
+                        }
+""", """                    if (feedOverflowGen == gen && feedOverflowFingerprint == fingerprint) {
+                        var removedAny = false
+                        // [49v80] drain source cap drain 同按源封顶，超额轮转回池尾不丢不死循环
+                        var rotations = 0
+                        val poolAtStart = feedOverflow.size
+                        while (out.size < limit && feedOverflow.isNotEmpty() && rotations < poolAtStart) {
+                            val item = feedOverflow.removeFirst()
+                            if ((acceptedBySource[item.sourceKey] ?: 0) >= perSourceBatchCap) {
+                                feedOverflow.addLast(item)
+                                rotations++
+                                continue
+                            }
+                            removedAny = true
+                            // [49v38] seen 只在 feedOverflowLock 内写（前台/后台/drain 同锁）。
+                            // [49v42] seen 会话级后池中剧入池时已标记，drain 无条件
+                            // 取出（取消回池头的剧同理），只补标记不判重复丢弃。
+                            markSeen(item) // [49v77] 补标记走双键去重，返回值不判丢弃（入池时已标记）
+                            acceptToOut(item)
+                        }
+""", "drain source cap")
+
+rep(BRIDGE, """                                    if (isNew) out.add(item)
+""", """                                    if (isNew) {
+                                        // [49v80] window source cap 窗内按源封顶，超额入池
+                                        if (!acceptToOut(item)) {
+                                            synchronized(feedOverflowLock) {
+                                                if (feedOverflowGen == gen &&
+                                                    feedOverflowFingerprint == fingerprint
+                                                ) {
+                                                    feedOverflow.addLast(item)
+                                                }
+                                            }
+                                        }
+                                    }
+""", "window source cap")
+
+rep(BRIDGE, """                        for (result in results.shuffled()) {
+                            val cls = result.task.cls
+                            val newItems = synchronized(feedOverflowLock) {
+                                result.items.shuffled().filter { item ->
+                                    markSeen(item) // [49v77] 双键去重
+                                }
+                            }
+                            if (cls != null) {
+                                recordFeedCategoryOutcome(
+                                    gen, fingerprint, result.task.src.key, cls.id,
+                                    result.task.page, result.error,
+                                    result.items.isEmpty(),
+                                    result.items.isNotEmpty() && newItems.isEmpty()
+                                )
+                            }
+                            var index = 0
+                            while (index < newItems.size && out.size < limit &&
+                                index < FEED_REFILL_PER_TASK_TAKE
+                            ) {
+                                out.add(newItems[index])
+                                index++
+                            }
+""", """                        for (result in results.shuffled()) {
+                            val cls = result.task.cls
+                            // [49v80] refill duplicate by id 分类死亡只认 id 全重复，
+                            // 同名去重误杀（别源同名剧先占）不连击判分类死亡
+                            val allIdDuplicate = result.items.isNotEmpty() &&
+                                synchronized(feedOverflowLock) {
+                                    result.items.all { item ->
+                                        dramaEntryKey(item.sourceKey, item.id) in seen
+                                    }
+                                }
+                            val newItems = synchronized(feedOverflowLock) {
+                                result.items.shuffled().filter { item ->
+                                    markSeen(item) // [49v77] 双键去重
+                                }
+                            }
+                            if (cls != null) {
+                                recordFeedCategoryOutcome(
+                                    gen, fingerprint, result.task.src.key, cls.id,
+                                    result.task.page, result.error,
+                                    result.items.isEmpty(),
+                                    allIdDuplicate
+                                )
+                            }
+                            var index = 0
+                            while (index < newItems.size && out.size < limit &&
+                                index < FEED_REFILL_PER_TASK_TAKE &&
+                                acceptToOut(newItems[index]) // [49v80] refill source cap
+                            ) {
+                                index++
+                            }
+""", "refill duplicate by id")
+
+# ---- P1-14 跨代次旧 append 守卫 ----
+rep(BRIDGE, """    suspend fun loadFeedDramas(startIndex: Int, limit: Int = 30): FeedDramas {
+""", """    suspend fun loadFeedDramas(startIndex: Int, limit: Int = 30, expectedGen: Int = -1): FeedDramas {
+        // [49v80] append gen guard 跨代次旧 append 不吃新池不标记新 seen：
+        // 期望代次与桥接当前代次不符直接回空批，VM 代次守卫丢弃。
+        if (startIndex > 0 && expectedGen >= 0) {
+            val currentGen = synchronized(feedOverflowLock) { feedOverflowGen }
+            if (currentGen != expectedGen) {
+                return FeedDramas(emptyList(), startIndex, true, expectedGen, null)
+            }
+        }
+""", "append gen guard")
+
+# ---- VM: P1-11 空队列换一批 / P1-12 start 不回队首 / feedGen ----
+rep(VM, """    private var appendOwnerGen = -1
+""", """    private var appendOwnerGen = -1
+    private var feedGen = -1 // [49v80] vm feed gen append 期望代次，跨代次旧 append 桥接守卫
+    private var suppressStartOnce = false // [49v80] suppress start once 换一批 start 剧不回队首
+""", "vm feed gen")
+
+rep(VM, """        nextSourceIndex = first.nextIndex
+        noMoreSources = !first.hasMore
+        dramaQueue.clear()
+        if (start != null && !startApplied) {
+            dramaQueue.add(start)
+            startApplied = true
+        }
+""", """        nextSourceIndex = first.nextIndex
+        noMoreSources = !first.hasMore
+        feedGen = first.gen // [49v80] vm feed gen record
+        dramaQueue.clear()
+        // [49v80] suppress start apply 换一批时 start 剧不回队首、不绕同名去重
+        if (suppressStartOnce) {
+            suppressStartOnce = false
+            startApplied = true
+        } else if (start != null && !startApplied) {
+            dramaQueue.add(start)
+            startApplied = true
+        }
+""", "suppress start apply")
+
+rep(VM, """                    withTimeoutOrNull(20000L) { SubDramaBridge.loadFeedDramas(nextSourceIndex) }
+""", """                    withTimeoutOrNull(20000L) { SubDramaBridge.loadFeedDramas(nextSourceIndex, 30, feedGen) } // [49v80] append expected gen
+""", "append expected gen")
+
+rep(VM, """                appendFailStreak = 0
+                val prevIndex = nextSourceIndex
+                nextSourceIndex = more.nextIndex
+                noMoreSources = !more.hasMore
+""", """                appendFailStreak = 0
+                val prevIndex = nextSourceIndex
+                nextSourceIndex = more.nextIndex
+                noMoreSources = !more.hasMore
+                if (more.gen >= 0) feedGen = more.gen // [49v80] vm feed gen update
+""", "vm feed gen update")
+
+rep(VM, """    fun reshuffleQueue(refresh: Boolean = false) { // [49v77] refresh=true 已在推荐页再点=换一批重拉
+        if (_singleDramaMode.value) return
+        if (refresh && dramaQueue.isNotEmpty()) {
+            // [49v77] 换一批：作废预热缓存后全量重拉，桥接新代次换轮换种子，
+            // 独立/主体源重新交错抽样，不再同一批剧换顺序轮换；切回 tab 仍只重排。
+            SubDramaBridge.invalidateFeedCache()
+            retryLoad()
+            return
+        }
+""", """    fun reshuffleQueue(refresh: Boolean = false) { // [49v77] refresh=true 已在推荐页再点=换一批重拉
+        if (_singleDramaMode.value) return
+        if (refresh) {
+            // [49v77] 换一批：作废预热缓存后全量重拉，桥接新代次换轮换种子，
+            // 独立/主体源重新交错抽样，不再同一批剧换顺序轮换；切回 tab 仍只重排。
+            // [49v80] refresh empty queue 空队列再点也重拉，不无反应；
+            // start 剧不回队首（suppressStartOnce），同名剧不借 start 绕去重。
+            suppressStartOnce = true
+            SubDramaBridge.invalidateFeedCache()
+            retryLoad()
+            return
+        }
+""", "refresh empty queue")
+
+for key, tokens in [
+    (BRIDGE, ["[49v80]", "perSourceBatchCap", "feedInvalidateGen",
+              "prewarmJob?.cancel()", "expectedGen: Int = -1", "allIdDuplicate"]),
+    (VM, ["[49v80]", "suppressStartOnce", "loadFeedDramas(nextSourceIndex, 30, feedGen)"]),
+]:
+    text = load(key)
+    for token in tokens:
+        if token not in text:
+            fail("post-assert missing " + token + " in " + key)
+if "if (refresh && dramaQueue.isNotEmpty())" in load(VM):
+    fail("post-assert old refresh empty-queue guard remains")
+for key, text in texts.items():
+    if text.count("{") != text.count("}") or text.count("(") != text.count(")"):
+        fail("post-assert brackets unbalanced in " + key)
+for key, text in texts.items():
+    pathlib.Path(key).write_text(text, encoding="utf-8", newline=chr(10))
+print("[49v80] applied")
+PYEOF49V80
