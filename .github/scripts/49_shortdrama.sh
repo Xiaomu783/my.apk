@@ -38959,3 +38959,80 @@ for good in ["[49v90] selector restored", "itemsIndexed(sources", "HorizontalDiv
         print("[49v90] FAIL missing", good, file=sys.stderr); sys.exit(1)
 print("[49v90] applied")
 PYEOF49V90
+
+# === 49 v91 精确标题救援收紧（2026-12-12 用户截图搜“重生/两京十五日”电视剧进来了）：v86 救援绕 veto 过头，标题精确相等就把电视剧/电影条目放进疑似。救援只对短剧/漫剧信号条目：type/cls 点名电视剧/长剧/电影等明确非短剧分类仍 veto 不救；无明确长剧分类时须带短剧/漫剧信号（type/cls/标题/备注含短剧/微剧/漫剧/漫短/竖屏/小程序剧）、或来自短剧源、或备注集数>=40（漫剧/短剧大集数，电视剧全26集不救）才救援。成人判定不变不绕。 ===
+python3 - <<'PYEOF49V91'
+import pathlib, sys
+p = pathlib.Path("app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt")
+if not p.exists():
+    print("[49v91] FAIL target missing", file=sys.stderr); sys.exit(1)
+text = p.read_text(encoding="utf-8")
+if "[49v91] rescue gate" in text:
+    print("[49v91] already applied"); sys.exit(0)
+old = """                    // [49v86] exact rescue apply 精确标题救援：标题与原关键词/核心词归一后
+                    // 完全相等，绕电视剧 veto 与非短剧分类丢弃进疑似；成人内容先判、
+                    // 不绕成人层（分类/标题/备注命中成人词照样丢，滴水不漏）。
+                    val normalizedTitle = normalizeTitle(title)
+                    val exactHit = normalizedTitle.isNotEmpty() && rescueTitles.any {
+                        normalizeTitle(it) == normalizedTitle
+                    }
+                    if (exactHit && !DramaExtraSources.isAdultContent(
+                            title, remark, v.type.orEmpty(), v.vodClass.orEmpty(),
+                        )
+                    ) {"""
+if text.count(old) != 1:
+    print("[49v91] FAIL anchor count", text.count(old), file=sys.stderr); sys.exit(1)
+new = """                    // [49v86] exact rescue apply 精确标题救援：标题与原关键词/核心词归一后
+                    // 完全相等进疑似；成人内容先判、不绕成人层（滴水不漏）。
+                    // [49v91] rescue gate 救援收紧：只救短剧/漫剧信号条目。type/cls 点名
+                    // 电视剧/长剧/电影等明确非短剧分类仍 veto 不救（搜“重生/两京十五日”
+                    // 电视剧曾靠精确标题进来）；无明确长剧分类时须带短剧/漫剧信号、
+                    // 或来自短剧源、或备注集数>=40（漫剧大集数）才救援。
+                    val normalizedTitle = normalizeTitle(title)
+                    val exactHit = normalizedTitle.isNotEmpty() && rescueTitles.any {
+                        normalizeTitle(it) == normalizedTitle
+                    }
+                    val rescueType = v.type.orEmpty().trim()
+                    val rescueCls = v.vodClass.orEmpty().trim()
+                    val rescueVetoWords = listOf(
+                        "电视剧", "国产剧", "港剧", "台剧", "日剧", "韩剧", "欧美剧", "泰剧",
+                        "英剧", "美剧", "剧集", "连续剧", "电视", "剧情", "剧场版",
+                        "电影", "综艺", "纪录片", "体育", "音乐", "少儿", "演唱会",
+                    )
+                    val rescueBareLong = listOf(
+                        "古装", "年代", "都市", "悬疑", "爱情", "武侠", "仙侠", "玄幻", "宫廷",
+                        "民国", "抗战", "谍战", "刑侦", "职场", "校园", "家庭", "言情", "神话",
+                        "历史", "青春", "励志", "商战", "乡村", "军旅", "科幻", "惊悚", "恐怖",
+                        "动作", "战争", "犯罪", "伦理",
+                    )
+                    val rescueExplicitLong = rescueType.contains("非短剧") || rescueCls.contains("非短剧") ||
+                        (!isPureShortDramaType(rescueType) && (
+                            rescueVetoWords.any { rescueType.contains(it) } ||
+                                rescueType.endsWith("剧") || rescueType.endsWith("片") ||
+                                rescueBareLong.any { rescueType.contains(it) }
+                            )) ||
+                        (!isPureShortDramaType(rescueCls) && (
+                            rescueVetoWords.any { rescueCls.contains(it) } ||
+                                rescueCls.endsWith("剧") || rescueCls.endsWith("片") ||
+                                rescueBareLong.any { rescueCls.contains(it) }
+                            ))
+                    val rescueShortSignal = listOf("短剧", "微剧", "漫剧", "漫短", "竖屏", "小程序剧").any {
+                        rescueType.contains(it) || rescueCls.contains(it) ||
+                            title.contains(it) || remark.contains(it)
+                    }
+                    val rescueEpisodeMax = Regex("([0-9]+)集").findAll(remark)
+                        .mapNotNull { it.groupValues[1].toIntOrNull() }.maxOrNull() ?: 0
+                    val rescueAllowed = exactHit && !rescueExplicitLong &&
+                        (rescueShortSignal || fromDramaSource || rescueEpisodeMax >= 40)
+                    if (rescueAllowed && !DramaExtraSources.isAdultContent(
+                            title, remark, v.type.orEmpty(), v.vodClass.orEmpty(),
+                        )
+                    ) {"""
+text = text.replace(old, new, 1)
+p.write_text(text, encoding="utf-8")
+chk = p.read_text(encoding="utf-8")
+for good in ["[49v91] rescue gate", "rescueExplicitLong", "rescueEpisodeMax >= 40"]:
+    if good not in chk:
+        print("[49v91] FAIL missing", good, file=sys.stderr); sys.exit(1)
+print("[49v91] applied")
+PYEOF49V91
