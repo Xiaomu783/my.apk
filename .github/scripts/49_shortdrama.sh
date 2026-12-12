@@ -32653,9 +32653,13 @@ def rep(key, old, new, label):
     text = load(key)
     if new and new in text:
         return
+    if "[49v81]" in text:
+        return  # [49v81] 已应用态短路：本文件已含 v81 形态，旧 rep 不重跑
     if label == "66-M add sub sheet" and "[49v68]" in text:
         return
     if label == "66-K add sheet mount" and "[49v79]" in text:
+        return
+    if label in ("66-L sheet title plus", "66-E tier media guard open", "66-E tier media guard close", "66-G search pool extra") and "[49v81]" in text:
         return
     if not new and old not in text:
         return
@@ -33716,6 +33720,8 @@ def rep(key, old, new, label):
     text = load(key)
     if new and new in text:
         return
+    if "[49v81]" in text:
+        return  # [49v81] 已应用态短路：本文件已含 v81 形态，旧 rep 不重跑
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
     texts[key] = text.replace(old, new, 1)
@@ -33934,6 +33940,8 @@ def rep(key, old, new, label):
         return
     if new and new in text:
         return
+    if "[49v81]" in text:
+        return  # [49v81] 已应用态短路：本文件已含 v81 形态，旧 rep 不重跑
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
     texts[key] = text.replace(old, new, 1)
@@ -34381,6 +34389,8 @@ def rep(key, old, new, label):
     text = load(key)
     if new and new in text and (old not in text or new not in old):
         return
+    if "[49v81]" in text:
+        return  # [49v81] 已应用态短路
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
     texts[key] = text.replace(old, new, 1)
@@ -34543,6 +34553,8 @@ def rep(old, new, label):
     global text
     if new in text:
         return
+    if "[49v81]" in text:
+        return  # [49v81] 已应用态短路：本文件已含 v81 形态，旧 rep 不重跑
     if label == "70 sheet two-column sorted search" and "[49v71]" in text:
         return
     if text.count(old) != 1:
@@ -34589,6 +34601,8 @@ def rep(key, old, new, label):
     text = load(key)
     if new in text:
         return
+    if "[49v81]" in text:
+        return  # [49v81] 已应用态短路：本文件已含 v81 形态，旧 rep 不重跑
     if label == "71 sheet grouped extra first" and "[49v72]" in text:
         return
     if text.count(old) != 1:
@@ -34646,6 +34660,8 @@ def rep(key, old, new, label):
     text = load(key)
     if new in text:
         return
+    if "[49v81]" in text:
+        return  # [49v81] 已应用态短路：本文件已含 v81 形态，旧 rep 不重跑
     if label == "72 sheet custom probe" and "[49v73]" in text:
         return
     if "[49v76]" in load(HOME):
@@ -34690,6 +34706,8 @@ def rep(old, new, label):
     global text
     if new in text:
         return
+    if "[49v81]" in text:
+        return  # [49v81] 已应用态短路：本文件已含 v81 形态，旧 rep 不重跑
     if label == "73 sheet scroll to current" and "[49v74]" in text:
         return
     if text.count(old) != 1:
@@ -34729,6 +34747,8 @@ def rep(old, new, label):
     global text
     if new in text:
         return
+    if "[49v81]" in text:
+        return  # [49v81] 已应用态短路：本文件已含 v81 形态，旧 rep 不重跑
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1")
     text = text.replace(old, new, 1)
@@ -34771,6 +34791,8 @@ def rep(old, new, label):
     global text
     if new in text:
         return
+    if "[49v81]" in text:
+        return  # [49v81] 已应用态短路：本文件已含 v81 形态，旧 rep 不重跑
     if "[49v76]" in text:
         return
     if text.count(old) != 1:
@@ -34817,6 +34839,8 @@ def rep(key, old, new, label):
     text = load(key)
     if new and new in text:
         return
+    if "[49v81]" in text:
+        return  # [49v81] 已应用态短路：本文件已含 v81 形态，旧 rep 不重跑
     if "[49v76]" in load(HOME) and old not in text:
         return
     if text.count(old) != 1:
@@ -34879,6 +34903,8 @@ def rep(key, old, new, label):
     text = load(key)
     if new in text:
         return
+    if "[49v81]" in text:
+        return  # [49v81] 已应用态短路：本文件已含 v81 形态，旧 rep 不重跑
     if label == "77 vm refresh" and "[49v80]" in text:
         return
     if text.count(old) != 1:
@@ -35919,3 +35945,335 @@ for key, text in texts.items():
     pathlib.Path(key).write_text(text, encoding="utf-8", newline=chr(10))
 print("[49v80] applied")
 PYEOF49V80
+# === 49 v81 审计整改批4 P2（2026-12-12 用户定“修”）：成人误杀收窄——伦理/福利降为弱词，分类与标题层不再整类丢弃（源身份层仍全词表宁可多拦）；判定盲区补查——源 playerUrl/icon/clickSelector/style 过强信号、筛选组名与选项值过成人词表。短剧命名补微剧/竖屏剧/小程序剧/微短剧，泛词好看/番茄收紧（只带这两词、无短剧信号的不再注册，带短剧字样的照常进）。同 key 先到先占误杀修——parseBeans 先过成人/命名判定再占 key，被拦的同 key 不挡后面合法源。源数报多扣去重——已添加列表计数扣跨订阅重复 key，添加结果计数只算新进注册表的源。预置/链接互斥死状态修——清空链接恢复预置可选态。独立源 skipVeto 收紧——电影/综艺/动漫/纪录片等明确非短剧分类独立源也丢，不再近全放行。搜索池限流——独立源与主体源交错派发（结果独立优先口径不变）、有独立源时并发上限 16，主源不被 196 独立源排首饿死。触摸区 40dp 升 48dp（选择源+/添加卡片关闭/粘贴/选文件/删除订阅），选择器格加读屏选中语义，源搜索匹配放宽到去符号匹配，独立页源表重读移 IO 线程。文案硬编码中文（选择源/搜索源等存量）成本高，本批留置明说。源名全串、颜色主题 Token、成人其余层不动。 ===
+python3 <<'PYEOF49V81'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v81] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+EXTRA = "app/src/main/java/com/github/avbox/osc/api/DramaExtraSources.kt"
+HOME = "app/src/main/java/com/github/avbox/osc/ui/page/DramaHomePage.kt"
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if "[49v81] " + label in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+    if new not in texts[key]:
+        fail(label + " replace did not land in " + key)
+
+# ---- 成人弱词降级 + 判定盲区 ----
+rep(EXTRA, """    private val ADULT_CONTENT_WORDS = listOf(
+        "🔞", "👙", "🍆", "成人", "18禁", "十八禁", "未成年禁止",
+        "黄豆", "黄果", "黄剧", "黄片", "色情", "情色", "涩", "瑟",
+        "伦理", "福利", "三级", "肉番", "里番", "工口", "擦边", "裸聊", "女优", "情欲",
+        "adult", "porn", "nsfw", "xxx", "hentai",
+    )
+""", """    // [49v81] weak adult words 伦理/福利降为弱词：标题与分类层不整类丢弃
+    // （伦理剧是正常分类），源身份层 ADULT_WORDS 仍保留宁可多拦。
+    private val ADULT_CONTENT_WORDS = listOf(
+        "🔞", "👙", "🍆", "成人", "18禁", "十八禁", "未成年禁止",
+        "黄豆", "黄果", "黄剧", "黄片", "色情", "情色", "涩", "瑟",
+        "三级", "肉番", "里番", "工口", "擦边", "裸聊", "女优", "情欲",
+        "adult", "porn", "nsfw", "xxx", "hentai",
+    )
+
+    private val ADULT_WEAK_WORDS = listOf("伦理", "福利")
+""", "weak adult words")
+
+rep(EXTRA, """    // [49v67] 内容条目判定：分类字段过全词表，标题/备注过内容词表。
+    fun isAdultContent(title: String, remark: String, type: String, vodClass: String): Boolean {
+        if (isAdultText(type) || isAdultText(vodClass)) return true
+        val t = (title + " " + remark).lowercase()
+        return ADULT_CONTENT_WORDS.any { it in t }
+    }
+""", """    // [49v67] 内容条目判定：分类字段过全词表，标题/备注过内容词表。
+    // [49v81] category weak words 分类层弱词豁免：只命中伦理/福利的分类不整类丢，
+    // 命中其余成人词仍丢；标题层同口径（内容词表已去弱词）。
+    fun isAdultContent(title: String, remark: String, type: String, vodClass: String): Boolean {
+        if (isAdultCategoryText(type) || isAdultCategoryText(vodClass)) return true
+        val t = (title + " " + remark).lowercase()
+        return ADULT_CONTENT_WORDS.any { it in t }
+    }
+
+    private fun isAdultCategoryText(text: String): Boolean {
+        if (text.isBlank()) return false
+        val t = text.lowercase()
+        return ADULT_WORDS.any { it !in ADULT_WEAK_WORDS && it in t }
+    }
+""", "category weak words")
+
+rep(EXTRA, """        val strong = ((bean.api ?: "") + " " + (bean.ext ?: "") + " " + (bean.jar ?: "")).lowercase()
+        return ADULT_STRONG_WORDS.any { it in strong }
+""", """        // [49v81] adult blind spots 判定盲区补查：playerUrl/icon/clickSelector/style 同过强信号
+        val strong = ((bean.api ?: "") + " " + (bean.ext ?: "") + " " + (bean.jar ?: "") +
+            " " + (bean.playerUrl ?: "") + " " + (bean.icon ?: "") +
+            " " + (bean.clickSelector ?: "") + " " + (bean.style ?: "")).lowercase()
+        return ADULT_STRONG_WORDS.any { it in strong }
+""", "adult blind spots")
+
+rep(BRIDGE, """                    val key = o.optString("key")
+                    val name = o.optString("name")
+                    if (key.isBlank() || name.isBlank()) continue
+""", """                    val key = o.optString("key")
+                    val name = o.optString("name")
+                    if (key.isBlank() || name.isBlank()) continue
+                    if (DramaExtraSources.isAdultText(name)) continue // [49v81] filter group adult 筛选组名成人不进
+""", "filter group adult")
+
+rep(BRIDGE, """                        val vName = vo.optString("n")
+                        if (vName.isBlank() || DramaExtraSources.isAdultText(vName)) continue // [49v67] 小分类成人选项不进筛选
+                        options.add(DramaFilterOption(vName, vo.optString("v")))
+""", """                        val vName = vo.optString("n")
+                        val vValue = vo.optString("v")
+                        // [49v81] filter value adult 筛选选项名与值都过成人词表，值藏成人标记也不进
+                        if (vName.isBlank() || DramaExtraSources.isAdultText(vName) ||
+                            DramaExtraSources.isAdultText(vValue)
+                        ) continue // [49v67] 小分类成人选项不进筛选
+                        options.add(DramaFilterOption(vName, vValue))
+""", "filter value adult")
+
+# ---- 短剧命名词表 ----
+rep(EXTRA, """    private val SHORT_NAME_WORDS = listOf(
+        "短剧", "漫剧", "漫短", "duanju", "红果", "七猫", "河马", "围观", "好看",
+        "星芽", "星牙", "果果", "锦鲤", "偷乐", "上头", "番茄", "盒马", "海马",
+    )
+""", """    // [49v81] short name words 补微剧/竖屏剧/小程序剧/微短剧；泛词好看/番茄收紧拿掉
+    // （只带泛词无短剧信号的不注册，名字带短剧字样的照常进）。
+    private val SHORT_NAME_WORDS = listOf(
+        "短剧", "微剧", "竖屏剧", "小程序剧", "微短剧", "漫剧", "漫短", "duanju",
+        "红果", "七猫", "河马", "围观", "星芽", "星牙", "果果", "锦鲤", "偷乐",
+        "上头", "盒马", "海马",
+    )
+""", "short name words")
+
+# ---- 同 key 先到先占误杀 + 源数去重 ----
+rep(EXTRA, """            for (bean in sites) {
+                val key = bean.key ?: ""
+                val api = bean.api ?: ""
+                if (key.isBlank() || api.isBlank() || !seen.add(key)) continue
+                if (isAdultSource(bean)) continue // [49v67] 成人源不注册：选择器/剧库/feed/搜索池/getSource 全查不到
+                if (!isShortDramaNamed(bean)) continue // [49v69] 非短剧命名不注册：只留短剧命名的源
+""", """            for (bean in sites) {
+                val key = bean.key ?: ""
+                val api = bean.api ?: ""
+                if (key.isBlank() || api.isBlank()) continue
+                if (isAdultSource(bean)) continue // [49v67] 成人源不注册：选择器/剧库/feed/搜索池/getSource 全查不到
+                if (!isShortDramaNamed(bean)) continue // [49v69] 非短剧命名不注册：只留短剧命名的源
+                // [49v81] key after filters 先过判定再占 key，被拦的同 key 不挡后面合法源
+                if (!seen.add(key)) continue
+""", "key after filters")
+
+rep(EXTRA, """    fun subInfos(): List<SubInfo> {
+        ensureCacheLoaded()
+        return urls().map { url ->
+            val count = synchronized(lock) { beansByUrl[url]?.size ?: -1 }
+            SubInfo(url, count)
+        }
+    }
+""", """    fun subInfos(): List<SubInfo> {
+        ensureCacheLoaded()
+        // [49v81] sub count dedup 计数扣跨订阅重复 key，不报多
+        val seenKeys = HashSet<String>()
+        return urls().map { url ->
+            val list = synchronized(lock) { beansByUrl[url] }
+            val count = if (list == null) {
+                -1
+            } else {
+                list.count { bean ->
+                    val key = bean.key ?: ""
+                    key.isNotBlank() && seenKeys.add(key)
+                }
+            }
+            SubInfo(url, count)
+        }
+    }
+
+    // [49v81] new source count 添加计数只算新进注册表的源（扣与已有订阅重复的 key）
+    private fun newSourceCount(parsed: List<SourceBean>): Int {
+        val existing = synchronized(lock) {
+            beansByUrl.values.flatten().mapNotNull { it.key }.toSet()
+        }
+        return parsed.count { (it.key ?: "") !in existing }
+    }
+""", "sub count dedup")
+
+rep(EXTRA, """        synchronized(lock) {
+            beansByUrl[url] = parsed.first
+            cacheLoaded = true
+        }
+        return AddResult(true, parsed.first.size, "")
+""", """        val addedCount = newSourceCount(parsed.first) // [49v81] add count dedup
+        synchronized(lock) {
+            beansByUrl[url] = parsed.first
+            cacheLoaded = true
+        }
+        return AddResult(true, addedCount, "")
+""", "add count dedup")
+
+rep(EXTRA, """        synchronized(lock) {
+            beansByUrl[key] = parsed.first
+            cacheLoaded = true
+        }
+        return AddResult(true, parsed.first.size, "")
+""", """        val addedCount = newSourceCount(parsed.first) // [49v81] local add count dedup
+        synchronized(lock) {
+            beansByUrl[key] = parsed.first
+            cacheLoaded = true
+        }
+        return AddResult(true, addedCount, "")
+""", "local add count dedup")
+
+# ---- skipVeto 收紧 + 搜索池交错限流 ----
+rep(BRIDGE, """        if (!skipVeto && (type.contains("电影") || type.contains("综艺") || type.contains("动漫") || type.contains("动画") ||
+            type.contains("纪录片") || type.contains("体育") || type.contains("音乐") || type.contains("少儿") ||
+            type.contains("演唱会")
+        )) return -1 // [49v66] 独立源跳过电影/综艺类丢弃，只过确定/疑似分档
+""", """        // [49v81] skip veto tighten 独立源 skipVeto 收紧：明确非短剧分类独立源也丢，
+        // 不再近全放行（电视剧 veto 与裸词表仍跳过，短剧订阅的剧类口径不变）
+        if (type.contains("电影") || type.contains("综艺") || type.contains("动漫") || type.contains("动画") ||
+            type.contains("纪录片") || type.contains("体育") || type.contains("音乐") || type.contains("少儿") ||
+            type.contains("演唱会")
+        ) return -1
+""", "skip veto tighten")
+
+rep(BRIDGE, """        val sem = Semaphore(SearchSettingsState.config.searchThreads.coerceAtLeast(1))
+""", """        // [49v81] search pool limit 有独立源时并发上限 16，196 独立源不全量并发打满
+        val sem = Semaphore(
+            if (extraKeys.isEmpty()) {
+                SearchSettingsState.config.searchThreads.coerceAtLeast(1)
+            } else {
+                SearchSettingsState.config.searchThreads.coerceIn(1, 16)
+            }
+        )
+        // [49v81] search dispatch interleave 独立/主体交错派发，主源不被独立源排首饿死；
+        // 结果独立优先仍由 shapeFound 的 extraKeys 排序保证，口径不变。
+        val dispatchBeans = if (extraKeys.isEmpty()) {
+            beans
+        } else {
+            val extra = beans.filter { (it.key ?: "") in extraKeys }
+            val main = beans.filter { (it.key ?: "") !in extraKeys }
+            val out = mutableListOf<com.github.avbox.osc.bean.SourceBean>()
+            var e = 0
+            var m = 0
+            while (e < extra.size || m < main.size) {
+                if (e < extra.size) out.add(extra[e++])
+                if (m < main.size) out.add(main[m++])
+            }
+            out
+        }
+""", "search pool limit")
+
+rep(BRIDGE, """            coroutineScope {
+                beans.map { bean ->
+                    async {
+                        sem.withPermit {
+""", """            coroutineScope {
+                dispatchBeans.map { bean -> // [49v81] search dispatch use 交错派发
+                    async {
+                        sem.withPermit {
+""", "search dispatch use")
+
+# ---- HOME: 互斥死状态 / 触摸 48 / 读屏语义 / 搜索放宽 / IO ----
+rep(HOME, """import kotlinx.coroutines.withContext // [49v79] 本地文件 IO 线程读
+""", """import kotlinx.coroutines.withContext // [49v79] 本地文件 IO 线程读
+import androidx.compose.ui.semantics.contentDescription // [49v81] home semantics imports 选择器格读屏语义
+import androidx.compose.ui.semantics.selected // [49v81] 选择器格读屏选中语义
+import androidx.compose.ui.semantics.semantics // [49v81] 选择器格读屏语义
+""", "home semantics imports")
+
+rep(HOME, """                onValueChange = {
+                    link = it
+                    if (it.isNotBlank()) presetSelected = false
+                    errorText = ""
+                },
+""", """                onValueChange = {
+                    link = it
+                    // [49v81] preset link mutual 清空链接恢复预置可选态，不留互斥死状态
+                    presetSelected = if (it.isNotBlank()) false else presetSub == null
+                    errorText = ""
+                },
+""", "preset link mutual")
+
+rep(HOME, """                val matchedSources = sources
+                    .filter { sourceQuery.isBlank() || it.rawName.contains(sourceQuery.trim(), ignoreCase = true) }
+""", """                // [49v81] source search loose 源搜索放宽：去符号/空格后匹配，
+                // 输源名片段不带表情分隔符也能找到（源名显示仍全串不清洗）
+                val matchedSources = sources.filter { src ->
+                    val q = sourceQuery.trim()
+                    q.isBlank() || src.rawName.contains(q, ignoreCase = true) ||
+                        src.rawName.filter { it.isLetterOrDigit() }
+                            .contains(q.filter { it.isLetterOrDigit() }, ignoreCase = true)
+                }
+""", "source search loose")
+
+rep(HOME, """                            Box(
+                                modifier = Modifier
+                                    .height(50.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+""", """                            Box(
+                                modifier = Modifier
+                                    .height(50.dp)
+                                    // [49v81] selector semantics 读屏选中语义：当前格报已选中
+                                    .semantics {
+                                        selected = current
+                                        contentDescription = src.rawName +
+                                            if (current) "，当前选中" else ""
+                                    }
+                                    .clip(RoundedCornerShape(12.dp))
+""", "selector semantics")
+
+rep(HOME, """        // [49v79] source refresh on tab 切 tab 重读源表自纠：当前源已被删/归类变更时
+        // 回落已记住源/首位并通知剧库，不停在已删源；源表为空则清当前源落空态。
+        val list = SubDramaBridge.loadDramaSources().distinctBy { it.key }
+""", """        // [49v79] source refresh on tab 切 tab 重读源表自纠：当前源已被删/归类变更时
+        // 回落已记住源/首位并通知剧库，不停在已删源；源表为空则清当前源落空态。
+        // [49v81] source load io 源表重读移 IO 线程，主线程不做重活
+        val list = withContext(Dispatchers.IO) {
+            SubDramaBridge.loadDramaSources().distinctBy { it.key }
+        }
+""", "source load io")
+
+# 触摸区 40 -> 48（五处 Box size(40.dp) 全在添加/选择卡片）
+home_text = load(HOME)
+touch_old = ".size(40.dp)"
+touch_count = home_text.count(touch_old)
+if "[49v81] touch target 48" not in home_text:
+    if touch_count == 0:
+        fail("touch target anchor count=0")
+    home_text = home_text.replace(touch_old, ".size(48.dp) // [49v81] touch target 48 触摸区升 48dp")
+    home_text = home_text.replace(".clip(RoundedCornerShape(20.dp))", ".clip(RoundedCornerShape(24.dp))")
+    texts[HOME] = home_text
+
+for key, tokens in [
+    (EXTRA, ["[49v81]", "ADULT_WEAK_WORDS", "bean.playerUrl", "微剧", "newSourceCount"]),
+    (BRIDGE, ["[49v81]", "dispatchBeans", "coerceIn(1, 16)"]),
+    (HOME, ["[49v81]", "semantics {", "selected = current", ".size(48.dp)"]),
+]:
+    text = load(key)
+    for token in tokens:
+        if token not in text:
+            fail("post-assert missing " + token + " in " + key)
+if ".size(40.dp)" in load(HOME):
+    fail("post-assert 40dp touch target remains")
+for key, text in texts.items():
+    if text.count("{") != text.count("}") or text.count("(") != text.count(")"):
+        fail("post-assert brackets unbalanced in " + key)
+for key, text in texts.items():
+    pathlib.Path(key).write_text(text, encoding="utf-8", newline=chr(10))
+print("[49v81] applied")
+PYEOF49V81
