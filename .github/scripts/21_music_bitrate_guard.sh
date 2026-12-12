@@ -4910,3 +4910,66 @@ PYEOF21V75
 echo "=== 21 v75 完成 ==="
 grep -q '21v75' app/src/main/java/com/github/avbox/osc/ui/LxPlayerManager.kt || { echo "X 21 v75 写入失败"; exit 1; }
 echo "OK 21 v75 切歌预取试听漏网已写入"
+
+# === 21 v76: v75 构建红修复（found 智能转换） ===
+# CI 真实日志：LxPlayerManager.kt:2166:51、2169:82、2170:45、2171:55
+# Smart cast to 'String' is impossible, because 'found' is a local variable that is
+# mutated in a capturing closure。found 在 requestMusicUrl 回调闭包里被赋值，
+# if (found != null) 后编译器不能智能转换。修法：latch.await 后取本地 val 快照
+# foundUrl 再判空使用，四处报错点（probeAudio/isTrialAudio/两处日志）与 return
+# 全改 foundUrl；验货/试听逻辑一字不动。
+python3 << 'PYEOF21V76'
+import sys
+path = "app/src/main/java/com/github/avbox/osc/ui/LxPlayerManager.kt"
+s = open(path, encoding="utf-8").read()
+if "[21v76]" in s:
+    print("跳过（21 v76 found 智能转换修复已应用）"); sys.exit(0)
+def rep1(old, new, name):
+    global s
+    assert s.count(old) == 1, name
+    s = s.replace(old, new, 1)
+_old75 = s.count("[21v75]")
+_oldGS = s.count("GlobalScope")
+rep1("""                latch.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                if (found != null) {
+                    val probed = try { probeAudio(found) } catch (_: Exception) { Pair(-1, 0) } // [21v75] 预取验货：与主链路同口径，试听/不达标不进缓存
+                    val need = tierOfQuality(q)
+                    if (probed.first >= 0 && probed.first < need) {
+                        Log.w(TAG, "预取验货不达标(实测档${probed.first}<请求档$need)，换下一档: ${found.take(80)}")
+                    } else if (isTrialAudio(found, probed.second)) {
+                        Log.w(TAG, "预取命中试听片段，跳过不缓存: ${found.take(80)}")
+                    } else {
+                        return found
+                    }
+                }""",
+"""                latch.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                val foundUrl = found // [21v76] found 在回调闭包里被赋值、智能转换不可用，取本地 val 快照再判空使用
+                if (foundUrl != null) {
+                    val probed = try { probeAudio(foundUrl) } catch (_: Exception) { Pair(-1, 0) } // [21v75][21v76] 预取验货：与主链路同口径，试听/不达标不进缓存
+                    val need = tierOfQuality(q)
+                    if (probed.first >= 0 && probed.first < need) {
+                        Log.w(TAG, "预取验货不达标(实测档${probed.first}<请求档$need)，换下一档: ${foundUrl.take(80)}")
+                    } else if (isTrialAudio(foundUrl, probed.second)) {
+                        Log.w(TAG, "预取命中试听片段，跳过不缓存: ${foundUrl.take(80)}")
+                    } else {
+                        return foundUrl
+                    }
+                }""", "found 本地 val 快照")
+assert s.count("[21v76]") == 2, "21v76 标记数异常"
+assert s.count("[21v75]") == _old75, "21v75 标记被动过"
+assert s.count("probeAudio(found)") == 0, "probeAudio(found) 残留"
+assert s.count("isTrialAudio(found,") == 0, "isTrialAudio(found) 残留"
+assert s.count("found.take(80)") == 0, "found.take 残留"
+assert s.count("probeAudio(foundUrl)") == 1, "probeAudio(foundUrl) 异常"
+assert s.count("isTrialAudio(foundUrl,") == 1, "isTrialAudio(foundUrl) 异常"
+assert s.count("foundUrl.take(80)") == 2, "foundUrl.take 异常"
+assert s.count("GlobalScope") == _oldGS, "v76 引入 GlobalScope"
+assert s.count("{") == s.count("}"), "花括号失衡"
+assert s.count("(") == s.count(")"), "圆括号失衡"
+assert s.count("[") == s.count("]"), "方括号失衡"
+open(path, "w", encoding="utf-8").write(s)
+print("OK 21 v76 found 智能转换修复已写")
+PYEOF21V76
+echo "=== 21 v76 完成 ==="
+grep -q '21v76' app/src/main/java/com/github/avbox/osc/ui/LxPlayerManager.kt || { echo "X 21 v76 写入失败"; exit 1; }
+echo "OK 21 v76 found 智能转换修复已写入"
