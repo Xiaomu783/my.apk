@@ -37126,3 +37126,171 @@ for key, text in texts.items():
     pathlib.Path(key).write_text(text, encoding="utf-8", newline=chr(10))
 print("[49v83] applied")
 PYEOF49V83
+# === 49 v84 订阅组默认收起+选中标记+展开定位（2026-12-12 用户定：订阅默认收起，如果组里有选中源组标题要有选中标记，点击展开才定位到选中源位置；自定义仍默认展开）。口径：①订阅组每次打开选择源默认收起（含选中源的组也收起，不再 v83 当前组强制展开；上次手动展开的订阅组下次打开仍回默认收起，展开只在当次选择器内生效；自定义组默认展开、手动收起记住不变）。②含当前选中源的组标题带“当前”标记（primary 底 onPrimary 字、主题 Token，展开收起都显示），读屏报含当前选中源。③点击展开含选中源的组，展开后自动滚动定位到选中源行；展开其它组不抢滚动；搜索强制展开不变。颜色走主题 Token，源名全串、成人拦截不动。 ===
+python3 <<'PYEOF49V84'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v84] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+BRIDGE = "app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/DramaHomePage.kt"
+texts = {}
+def load(key):
+    if key not in texts:
+        p = pathlib.Path(key)
+        if not p.is_file():
+            fail("missing " + key)
+        texts[key] = p.read_text(encoding="utf-8")
+    return texts[key]
+
+def rep(key, old, new, label):
+    text = load(key)
+    if "[49v84] " + label in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1 in " + key)
+    texts[key] = text.replace(old, new, 1)
+    if new not in texts[key]:
+        fail(label + " replace did not land in " + key)
+
+# ---- 桥接注释口径同步（保留 v83 标记）----
+rep(BRIDGE, """    // 页面口径自定义默认展开、当前源组打开默认展开、其余订阅组默认收起，
+""", """    // 页面口径自定义默认展开、订阅组打开默认收起（含选中源组，[49v84] sub default collapsed），
+""", "bridge default note")
+
+# ---- 页面：订阅默认收起，去当前组强制展开 ----
+rep(PAGE, """                // [49v83] collapsed groups state 展开/收起组键读 KV 持久化。默认值：
+                // 自定义组默认展开（手动收起记住）、当前源所在组打开默认展开（手动收起
+                // 当次生效）、其余订阅组默认收起（手动展开记住）；搜索时强制展开。
+                var expandedGroups by remember {
+                    mutableStateOf(SubDramaBridge.sourceGroupStates().first)
+                }
+                var collapsedGroups by remember {
+                    mutableStateOf(SubDramaBridge.sourceGroupStates().second)
+                }
+                var currentGroupForceExpanded by remember { mutableStateOf(true) }
+                val currentGroupKey = sourceGroups.firstOrNull { (_, _, groupSources) ->
+                    groupSources.any { it.key == currentSourceKey }
+                }?.first
+                fun isGroupExpanded(groupKey: String): Boolean =
+                    sourceQuery.isNotBlank() || groupKey in expandedGroups ||
+                        (groupKey == currentGroupKey && currentGroupForceExpanded) ||
+                        (groupKey == "custom" && groupKey !in collapsedGroups)
+""", """                // [49v83] collapsed groups state 展开/收起组键读 KV 持久化。默认值：
+                // [49v84] sub default collapsed 订阅组每次打开默认收起（含选中源的组也
+                // 收起、标题带选中标记，点展开才定位选中源；上次手动展开不带到下次），
+                // 自定义组默认展开（手动收起记住）；搜索时强制展开。
+                var expandedGroups by remember { mutableStateOf(emptySet<String>()) }
+                var collapsedGroups by remember {
+                    mutableStateOf(SubDramaBridge.sourceGroupStates().second)
+                }
+                var pendingLocateGroup by remember { mutableStateOf<String?>(null) }
+                val currentGroupKey = sourceGroups.firstOrNull { (_, _, groupSources) ->
+                    groupSources.any { it.key == currentSourceKey }
+                }?.first
+                fun isGroupExpanded(groupKey: String): Boolean =
+                    sourceQuery.isNotBlank() || groupKey in expandedGroups ||
+                        (groupKey == "custom" && groupKey !in collapsedGroups)
+""", "sub default collapsed")
+
+# ---- 展开含选中源组后定位 ----
+rep(PAGE, """                LaunchedEffect(Unit) {
+                    if (currentGridIndex > 0) {
+                        sourceGridState.scrollToItem(maxOf(0, currentGridIndex - 2))
+                    }
+                }
+""", """                LaunchedEffect(Unit) {
+                    if (currentGridIndex > 0) {
+                        sourceGridState.scrollToItem(maxOf(0, currentGridIndex - 2))
+                    }
+                }
+                // [49v84] expand locate current 点展开含选中源的组后定位到选中源行
+                LaunchedEffect(pendingLocateGroup, expandedGroups) {
+                    if (pendingLocateGroup != null && pendingLocateGroup == currentGroupKey &&
+                        currentGridIndex > 0
+                    ) {
+                        sourceGridState.scrollToItem(maxOf(0, currentGridIndex - 2))
+                        pendingLocateGroup = null
+                    }
+                }
+""", "expand locate current")
+
+# ---- 组标题：选中标记 + 点击展开定位 ----
+rep(PAGE, """                            val groupExpanded = isGroupExpanded(groupKey)
+                            // [49v83] group header key 组标题键按订阅链接，同名订阅组不撞 key
+""", """                            val groupExpanded = isGroupExpanded(groupKey)
+                            // [49v84] group has current 组内是否含当前选中源（标题标记用）
+                            val groupHasCurrent = groupSources.any { it.key == currentSourceKey }
+                            // [49v83] group header key 组标题键按订阅链接，同名订阅组不撞 key
+""", "group has current")
+
+rep(PAGE, """                                            if (groupKey == currentGroupKey) {
+                                                currentGroupForceExpanded = !nextCollapsed
+                                            }
+""", """                                            // [49v84] expand locate arm 展开含选中源组才定位，收起清待定位
+                                            pendingLocateGroup =
+                                                if (!nextCollapsed && groupHasCurrent) groupKey else null
+""", "expand locate arm")
+
+rep(PAGE, """                                            contentDescription = groupTitle + "，" +
+                                                groupSources.size + "个源，" +
+                                                if (groupExpanded) "已展开，点按收起" else "已收起，点按展开"
+""", """                                            // [49v84] group current semantics 读屏报含当前选中源
+                                            contentDescription = groupTitle + "，" +
+                                                groupSources.size + "个源，" +
+                                                (if (groupHasCurrent) "含当前选中源，" else "") +
+                                                if (groupExpanded) "已展开，点按收起" else "已收起，点按展开"
+""", "group current semantics")
+
+rep(PAGE, """                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_arrow_down),
+""", """                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (groupHasCurrent) {
+                                        // [49v84] group current badge 含选中源组标题带选中标记
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(MaterialTheme.colorScheme.primary)
+                                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                                        ) {
+                                            Text(
+                                                text = "当前",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimary,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                    }
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_arrow_down),
+""", "group current badge")
+
+for key, tokens in {
+    BRIDGE: ["[49v84] sub default collapsed"],
+    PAGE: ["[49v84] sub default collapsed", "[49v84] expand locate current",
+           "[49v84] group has current", "[49v84] expand locate arm",
+           "[49v84] group current semantics", "[49v84] group current badge",
+           "[49v83] collapsed groups state", "[49v83] group collapse header"],
+}.items():
+    text = load(key)
+    for token in tokens:
+        if token not in text:
+            fail("post-assert missing " + token + " in " + key)
+if "currentGroupForceExpanded" in load(PAGE):
+    fail("post-assert currentGroupForceExpanded still present")
+for key, text in texts.items():
+    if text.count("{") != text.count("}") or text.count("(") != text.count(")"):
+        fail("post-assert brackets unbalanced in " + key)
+for key, text in texts.items():
+    pathlib.Path(key).write_text(text, encoding="utf-8", newline=chr(10))
+print("[49v84] applied")
+PYEOF49V84
