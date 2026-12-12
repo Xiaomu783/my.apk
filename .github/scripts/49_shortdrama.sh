@@ -34608,7 +34608,8 @@ for key, tokens in [(BRIDGE, ["[49v71]", "val isExtra: Boolean = false", "isExtr
     if text.count("{") != text.count("}") or text.count("(") != text.count(")"):
         fail("post-assert brackets unbalanced in " + key)
 home_text = load(HOME)
-if home_text.index('"独立订阅源"') > home_text.index('"自定义源"'):
+_sub_t, _cus_t = ('"订阅"', '"自定义"') if "[49v74]" in home_text else ('"独立订阅源"', '"自定义源"')
+if home_text.index(_sub_t) > home_text.index(_cus_t):
     fail("post-assert extra group must come before custom group")
 if "shownSources" in home_text:
     fail("post-assert old ungrouped shownSources still present")
@@ -34683,6 +34684,8 @@ def rep(old, new, label):
     global text
     if new in text:
         return
+    if label == "73 sheet scroll to current" and "[49v74]" in text:
+        return
     if text.count(old) != 1:
         fail(label + " anchor count=" + str(text.count(old)) + " != 1")
     text = text.replace(old, new, 1)
@@ -34700,3 +34703,45 @@ if text.count("{") != text.count("}") or text.count("(") != text.count(")"):
 p.write_text(text, encoding="utf-8", newline=chr(10))
 print("[49v73] applied")
 PYEOF49V73
+
+# === 49 v74 选择源组标题改订阅/自定义（2026-12-12 用户定“订阅”“自定义”区分）：分组标题由独立订阅源/自定义源改成订阅/自定义，渲染仍是标题加数量（订阅 · N / 自定义 · N），订阅组在前、自定义组在后，其余两列/探活/定位当前源一字不动。v73 sheet rep 加 [49v74] 短路防二跑误报。 ===
+python3 <<'PYEOF49V74'
+import pathlib
+import sys
+
+def fail(msg):
+    print("[49v74] FAIL: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+HOME = "app/src/main/java/com/github/avbox/osc/ui/page/DramaHomePage.kt"
+p = pathlib.Path(HOME)
+if not p.is_file():
+    fail("missing " + HOME)
+text = p.read_text(encoding="utf-8")
+
+def rep(old, new, label):
+    global text
+    if new in text:
+        return
+    if text.count(old) != 1:
+        fail(label + " anchor count=" + str(text.count(old)) + " != 1")
+    text = text.replace(old, new, 1)
+
+rep('// [49v63][49v70][49v71][49v72][49v73] 打开自动滚动定位', '// [49v63][49v70][49v71][49v72][49v73][49v74] 组标题改订阅/自定义区分；打开自动滚动定位', "74 marker")
+rep('"独立订阅源" to matchedSources.filter { it.isExtra }', '"订阅" to matchedSources.filter { it.isExtra }', "74 subscription group title")
+rep('"自定义源" to matchedSources.filter { !it.isExtra }', '"自定义" to matchedSources.filter { !it.isExtra }', "74 custom group title")
+
+for token in ["[49v74]", '"订阅" to matchedSources.filter { it.isExtra }', '"自定义" to matchedSources.filter { !it.isExtra }',
+              'groupTitle + " · " + groupSources.size']:
+    if token not in text:
+        fail("post-assert missing " + token)
+for token in ['"独立订阅源" to matchedSources.filter { it.isExtra }', '"自定义源" to matchedSources.filter { !it.isExtra }']:
+    if token in text:
+        fail("post-assert old title remains " + token)
+if text.index('"订阅" to matchedSources.filter { it.isExtra }') > text.index('"自定义" to matchedSources.filter { !it.isExtra }'):
+    fail("post-assert subscription group not first")
+if text.count("{") != text.count("}") or text.count("(") != text.count(")"):
+    fail("post-assert brackets unbalanced")
+p.write_text(text, encoding="utf-8", newline=chr(10))
+print("[49v74] applied")
+PYEOF49V74
