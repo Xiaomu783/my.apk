@@ -50,6 +50,11 @@
 # outlineVariant alpha0.4+左右16dp缩进（同主题模式行间线），不再实色CDD4E4满宽；
 # 深色不变（满宽485062），深色下主题模式行间线改回和我的页一样（满宽485062）；
 # 关流光原样。
+# [62v35] 浅色细线真修：v34只改HorizontalDivider不够——我的页/二级页每行是
+# 独立玻璃卡（主题模式是单卡三行故只有细线），每行高光满宽白线+柔影+对角
+# 渐变重启在行间叠出满宽线，细线缩进被盖。改：浅色拼合行（FIRST/MIDDLE/
+# LAST）关高光/柔影/渐变（seamless），行间只剩左右16缩进细线；单卡（含主题
+# 模式本身）/深色/关流光全不变，深色主题模式满宽同我的页保留。
 # 沿原斜线与横线留 8dp 真间隙透页底，不再是一整块卡上画切割线。
 # [62v23] 构建红修复：v22 一起看卡 replace_all 替换串带行尾注释，原行逗号落进注释
 # （border = mochiCardBorder() // [62v22] 卡玻璃描边,）致 modifier 参数无分隔符，7 处同型红；
@@ -4591,6 +4596,8 @@ for rel, old, new, label, expect in PAIRS:
         print("[62v27]", label, "already (v30)"); continue
     if label in ("AI avatar a11y", "AI stats a11y") and "[62v31]" in t: # [62v31] 头像/统计已终形，二跑认终形
         print("[62v27]", label, "already (v31)"); continue
+    if label in ("glass highlight param", "glass shadow theme") and "[62v35]" in t: # [62v35] 无缝参数/柔影终形，二跑认终形
+        print("[62v27]", label, "already (v35)"); continue
     n = t.count(old)
     if n != expect:
         print(f"[62v27] {label} anchor count {n} != {expect}: {old[:70]!r}"); sys.exit(1)
@@ -5148,12 +5155,100 @@ print("[62v34] all checks ok")
 PY62V34
 echo "[62v34] done"
 
+
+# === 62 v35 (2026-12-15 用户实机指浅色分割线仍满宽，主题模式细线一并修) ===
+# 真因（代码+截图放大双证）：主题模式是 SINGLE 单卡内三行，行间只有
+# HorizontalDivider 细线；我的页/二级页每行是独立 SettingsCard 玻璃卡，
+# mochiGlass 每行 drawBackdrop 高光（Highlight.Default 满宽白边）+柔影
+# （Shadow 14dp）+对角渐变（白0.16重启）都在行界叠线。v34 把 divider
+# 改成左右16缩进细线后，截图仍见满宽白线+上方淡灰线双线——白线不是
+# divider，是下一行卡顶高光。修：mochiGlass 加 seamless 参数，浅色拼合行
+# （FIRST/MIDDLE/LAST）关高光/柔影/渐变，行间只剩缩进细线；SINGLE 单卡
+# （含主题模式本身，细线已核对无叠线）/深色（满宽485062，主题模式深色
+# 同我的页）/关流光全不变。安卓12以下降级渐变同走 highlightAlpha=0。
+python3 - <<'PY62V35'
+import pathlib, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+SG = BASE / "ui/components/SettingsGroup.kt"
+TH = BASE / "ui/page/ThemeSettingsPage.kt"
+for p in (SG, TH):
+    if not p.is_file():
+        print("[62v35] missing", p); sys.exit(1)
+PAIRS = [
+    (SG, """    highlightAlpha: Float = 0.16f, // [62v27] 弹窗可压高光保副文本对比
+): Modifier { // [62v16] 真模糊
+""",
+     """    highlightAlpha: Float = 0.16f, // [62v27] 弹窗可压高光保副文本对比
+    seamless: Boolean = false, // [62v35] 浅色拼合行关高光/柔影防行间满宽叠线
+): Modifier { // [62v16] 真模糊
+""", "glass seamless param"),
+    (SG, """        highlight = { Highlight.Default },
+        shadow = { Shadow(radius = 14.dp, color = shadowColor) }, // [62v17][62v27] 柔影跟主题主色
+""",
+     """        highlight = { Highlight.Default.copy(alpha = if (seamless) 0f else 1f) }, // [62v35] 拼合行关满宽高光线
+        shadow = { Shadow(radius = 14.dp, color = shadowColor, alpha = if (seamless) 0f else 1f) }, // [62v17][62v27][62v35] 拼合行关柔影叠线
+""", "glass seamless draw"),
+    (SG, """    if (mochi) { // [62v16] 真模糊玻璃卡：采样柔光层 blur
+        Box(
+""",
+     """    if (mochi) { // [62v16] 真模糊玻璃卡：采样柔光层 blur
+        // [62v35] 浅色拼合行无缝：每行独立玻璃的高光/柔影/渐变重启叠满宽线，
+        // 关掉后行间只剩v34左右16缩进细线；单卡/深色不变
+        val seamlessStack = mochiLight && position != SettingsCardPosition.SINGLE // [62v35]
+        Box(
+""", "card seamless val"),
+    (SG, """                    (color ?: settingsCardColor()).copy( // [62v25] 显式传色同玻璃化，内嵌卡不再实色
+                        alpha = mochiCardAlpha(mochiLight), // [62v27] 单源
+                    ),
+                )
+""",
+     """                    (color ?: settingsCardColor()).copy( // [62v25] 显式传色同玻璃化，内嵌卡不再实色
+                        alpha = mochiCardAlpha(mochiLight), // [62v27] 单源
+                    ),
+                    highlightAlpha = if (seamlessStack) 0f else 0.16f, // [62v35] 拼合行渐变不重启
+                    seamless = seamlessStack, // [62v35] 高光/柔影关，行间只剩缩进细线
+                )
+""", "card seamless call"),
+]
+for p, old, new, label in PAIRS:
+    t = p.read_text(encoding="utf-8")
+    if new in t:
+        print("[62v35]", label, "already"); continue
+    n = t.count(old)
+    if n != 1:
+        print(f"[62v35] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
+    p.write_text(t.replace(old, new, 1), encoding="utf-8")
+    print("[62v35]", label, "ok")
+sg = SG.read_text(encoding="utf-8")
+th = TH.read_text(encoding="utf-8")
+checks = [
+    ("无缝参数唯一", sg.count("seamless: Boolean = false") == 1),
+    ("高光可关", "Highlight.Default.copy(alpha = if (seamless) 0f else 1f)" in sg),
+    ("柔影可关", "alpha = if (seamless) 0f else 1f) }, // [62v17][62v27][62v35]" in sg),
+    ("拼合判定浅色非单卡", "val seamlessStack = mochiLight && position != SettingsCardPosition.SINGLE" in sg),
+    ("渐变不重启", "highlightAlpha = if (seamlessStack) 0f else 0.16f" in sg),
+    ("细线保留", "start = if (mochi && mochiLight) 16.dp else if (mochi) 0.dp else 52.dp" in sg
+     and "outlineVariant.copy(alpha = 0.4f) else Color(0xFF485062)" in sg),
+    ("主题模式单卡细线", "SettingsCard(SettingsCardPosition.SINGLE)" in th
+     and "mochiDarkDivider" in th
+     and "Modifier.padding(horizontal = if (mochiDarkDivider) 0.dp else 16.dp)" in th),
+    ("旧满宽高光清零", "highlight = { Highlight.Default }," not in sg),
+]
+failed = [n for n, ok in checks if not ok]
+for n, ok in checks:
+    print("[62v35] check", n, "ok" if ok else "FAIL")
+if failed:
+    print("[62v35] FAILED", failed); sys.exit(1)
+print("[62v35] all checks ok")
+PY62V35
+echo "[62v35] done"
+
 # === 62 v25 全覆盖断言：任一关键文件缺包裹/函数即大声失败，禁静默缺页 ===
 python3 - <<'PY62V25CHECK'
 import pathlib, re, sys
 BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
 EXPECT = {
-    'ui/components/SettingsGroup.kt': ['fun MochiGlowBackdrop(', 'fun Modifier.mochiGlass(', 'fun MochiSurface(', 'fun mochiDialogContainerColor(', 'fun mochiMenuContainerColor(', 'fun settingsCardColor()', 'val LocalMochiBackdrop', 'blur(blurPx)', 'mochiBlurDp', '[62v30] 分割线满宽', '[62v34] 浅色细线', '(color ?: settingsCardColor()).copy('],
+    'ui/components/SettingsGroup.kt': ['fun MochiGlowBackdrop(', 'fun Modifier.mochiGlass(', 'fun MochiSurface(', 'fun mochiDialogContainerColor(', 'fun mochiMenuContainerColor(', 'fun settingsCardColor()', 'val LocalMochiBackdrop', 'blur(blurPx)', 'mochiBlurDp', '[62v30] 分割线满宽', '[62v34] 浅色细线', '[62v35]', 'seamlessStack', '(color ?: settingsCardColor()).copy('],
     'ui/components/BottomSheet.kt': ['val mochi = LiquidGlassState.iosStyleEnabled', '.mochiGlass(', '[62v22]'],
     'ui/components/OptionMenu.kt': ['mochiMenuContainerColor()', 'mochiCardContainerColor(MaterialTheme.colorScheme.surfaceBright, offAlpha = 1f)'],
     'ui/page/SettingsPage.kt': ['MochiGlowBackdrop {', 'wechat = true', 'AppInfoHeaderCard('],
