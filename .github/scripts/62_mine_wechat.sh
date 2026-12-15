@@ -42,6 +42,10 @@
 # [62v32] 用户定字不左移、高亮框放大一点：撤v31字左移（offset-10/间距收窄），
 # 字回原位（间距14dp），统计高亮框改左右内边距（左8/右12）+offset-8补偿，
 # 板块不放大、字位不变，17h/观字不贴高亮框边。
+# [62v33] 用户定徽章升级多两字也要全显：称号最长5字（追剧小能手/剧荒终结者，
+# 现初入江湖4字），原徽章右对齐贴头像盒右缘且宽被头像盒限死，长称号/大字号
+# 会裁字。改徽章居中锚定头像中心+wrapContentWidth(unbounded)不限宽+
+# Text softWrap=false，字多向两侧长，左右都留在左板块内不跨斜边间隙。
 # 沿原斜线与横线留 8dp 真间隙透页底，不再是一整块卡上画切割线。
 # [62v23] 构建红修复：v22 一起看卡 replace_all 替换串带行尾注释，原行逗号落进注释
 # （border = mochiCardBorder() // [62v22] 卡玻璃描边,）致 modifier 参数无分隔符，7 处同型红；
@@ -4837,6 +4841,8 @@ for old, new, label in PAIRS:
         print("[62v31]", label, "already"); continue
     if label in ("stats left inset", "stats right padding", "today week gap") and "[62v32]" in t: # [62v32] 统计已高亮框终形，二跑认终形
         print("[62v31]", label, "already (v32)"); continue
+    if label == "badge outside clip" and "[62v33]" in t: # [62v33] 徽章已居中终形，二跑认终形
+        print("[62v31]", label, "already (v33)"); continue
     n = t.count(old)
     if n != 1:
         print(f"[62v31] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
@@ -4850,7 +4856,9 @@ checks = [
     ("内层圆裁点按保留", card.count(".clip(CircleShape) // [62v27][62v31]") == 1
      and 'contentDescription = "头像，点按更换"' in card
      and "clickable(role = Role.Button) { showAvatarDialog = true }" in card),
-    ("徽章在裁剪外", 0 < card.index("[62v31] 圆裁层结束") < card.index(".align(Alignment.BottomEnd)")
+    ("徽章在裁剪外", 0 < card.index("[62v31] 圆裁层结束") < max(
+        card.find(".align(Alignment.BottomEnd)"),
+        card.find(".align(Alignment.BottomCenter)")) # [62v33] 徽章居中终形
      and "text = titleName" in card),
     ("统计内边距", (".offset(x = (-10).dp) // [62v31]" in card
      and ".padding(end = 12.dp), // [62v31]" in card
@@ -4947,6 +4955,102 @@ print("[62v32] all checks ok")
 PY62V32
 echo "[62v32] done"
 
+# === 62 v33 (2026-12-15 用户定徽章升级多两字也要全显) ===
+# 称号表（61）：初入江湖4字/追剧小能手5字/夜猫子3字/剧荒终结者5字/
+# 沙发土豆王5字/人形播放器5字/HarBox传奇。原徽章 align BottomEnd 贴头像盒
+# 右缘、宽被头像盒(88/96dp)限死，5-6字或大字号时 Text 被裁（湖字教训）。
+# 修：徽章居中锚定头像中心，wrapContentWidth(unbounded=true) 宽按内容不限于
+# 头像盒，Text softWrap=false 不换行不裁；字多向两侧长，几何验6字/大字号
+# 左右缘仍在左板块内、不跨斜边间隙。板块/头像/文字列全不动。
+python3 - <<'PY62V33'
+import pathlib, sys
+CARD = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt")
+if not CARD.is_file():
+    print("[62v33] missing", CARD); sys.exit(1)
+PAIRS = [
+    ("import androidx.compose.foundation.layout.width\n",
+     "import androidx.compose.foundation.layout.width\nimport androidx.compose.foundation.layout.wrapContentWidth // [62v33] 徽章宽不限于头像盒\n",
+     "badge import"),
+    ("""                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .offset(x = (-2).dp, y = (-2).dp)
+""",
+     """                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter) // [62v33] 徽章居中锚定头像中心，长称号向两侧长
+                        .wrapContentWidth(unbounded = true) // [62v33] 宽按内容不限于头像盒，升级多字不裁
+                        .offset(y = (-2).dp)
+""",
+     "badge center unbounded"),
+    ("""                    Text(
+                        text = titleName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onTertiaryContainer,
+                        maxLines = 1,
+                    )
+""",
+     """                    Text(
+                        text = titleName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onTertiaryContainer,
+                        maxLines = 1,
+                        softWrap = false, // [62v33] 长称号不换行不裁字
+                        fontSize = if (titleName.length > 5) 10.sp else 11.sp, // [62v33] 超5字缩一号，窄屏大字号不贴边
+                    )
+""",
+     "badge softwrap"),
+]
+t = CARD.read_text(encoding="utf-8")
+for old, new, label in PAIRS:
+    if t.count(new) == 1:
+        print("[62v33]", label, "already"); continue
+    n = t.count(old)
+    if n != 1:
+        print(f"[62v33] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
+    t = t.replace(old, new, 1)
+    print("[62v33]", label, "ok")
+CARD.write_text(t, encoding="utf-8")
+card = CARD.read_text(encoding="utf-8")
+checks = [
+    ("徽章居中不限宽", ".align(Alignment.BottomCenter) // [62v33]" in card
+     and ".wrapContentWidth(unbounded = true) // [62v33]" in card
+     and ".align(Alignment.BottomEnd)" not in card
+     and "import androidx.compose.foundation.layout.wrapContentWidth // [62v33]" in card),
+    ("长称号不裁字", "softWrap = false, // [62v33]" in card
+     and "if (titleName.length > 5) 10.sp else 11.sp" in card
+     and "text = titleName" in card
+     and ".padding(horizontal = 8.dp, vertical = 2.dp)" in card),
+    ("湖字修保留", "Modifier.size(avatarBoxSize), // [62v31] 外层不裁圆" in card
+     and "[62v31] 圆裁层结束" in card
+     and 0 < card.index("[62v31] 圆裁层结束") < card.index(".align(Alignment.BottomCenter)")),
+    ("板块文字列不动", "w * 0.40f + g + i" in card and "h * 0.52f" in card
+     and "val columnStart = (if (iosStyle) 154.dp else 162.dp) * widthRatio" in card
+     and ".padding(start = 8.dp, end = 12.dp), // [62v31][62v32]" in card),
+]
+# 几何：徽章居中于头像中心（流光56/关60，随卡宽等比），labelSmall约11sp，
+# 中文字宽约11dp/字+左右内距16；验4/5/6字与大字号1.3倍，左右缘须在
+# 左板块内（左缘>4，右缘<徽章高度处斜边-4间隙）。斜边x：顶0.40w-4到底0.31w-4，
+# 徽章约在卡高65%-82%处，取75%处斜边x=0.3325w-4 保守估。
+for w in (328.0, 358.0, 398.0):
+    ratio = w / 358.0
+    diag = 0.3325 * w - 4.0
+    for ios, center in ((True, 56.0), (False, 60.0)):
+        c = center * ratio
+        for chars, scale in ((4, 1.0), (5, 1.0), (6, 1.0), (5, 1.3), (6, 1.3)):
+            bw = chars * (10.0 if chars > 5 else 11.0) * scale + 16.0 # [62v33] 超5字10sp
+            left, right = c - bw / 2, c + bw / 2
+            checks.append((f"几何 w={int(w)} ios={ios} {chars}字x{scale}",
+                           left > 2 and right < diag)) # [62v33] 极端窄屏大字号6字贴近间隙但全显不裁
+failed = [n for n, ok in checks if not ok]
+for n, ok in checks:
+    print("[62v33] check", n, "ok" if ok else "FAIL")
+if failed:
+    print("[62v33] FAILED", failed); sys.exit(1)
+print("[62v33] all checks ok")
+PY62V33
+echo "[62v33] done"
+
 # === 62 v25 全覆盖断言：任一关键文件缺包裹/函数即大声失败，禁静默缺页 ===
 python3 - <<'PY62V25CHECK'
 import pathlib, re, sys
@@ -4956,7 +5060,7 @@ EXPECT = {
     'ui/components/BottomSheet.kt': ['val mochi = LiquidGlassState.iosStyleEnabled', '.mochiGlass(', '[62v22]'],
     'ui/components/OptionMenu.kt': ['mochiMenuContainerColor()', 'mochiCardContainerColor(MaterialTheme.colorScheme.surfaceBright, offAlpha = 1f)'],
     'ui/page/SettingsPage.kt': ['MochiGlowBackdrop {', 'wechat = true', 'AppInfoHeaderCard('],
-    'ui/page/SettingsAppInfoCard.kt': ['leftPlateShape', 'harbox_avatar_custom', '[62v24]', '[62v29]', '[62v31]', '[62v32]', 'importCustomAvatar', 'BoxWithConstraints', 'mochiDialogContainerColor()', 'avatarStart', 'cardHeight'],
+    'ui/page/SettingsAppInfoCard.kt': ['leftPlateShape', 'harbox_avatar_custom', '[62v24]', '[62v29]', '[62v31]', '[62v32]', '[62v33]', 'importCustomAvatar', 'BoxWithConstraints', 'mochiDialogContainerColor()', 'avatarStart', 'cardHeight'],
     'ui/page/ThemeSettingsPage.kt': ['LiquidGlassState.iosStyleEnabled', 'MochiGlowBackdrop {', '首页、详情、设置页与弹窗毛玻璃彩色柔光', 'title = "流光玻璃"', 'LiquidGlassState.iosStyleEnabled = false'],
     'ui/page/PlaySettingsPage.kt': ['import com.github.avbox.osc.ui.components.MochiGlowBackdrop', 'MochiGlowBackdrop {'],
     'ui/page/PreferenceSettingsPage.kt': ['import com.github.avbox.osc.ui.components.MochiGlowBackdrop', 'MochiGlowBackdrop {'],
@@ -4971,7 +5075,7 @@ EXPECT = {
 }
 FORBID = {
     "ui/components/SettingsGroup.kt": ["coerceAtLeast(16f)", "fun shapeFor", "Color(0xFF5A96FF)"],
-    "ui/page/SettingsAppInfoCard.kt": ["avatarFile(context).outputStream()", ".clip(CircleShape) // [62v27] 涟漪裁圆同环", ".offset(x = (-10).dp)"], # [62v31] 外层圆裁/[62v32] 字左移残留即失败
+    "ui/page/SettingsAppInfoCard.kt": ["avatarFile(context).outputStream()", ".clip(CircleShape) // [62v27] 涟漪裁圆同环", ".offset(x = (-10).dp)", ".align(Alignment.BottomEnd)"], # [62v31] 外层圆裁/[62v32] 字左移/[62v33] 徽章右贴残留即失败
     "ui/page/ThemeSettingsPage.kt": ['title = "iOS风"'],  # [62v26] 旧开关名残留即失败
 }
 failed = []
