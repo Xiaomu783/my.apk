@@ -6,6 +6,7 @@
 # [62v9] 卡色单源 settingsCardColor()：设置页/二级页/顶卡共用（见 v9 块）。
 # [62v10] 深色卡加深一点：单源深色分支向页底色靠一半（见 v10 块），浅色白卡不动。
 # [62v11] 构建红修复：v8 下拉锚点改 CI 真实形态（55v3 已包副标题条件渲染）。
+# [62v12] 深色卡改官方灰度 surfaceBright（官方 cardContainer 同源），和官方版一样；浅色白卡不动。
 # 去副标题/去分组标题/两边留空12dp。颜色全走 MaterialTheme.colorScheme Token。
 # 起始记录/回退点：HEAD 7e4674db（49v96）。不喜欢回退=删 build.yml 里 62 调用行即恢复，
 # 或 revert 本版提交；自定义头像文件留私有目录不显示、不影响数据。
@@ -38,7 +39,7 @@ def patch(path, pairs, label):
 # ---- SettingsGroup：wechat 参数（默认关）----
 patch(GROUP, [
     ("import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi",
-     "import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi\nimport androidx.compose.material3.HorizontalDivider // [62v1]\nimport androidx.compose.ui.graphics.luminance // [62v3]\nimport androidx.compose.ui.graphics.lerp // [62v10]"),
+     "import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi\nimport androidx.compose.material3.HorizontalDivider // [62v1]\nimport androidx.compose.ui.graphics.luminance // [62v3]"),
     ("import androidx.compose.ui.unit.dp",
      "import androidx.compose.ui.unit.dp\nimport androidx.compose.ui.unit.sp // [62v1]"),
     ("""fun SettingsCard(
@@ -50,11 +51,7 @@ patch(GROUP, [
     if (MaterialTheme.colorScheme.background.luminance() > 0.5f) {
         MaterialTheme.colorScheme.surfaceContainerLowest // 浅色白卡
     } else {
-        lerp( // [62v10] 深色卡加深一点：向页底色靠一半，仍与页底拉开
-            MaterialTheme.colorScheme.surfaceContainerHigh,
-            MaterialTheme.colorScheme.surfaceContainer,
-            0.5f,
-        )
+        MaterialTheme.colorScheme.surfaceBright // [62v12] 深色卡官方灰度，与官方版一致
     }
 
 @Composable
@@ -1065,12 +1062,12 @@ card = CARD.read_text(encoding="utf-8")
 checks = [
     ("单源函数只定义一处", group.count("fun settingsCardColor(): Color") == 1),
     ("浅色白卡Token只在单源内", group.count("surfaceContainerLowest") == 1),
-    ("深色卡Token只在单源内", group.count("surfaceContainerHigh") == 1),
+    ("深色卡Token只在单源内", group.count("surfaceBright") == 1),
     ("SettingsCard默认走单源", group.count("color = color ?: settingsCardColor()") == 1),
     ("顶卡走单源", "import com.github.avbox.osc.ui.components.settingsCardColor" in card
      and ".background(settingsCardColor())" in card),
     ("顶卡无自写卡色表达式", "surfaceContainerLowest" not in card
-     and "surfaceContainerHigh" not in card and "primaryContainer" not in card),
+     and "surfaceBright" not in card and "primaryContainer" not in card),
     ("组件无旧卡色cardContainer", "cardContainer" not in group),
     ("输入框内嵌面保留同页底", group.count("color = MaterialTheme.colorScheme.surfaceContainer,") == 1),
 ]
@@ -1112,15 +1109,13 @@ group = GROUP.read_text(encoding="utf-8")
 card = CARD.read_text(encoding="utf-8")
 checks = [
     ("单源函数只定义一处", group.count("fun settingsCardColor(): Color") == 1),
-    ("lerp import在位", group.count("import androidx.compose.ui.graphics.lerp // [62v10]") == 1),
-    ("深色加深lerp一半", group.count("lerp( // [62v10]") == 1
-     and "MaterialTheme.colorScheme.surfaceContainerHigh," in group
-     and "            0.5f," in group),
-    ("深色旧直用High已去掉", "surfaceContainerHigh // 深色高一档" not in group),
+    ("lerp已去掉", "graphics.lerp" not in group and "lerp(" not in group),
+    ("深色官方灰度", group.count("MaterialTheme.colorScheme.surfaceBright // [62v12]") == 1),
+    ("深色旧High已去掉", "surfaceContainerHigh" not in group),
     ("浅色白卡不动", group.count("surfaceContainerLowest") == 1),
     ("SettingsCard默认走单源", group.count("color = color ?: settingsCardColor()") == 1),
     ("顶卡走单源无自写卡色", ".background(settingsCardColor())" in card
-     and "surfaceContainerHigh" not in card and "surfaceContainerLowest" not in card),
+     and "surfaceBright" not in card and "surfaceContainerLowest" not in card),
     ("输入框内嵌面保留", group.count("color = MaterialTheme.colorScheme.surfaceContainer,") == 1),
 ]
 failed = [name for name, ok in checks if not ok]
@@ -1131,3 +1126,44 @@ if failed:
 print("[62v10] all checks ok")
 PY62V10
 echo "[62v10] done"
+
+# === 62 v12 (2026-12-15 用户实机定) ===
+# 卡片色加深、和右图官方版一样：左图 HarBox 深色卡约 RGB(27,27,35)，
+# 右图官方 AudioVideoBox 卡约 RGB(54,57,66) 灰度更显。官方卡色源头
+# Color.kt: cardContainer = surfaceBright。故只动单源 settingsCardColor()
+# 深色分支（改在 v1 块内保幂等）：v10 的 lerp(High,Container,0.5) 改
+# surfaceBright，与官方同 Token、同灰度，主题/莫奈/纯黑模式自动跟随
+# （纯黑 surfaceBright=0xFF141414 官方同值）；浅色白卡 Lowest 不动。
+# 设置页/二级页/顶卡共用单源一处改全部跟随；lerp import 一并去掉。
+python3 - <<'PY62V12'
+import pathlib, re, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+GROUP = BASE / "ui/components/SettingsGroup.kt"
+CARD = BASE / "ui/page/SettingsAppInfoCard.kt"
+for p in (GROUP, CARD):
+    if not p.is_file():
+        print("[62v12] missing", p); sys.exit(1)
+group = GROUP.read_text(encoding="utf-8")
+card = CARD.read_text(encoding="utf-8")
+code = re.sub(r"//.*", "", group)
+checks = [
+    ("单源函数只定义一处", group.count("fun settingsCardColor(): Color") == 1),
+    ("深色官方灰度surfaceBright只在单源内", code.count("surfaceBright") == 1
+     and "MaterialTheme.colorScheme.surfaceBright // [62v12]" in group),
+    ("旧深色High与lerp全去掉", "surfaceContainerHigh" not in code
+     and "lerp(" not in code and "graphics.lerp" not in group),
+    ("浅色白卡不动", code.count("surfaceContainerLowest") == 1),
+    ("SettingsCard默认走单源", group.count("color = color ?: settingsCardColor()") == 1),
+    ("顶卡走单源无自写卡色", ".background(settingsCardColor())" in card
+     and "surfaceBright" not in card and "surfaceContainerLowest" not in card),
+    ("输入框内嵌面保留", group.count("color = MaterialTheme.colorScheme.surfaceContainer,") == 1),
+    ("luminance import在位", "import androidx.compose.ui.graphics.luminance // [62v3]" in group),
+]
+failed = [name for name, ok in checks if not ok]
+for name, ok in checks:
+    print("[62v12] check", name, "ok" if ok else "FAIL")
+if failed:
+    print("[62v12] FAILED", failed); sys.exit(1)
+print("[62v12] all checks ok")
+PY62V12
+echo "[62v12] done"
