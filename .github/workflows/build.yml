@@ -128,6 +128,8 @@ jobs:
         run: bash .github/scripts/60_source_health.sh
       - name: 61 观影统计与称号
         run: bash .github/scripts/61_watch_stats.sh
+      - name: 62 我的页微信列表版
+        run: bash .github/scripts/62_mine_wechat.sh
       - name: 设置 JDK
         uses: actions/setup-java@v4
         with:
