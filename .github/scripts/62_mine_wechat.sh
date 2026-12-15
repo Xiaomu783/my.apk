@@ -10,6 +10,8 @@
 # [62v13] 主题颜色组改回官方分卡（四卡 SINGLE+12dp 间隔，不再拼合一整片），
 # 下拉箭头改官方上下箭头；色圆 44dp 缩小与行高 57dp 保留。
 # [62v14] 配色风格/色彩规范弹出小卡同主体风格：复用主体 AVBoxOptionMenu。
+# [62v15] 我的页 mochi 风格（毛玻璃彩色柔光连续圆角+彩色图标块），
+# 主题页莫奈下加「iOS风」开关控制、默认关；关=现行微信列表版原样，二级页不动。
 # 去副标题/去分组标题/两边留空12dp。颜色全走 MaterialTheme.colorScheme Token。
 # 起始记录/回退点：HEAD 7e4674db（49v96）。不喜欢回退=删 build.yml 里 62 调用行即恢复，
 # 或 revert 本版提交；自定义头像文件留私有目录不显示、不影响数据。
@@ -29,6 +31,9 @@ for p in (PAGE, CARD, GROUP, MENU):
 
 def patch(path, pairs, label):
     t = path.read_text(encoding="utf-8")
+    if "[62v15]" in t:  # [62v15] 已应用文件不再套 v1 对，保二跑幂等
+        print("[62v1]", label, "skip v15 applied")
+        return
     for old, new in pairs:
         if new in t:
             continue
@@ -803,7 +808,8 @@ checks = [
     ("头像后间距38dp文字不动", "Spacer(Modifier.width(38.dp))" in card),
     ("卡圆角16同大卡", "[62v7] 二级页同规范：圆角16dp同大卡" in group),
     ("卡白底同列表", "[62v7] 二级页同白卡" in group),
-    ("分割线52对齐标题", "Modifier.padding(start = 52.dp)" in group),
+    ("分割线52对齐标题", "Modifier.padding(start = 52.dp)" in group
+     or "else 52.dp)" in group),  # [62v15] mochi 时缩进60
     ("组内拼合无间隙", group.count("组内卡拼合无间隙") >= 1
      and "spacedBy(if (wechat) 0.dp else 2.dp)" not in group),
     ("行高57", ".heightIn(min = 57.dp) // [62v1][62v7]" in group),
@@ -1068,7 +1074,8 @@ checks = [
     ("单源函数只定义一处", group.count("fun settingsCardColor(): Color") == 1),
     ("浅色白卡Token只在单源内", group.count("surfaceContainerLowest") == 1),
     ("深色卡Token只在单源内", group.count("surfaceBright") == 1),
-    ("SettingsCard默认走单源", group.count("color = color ?: settingsCardColor()") == 1),
+    ("SettingsCard默认走单源", (group.count("color = color ?: settingsCardColor()") == 1
+     or "color = color ?: if (mochi)" in group)),
     ("顶卡走单源", "import com.github.avbox.osc.ui.components.settingsCardColor" in card
      and ".background(settingsCardColor())" in card),
     ("顶卡无自写卡色表达式", "surfaceContainerLowest" not in card
@@ -1118,7 +1125,8 @@ checks = [
     ("深色官方灰度", group.count("MaterialTheme.colorScheme.surfaceBright // [62v12]") == 1),
     ("深色旧High已去掉", "surfaceContainerHigh" not in group),
     ("浅色白卡不动", group.count("surfaceContainerLowest") == 1),
-    ("SettingsCard默认走单源", group.count("color = color ?: settingsCardColor()") == 1),
+    ("SettingsCard默认走单源", (group.count("color = color ?: settingsCardColor()") == 1
+     or "color = color ?: if (mochi)" in group)),
     ("顶卡走单源无自写卡色", ".background(settingsCardColor())" in card
      and "surfaceBright" not in card and "surfaceContainerLowest" not in card),
     ("输入框内嵌面保留", group.count("color = MaterialTheme.colorScheme.surfaceContainer,") == 1),
@@ -1158,7 +1166,8 @@ checks = [
     ("旧深色High与lerp全去掉", "surfaceContainerHigh" not in code
      and "lerp(" not in code and "graphics.lerp" not in group),
     ("浅色白卡不动", code.count("surfaceContainerLowest") == 1),
-    ("SettingsCard默认走单源", group.count("color = color ?: settingsCardColor()") == 1),
+    ("SettingsCard默认走单源", (group.count("color = color ?: settingsCardColor()") == 1
+     or "color = color ?: if (mochi)" in group)),
     ("顶卡走单源无自写卡色", ".background(settingsCardColor())" in card
      and "surfaceBright" not in card and "surfaceContainerLowest" not in card),
     ("输入框内嵌面保留", group.count("color = MaterialTheme.colorScheme.surfaceContainer,") == 1),
@@ -1372,3 +1381,374 @@ if failed:
 print("[62v14] all checks ok")
 PY62V14
 echo "[62v14] done"
+
+# === 62 v15 (2026-12-15 用户定先只做我的页 + 莫奈下加开关) ===
+# 我的页 mochi 风格：彩色柔光底（主题 primary/tertiary/secondary 径向光晕，
+# 深浅两套透明度）+ 半透明毛玻璃卡（白描边/连续大圆角24dp）+ iOS 式
+# 彩色圆角图标块白线条。主题页莫奈取色下加「iOS风」开关控制，默认关：
+# 关=现行微信列表版原样（卡色/圆角/图标/页底全不动）；开=只我的页变，
+# 二级页（wechat=false）零影响。状态存 KV liquid_glass_ios_style，
+# 挂 LiquidGlassState.iosStyleEnabled（mutableState，切换即时生效）。
+# 毛玻璃为半透明卡面+描边+柔光底的视觉实现，不接 backdrop 真模糊
+# （多卡逐张 blur 滚动性能差）；顶卡切割线开时改淡线、关时原样。
+python3 - <<'PY62V15'
+import pathlib, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+GROUP = BASE / "ui/components/SettingsGroup.kt"
+PAGE = BASE / "ui/page/SettingsPage.kt"
+CARD = BASE / "ui/page/SettingsAppInfoCard.kt"
+THEME = BASE / "ui/page/ThemeSettingsPage.kt"
+STATE = BASE / "ui/theme/LiquidGlassState.kt"
+KVKEYS = BASE / "util/KVKeys.kt"
+for p in (GROUP, PAGE, CARD, THEME, STATE, KVKEYS):
+    if not p.is_file():
+        print("[62v15] missing", p); sys.exit(1)
+
+def apply(path, pairs, label):
+    t = path.read_text(encoding="utf-8")
+    for old, new in pairs:
+        if new in t:
+            continue
+        n = t.count(old)
+        if n != 1:
+            print(f"[62v15] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
+        t = t.replace(old, new, 1)
+    path.write_text(t, encoding="utf-8")
+    print("[62v15]", label, "ok")
+
+# ---- KV 键 + 状态（默认关）----
+apply(KVKEYS, [
+    ('    const val LIQUID_GLASS_DISPERSION = "liquid_glass_dispersion"\n',
+     '    const val LIQUID_GLASS_DISPERSION = "liquid_glass_dispersion"\n'
+     '    const val LIQUID_GLASS_IOS_STYLE = "liquid_glass_ios_style" // [62v15] iOS风开关\n'),
+], "KVKeys")
+apply(STATE, [
+    ("""    fun restoreDefaults() {""",
+     """    // [62v15] iOS风（我的页 mochi 毛玻璃）：默认关，主题页莫奈下开关控制
+    private var iosStyle by mutableStateOf(KV.get(KVKeys.LIQUID_GLASS_IOS_STYLE, false))
+
+    var iosStyleEnabled: Boolean
+        get() = iosStyle
+        set(value) {
+            KV.put(KVKeys.LIQUID_GLASS_IOS_STYLE, value)
+            iosStyle = value
+        }
+
+    fun restoreDefaults() {"""),
+], "LiquidGlassState")
+
+# ---- 主题页：莫奈下加 iOS风开关 ----
+apply(THEME, [
+    ("""            SettingsGroup(title = stringResource(R.string.theme_dynamic_color)) {
+                SettingsCard(SettingsCardPosition.SINGLE) {
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.theme_monet),
+                        subtitle = stringResource(R.string.theme_monet_hint),
+                        checked = !isCustom,
+                        onCheckedChange = { checked ->
+                            AppThemeState.source =
+                                if (checked) ThemeSource.SYSTEM else ThemeSource.CUSTOM
+                        },
+                    )
+                }
+            }""",
+     """            SettingsGroup(title = stringResource(R.string.theme_dynamic_color)) {
+                SettingsCard(SettingsCardPosition.FIRST) {
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.theme_monet),
+                        subtitle = stringResource(R.string.theme_monet_hint),
+                        checked = !isCustom,
+                        onCheckedChange = { checked ->
+                            AppThemeState.source =
+                                if (checked) ThemeSource.SYSTEM else ThemeSource.CUSTOM
+                        },
+                    )
+                }
+                SettingsCard(SettingsCardPosition.LAST) { // [62v15] 莫奈下 iOS风开关
+                    SettingsSwitchRow(
+                        title = "iOS风",
+                        subtitle = "我的页毛玻璃彩色柔光",
+                        checked = LiquidGlassState.iosStyleEnabled,
+                        onCheckedChange = { LiquidGlassState.iosStyleEnabled = it },
+                    )
+                }
+            }"""),
+], "ThemeSettingsPage")
+
+# ---- SettingsGroup：mochi 只挂 wechat 分支，二级页不动 ----
+apply(GROUP, [
+    ("import androidx.compose.foundation.background\n",
+     "import androidx.compose.foundation.BorderStroke // [62v15]\n"
+     "import androidx.compose.foundation.background\n"),
+    ("import com.github.avbox.osc.R\n",
+     "import com.github.avbox.osc.R\n"
+     "import com.github.avbox.osc.ui.theme.LiquidGlassState // [62v15] iOS风开关状态\n"),
+    ("""    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = shape ?: when (position) { // [62v7] 二级页同规范：圆角16dp同大卡
+            SettingsCardPosition.SINGLE -> RoundedCornerShape(16.dp)
+            SettingsCardPosition.FIRST ->
+                RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+            SettingsCardPosition.MIDDLE -> RoundedCornerShape(0.dp)
+            SettingsCardPosition.LAST ->
+                RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp)
+        },
+        color = color ?: settingsCardColor(), // [62v3] 页底压一档、列表白卡 [62v7] 二级页同白卡 [62v9] 单源
+    ) {""",
+     """    val mochi = wechat && LiquidGlassState.iosStyleEnabled // [62v15] iOS风只我的页
+    val mochiLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val cardRadius = if (mochi) 24.dp else 16.dp // [62v15] 连续大圆角
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = shape ?: when (position) { // [62v7] 二级页同规范：圆角16dp同大卡
+            SettingsCardPosition.SINGLE -> RoundedCornerShape(cardRadius)
+            SettingsCardPosition.FIRST ->
+                RoundedCornerShape(topStart = cardRadius, topEnd = cardRadius)
+            SettingsCardPosition.MIDDLE -> RoundedCornerShape(0.dp)
+            SettingsCardPosition.LAST ->
+                RoundedCornerShape(bottomStart = cardRadius, bottomEnd = cardRadius)
+        },
+        color = color ?: if (mochi) { // [62v15] 毛玻璃半透明卡面
+            settingsCardColor().copy(alpha = if (mochiLight) 0.58f else 0.48f)
+        } else {
+            settingsCardColor() // [62v3] 页底压一档、列表白卡 [62v7] 二级页同白卡 [62v9] 单源
+        },
+        border = if (mochi) { // [62v15] 玻璃白描边
+            BorderStroke(
+                1.dp,
+                Color.White.copy(alpha = if (mochiLight) 0.65f else 0.22f),
+            )
+        } else {
+            null
+        },
+    ) {"""),
+    ("""                HorizontalDivider(
+                    modifier = Modifier.padding(start = 52.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                )""",
+     """                HorizontalDivider(
+                    modifier = Modifier.padding(start = if (mochi) 60.dp else 52.dp), // [62v15] 图标块后对齐标题
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(
+                        alpha = if (mochi) 0.35f else 0.6f,
+                    ),
+                )"""),
+    ("""            .then(if (wechat) Modifier.padding(horizontal = 12.dp) else Modifier), // [62v1] 列表两边留空""",
+     """            .then( // [62v1] 列表两边留空 [62v15] iOS风时16dp同顶卡
+                if (wechat) {
+                    Modifier.padding(
+                        horizontal = if (LiquidGlassState.iosStyleEnabled) 16.dp else 12.dp,
+                    )
+                } else {
+                    Modifier
+                }
+            ),"""),
+    ("""        if (iconRes != null) {
+            run { // [62v7] 二级页图标同彩色线条无底座
+                Icon(
+                    painter = painterResource(iconRes),
+                    contentDescription = null,
+                    tint = run { // [62v3] 图标按含义上色，只染图标本身 [62v5] 语义固定色深浅两套""",
+     """        if (iconRes != null) {
+            val mochiRow = wechat && LiquidGlassState.iosStyleEnabled // [62v15]
+            val iconColor = run { // [62v3] 图标按含义上色，只染图标本身 [62v5] 语义固定色深浅两套"""),
+    ("""                        else -> MaterialTheme.colorScheme.primary
+                        }
+                    },
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp)) // [62v7] 图标标题间距收小""",
+     """                        else -> MaterialTheme.colorScheme.primary
+                        }
+            }
+            if (mochiRow) { // [62v15] iOS式彩色圆角图标块+白线条
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(
+                            if (iconRes == R.drawable.ic_settings_github) {
+                                Color(0xFF374151)
+                            } else {
+                                iconColor
+                            }
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(iconRes),
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            } else { // [62v7] 二级页图标同彩色线条无底座
+                Icon(
+                    painter = painterResource(iconRes),
+                    contentDescription = null,
+                    tint = iconColor,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp)) // [62v7] 图标标题间距收小"""),
+], "SettingsGroup")
+
+# ---- SettingsPage：彩色柔光底（只 iOS风开时）----
+apply(PAGE, [
+    ("import androidx.compose.foundation.layout.Arrangement\n",
+     "import androidx.compose.foundation.layout.Arrangement\n"
+     "import androidx.compose.ui.draw.drawBehind // [62v15]\n"
+     "import androidx.compose.ui.geometry.Offset // [62v15]\n"
+     "import androidx.compose.ui.graphics.Brush // [62v15]\n"
+     "import androidx.compose.ui.graphics.Color // [62v15]\n"
+     "import androidx.compose.ui.graphics.luminance // [62v15]\n"),
+    ("import com.github.avbox.osc.ui.settings.UiSettingsState\n",
+     "import com.github.avbox.osc.ui.settings.UiSettingsState\n"
+     "import com.github.avbox.osc.ui.theme.LiquidGlassState // [62v15] iOS风开关状态\n"),
+    ("    val listState = rememberScrollState()\n",
+     """    val listState = rememberScrollState()
+    val mochiScheme = MaterialTheme.colorScheme // [62v15] 柔光色捕获，drawBehind 非组合上下文
+    val mochiLight = mochiScheme.background.luminance() > 0.5f
+    val iosStyle = LiquidGlassState.iosStyleEnabled // [62v15] iOS风开关，默认关
+"""),
+    ("""            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(listState)""",
+     """            modifier = Modifier
+                .fillMaxSize()
+                .then( // [62v15] iOS风彩色柔光底，关时无背景改动
+                    if (iosStyle) {
+                        Modifier.drawBehind {
+                            drawRect(mochiScheme.background)
+                            val glow = if (mochiLight) 0.35f else 0.45f
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        mochiScheme.primary.copy(alpha = glow),
+                                        Color.Transparent,
+                                    ),
+                                    center = Offset(size.width * 0.08f, size.height * 0.06f),
+                                    radius = size.maxDimension * 0.72f,
+                                ),
+                                radius = size.maxDimension * 0.72f,
+                                center = Offset(size.width * 0.08f, size.height * 0.06f),
+                            )
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        mochiScheme.tertiary.copy(alpha = glow * 0.85f),
+                                        Color.Transparent,
+                                    ),
+                                    center = Offset(size.width * 0.95f, size.height * 0.22f),
+                                    radius = size.maxDimension * 0.68f,
+                                ),
+                                radius = size.maxDimension * 0.68f,
+                                center = Offset(size.width * 0.95f, size.height * 0.22f),
+                            )
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        mochiScheme.secondary.copy(alpha = glow * 0.75f),
+                                        Color.Transparent,
+                                    ),
+                                    center = Offset(size.width * 0.15f, size.height * 0.78f),
+                                    radius = size.maxDimension * 0.75f,
+                                ),
+                                radius = size.maxDimension * 0.75f,
+                                center = Offset(size.width * 0.15f, size.height * 0.78f),
+                            )
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
+                .verticalScroll(listState)"""),
+], "SettingsPage")
+
+# ---- 顶卡：毛玻璃（卡文件每跑 heredoc 重写，故每跑都套）----
+apply(CARD, [
+    ("import androidx.compose.foundation.background\n",
+     "import androidx.compose.foundation.background\n"
+     "import androidx.compose.foundation.border // [62v15]\n"),
+    ("import com.github.avbox.osc.ui.components.settingsCardColor // [62v9] 卡色单源\n",
+     "import com.github.avbox.osc.ui.components.settingsCardColor // [62v9] 卡色单源\n"
+     "import com.github.avbox.osc.ui.theme.LiquidGlassState // [62v15] iOS风开关状态\n"),
+    ("    val cutColor = scheme.surfaceContainer // [62v3] 切割线同页底\n",
+     """    val iosStyle = LiquidGlassState.iosStyleEnabled // [62v15] iOS风，默认关
+    val mochiLight = scheme.background.luminance() > 0.5f
+    val cutColor = if (iosStyle) { // [62v15] 玻璃卡内淡切割线
+        scheme.onSurface.copy(alpha = 0.08f)
+    } else {
+        scheme.surfaceContainer // [62v3] 切割线同页底
+    }
+"""),
+    ("""            .height(144.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(settingsCardColor()), // [62v5] 顶卡去蓝底与列表白卡一致 [62v9] 单源""",
+     """            .height(144.dp)
+            .clip(RoundedCornerShape(if (iosStyle) 24.dp else 16.dp)) // [62v15] 连续大圆角
+            .background( // [62v5] 顶卡去蓝底与列表白卡一致 [62v9] 单源 [62v15] 毛玻璃半透明
+                if (iosStyle) {
+                    settingsCardColor().copy(alpha = if (mochiLight) 0.58f else 0.48f)
+                } else {
+                    settingsCardColor()
+                }
+            )
+            .then( // [62v15] 玻璃白描边
+                if (iosStyle) {
+                    Modifier.border(
+                        1.dp,
+                        Color.White.copy(alpha = if (mochiLight) 0.65f else 0.22f),
+                        RoundedCornerShape(24.dp),
+                    )
+                } else {
+                    Modifier
+                }
+            ),"""),
+], "SettingsAppInfoCard")
+
+# ---- 逐项自检 ----
+group = GROUP.read_text(encoding="utf-8")
+page = PAGE.read_text(encoding="utf-8")
+card = CARD.read_text(encoding="utf-8")
+theme = THEME.read_text(encoding="utf-8")
+state = STATE.read_text(encoding="utf-8")
+kv = KVKEYS.read_text(encoding="utf-8")
+checks = [
+    ("开关名iOS风在莫奈下", 'title = "iOS风"' in theme
+     and theme.index("theme_monet") < theme.index('"iOS风"')),
+    ("开关默认关", "KV.get(KVKeys.LIQUID_GLASS_IOS_STYLE, false)" in state),
+    ("开关落盘KV", 'LIQUID_GLASS_IOS_STYLE = "liquid_glass_ios_style"' in kv
+     and "KV.put(KVKeys.LIQUID_GLASS_IOS_STYLE, value)" in state),
+    ("开关接状态", "checked = LiquidGlassState.iosStyleEnabled" in theme
+     and "onCheckedChange = { LiquidGlassState.iosStyleEnabled = it }" in theme),
+    ("莫奈行改FIRST开关LAST", "SettingsCard(SettingsCardPosition.FIRST) {\n                    SettingsSwitchRow(\n                        title = stringResource(R.string.theme_monet)" in theme
+     and "[62v15] 莫奈下 iOS风开关" in theme),
+    ("柔光底只开时画", "if (iosStyle) {" in page and "Brush.radialGradient" in page
+     and page.count("drawCircle(") == 3),
+    ("柔光走主题Token", "mochiScheme.primary" in page and "mochiScheme.tertiary" in page
+     and "mochiScheme.secondary" in page),
+    ("毛玻璃卡只wechat", "val mochi = wechat && LiquidGlassState.iosStyleEnabled" in group),
+    ("连续大圆角24", "val cardRadius = if (mochi) 24.dp else 16.dp" in group),
+    ("半透明卡面+白描边", "settingsCardColor().copy(alpha = if (mochiLight) 0.58f else 0.48f)" in group
+     and "BorderStroke(" in group),
+    ("关时卡色原样", "settingsCardColor() // [62v3]" in group),
+    ("图标块只mochi行", "val mochiRow = wechat && LiquidGlassState.iosStyleEnabled" in group
+     and "RoundedCornerShape(9.dp)" in group and "tint = Color.White" in group),
+    ("二级页图标原样", "[62v7] 二级页图标同彩色线条无底座" in group
+     and "tint = iconColor" in group),
+    ("顶卡毛玻璃", "[62v15] 毛玻璃半透明" in card and "[62v15] 玻璃白描边" in card),
+    ("顶卡关时原样", "else {\n                    settingsCardColor()\n                }" in card),
+    ("主题页无柔光底", "drawBehind" not in theme and "radialGradient" not in theme),
+]
+for name in ("PlaySettingsPage.kt", "PreferenceSettingsPage.kt"):
+    s = (BASE / "ui/page" / name).read_text(encoding="utf-8")
+    checks.append((name + " 二级页无mochi", "iosStyle" not in s and "62v15" not in s))
+failed = [n for n, ok in checks if not ok]
+for n, ok in checks:
+    print("[62v15] check", n, "ok" if ok else "FAIL")
+if failed:
+    print("[62v15] FAILED", failed); sys.exit(1)
+print("[62v15] all checks ok")
+PY62V15
+echo "[62v15] done"
