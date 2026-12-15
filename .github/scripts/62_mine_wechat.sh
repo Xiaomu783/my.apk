@@ -7,6 +7,8 @@
 # [62v10] 深色卡加深一点：单源深色分支向页底色靠一半（见 v10 块），浅色白卡不动。
 # [62v11] 构建红修复：v8 下拉锚点改 CI 真实形态（55v3 已包副标题条件渲染）。
 # [62v12] 深色卡改官方灰度 surfaceBright（官方 cardContainer 同源），和官方版一样；浅色白卡不动。
+# [62v13] 主题颜色组改回官方分卡（四卡 SINGLE+12dp 间隔，不再拼合一整片），
+# 下拉箭头改官方上下箭头；色圆 44dp 缩小与行高 57dp 保留。
 # 去副标题/去分组标题/两边留空12dp。颜色全走 MaterialTheme.colorScheme Token。
 # 起始记录/回退点：HEAD 7e4674db（49v96）。不喜欢回退=删 build.yml 里 62 调用行即恢复，
 # 或 revert 本版提交；自定义头像文件留私有目录不显示、不影响数据。
@@ -847,6 +849,8 @@ THEME = BASE / "ui/page/ThemeSettingsPage.kt"
 if not THEME.is_file():
     print("[62v8] missing", THEME); sys.exit(1)
 t = THEME.read_text(encoding="utf-8")
+if "[62v13]" in t:  # [62v13] 官方分卡已应用，v8 拼合不再重跑
+    print("[62v8] v13 official cards applied, skip"); raise SystemExit(0)
 TITLE17 = """style = MaterialTheme.typography.bodyLarge.copy( // [62v8] 标题17sp常规同列表行
                     fontSize = 17.sp,
                     fontWeight = androidx.compose.ui.text.font.FontWeight.Normal,
@@ -1167,3 +1171,79 @@ if failed:
 print("[62v12] all checks ok")
 PY62V12
 echo "[62v12] done"
+
+# === 62 v13 (2026-12-15 用户实机对照官方版定) ===
+# 调色逻辑改和官方一样（55v10 管逻辑）：本块管官方版面——主题颜色组
+# 官方是四张独立卡（色圆/配色风格/色彩规范/纯黑各一张、卡间有间隔），
+# v8 拼合成一整片与官方不一致，改回 SINGLE 分卡 + 12dp 间隔；
+# 下拉行尾官方是上下箭头（UnfoldMore），改之。色圆 44dp、行高 57dp、
+# 标题 17sp 等缩小规格保留（用户已定缩小，不回退）。
+python3 - <<'PY62V13'
+import pathlib, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+THEME = BASE / "ui/page/ThemeSettingsPage.kt"
+if not THEME.is_file():
+    print("[62v13] missing", THEME); sys.exit(1)
+t = THEME.read_text(encoding="utf-8")
+if "[62v13]" in t:
+    print("[62v13] 已应用，跳过"); sys.exit(0)
+pairs = [
+    ("""                SettingsCard(SettingsCardPosition.FIRST) { // [62v8] 主题颜色组拼合一整片
+                    SeedColorGrid(""",
+     """                SettingsCard(SettingsCardPosition.SINGLE) { // [62v13] 官方分卡
+                    SeedColorGrid("""),
+    ("""                SettingsCard(SettingsCardPosition.MIDDLE) { // [62v8] 拼合
+                    ThemeDropdownRow(
+                        title = stringResource(R.string.theme_palette_style),""",
+     """                Spacer(Modifier.height(12.dp)) // [62v13] 官方卡间隔
+                SettingsCard(SettingsCardPosition.SINGLE) { // [62v13] 官方分卡
+                    ThemeDropdownRow(
+                        title = stringResource(R.string.theme_palette_style),"""),
+    ("""                SettingsCard(SettingsCardPosition.MIDDLE) { // [62v8] 拼合
+                    ThemeDropdownRow(
+                        title = stringResource(R.string.theme_spec),""",
+     """                Spacer(Modifier.height(12.dp)) // [62v13] 官方卡间隔
+                SettingsCard(SettingsCardPosition.SINGLE) { // [62v13] 官方分卡
+                    ThemeDropdownRow(
+                        title = stringResource(R.string.theme_spec),"""),
+    ("""                SettingsCard(SettingsCardPosition.LAST) { // [62v8] 拼合收尾
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.theme_pure_black),""",
+     """                Spacer(Modifier.height(12.dp)) // [62v13] 官方卡间隔
+                SettingsCard(SettingsCardPosition.SINGLE) { // [62v13] 官方分卡
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.theme_pure_black),"""),
+    ("import androidx.compose.material.icons.filled.KeyboardArrowDown\n",
+     "import androidx.compose.material.icons.filled.UnfoldMore // [62v13] 官方上下箭头\n"),
+    ("                imageVector = Icons.Filled.KeyboardArrowDown,\n",
+     "                imageVector = Icons.Filled.UnfoldMore, // [62v13] 官方上下箭头\n"),
+]
+for old, new in pairs:
+    if new in t:
+        continue
+    n = t.count(old)
+    if n != 1:
+        print(f"[62v13] theme anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
+    t = t.replace(old, new, 1)
+THEME.write_text(t, encoding="utf-8")
+s = THEME.read_text(encoding="utf-8")
+checks = [
+    ("主题组四卡SINGLE分卡", s.count("SettingsCardPosition.SINGLE) { // [62v13] 官方分卡") == 4),
+    ("卡间隔12dp三处", s.count("Spacer(Modifier.height(12.dp)) // [62v13] 官方卡间隔") == 3),
+    ("无拼合残留", "[62v8] 拼合" not in s and "[62v8] 主题颜色组拼合" not in s),
+    ("上下箭头", "Icons.Filled.UnfoldMore, // [62v13]" in s
+     and "import androidx.compose.material.icons.filled.UnfoldMore // [62v13]" in s),
+    ("无下箭头残留", "KeyboardArrowDown" not in s),
+    ("色圆44保留", ".size(44.dp) // [62v8] 色圆56->44dp缩小" in s),
+    ("下拉行高57保留", ".heightIn(min = 57.dp) // [62v8] 下拉行高57dp同列表行" in s),
+    ("彩虹莫奈逻辑在位", "SeedCircle(selected = !isCustom, onClick = onMonetClick)" in s),
+    ("独立复位圆在位", "Icons.Filled.Refresh" in s),
+]
+failed = [n for n, ok in checks if not ok]
+for n, ok in checks:
+    print("[62v13] check", n, "ok" if ok else "FAIL")
+if failed:
+    print("[62v13] FAILED", failed); sys.exit(1)
+print("[62v13] all checks ok")
+PY62V13
+echo "[62v13] done"

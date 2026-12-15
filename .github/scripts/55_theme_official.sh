@@ -21,6 +21,10 @@
 # [55v8] 构建红修复：右侧胶囊行尾注释吃掉参数逗号（verticalAlignment 误入 Modifier 链），逗号移注释前。
 # [55v9] 默认种子改 HarBox 蓝（预设蓝 2196F3 单源引用）；存量莫奈开+旧默认红迁移到蓝，
 # 自定义来源自选的红不动。关莫奈落蓝、彩虹复位落蓝。
+# [55v10] 调色逻辑改和官方一样（2026-12-15 用户实机对照官方版定）：彩虹圆=
+# 莫奈动态取色（开莫奈即选中、点它只开莫奈不复位），复位独立 ↻ 圆；
+# 配色风格/色彩规范仅自定义配色时生效（副标题回官方文案、莫奈开禁用），
+# 莫奈开直用系统动态方案不再按风格/SPEC 重生成。默认种子仍 HarBox 蓝。
 set -e
 cd avbox
 python3 - <<'PYEOF'
@@ -1584,3 +1588,158 @@ PYEOF
 grep -F -q "val DefaultSeedArgb: Int = SeedBlueArgb" app/src/main/java/com/github/avbox/osc/ui/theme/ThemeConfig.kt || { echo "[55v9] 收尾缺蓝默认"; exit 1; }
 grep -F -q "LegacyDefaultSeedArgb" app/src/main/java/com/github/avbox/osc/ui/theme/AppThemeState.kt || { echo "[55v9] 收尾缺存量迁移"; exit 1; }
 echo "[55v9] done"
+
+# === 55 v10 (2026-12-15 用户实机对照官方版定) ===
+# 调色逻辑改和官方一样：官方图莫奈开时彩虹圆选中、预设色不选中，
+# 复位是独立 ↻ 圆，配色风格/色彩规范带“仅自定义配色时生效”副标题。
+# 旧逻辑（55v3/v6）彩虹=全复位（点它清模式/纯黑/风格）、下拉莫奈开
+# 常开且 resolveScheme 按系统种子+风格/SPEC 重生成，与官方不一致。
+# 改：彩虹=莫奈（选中=!isCustom，点只切 SYSTEM 保留其余设置）、
+# ↻ 独立复位（全默认，种子 HarBox 蓝）、下拉副标题回官方文案且
+# enabled=isCustom（SPEC 另叠加质感禁用）、resolveScheme 莫奈开
+# 直用系统动态方案（<12 无动态色仍回落种子 customScheme）。
+python3 - <<'PY55V10'
+import pathlib, sys
+def die(m): print("[55v10] ERROR " + m); sys.exit(1)
+def read(p):
+    f = pathlib.Path(p)
+    if not f.exists(): die("缺失文件 " + p)
+    return f.read_text(encoding="utf-8")
+def rep(s, old, new, label):
+    if new in s: return s
+    n = s.count(old)
+    if n != 1: die("%s 锚点异常（期望 1，实际 %d）" % (label, n))
+    return s.replace(old, new, 1)
+
+BASE = "app/src/main/java/com/github/avbox/osc/"
+PAGE = BASE + "ui/page/ThemeSettingsPage.kt"
+ATS = BASE + "ui/theme/AppThemeState.kt"
+page = read(PAGE); ats = read(ATS)
+if "[55v10]" in page:
+    if "[55v10]" not in ats: die("页面已标记但 AppThemeState 缺 [55v10]")
+    print("[55v10] 已应用，跳过"); sys.exit(0)
+
+s = page
+# Refresh import 回来（复位圆图标）
+s = rep(s, "import androidx.compose.material.icons.filled.KeyboardArrowDown\n",
+        "import androidx.compose.material.icons.filled.KeyboardArrowDown\nimport androidx.compose.material.icons.filled.Refresh // [55v10] 复位圆\n",
+        "Refresh import")
+# 调用点：isResetState 参数去掉，彩虹点击=只开莫奈
+s = rep(s, """                        isCustom = isCustom, // [55v3]
+                        isResetState = !isCustom && config.seedArgb == DefaultSeedArgb && // [55v3] 复位态
+                            config.style == DefaultPaletteStyle && config.spec == DefaultSpecVersion &&
+                            config.mode == ThemeMode.FOLLOW_SYSTEM && !config.pureBlack, // [55v6] 复位含模式/纯黑
+""",
+        """                        isCustom = isCustom, // [55v3]
+                        onMonetClick = { AppThemeState.source = ThemeSource.SYSTEM }, // [55v10] 彩虹=莫奈，只开莫奈不复位
+""", "彩虹莫奈调用点")
+s = rep(s, "                        onResetClick = { // [55v3] 复位=莫奈开+默认种子/风格/SPEC\n",
+        "                        onResetClick = { // [55v10] 独立复位圆：全默认（莫奈开+蓝种子/风格/SPEC/模式/纯黑）\n",
+        "复位注释")
+# 下拉：副标题回官方文案 + 仅自定义生效
+s = rep(s, """                        subtitle = "", // [55v3] 莫奈开也能调
+""",
+        """                        subtitle = stringResource(R.string.theme_custom_only_hint), // [55v10] 官方：仅自定义配色时生效
+""", "风格副标题")
+s = rep(s, "                        enabled = true, // [55v3]\n",
+        "                        enabled = isCustom, // [55v10] 官方：莫奈开禁用\n", "风格启用")
+s = rep(s, """                        subtitle = if (config.style is PaletteStyle.Cmf) {
+                            stringResource(R.string.theme_spec_cmf_hint)
+                        } else {
+                            ""
+                        },
+""",
+        """                        subtitle = if (config.style is PaletteStyle.Cmf) {
+                            stringResource(R.string.theme_spec_cmf_hint)
+                        } else {
+                            stringResource(R.string.theme_custom_only_hint) // [55v10] 官方副标题
+                        },
+""", "SPEC 副标题")
+s = rep(s, "                        enabled = config.style !is PaletteStyle.Cmf, // [55v6]\n",
+        "                        enabled = isCustom && config.style !is PaletteStyle.Cmf, // [55v10] 官方：莫奈开禁用，质感亦禁用\n",
+        "SPEC 启用")
+# SeedColorGrid 签名与彩虹圆
+s = rep(s, """    isCustom: Boolean, // [55v3]
+    isResetState: Boolean, // [55v3]
+""",
+        """    isCustom: Boolean, // [55v3]
+    onMonetClick: () -> Unit, // [55v10] 彩虹=莫奈
+""", "网格签名")
+s = rep(s, "                SeedCircle(selected = isResetState, onClick = onResetClick) { // [55v3] 彩虹=复位\n",
+        "                SeedCircle(selected = !isCustom, onClick = onMonetClick) { // [55v10] 彩虹=莫奈，莫奈开选中\n",
+        "彩虹圆")
+# 复位圆加回（+ 号之后，官方顺序：彩虹/预设/+/↻）
+s = rep(s, """        }
+        cells.chunked(6).forEach { rowCells ->""",
+        """            add {
+                SeedCircle(selected = false, onClick = onResetClick) { // [55v10] 独立复位圆
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+        }
+        cells.chunked(6).forEach { rowCells ->""", "复位圆")
+pathlib.Path(PAGE).write_text(s, encoding="utf-8")
+
+# AppThemeState：莫奈开直用系统动态方案，风格/SPEC 不再重生成
+a = ats
+a = rep(a, """    fun resolveScheme(context: Context, config: ThemeConfig, dark: Boolean): ColorScheme = when {
+        config.source == ThemeSource.CUSTOM -> customScheme(config.seedArgb, dark, config.style, config.spec) // [55v1]
+        // [55v6] 默认风格/SPEC 直用系统动态方案，与系统等价；改过才种子重生成
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            config.style == DefaultPaletteStyle && config.spec == DefaultSpecVersion ->
+            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        // [55v3] 莫奈开也走所选配色风格+色彩规范，切换立刻变色
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+            customScheme(systemSeedArgb(context, dark), dark, config.style, config.spec)
+        // [55v6] Android 12 以下无系统动态色：用已存种子走 customScheme，风格/SPEC 仍生效
+        else -> customScheme(config.seedArgb, dark, config.style, config.spec)
+    }""",
+        """    fun resolveScheme(context: Context, config: ThemeConfig, dark: Boolean): ColorScheme = when {
+        config.source == ThemeSource.CUSTOM -> customScheme(config.seedArgb, dark, config.style, config.spec) // [55v1]
+        // [55v10] 官方逻辑：莫奈开直用系统动态方案，配色风格/色彩规范仅自定义时生效
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        // [55v6] Android 12 以下无系统动态色：用已存种子走 customScheme
+        else -> customScheme(config.seedArgb, dark, config.style, config.spec)
+    }""", "resolveScheme 官方逻辑")
+# systemSeedArgb 已无调用方，删函数防死代码（toArgb 仍有他处使用则保留 import）
+start = a.find("    // [55v3] 莫奈种子色")
+end = a.find("    fun resolveScheme", start)
+if start < 0 or end < 0: die("systemSeedArgb 区间锚点异常")
+a = a[:start] + a[end:]
+if "toArgb()" not in a:
+    a = a.replace("import androidx.compose.ui.graphics.toArgb\n", "", 1)
+pathlib.Path(ATS).write_text(a, encoding="utf-8")
+
+s = read(PAGE); a = read(ATS)
+checks = [
+    ("彩虹选中=莫奈开", "SeedCircle(selected = !isCustom, onClick = onMonetClick)" in s),
+    ("彩虹只开莫奈", "onMonetClick = { AppThemeState.source = ThemeSource.SYSTEM }" in s),
+    ("无isResetState残留", "isResetState" not in s),
+    ("独立复位圆", "Icons.Filled.Refresh" in s and "onClick = onResetClick" in s),
+    ("Refresh import", "import androidx.compose.material.icons.filled.Refresh // [55v10]" in s),
+    ("副标题官方文案两处", s.count("theme_custom_only_hint") == 2),
+    ("风格仅自定义启用", "enabled = isCustom, // [55v10]" in s),
+    ("SPEC仅自定义启用", "enabled = isCustom && config.style !is PaletteStyle.Cmf" in s),
+    ("莫奈直用系统方案", "[55v10] 官方逻辑" in a and "systemSeedArgb" not in a),
+    ("自定义仍走风格SPEC", "customScheme(config.seedArgb, dark, config.style, config.spec)" in a),
+]
+failed = [n for n, ok in checks if not ok]
+for n, ok in checks: print("[55v10] check", n, "ok" if ok else "FAIL")
+if failed: die("自检失败 " + str(failed))
+print("[55v10] 调色逻辑官方对齐已落盘，自检 %d 项 ok" % len(checks))
+PY55V10
+grep -F -q "[55v10]" app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt || { echo "[55v10] 收尾缺页面标记"; exit 1; }
+grep -F -q "[55v10]" app/src/main/java/com/github/avbox/osc/ui/theme/AppThemeState.kt || { echo "[55v10] 收尾缺 AppThemeState 标记"; exit 1; }
+echo "[55v10] done"
