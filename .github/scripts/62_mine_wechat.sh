@@ -131,21 +131,24 @@ patch(GROUP, [
                 Icon(
                     painter = painterResource(iconRes),
                     contentDescription = null,
-                    tint = when (iconRes) { // [62v3] 图标按含义上色，只染图标本身
-                        R.drawable.ic_settings_api -> MaterialTheme.colorScheme.primary
-                        R.drawable.ic_settings_theme -> MaterialTheme.colorScheme.tertiary
-                        R.drawable.ic_settings_play -> MaterialTheme.colorScheme.error
-                        R.drawable.ic_settings_preference -> MaterialTheme.colorScheme.secondary
-                        R.drawable.ic_settings_receive -> MaterialTheme.colorScheme.primary
-                        R.drawable.ic_settings_send -> MaterialTheme.colorScheme.secondary
-                        R.drawable.ic_watch_room -> MaterialTheme.colorScheme.tertiary
-                        R.drawable.ic_settings_start -> MaterialTheme.colorScheme.primary
-                        R.drawable.ic_settings_history -> MaterialTheme.colorScheme.secondary
-                        R.drawable.ic_delete -> MaterialTheme.colorScheme.error
-                        R.drawable.ic_settings_doh -> MaterialTheme.colorScheme.secondary
-                        R.drawable.ic_settings_about -> MaterialTheme.colorScheme.primary
-                        R.drawable.ic_settings_github -> MaterialTheme.colorScheme.onSurface
+                    tint = run { // [62v3] 图标按含义上色，只染图标本身 [62v5] 语义固定色深浅两套
+                        val light = MaterialTheme.colorScheme.background.luminance() > 0.5f
+                        when (iconRes) {
+                        R.drawable.ic_settings_api -> if (light) Color(0xFF2563EB) else Color(0xFF60A5FA) // 配置蓝
+                        R.drawable.ic_settings_theme -> if (light) Color(0xFFC026D3) else Color(0xFFE879F9) // 主题粉紫
+                        R.drawable.ic_settings_play -> if (light) Color(0xFFDC2626) else Color(0xFFF87171) // 播放红
+                        R.drawable.ic_settings_preference -> if (light) Color(0xFF16A34A) else Color(0xFF4ADE80) // 偏好绿
+                        R.drawable.ic_settings_receive -> if (light) Color(0xFF0891B2) else Color(0xFF22D3EE) // 接收青
+                        R.drawable.ic_settings_send -> if (light) Color(0xFF7C3AED) else Color(0xFFA78BFA) // 发送紫
+                        R.drawable.ic_watch_room -> if (light) Color(0xFFEA580C) else Color(0xFFFB923C) // 一起看橙
+                        R.drawable.ic_settings_start -> if (light) Color(0xFF2563EB) else Color(0xFF60A5FA) // 启动蓝
+                        R.drawable.ic_settings_history -> if (light) Color(0xFFD97706) else Color(0xFFFBBF24) // 历史琥珀
+                        R.drawable.ic_delete -> if (light) Color(0xFFDC2626) else Color(0xFFF87171) // 清除红
+                        R.drawable.ic_settings_doh -> if (light) Color(0xFF0D9488) else Color(0xFF2DD4BF) // DOH 青绿
+                        R.drawable.ic_settings_about -> if (light) Color(0xFF2563EB) else Color(0xFF60A5FA) // 关于蓝
+                        R.drawable.ic_settings_github -> MaterialTheme.colorScheme.onSurface // GitHub 黑白
                         else -> MaterialTheme.colorScheme.primary
+                        }
                     },
                     modifier = Modifier.size(24.dp),
                 )
@@ -281,7 +284,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color // [62v5]
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance // [62v5]
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -375,7 +380,7 @@ internal fun AppInfoHeaderCard(versionName: String) {
             .coerceIn(0f, 1f)
     }
     val cutColor = scheme.surfaceContainer // [62v3] 切割线同页底
-    val ringColor = scheme.primary
+    val ringColor = if (scheme.background.luminance() > 0.5f) Color(0xFF2563EB) else Color(0xFF60A5FA) // [62v5] 进度环蓝
     val ringTrackColor = scheme.outlineVariant
 
     Box(
@@ -383,7 +388,10 @@ internal fun AppInfoHeaderCard(versionName: String) {
             .fillMaxWidth()
             .height(144.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(scheme.surfaceContainerLow),
+            .background(
+                if (scheme.background.luminance() > 0.5f) scheme.surfaceContainerLowest
+                else scheme.surfaceContainerHigh,
+            ), // [62v5] 顶卡去蓝底与列表白卡一致
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawLine(
@@ -547,7 +555,7 @@ grep -q "harbox_avatar_custom" avbox/app/src/main/java/com/github/avbox/osc/ui/p
 echo "[62v1] done"
 
 # === 62 v2 (2026-12-15 用户实机定) ===
-# 顶卡色调加深与主题一致（surfaceContainerLow 发白 -> primaryContainer，文字 onPrimaryContainer）；
+# 顶卡色调原加深 primaryContainer，[62v5] 用户实机定去蓝底改与列表一致白卡（见 v5 块）；
 # 斜切割线左移（0.47/0.37 -> 0.40/0.31，横线起点 0.42 -> 0.35），HarBox 名字不越切割线；
 # 列表观影统计行去掉，只留顶卡入口（一起看改 LAST 收圆角）。
 python3 - <<'PY62V2'
@@ -562,16 +570,12 @@ for p in (PAGE, CARD):
 # ---- 顶卡色调 + 切割线（卡文件每跑由 v1 heredoc 重写，故每跑都套）----
 t = CARD.read_text(encoding="utf-8")
 pairs = [
-    (".background(scheme.surfaceContainerLow),",
-     ".background(scheme.primaryContainer), // [62v2] 顶卡色调与主题一致"),
     ("start = Offset(size.width * 0.47f, 0f),",
      "start = Offset(size.width * 0.40f, 0f), // [62v2] 切割线左移，名字不越界"),
     ("end = Offset(size.width * 0.37f, size.height),",
      "end = Offset(size.width * 0.31f, size.height),"),
     ("start = Offset(size.width * 0.42f, size.height * 0.52f),",
      "start = Offset(size.width * 0.35f, size.height * 0.52f),"),
-    ("val ringTrackColor = scheme.outlineVariant",
-     "val ringTrackColor = scheme.onPrimaryContainer.copy(alpha = 0.25f) // [62v2]"),
 ]
 for old, new in pairs:
     if new in t:
@@ -580,14 +584,7 @@ for old, new in pairs:
     if n != 1:
         print(f"[62v2] card anchor count {n} != 1: {old[:60]!r}"); sys.exit(1)
     t = t.replace(old, new, 1)
-# 文字色随底色：标题 onSurface x2、副文 onSurfaceVariant x3
-if "color = scheme.onPrimaryContainer," not in t:
-    if t.count("color = scheme.onSurface,") != 2 or t.count("color = scheme.onSurfaceVariant,") != 3:
-        print("[62v2] card text color counts", t.count("color = scheme.onSurface,"),
-              t.count("color = scheme.onSurfaceVariant,")); sys.exit(1)
-    t = t.replace("color = scheme.onSurface,", "color = scheme.onPrimaryContainer, // [62v2]")
-    t = t.replace("color = scheme.onSurfaceVariant,",
-                  "color = scheme.onPrimaryContainer.copy(alpha = 0.75f), // [62v2]")
+# [62v5] 顶卡已去蓝底，文字保持 onSurface/onSurfaceVariant，不再变换
 CARD.write_text(t, encoding="utf-8")
 print("[62v2] card ok")
 
@@ -618,7 +615,7 @@ else:
     PAGE.write_text(t, encoding="utf-8")
     print("[62v2] page ok")
 PY62V2
-grep -q "primaryContainer), // \[62v2\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt
+grep -q "\[62v2\] 切割线左移" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt
 grep -q "\[62v2\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsPage.kt
 echo "[62v2] done"
 
@@ -660,3 +657,50 @@ else:
 PY62V4
 grep -q "\[62v4\] 标题右移配合斜分割线" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt
 echo "[62v4] done"
+
+# === 62 v5 (2026-12-15 用户实机定改) ===
+# ① 顶卡底部蓝色去掉：primaryContainer 蓝底 -> 与列表一致白卡
+#    （浅 surfaceContainerLowest / 深 surfaceContainerHigh），文字 onSurface、
+#    进度环改蓝、环轨道 outlineVariant；切割线同页底、标题右移 6dp 不动。
+# ② 列表小图标真上色按含义：主题 primary/secondary/tertiary 本身灰蓝染不出
+#    区别（实机除播放红外全灰），改语义固定色深浅两套只染图标无底座：
+#    配置/启动/关于蓝、主题粉紫、播放/清除红、偏好绿、接收青、发送紫、
+#    一起看橙、历史琥珀、DOH 青绿、GitHub 黑白。页面其余颜色全走主题 Token。
+# ③ 浅色协调：灰页底 + 顶卡/列表同白卡 + 彩色图标，对比度图标浅色套均 >3:1。
+python3 - <<'PY62V5'
+import pathlib, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+CARD = BASE / "ui/page/SettingsAppInfoCard.kt"
+GROUP = BASE / "ui/components/SettingsGroup.kt"
+PAGE = BASE / "ui/page/SettingsPage.kt"
+card = CARD.read_text(encoding="utf-8")
+group = GROUP.read_text(encoding="utf-8")
+page = PAGE.read_text(encoding="utf-8")
+checks = [
+    ("顶卡无蓝底 primaryContainer", "primaryContainer" not in card and "onPrimaryContainer" not in card),
+    ("顶卡白卡同列表", card.count("[62v5] 顶卡去蓝底与列表白卡一致") == 1
+     and "scheme.surfaceContainerLowest" in card and "scheme.surfaceContainerHigh" in card),
+    ("顶卡文字 onSurface", card.count("color = scheme.onSurface,") == 2
+     and card.count("color = scheme.onSurfaceVariant,") == 3),
+    ("进度环蓝", "[62v5] 进度环蓝" in card),
+    ("切割线同页底", "[62v3] 切割线同页底" in card),
+    ("标题右移6dp保留", "[62v4] 标题右移配合斜分割线" in card),
+    ("列表观影统计已去掉", page.count('title = "观影统计"') == 0),
+    ("图标语义色块", group.count("[62v5] 语义固定色深浅两套") == 1),
+]
+for icon, hexv in [("ic_settings_api","2563EB"),("ic_settings_theme","C026D3"),
+                   ("ic_settings_play","DC2626"),("ic_settings_preference","16A34A"),
+                   ("ic_settings_receive","0891B2"),("ic_settings_send","7C3AED"),
+                   ("ic_watch_room","EA580C"),("ic_settings_history","D97706"),
+                   ("ic_settings_doh","0D9488")]:
+    checks.append((f"图标 {icon} 上色 {hexv}",
+                   f"R.drawable.{icon} -> if (light) Color(0xFF{hexv})" in group))
+checks.append(("图标无旧灰蓝 tint", "ic_settings_api -> MaterialTheme.colorScheme.primary" not in group))
+failed = [name for name, ok in checks if not ok]
+for name, ok in checks:
+    print("[62v5] check", name, "ok" if ok else "FAIL")
+if failed:
+    print("[62v5] FAILED", failed); sys.exit(1)
+print("[62v5] all checks ok")
+PY62V5
+echo "[62v5] done"
