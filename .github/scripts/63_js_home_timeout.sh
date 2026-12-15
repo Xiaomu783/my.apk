@@ -1432,7 +1432,7 @@ python3 - "$PY_KT" <<'PYEOF'
 import sys
 path = sys.argv[1]
 s = open(path, encoding='utf-8').read()
-tokens = ['[63v4]', 'PyProxyInputStream', 'hasAttr("read")']
+tokens = ['[63v4]', 'PyProxyInputStream']  # [63v6] read 判定认 hasAttr 旧形/containsKey 新形，v6 统一修复
 if '[63v4]' in s:
     missing = [t for t in tokens if t not in s]
     if missing:
@@ -1469,7 +1469,7 @@ new = '''    // [63v4] proxy 第三格真串流：带 read 的对象（net.strea
                 if (key.toString() == "stream") return getStream(value, false)
             }
         }
-        if (o.hasAttr("read")) return PyProxyInputStream(o)
+        if (o.containsKey("read")) return PyProxyInputStream(o) // [63v6] Chaquopy PyObject 无 hasAttr，containsKey 即 hasattr 等价
         var content = o.toString()
         if (base64 && content.contains("base64,")) {
             content = RegexUtils.getPattern("base64,").split(content)[1]
@@ -2007,6 +2007,32 @@ if missing:
     print('[63] ERROR: PythonSpider.kt 后验缺 %r' % missing, file=sys.stderr)
     sys.exit(1)
 print('[63v5] PythonSpider.kt 攒块已应用')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+PYEOF
+
+# --- [63v6] 构建红修复：PyObject.hasAttr 不存在 ---
+# CI 真实日志 PythonSpider.kt:202 Unresolved reference 'hasAttr'。
+# Chaquopy PyObject 的 hasattr 等价方法是 containsKey（Map 接口），
+# v4 生成代码误用了 Python 风格 hasAttr。新鲜树 v4 已直接生成
+# containsKey，本块只修复 v4/v5 已应用树的旧行；两形皆无或多处
+# 出现即部分应用态，exit 1 大声失败。
+python3 - "$PY_KT" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+old = 'if (o.hasAttr("read")) return PyProxyInputStream(o)'
+new = 'if (o.containsKey("read")) return PyProxyInputStream(o) // [63v6] Chaquopy PyObject 无 hasAttr，containsKey 即 hasattr 等价'
+if s.count(old) == 1 and 'containsKey("read")' not in s:
+    s = s.replace(old, new)
+    print('[63v6] PythonSpider.kt hasAttr->containsKey 已修复')
+elif old not in s and s.count('containsKey("read")') == 1:
+    print('[63v6] PythonSpider.kt containsKey 已应用，跳过')
+else:
+    print('[63] ERROR: PythonSpider.kt read 判定旧形 %d 处/新形 %d 处，应为其一恰 1 处' % (s.count(old), s.count('containsKey("read")')), file=sys.stderr)
+    sys.exit(1)
+if '.hasAttr(' in s:
+    print('[63] ERROR: PythonSpider.kt 仍残留 .hasAttr(', file=sys.stderr)
+    sys.exit(1)
 open(path, 'w', encoding='utf-8', newline='\n').write(s)
 PYEOF
 
