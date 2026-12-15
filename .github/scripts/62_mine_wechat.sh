@@ -3,6 +3,7 @@
 # 头像自定义更换（选图存应用私有目录）+微信式列表（两边留空12dp白卡/圆角16dp同大卡/灰间隔/分割线左缩进/
 # 无副标题/彩色图标无底座/标题17sp常规/右小箭头）。只在“我的”页开启 wechat 参数，
 # [62v7] 二级页同规范：组件默认即紧凑规格（见 v7 块），wechat 参数只管我的页
+# [62v9] 卡色单源 settingsCardColor()：设置页/二级页/顶卡共用（见 v9 块）。
 # 去副标题/去分组标题/两边留空12dp。颜色全走 MaterialTheme.colorScheme Token。
 # 起始记录/回退点：HEAD 7e4674db（49v96）。不喜欢回退=删 build.yml 里 62 调用行即恢复，
 # 或 revert 本版提交；自定义头像文件留私有目录不显示、不影响数据。
@@ -43,7 +44,15 @@ patch(GROUP, [
     modifier: Modifier = Modifier,
     color: Color? = null,
     shape: Shape? = null,""",
-     """fun SettingsCard(
+     """fun settingsCardColor(): Color = // [62v9] 卡色单源：设置页/二级页/顶卡共用这一处
+    if (MaterialTheme.colorScheme.background.luminance() > 0.5f) {
+        MaterialTheme.colorScheme.surfaceContainerLowest // 浅色白卡
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh // 深色高一档
+    }
+
+@Composable
+fun SettingsCard(
     position: SettingsCardPosition,
     modifier: Modifier = Modifier,
     color: Color? = null,
@@ -66,11 +75,7 @@ patch(GROUP, [
             SettingsCardPosition.LAST ->
                 RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp)
         },
-        color = color ?: if (MaterialTheme.colorScheme.background.luminance() > 0.5f) {
-            MaterialTheme.colorScheme.surfaceContainerLowest
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        }, // [62v3] 页底压一档、列表白卡 [62v7] 二级页同白卡
+        color = color ?: settingsCardColor(), // [62v3] 页底压一档、列表白卡 [62v7] 二级页同白卡 [62v9] 单源
     ) {
         Column {
             content()
@@ -282,6 +287,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.avbox.osc.R
 import com.github.avbox.osc.ui.WatchStatsActivity
+import com.github.avbox.osc.ui.components.settingsCardColor // [62v9] 卡色单源
 import com.github.avbox.osc.util.WatchStats
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -374,10 +380,7 @@ internal fun AppInfoHeaderCard(versionName: String) {
             .fillMaxWidth()
             .height(144.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(
-                if (scheme.background.luminance() > 0.5f) scheme.surfaceContainerLowest
-                else scheme.surfaceContainerHigh,
-            ), // [62v5] 顶卡去蓝底与列表白卡一致
+            .background(settingsCardColor()), // [62v5] 顶卡去蓝底与列表白卡一致 [62v9] 单源
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawLine(
@@ -665,7 +668,8 @@ page = PAGE.read_text(encoding="utf-8")
 checks = [
     ("顶卡无蓝底 primaryContainer", "primaryContainer" not in card and "onPrimaryContainer" not in card),
     ("顶卡白卡同列表", card.count("[62v5] 顶卡去蓝底与列表白卡一致") == 1
-     and "scheme.surfaceContainerLowest" in card and "scheme.surfaceContainerHigh" in card),
+     and ("settingsCardColor()" in card
+          or ("scheme.surfaceContainerLowest" in card and "scheme.surfaceContainerHigh" in card))),
     ("顶卡文字 onSurface", card.count("color = scheme.onSurface,") == 2
      and card.count("color = scheme.onSurfaceVariant,") == 3),
     ("进度环蓝", "[62v5] 进度环蓝" in card),
@@ -1014,3 +1018,66 @@ if failed:
 print("[62v8] all checks ok")
 PY62V8
 echo "[62v8] done"
+
+# === 62 v9 (2026-12-15 用户实机定) ===
+# 设置页和二级页卡片里面颜色统一、单源：用户截图里我的页卡深、主题页卡灰，
+# 根源是旧版二级页走主体 cardContainer、我的页走 surfaceContainerHigh 两套色
+# （v7 已把 SettingsCard 默认改同色，但表达式在列表卡/顶卡两处各写一份，
+# 改一处漏一处还会再分家）。本版收成单源 settingsCardColor() 一处定义
+# （浅 surfaceContainerLowest 白卡 / 深 surfaceContainerHigh，改在 v1 块内保幂等）：
+# SettingsCard 默认（我的页+主题/播放/偏好/配置/关于等全部二级页）和顶卡共用；
+# 删 SettingsGroup 里已无引用的 cardContainer 死 import，防以后误用回旧色。
+# 卡内嵌面不动：输入框底 surfaceContainer（同页底、与卡面拉开一档才看得见框）、
+# 滑杆值小牌 surfaceVariant（组件与主题页同 Token），本就一致。
+python3 - <<'PY62V9'
+import pathlib, re, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+GROUP = BASE / "ui/components/SettingsGroup.kt"
+CARD = BASE / "ui/page/SettingsAppInfoCard.kt"
+for p in (GROUP, CARD):
+    if not p.is_file():
+        print("[62v9] missing", p); sys.exit(1)
+t = GROUP.read_text(encoding="utf-8")
+imp = "import com.github.avbox.osc.ui.theme.cardContainer\n"
+if imp in t:
+    if t.count("cardContainer") != 1:
+        print("[62v9] cardContainer still used, count", t.count("cardContainer")); sys.exit(1)
+    GROUP.write_text(t.replace(imp, "", 1), encoding="utf-8")
+    print("[62v9] dead cardContainer import removed")
+elif "cardContainer" not in t:
+    print("[62v9] import already gone")
+else:
+    print("[62v9] cardContainer used without import line"); sys.exit(1)
+
+group = GROUP.read_text(encoding="utf-8")
+card = CARD.read_text(encoding="utf-8")
+checks = [
+    ("单源函数只定义一处", group.count("fun settingsCardColor(): Color") == 1),
+    ("浅色白卡Token只在单源内", group.count("surfaceContainerLowest") == 1),
+    ("深色卡Token只在单源内", group.count("surfaceContainerHigh") == 1),
+    ("SettingsCard默认走单源", group.count("color = color ?: settingsCardColor()") == 1),
+    ("顶卡走单源", "import com.github.avbox.osc.ui.components.settingsCardColor" in card
+     and ".background(settingsCardColor())" in card),
+    ("顶卡无自写卡色表达式", "surfaceContainerLowest" not in card
+     and "surfaceContainerHigh" not in card and "primaryContainer" not in card),
+    ("组件无旧卡色cardContainer", "cardContainer" not in group),
+    ("输入框内嵌面保留同页底", group.count("color = MaterialTheme.colorScheme.surfaceContainer,") == 1),
+]
+for name in ("SettingsPage.kt", "ThemeSettingsPage.kt",
+             "PlaySettingsPage.kt", "PreferenceSettingsPage.kt"):
+    p = BASE / "ui/page" / name
+    if not p.is_file():
+        print("[62v9] missing", p); sys.exit(1)
+    s = p.read_text(encoding="utf-8")
+    checks.append((name + " 无旧卡色", "cardContainer" not in s))
+    checks.append((name + " 卡不显式传色绕过单源",
+                   re.search(r"SettingsCard\([^)]*color\s*=", s) is None))
+    checks.append((name + " 用共用SettingsCard", "SettingsCard(SettingsCardPosition." in s))
+failed = [name for name, ok in checks if not ok]
+for name, ok in checks:
+    print("[62v9] check", name, "ok" if ok else "FAIL")
+if failed:
+    print("[62v9] FAILED", failed); sys.exit(1)
+print("[62v9] all checks ok")
+PY62V9
+echo "[62v9] done"
