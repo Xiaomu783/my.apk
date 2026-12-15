@@ -1,5 +1,5 @@
 #!/bin/bash
-# [63] JS/Py 源首页超时 30 秒 + Python FongMi 接口兼容层 + self.net 共用 OkHttp（用户 2026-12-15 定“修/补”）
+# [63] JS/Py 源首页超时 30 秒 + Python FongMi 接口兼容层 + self.net 共用 OkHttp + 网络层三件（播放专用池/30 秒/py 桥攒块，用户 2026-12-15 定“修/补”）
 #
 # 问题：JS 豆瓣源（蝴蝶全量独享专线）在 FongMi 能看、HarBox 首页“加载失败”。
 # 根因：该源 init 同步连发多次请求填筛选，home 本身不联网；HarBox 首页
@@ -1586,6 +1586,427 @@ if s.count(old) != 1:
     sys.exit(1)
 s = s.replace(old, new)
 print('[63v4] RemoteServer.kt 已应用')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+PYEOF
+
+# --- [63v5] 网络层三件：播放专用连接池隔离 + 播放超时 30 秒 + py 桥攒块 ---
+# 审计结论（用户 2026-12-15 定修三件，不影响爬虫/图片/JS）：
+# 1) ItvClient 由 defaultClient.newBuilder() 派生，与爬虫/图片/JS/py
+#    共用连接池与 Dispatcher（maxRequestsPerHost=10 一起挤），FongMi
+#    player 独立池。修：播放独占 ConnectionPool + Dispatcher 单例。
+# 2) 播放 client 继承共用 client 的 connect/read/write 10 秒，FongMi
+#    30 秒。修：ItvClient 与 MediaSources 回落 client 均 30 秒；
+#    default/noRedirect（爬虫/JS/py/图片/弹幕/字幕）超时一律不动。
+# 3) py 桥每块 base64+JSON+多拷贝且不攒块：NanoHTTPD 小读（约 8KB）
+#    一路穿到桥，每 8KB 一次跨语言调用+base64+JSON，_ProxyStream4
+#    还用 bytes +=/切片反复拷贝整缓冲。修：桥首读阻塞、其后只填
+#    已到达数据攒到 256KB（不为凑满等下一包，直播不加延迟），
+#    reader 内缓冲切片服务小读，proxy 流整块持有+偏移，Kotlin 侧
+#    一次向 Python 要 256KB。base64+JSON 仍在，但每 256KB 一次。
+# 落点评估：63 已是 build.yml 末位网络层脚本（JS/py 超时、py 兼容层、
+# 共用 OkHttp、真串流都在此），播放池同属网络层，按同类改原脚本加
+# v5，不新建设号；63 之后无其他脚本，不存在下游锚点被改坏。
+HTTP_CLIENTS="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/net/HttpClients.kt"
+MEDIA_SOURCES="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/player/engine/MediaSources.kt"
+[ -f "$HTTP_CLIENTS" ] || die "缺文件：$HTTP_CLIENTS"
+[ -f "$MEDIA_SOURCES" ] || die "缺文件：$MEDIA_SOURCES"
+
+python3 - "$HTTP_CLIENTS" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v5]', 'playerConnectionPool', 'playerDispatcher',
+          'connectTimeout(PLAYER_TIMEOUT_SECONDS', 'readTimeout(PLAYER_TIMEOUT_SECONDS',
+          'writeTimeout(PLAYER_TIMEOUT_SECONDS']
+if '[63v5]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: HttpClients.kt 已有 [63v5] 标记但缺 %r，部分应用态' % missing, file=sys.stderr)
+        sys.exit(1)
+    print('[63v5] HttpClients.kt 播放专用池已应用，跳过')
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+    sys.exit(0)
+old = 'import okhttp3.Cache\n'
+new = 'import okhttp3.Cache\nimport okhttp3.ConnectionPool\nimport okhttp3.Dispatcher\n'
+if s.count(old) != 1:
+    print('[63] ERROR: HttpClients.kt import 锚点出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '    const val DEFAULT_MILLISECONDS = 10000L\n'
+new = '''    const val DEFAULT_MILLISECONDS = 10000L
+
+    // [63v5] 播放专用连接池/Dispatcher/超时（FongMi player 独立池口径）：
+    // ItvClient 原由 defaultClient.newBuilder() 派生，共享连接池与
+    // Dispatcher，播放分片与爬虫/图片/JS 请求互相挤占；且继承共用
+    // client 的 10 秒超时。现播放独占池与 Dispatcher，connect/read/
+    // write 30 秒；default/noRedirect 一律不动。池与 Dispatcher 做
+    // 单例复用，init 重跑不丢暖连接、不泄漏旧池。
+    private const val PLAYER_TIMEOUT_SECONDS = 30L
+
+    private val playerConnectionPool: ConnectionPool by lazy {
+        ConnectionPool(16, 5, TimeUnit.MINUTES)
+    }
+
+    private val playerDispatcher: Dispatcher by lazy {
+        Dispatcher().apply {
+            maxRequests = 32
+            maxRequestsPerHost = 16
+        }
+    }
+'''
+if s.count(old) != 1:
+    print('[63] ERROR: HttpClients.kt DEFAULT_MILLISECONDS 锚点出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '''        builder.retryOnConnectionFailure(true)
+        builder.followRedirects(true)
+        builder.followSslRedirects(true)
+'''
+new = '''        builder.retryOnConnectionFailure(true)
+        builder.followRedirects(true)
+        builder.followSslRedirects(true)
+        builder.connectionPool(playerConnectionPool)
+        builder.dispatcher(playerDispatcher)
+        builder.connectTimeout(PLAYER_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        builder.readTimeout(PLAYER_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        builder.writeTimeout(PLAYER_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+'''
+if s.count(old) != 1:
+    print('[63] ERROR: HttpClients.kt initExoOkHttpClient 锚点出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+missing = [t for t in tokens if t not in s]
+if missing:
+    print('[63] ERROR: HttpClients.kt 后验缺 %r' % missing, file=sys.stderr)
+    sys.exit(1)
+print('[63v5] HttpClients.kt 播放专用池已应用')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+PYEOF
+
+python3 - "$MEDIA_SOURCES" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v5]', 'connectTimeout(30, TimeUnit.SECONDS)',
+          'readTimeout(30, TimeUnit.SECONDS)', 'writeTimeout(30, TimeUnit.SECONDS)']
+if '[63v5]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: MediaSources.kt 已有 [63v5] 标记但缺 %r，部分应用态' % missing, file=sys.stderr)
+        sys.exit(1)
+    print('[63v5] MediaSources.kt 回落 client 已应用，跳过')
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+    sys.exit(0)
+old = 'import java.util.concurrent.atomic.AtomicBoolean\n'
+new = 'import java.util.concurrent.TimeUnit\nimport java.util.concurrent.atomic.AtomicBoolean\n'
+if s.count(old) != 1:
+    print('[63] ERROR: MediaSources.kt import 锚点出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '            val INSTANCE: OkHttpClient = OkHttpClient.Builder().build()\n'
+new = '''            // [63v5] ItvClient 未就绪时的播放回落 client 同步 30 秒超时
+            // （自身 Builder 本就独占连接池/Dispatcher，不与共用池挤）。
+            val INSTANCE: OkHttpClient = OkHttpClient.Builder()
+                .connectTimeout(30, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
+                .build()
+'''
+if s.count(old) != 1:
+    print('[63] ERROR: MediaSources.kt FallbackClient 锚点出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+missing = [t for t in tokens if t not in s]
+if missing:
+    print('[63] ERROR: MediaSources.kt 后验缺 %r' % missing, file=sys.stderr)
+    sys.exit(1)
+print('[63v5] MediaSources.kt 回落 client 已应用')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+PYEOF
+
+python3 - "$PY_NET_KT" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v5]', 'input.available()', 'Base64.encodeToString(buffer, 0, read']
+if '[63v5]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: PyNetBridge.kt 已有 [63v5] 标记但缺 %r，部分应用态' % missing, file=sys.stderr)
+        sys.exit(1)
+    print('[63v5] PyNetBridge.kt 攒块已应用，跳过')
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+    sys.exit(0)
+if '[63v3]' not in s:
+    print('[63] ERROR: PyNetBridge.kt 缺 [63v3]，v5 无从叠加', file=sys.stderr)
+    sys.exit(1)
+old = '''            val input: InputStream = response.body.byteStream()
+            val buffer = ByteArray(if (size > 0) size else 65536)
+            val read = input.read(buffer)
+            if (read < 0) {
+                closeStream(id)
+                JSONObject().put("dataBase64", "").put("eof", true).put("error", "").toString()
+            } else {
+                val chunk = if (read == buffer.size) buffer else buffer.copyOf(read)
+                JSONObject()
+                    .put("dataBase64", Base64.encodeToString(chunk, Base64.NO_WRAP))
+                    .put("eof", false).put("error", "").toString()
+            }
+'''
+new = '''            // [63v5] 攒块：首读阻塞等数据，其后只把已到达（available>0）
+            // 的数据继续填满本块，不为凑满而等下一包，直播不加延迟；
+            // 块放大到至少 256KB，base64+JSON+跨语言调用次数随之大降。
+            // 返回块可大于 size，唯一调用方 spider.py reader 内缓冲切片。
+            // encodeToString 带 offset/len，省掉 copyOf 一次拷贝。
+            val input: InputStream = response.body.byteStream()
+            val capacity = maxOf(if (size > 0) size else 65536, 262144)
+            val buffer = ByteArray(capacity)
+            var read = input.read(buffer)
+            if (read == 0) read = input.read(buffer)
+            if (read < 0) {
+                closeStream(id)
+                JSONObject().put("dataBase64", "").put("eof", true).put("error", "").toString()
+            } else {
+                while (read < capacity) {
+                    val ready = try {
+                        input.available()
+                    } catch (ignored: Exception) {
+                        0
+                    }
+                    if (ready <= 0) break
+                    val more = input.read(buffer, read, minOf(ready, capacity - read))
+                    if (more <= 0) break
+                    read += more
+                }
+                JSONObject()
+                    .put("dataBase64", Base64.encodeToString(buffer, 0, read, Base64.NO_WRAP))
+                    .put("eof", false).put("error", "").toString()
+            }
+'''
+if s.count(old) != 1:
+    print('[63] ERROR: PyNetBridge.kt readStream 锚点出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+missing = [t for t in tokens if t not in s]
+if missing:
+    print('[63] ERROR: PyNetBridge.kt 后验缺 %r' % missing, file=sys.stderr)
+    sys.exit(1)
+print('[63v5] PyNetBridge.kt 攒块已应用')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+PYEOF
+
+python3 - "$PY_SPIDER" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+addition = '''
+
+# [63v5] py 桥攒块减拷贝：reader 内缓冲一次向桥要 256KB，小读从
+# 缓冲切片给（桥调用/base64/JSON 次数大降）；缓冲空才向桥拉、拉到
+# 多少给多少不凑满等待，直播不加延迟。proxy 流整块持有+偏移切片，
+# 不再 bytes += 反复拷贝整缓冲。语义与 v4 一致：read 可短读、
+# EOF 返回 None、close 透传、dict 取法不变。
+_BRIDGE_CHUNK5 = 262144
+
+
+def _stream_reader_read5(self, size=65536):
+    size = int(size) if size else 65536
+    buf = getattr(self, '_buf5', None)
+    if buf is None:
+        buf = self._buf5 = bytearray()
+        self._pos5 = 0
+        self._eof5 = False
+    while self._pos5 >= len(buf) and not self._eof5:
+        if not self._id:
+            self._eof5 = True
+            break
+        fetch = min(max(size, _BRIDGE_CHUNK5), 1048576)
+        result = json.loads(str(_PyNetBridge.readStream(self._id, fetch)))
+        if result.get('error'):
+            self._id = ''
+            self._eof5 = True
+            raise Exception(result['error'])
+        data = result.get('dataBase64') or ''
+        if data:
+            del buf[:]
+            self._pos5 = 0
+            buf += _b64.b64decode(data)
+        if result.get('eof'):
+            self._id = ''
+            self._eof5 = True
+        elif not data:
+            break
+    if self._pos5 >= len(buf):
+        return None
+    end = min(len(buf), self._pos5 + size)
+    chunk = bytes(buf[self._pos5:end])
+    self._pos5 = end
+    if self._pos5 >= len(buf):
+        del buf[:]
+        self._pos5 = 0
+    return chunk
+
+
+def _stream_reader_close5(self):
+    buf = getattr(self, '_buf5', None)
+    if buf is not None:
+        del buf[:]
+        self._pos5 = 0
+        self._eof5 = True
+    if self._id:
+        try:
+            _PyNetBridge.closeStream(self._id)
+        except Exception:
+            pass
+        self._id = ''
+
+
+_StreamReader3.read = _stream_reader_read5
+_StreamReader3.close = _stream_reader_close5
+
+
+class _ProxyStream5:
+    def __init__(self, reader=None, iterator=None, code=200, content_type='', headers=None):
+        self._reader = reader
+        self._iterator = iterator
+        self._chunk = b''
+        self._pos = 0
+        self._closed = False
+        self.code = getattr(reader, 'code', code) if reader is not None else code
+        self.contentType = getattr(reader, 'contentType', content_type) if reader is not None else content_type
+        self.headers = getattr(reader, 'headers', headers) if reader is not None else (headers or {})
+
+    def __getitem__(self, key):
+        if key == 'stream':
+            return self
+        if key == 'code':
+            return self.code
+        if key == 'contentType':
+            return self.contentType
+        if key == 'headers':
+            return self.headers
+        raise KeyError(key)
+
+    def _pull(self):
+        while True:
+            if self._reader is not None:
+                chunk = self._reader.read(_BRIDGE_CHUNK5)
+            elif self._iterator is not None:
+                try:
+                    chunk = next(self._iterator)
+                except StopIteration:
+                    chunk = None
+            else:
+                chunk = None
+            if chunk is None:
+                return False
+            if isinstance(chunk, str):
+                chunk = chunk.encode('utf-8')
+            elif not isinstance(chunk, bytes):
+                chunk = bytes(chunk)
+            if chunk:
+                self._chunk = chunk
+                self._pos = 0
+                return True
+
+    def read(self, size=65536):
+        if self._closed:
+            return None
+        size = int(size) if size else 65536
+        while self._pos >= len(self._chunk):
+            if not self._pull():
+                return None
+        end = min(len(self._chunk), self._pos + size)
+        chunk = self._chunk[self._pos:end]
+        self._pos = end
+        if self._pos >= len(self._chunk):
+            self._chunk = b''
+            self._pos = 0
+        return chunk
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        if self._reader is not None:
+            try:
+                self._reader.close()
+            except Exception:
+                pass
+        close = getattr(self._iterator, 'close', None)
+        if close is not None:
+            try:
+                close()
+            except Exception:
+                pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+
+
+_ProxyStream4 = _ProxyStream5
+'''
+tokens = ['[63v5] py 桥攒块减拷贝', '_BRIDGE_CHUNK5 = 262144',
+          '_StreamReader3.read = _stream_reader_read5', '_ProxyStream4 = _ProxyStream5']
+if '[63v5] py 桥攒块减拷贝' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: spider.py 已有 [63v5] 标记但缺 %r，部分应用态' % missing, file=sys.stderr)
+        sys.exit(1)
+    print('[63v5] spider.py 攒块已应用，跳过')
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+    sys.exit(0)
+if '[63v4] net.stream 真串流' not in s:
+    print('[63] ERROR: spider.py 缺 [63v4]，v5 无从叠加', file=sys.stderr)
+    sys.exit(1)
+if 'class _StreamReader3' not in s or 'class _ProxyStream4' not in s:
+    print('[63] ERROR: spider.py 缺 _StreamReader3/_ProxyStream4，v5 无从叠加', file=sys.stderr)
+    sys.exit(1)
+s = s.rstrip('\n') + '\n' + addition
+missing = [t for t in tokens if t not in s]
+if missing:
+    print('[63] ERROR: spider.py 后验缺 %r' % missing, file=sys.stderr)
+    sys.exit(1)
+print('[63v5] spider.py 攒块已应用')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+PYEOF
+
+python3 - "$PY_KT" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v5]', 'stream.callAttr("read", maxOf(len, 262144))']
+if '[63v5]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: PythonSpider.kt 已有 [63v5] 标记但缺 %r，部分应用态' % missing, file=sys.stderr)
+        sys.exit(1)
+    print('[63v5] PythonSpider.kt 攒块已应用，跳过')
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+    sys.exit(0)
+if '[63v4]' not in s:
+    print('[63] ERROR: PythonSpider.kt 缺 [63v4]，v5 无从叠加', file=sys.stderr)
+    sys.exit(1)
+old = '''                val chunk = try {
+                    stream.callAttr("read", len)
+'''
+new = '''                val chunk = try {
+                    // [63v5] 一次向 Python 要 256KB 攒块，pending 缓冲
+                    // 服务 NanoHTTPD 小读，跨语言调用次数大降。
+                    stream.callAttr("read", maxOf(len, 262144))
+'''
+if s.count(old) != 1:
+    print('[63] ERROR: PythonSpider.kt PyProxyInputStream 锚点出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+missing = [t for t in tokens if t not in s]
+if missing:
+    print('[63] ERROR: PythonSpider.kt 后验缺 %r' % missing, file=sys.stderr)
+    sys.exit(1)
+print('[63v5] PythonSpider.kt 攒块已应用')
 open(path, 'w', encoding='utf-8', newline='\n').write(s)
 PYEOF
 
