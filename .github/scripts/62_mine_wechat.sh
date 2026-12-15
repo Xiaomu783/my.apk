@@ -15,6 +15,8 @@
 # [62v16] 真模糊：柔光层 layerBackdrop 录制，卡片 drawBackdrop+blur 采样
 # [62v17] 对照效果图加强：五色 mesh 柔光+对角高光/增饱和/蓝灰影/圆角26·30。
 # [62v18] 分割线恢复照图+外框描边，卡片UI压小（行52/图标30/顶卡136）。
+# [62v19] 二级页同iOS风：柔光抽单源MochiGlowBackdrop我的页+主题/播放/偏好共用，
+# 组件门控去wechat同规格（玻璃卡/圆角24/行52/图标块30/标题16），关开关原样。
 # （主体 kyant backdrop 同底栏/顶栏玻璃），安卓12+ 真模糊、以下半透明降级。
 # 去副标题/去分组标题/两边留空12dp。颜色全走 MaterialTheme.colorScheme Token。
 # 起始记录/回退点：HEAD 7e4674db（49v96）。不喜欢回退=删 build.yml 里 62 调用行即恢复，
@@ -22,10 +24,10 @@
 # 必须排在 61 之后最后跑（57/59/61 往设置页加的行一并微信化）。
 set -e
 cd "$(dirname "$0")/../.."
-# [62v18] 已全量应用则幂等跳过（旧块锚点已被 v18 改形，重套会回滚）
-if grep -q "\[62v18\]" avbox/app/src/main/java/com/github/avbox/osc/ui/components/SettingsGroup.kt \
-   && grep -q "\[62v18\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt; then
-  echo "[62v18] already applied, skip"
+# [62v19] 已全量应用则幂等跳过（旧块锚点已被 v19 改形，重套会回滚）
+if grep -q "\[62v19\]" avbox/app/src/main/java/com/github/avbox/osc/ui/components/SettingsGroup.kt \
+   && grep -q "\[62v19\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt; then
+  echo "[62v19] already applied, skip"
   exit 0
 fi
 python3 - <<'PY62'
@@ -2587,3 +2589,284 @@ if failed:
 print("[62v18] all checks ok")
 PY62V18
 echo "[62v18] done"
+
+# === 62 v19 (2026-12-15 用户定这一版可以，继续处理各二级页面) ===
+# 二级页跟我的页 iOS风规范不脱节：柔光底抽单源 MochiGlowBackdrop
+# （五色 mesh/底渐变/backdrop 录制只此一处，我的页与主题/播放/偏好
+# 三二级页共用，改一处全跟）；组件门控去 wechat 只认 iOS风开关
+# （卡玻璃/圆角24/外框描边/分割线照图/行52/图标块30/标题16 全同
+# 我的页规格）；开关行52、单选标题16 同步；关开关全原样。
+python3 - <<'PY62V19'
+import pathlib, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+GROUP = BASE / "ui/components/SettingsGroup.kt"
+PAGE = BASE / "ui/page/SettingsPage.kt"
+THEME = BASE / "ui/page/ThemeSettingsPage.kt"
+PLAY = BASE / "ui/page/PlaySettingsPage.kt"
+PREF = BASE / "ui/page/PreferenceSettingsPage.kt"
+for p in (GROUP, PAGE, THEME, PLAY, PREF):
+    if not p.is_file():
+        print("[62v19] missing", p); sys.exit(1)
+
+def apply(path, pairs, label):
+    t = path.read_text(encoding="utf-8")
+    for old, new in pairs:
+        if new and new in t:
+            continue
+        n = t.count(old)
+        if n != 1:
+            print(f"[62v19] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
+        t = t.replace(old, new, 1)
+    path.write_text(t, encoding="utf-8")
+    print("[62v19]", label, "ok")
+
+# ---- 单源柔光 + 组件门控去 wechat（二级页同我的页规格）----
+apply(GROUP, [
+    ("import androidx.compose.foundation.BorderStroke // [62v15]\n",
+     "import androidx.compose.foundation.BorderStroke // [62v15]\n"
+     "import androidx.compose.foundation.Canvas // [62v19] 单源柔光层\n"),
+    ("import androidx.compose.runtime.Composable\n",
+     "import androidx.compose.runtime.Composable\n"
+     "import androidx.compose.runtime.CompositionLocalProvider // [62v19] 单源 backdrop\n"),
+    ("import com.kyant.backdrop.backdrops.LayerBackdrop // [62v16] 真模糊\n",
+     "import com.kyant.backdrop.backdrops.LayerBackdrop // [62v16] 真模糊\n"
+     "import com.kyant.backdrop.backdrops.layerBackdrop // [62v19] 单源柔光录制\n"
+     "import com.kyant.backdrop.backdrops.rememberLayerBackdrop // [62v19]\n"),
+    # 单源柔光：我的页与各二级页共用这一处，规范不脱节
+    ("""// [62v16] 我的页柔光层 backdrop：SettingsPage 录制柔光底，卡片采样真模糊
+val LocalMochiBackdrop = compositionLocalOf<LayerBackdrop?> { null }
+""",
+     """// [62v16] 柔光层 backdrop：录制柔光底，卡片采样真模糊
+val LocalMochiBackdrop = compositionLocalOf<LayerBackdrop?> { null }
+
+// [62v19] iOS风柔光单源：我的页与各二级页共用，五色 mesh/底渐变只此一处
+@Composable
+fun MochiGlowBackdrop(content: @Composable () -> Unit) {
+    if (!LiquidGlassState.iosStyleEnabled) {
+        content()
+        return
+    }
+    val mochiLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val mochiBackdrop = rememberLayerBackdrop()
+    CompositionLocalProvider(LocalMochiBackdrop provides mochiBackdrop) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .layerBackdrop(mochiBackdrop),
+            ) {
+                // [62v17] 对照效果图五色 mesh 柔光：底渐变+蓝/粉/青/紫/橙五团
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = if (mochiLight) {
+                            listOf(Color(0xFFE2ECFF), Color(0xFFF6E4ED))
+                        } else {
+                            listOf(Color(0xFF0E1022), Color(0xFF181630))
+                        },
+                    ),
+                )
+                fun mochiGlow(cx: Float, cy: Float, r: Float, light: Color, dark: Color) {
+                    val center = Offset(size.width * cx, size.height * cy)
+                    val radius = size.width * r
+                    val base = if (mochiLight) light else dark
+                    val peak = if (mochiLight) 0.50f else 0.55f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0f to base.copy(alpha = peak),
+                                0.55f to base.copy(alpha = peak * 0.56f),
+                                1f to Color.Transparent,
+                            ),
+                            center = center,
+                            radius = radius,
+                        ),
+                        radius = radius,
+                        center = center,
+                    )
+                }
+                mochiGlow(0.11f, 0.11f, 0.56f, Color(0xFF5A96FF), Color(0xFF1E50C8)) // [62v17] 蓝
+                mochiGlow(0.91f, 0.22f, 0.58f, Color(0xFFFF96C8), Color(0xFF963282)) // [62v17] 粉
+                mochiGlow(0.14f, 0.52f, 0.62f, Color(0xFF78E6CD), Color(0xFF14827A)) // [62v17] 青
+                mochiGlow(0.89f, 0.69f, 0.63f, Color(0xFFAA96FF), Color(0xFF503CBE)) // [62v17] 紫
+                mochiGlow(0.28f, 0.94f, 0.62f, Color(0xFFFFBE78), Color(0xFFAA5A28)) // [62v17] 橙
+            }
+            content()
+        }
+    }
+}
+"""),
+    # 卡门控：二级页同我的页玻璃规格
+    ("    val mochi = wechat && LiquidGlassState.iosStyleEnabled // [62v15] iOS风只我的页\n",
+     "    val mochi = LiquidGlassState.iosStyleEnabled // [62v15][62v19] iOS风我的页+二级页同规格\n"),
+    # 分割线：我的页左58对齐图标块后标题，二级页左16对齐标题
+    ("""                        start = if (mochi) 58.dp else 52.dp,
+                        end = if (mochi) 16.dp else 0.dp,""",
+     """                        start = if (mochi && wechat) 58.dp else if (mochi) 16.dp else 52.dp, // [62v19] 二级页对齐标题
+                        end = if (mochi) 16.dp else 0.dp,"""),
+    # 行门控：图标块/行高52 二级页同
+    ("    val mochiRow = wechat && LiquidGlassState.iosStyleEnabled // [62v18] iOS风行压小\n",
+     "    val mochiRow = LiquidGlassState.iosStyleEnabled // [62v18][62v19] iOS风行压小二级页同\n"),
+    # 标题16 二级页同（开关/滑杆行经 RowTitle 一并）
+    ("            fontSize = if (wechat && LiquidGlassState.iosStyleEnabled) 16.sp else 17.sp, // [62v18] iOS风标题16\n",
+     "            fontSize = if (LiquidGlassState.iosStyleEnabled) 16.sp else 17.sp, // [62v18][62v19] iOS风标题16二级页同\n"),
+    # 开关行52 同列表行
+    ("            .heightIn(min = 57.dp) // [62v7] 开关行高57dp同列表行\n",
+     "            .heightIn(min = if (LiquidGlassState.iosStyleEnabled) 52.dp else 57.dp) // [62v7][62v19] 开关行高同列表行\n"),
+    # 单选标题16 同
+    ("""            style = MaterialTheme.typography.bodyLarge.copy( // [62v7] 单选标题17sp常规
+                fontSize = 17.sp,""",
+     """            style = MaterialTheme.typography.bodyLarge.copy( // [62v7] 单选标题常规 [62v19] iOS风16同列表
+                fontSize = if (LiquidGlassState.iosStyleEnabled) 16.sp else 17.sp,"""),
+], "SettingsGroup 单源柔光+二级页同规格")
+
+# ---- 我的页改走单源（删内联柔光，防两套脱节）----
+t = PAGE.read_text(encoding="utf-8")
+if "[62v19] 我的页走单源柔光" not in t:
+    start = "        CompositionLocalProvider( // [62v16] 真模糊 backdrop 只供我的页\n"
+    end = "        Column(\n            modifier = Modifier\n                .fillMaxSize()\n                .verticalScroll(listState)"
+    if t.count(start) != 1 or t.count(end) != 1:
+        print("[62v19] SettingsPage glow span anchor count bad"); sys.exit(1)
+    i, j = t.index(start), t.index(end)
+    if not i < j:
+        print("[62v19] SettingsPage glow span order bad"); sys.exit(1)
+    t = t[:i] + "        MochiGlowBackdrop { // [62v19] 我的页走单源柔光，与二级页同规范\n" + t[j:]
+    PAGE.write_text(t, encoding="utf-8")
+    print("[62v19] SettingsPage glow span ok")
+apply(PAGE, [
+    ("""            }
+        }
+        }
+        }
+    }
+
+    if (aboutSheet) {""",
+     """            }
+        }
+        } // [62v19] MochiGlowBackdrop
+    }
+
+    if (aboutSheet) {"""),
+    ("import androidx.compose.foundation.Canvas // [62v16] 柔光层\n", ""),
+    ("import androidx.compose.ui.geometry.Offset // [62v15]\n", ""),
+    ("import androidx.compose.ui.graphics.Brush // [62v15]\n", ""),
+    ("import androidx.compose.ui.graphics.Color // [62v15]\n", ""),
+    ("import androidx.compose.ui.graphics.luminance // [62v15]\n", ""),
+    ("import androidx.compose.runtime.CompositionLocalProvider // [62v16]\n", ""),
+    ("import com.github.avbox.osc.ui.components.LocalMochiBackdrop // [62v16] 真模糊\n",
+     "import com.github.avbox.osc.ui.components.MochiGlowBackdrop // [62v19] 单源柔光\n"),
+    ("import com.github.avbox.osc.ui.theme.LiquidGlassState // [62v15] iOS风开关状态\n", ""),
+    ("import com.kyant.backdrop.backdrops.layerBackdrop // [62v16] 真模糊录制\n", ""),
+    ("import com.kyant.backdrop.backdrops.rememberLayerBackdrop // [62v16]\n", ""),
+    ("""    val mochiScheme = MaterialTheme.colorScheme // [62v15] 柔光色捕获，drawBehind 非组合上下文
+    val mochiLight = mochiScheme.background.luminance() > 0.5f
+    val iosStyle = LiquidGlassState.iosStyleEnabled // [62v15] iOS风开关，默认关
+    val mochiBackdrop = rememberLayerBackdrop() // [62v16] 柔光层录制供卡片真模糊
+""", ""),
+    ("                .verticalScroll(listState) // [62v16] 柔光改独立录制层，见上方 Canvas\n",
+     "                .verticalScroll(listState) // [62v16][62v19] 柔光单源录制层\n"),
+], "SettingsPage 走单源")
+
+# ---- 三二级页包单源柔光 ----
+def wrap_page(path, import_anchor, tail_old, tail_new, label):
+    apply(path, [
+        (import_anchor,
+         import_anchor + "import com.github.avbox.osc.ui.components.MochiGlowBackdrop // [62v19] 单源柔光\n"),
+        ("    ) { topPad, _ ->\n        Column(\n",
+         "    ) { topPad, _ ->\n        MochiGlowBackdrop { // [62v19] 二级页同我的页iOS风\n        Column(\n"),
+        (tail_old, tail_new),
+    ], label)
+
+wrap_page(
+    THEME,
+    "import com.github.avbox.osc.ui.components.AppTopBarScaffold\n",
+    """            Spacer(Modifier.height(24.dp)) // [62v8] 页底留白收小
+        }
+    }
+
+    if (seedPickerOpen) {""",
+    """            Spacer(Modifier.height(24.dp)) // [62v8] 页底留白收小
+        }
+        } // [62v19] MochiGlowBackdrop
+    }
+
+    if (seedPickerOpen) {""",
+    "ThemeSettingsPage 包单源")
+wrap_page(
+    PLAY,
+    "import com.github.avbox.osc.ui.components.AppTopBarScaffold\n",
+    """            Spacer(Modifier.height(64.dp))
+        }
+    }
+
+    if (showPrewarmWarning) {""",
+    """            Spacer(Modifier.height(64.dp))
+        }
+        } // [62v19] MochiGlowBackdrop
+    }
+
+    if (showPrewarmWarning) {""",
+    "PlaySettingsPage 包单源")
+wrap_page(
+    PREF,
+    "import com.github.avbox.osc.ui.components.AppTopBarScaffold\n",
+    """            Spacer(Modifier.height(64.dp))
+        }
+    }
+
+    if (danmuApiDialog) {""",
+    """            Spacer(Modifier.height(64.dp))
+        }
+        } // [62v19] MochiGlowBackdrop
+    }
+
+    if (danmuApiDialog) {""",
+    "PreferenceSettingsPage 包单源")
+
+# 开关副标题同步范围
+apply(THEME, [
+    ('                        subtitle = "我的页毛玻璃彩色柔光",\n',
+     '                        subtitle = "设置页毛玻璃彩色柔光", // [62v19] 二级页同开\n'),
+], "ThemeSettingsPage 开关文案")
+
+# ---- 逐项自检：二级页与我的页同规范不脱节 ----
+group = GROUP.read_text(encoding="utf-8")
+page = PAGE.read_text(encoding="utf-8")
+theme = THEME.read_text(encoding="utf-8")
+play = PLAY.read_text(encoding="utf-8")
+pref = PREF.read_text(encoding="utf-8")
+checks = [
+    ("柔光单源一处", group.count("fun MochiGlowBackdrop(") == 1
+     and group.count("mochiGlow(0.") == 5
+     and "mochiGlow(" not in page and "layerBackdrop" not in page),
+    ("我的页走单源", "MochiGlowBackdrop { // [62v19] 我的页走单源柔光" in page),
+    ("三二级页走单源", all(
+        "MochiGlowBackdrop { // [62v19] 二级页同我的页iOS风" in s
+        and "import com.github.avbox.osc.ui.components.MochiGlowBackdrop" in s
+        for s in (theme, play, pref))),
+    ("真模糊采样保留", "drawBackdrop(" in group and "blur(blurPx)" in group
+     and ".layerBackdrop(mochiBackdrop)" in group),
+    ("卡门控去wechat", "val mochi = LiquidGlassState.iosStyleEnabled" in group
+     and "wechat && LiquidGlassState.iosStyleEnabled" not in group),
+    ("行52图标块30标题16同规格", "heightIn(min = if (mochiRow) 52.dp else 57.dp)" in group
+     and ".size(30.dp)" in group
+     and "if (LiquidGlassState.iosStyleEnabled) 16.sp else 17.sp" in group),
+    ("开关行52单选16", "if (LiquidGlassState.iosStyleEnabled) 52.dp else 57.dp" in group
+     and group.count("if (LiquidGlassState.iosStyleEnabled) 16.sp else 17.sp") == 2),
+    ("圆角24外框分割线照图", "if (mochi) 24.dp else 16.dp" in group
+     and ".mochiBorder(" in group
+     and "Color(0xFFCDD4E4)" in group and "Color(0xFF485062)" in group
+     and "if (mochi && wechat) 58.dp else if (mochi) 16.dp else 52.dp" in group),
+    ("关时原样", "else 57.dp" in group and "else 16.dp" in group
+     and "if (!LiquidGlassState.iosStyleEnabled)" in group
+     and "color = color ?: settingsCardColor()" in group),
+    ("开关文案同步", '"设置页毛玻璃彩色柔光"' in theme),
+    ("二级页副标题保留", "if (subtitle != null && !wechat)" in group),
+]
+failed = [n for n, ok in checks if not ok]
+for n, ok in checks:
+    print("[62v19] check", n, "ok" if ok else "FAIL")
+if failed:
+    print("[62v19] FAILED", failed); sys.exit(1)
+print("[62v19] all checks ok")
+PY62V19
+echo "[62v19] done"
