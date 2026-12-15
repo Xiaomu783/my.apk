@@ -39,6 +39,9 @@
 # [62v31] 徽章湖字裁剪+17h顶边：头像外层圆裁切过徽章胶囊右上（湖字被圆弧切），
 # 改外层不裁、只裁内层头像涟漪层，徽章移裁剪外；观影统计板块不放大，
 # 只调内边距（左内距收10dp+今日/本中间距14->10dp+右内边距12dp）让17h离右边缘。
+# [62v32] 用户定字不左移、高亮框放大一点：撤v31字左移（offset-10/间距收窄），
+# 字回原位（间距14dp），统计高亮框改左右内边距（左8/右12）+offset-8补偿，
+# 板块不放大、字位不变，17h/观字不贴高亮框边。
 # 沿原斜线与横线留 8dp 真间隙透页底，不再是一整块卡上画切割线。
 # [62v23] 构建红修复：v22 一起看卡 replace_all 替换串带行尾注释，原行逗号落进注释
 # （border = mochiCardBorder() // [62v22] 卡玻璃描边,）致 modifier 参数无分隔符，7 处同型红；
@@ -4832,6 +4835,8 @@ t = CARD.read_text(encoding="utf-8")
 for old, new, label in PAIRS:
     if t.count(new) == 1:
         print("[62v31]", label, "already"); continue
+    if label in ("stats left inset", "stats right padding", "today week gap") and "[62v32]" in t: # [62v32] 统计已高亮框终形，二跑认终形
+        print("[62v31]", label, "already (v32)"); continue
     n = t.count(old)
     if n != 1:
         print(f"[62v31] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
@@ -4847,10 +4852,12 @@ checks = [
      and "clickable(role = Role.Button) { showAvatarDialog = true }" in card),
     ("徽章在裁剪外", 0 < card.index("[62v31] 圆裁层结束") < card.index(".align(Alignment.BottomEnd)")
      and "text = titleName" in card),
-    ("统计内边距", ".offset(x = (-10).dp) // [62v31]" in card
+    ("统计内边距", (".offset(x = (-10).dp) // [62v31]" in card
      and ".padding(end = 12.dp), // [62v31]" in card
-     and "Arrangement.spacedBy(10.dp)" in card
-     and "Arrangement.spacedBy(14.dp)" not in card),
+     and "Arrangement.spacedBy(10.dp)" in card)
+     or (".offset(x = (-8).dp) // [62v31][62v32]" in card # [62v32] 高亮框终形
+     and ".padding(start = 8.dp, end = 12.dp), // [62v31][62v32]" in card
+     and "Arrangement.spacedBy(14.dp)" in card)),
     ("板块不放大", "w * 0.40f + g + i" in card and "w * 0.353f + g + i" in card
      and "h * 0.52f" in card
      and "val columnStart = (if (iosStyle) 154.dp else 162.dp) * widthRatio" in card),
@@ -4872,6 +4879,74 @@ print("[62v31] all checks ok")
 PY62V31
 echo "[62v31] done"
 
+# === 62 v32 (2026-12-15 用户定字不左移、高亮框放大一点) ===
+# v31把17h左移14dp（offset-10+间距14->10）用户定别扭不要；改字回原位，
+# 只放大观影统计点按高亮框：左右内边距左8/右12dp，offset-8补偿左内距，
+# 字x位与v30逐值相同（columnStart154/162+间距14），板块形状/大小不动，
+# 17h离高亮框右缘、观字离左缘，不再贴框边。徽章湖字修保留。
+python3 - <<'PY62V32'
+import pathlib, sys
+CARD = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt")
+if not CARD.is_file():
+    print("[62v32] missing", CARD); sys.exit(1)
+PAIRS = [
+    ("                        .offset(x = (-10).dp) // [62v31] 板块不放大，左内距收10dp让17h离右边缘\n",
+     "                        .offset(x = (-8).dp) // [62v31][62v32] 高亮框放大补偿左内距，字位不左移\n",
+     "highlight offset"),
+    ("                        .padding(end = 12.dp), // [62v31] 右内边距留白，17h不顶边\n",
+     "                        .padding(start = 8.dp, end = 12.dp), // [62v31][62v32] 高亮框左右内边距放大，字不贴框边\n",
+     "highlight padding"),
+    ("                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { // [62v31] 今日/本中间距收4dp，17h再左移\n",
+     "                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) { // [62v31][62v32] 今日/本中间距恢复14dp，字不左移\n",
+     "today week gap restore"),
+]
+t = CARD.read_text(encoding="utf-8")
+for old, new, label in PAIRS:
+    if t.count(new) == 1:
+        print("[62v32]", label, "already"); continue
+    n = t.count(old)
+    if n != 1:
+        print(f"[62v32] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
+    t = t.replace(old, new, 1)
+    print("[62v32]", label, "ok")
+CARD.write_text(t, encoding="utf-8")
+card = CARD.read_text(encoding="utf-8")
+checks = [
+    ("字不左移", ".offset(x = (-8).dp) // [62v31][62v32]" in card
+     and ".offset(x = (-10).dp)" not in card
+     and "Arrangement.spacedBy(14.dp)" in card
+     and "Arrangement.spacedBy(10.dp) { // [62v31]" not in card
+     and "val columnStart = (if (iosStyle) 154.dp else 162.dp) * widthRatio" in card),
+    ("高亮框放大", ".fillMaxWidth() // [62v31] 统计按钮框满列宽" in card
+     and ".padding(start = 8.dp, end = 12.dp), // [62v31][62v32]" in card
+     and ".clip(RoundedCornerShape(12.dp)) // [62v27] 涟漪不压斜板块" in card
+     and "clickable(role = Role.Button) { WatchStatsActivity.start(context) }" in card),
+    ("板块不放大", "w * 0.40f + g + i" in card and "w * 0.353f + g + i" in card
+     and "h * 0.52f" in card),
+    ("徽章湖字保留", "Modifier.size(avatarBoxSize), // [62v31] 外层不裁圆" in card
+     and "[62v31] 圆裁层结束" in card and "text = titleName" in card),
+    ("内容保留", '"HarBox"' in card and '"观影统计"' in card
+     and "formatWatchHours(todaySec)" in card and "formatWatchHours(weekSec)" in card),
+]
+# 几何：字左缘=columnStart（offset-8+左内距8净0，字位不变）；
+# 高亮左缘=字左缘-8须仍在右下板块斜边右侧；17h右缘估算今日72+间距14+本周68，
+# 高亮右缘=卡宽-16行边距-8offset，17h离高亮右缘须>8dp不贴边
+for w in (328.0, 358.0, 398.0):
+    text_left = 154.0 * w / 358.0
+    hl_left = text_left - 8.0
+    diag = 0.348 * w + 4.0
+    hl_right = w - 16.0 - 8.0
+    margin_17h = hl_right - (text_left + 72.0 + 14.0 + 68.0)
+    checks.append((f"几何 w={int(w)} 字位不变框放大", hl_left > diag + 8 and margin_17h > 8))
+failed = [n for n, ok in checks if not ok]
+for n, ok in checks:
+    print("[62v32] check", n, "ok" if ok else "FAIL")
+if failed:
+    print("[62v32] FAILED", failed); sys.exit(1)
+print("[62v32] all checks ok")
+PY62V32
+echo "[62v32] done"
+
 # === 62 v25 全覆盖断言：任一关键文件缺包裹/函数即大声失败，禁静默缺页 ===
 python3 - <<'PY62V25CHECK'
 import pathlib, re, sys
@@ -4881,7 +4956,7 @@ EXPECT = {
     'ui/components/BottomSheet.kt': ['val mochi = LiquidGlassState.iosStyleEnabled', '.mochiGlass(', '[62v22]'],
     'ui/components/OptionMenu.kt': ['mochiMenuContainerColor()', 'mochiCardContainerColor(MaterialTheme.colorScheme.surfaceBright, offAlpha = 1f)'],
     'ui/page/SettingsPage.kt': ['MochiGlowBackdrop {', 'wechat = true', 'AppInfoHeaderCard('],
-    'ui/page/SettingsAppInfoCard.kt': ['leftPlateShape', 'harbox_avatar_custom', '[62v24]', '[62v29]', '[62v31]', 'importCustomAvatar', 'BoxWithConstraints', 'mochiDialogContainerColor()', 'avatarStart', 'cardHeight'],
+    'ui/page/SettingsAppInfoCard.kt': ['leftPlateShape', 'harbox_avatar_custom', '[62v24]', '[62v29]', '[62v31]', '[62v32]', 'importCustomAvatar', 'BoxWithConstraints', 'mochiDialogContainerColor()', 'avatarStart', 'cardHeight'],
     'ui/page/ThemeSettingsPage.kt': ['LiquidGlassState.iosStyleEnabled', 'MochiGlowBackdrop {', '首页、详情、设置页与弹窗毛玻璃彩色柔光', 'title = "流光玻璃"', 'LiquidGlassState.iosStyleEnabled = false'],
     'ui/page/PlaySettingsPage.kt': ['import com.github.avbox.osc.ui.components.MochiGlowBackdrop', 'MochiGlowBackdrop {'],
     'ui/page/PreferenceSettingsPage.kt': ['import com.github.avbox.osc.ui.components.MochiGlowBackdrop', 'MochiGlowBackdrop {'],
@@ -4896,7 +4971,7 @@ EXPECT = {
 }
 FORBID = {
     "ui/components/SettingsGroup.kt": ["coerceAtLeast(16f)", "fun shapeFor", "Color(0xFF5A96FF)"],
-    "ui/page/SettingsAppInfoCard.kt": ["avatarFile(context).outputStream()", ".clip(CircleShape) // [62v27] 涟漪裁圆同环"], # [62v31] 外层圆裁残留即失败
+    "ui/page/SettingsAppInfoCard.kt": ["avatarFile(context).outputStream()", ".clip(CircleShape) // [62v27] 涟漪裁圆同环", ".offset(x = (-10).dp)"], # [62v31] 外层圆裁/[62v32] 字左移残留即失败
     "ui/page/ThemeSettingsPage.kt": ['title = "iOS风"'],  # [62v26] 旧开关名残留即失败
 }
 failed = []
