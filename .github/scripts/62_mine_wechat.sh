@@ -31,6 +31,9 @@
 # detailGlass对齐规格（列表多实例禁真模糊防掉帧，海报柔光底保留）；P2单源常量/
 # 行高字号/死代码/KV返回值/涟漪clip/弹窗禁用对比/成员卡/QR小屏/无障碍/复位关流光。
 # [62v28] 构建红修复：v25改v23干净判定漏新鲜树（new==0被误判repair count 0），三态判定恢复。
+# [62v29] 顶卡文字列右挪居中一点：HarBox/版本/观影统计/今日本周同列右移16dp
+# （138/146->154/162，随卡宽等比），字全进右上/右下板块内不再压斜边间隙；
+# 列表分割线恢复照图浅灰蓝（v27改outline派生后莫奈下变黑线，退回浅CDD4E4/深485062）。
 # 沿原斜线与横线留 8dp 真间隙透页底，不再是一整块卡上画切割线。
 # [62v23] 构建红修复：v22 一起看卡 replace_all 替换串带行尾注释，原行逗号落进注释
 # （border = mochiCardBorder() // [62v22] 卡玻璃描边,）致 modifier 参数无分隔符，7 处同型红；
@@ -4566,6 +4569,8 @@ for rel, old, new, label, expect in PAIRS:
     t = p.read_text(encoding="utf-8")
     if t.count(new) >= expect: # [62v27] import插入类new含old，认new即幂等
         print("[62v27]", label, "already"); continue
+    if label == "divider theme" and "[62v29] 分割线照图" in t: # [62v29] 分割线已退回照图色终形，二跑认终形
+        print("[62v27]", label, "already (v29)"); continue
     n = t.count(old)
     if n != expect:
         print(f"[62v27] {label} anchor count {n} != {expect}: {old[:70]!r}"); sys.exit(1)
@@ -4603,6 +4608,89 @@ print("[62v27] all checks ok")
 PY62V27
 echo "[62v27] done"
 
+# === 62 v29 (2026-12-15 用户定顶卡HarBox/观影统计字往右挪居中一点显示全) ===
+# 根因：文字列x=138/146dp（358锚点），右上板块斜边在HarBox行高处约143dp，
+# 字左缘压在板块间隙/斜边上显不全；右移16dp到154/162，字全进板块内留边距，
+# 头像位/板块形状/间隙不动，avatarSpacer由columnStart推导自动跟随。
+python3 - <<'PY62V29'
+import pathlib, sys
+CARD = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt")
+if not CARD.is_file():
+    print("[62v29] missing", CARD); sys.exit(1)
+t = CARD.read_text(encoding="utf-8")
+old = "        val columnStart = (if (iosStyle) 138.dp else 146.dp) * widthRatio\n"
+new = "        val columnStart = (if (iosStyle) 154.dp else 162.dp) * widthRatio // [62v29] 文字列右挪16dp居中一点，字全进右板块不压斜边\n"
+if "[62v29]" in t:
+    if t.count(new) != 1 or old in t:
+        print("[62v29] partial state, columnStart form unexpected"); sys.exit(1)
+    print("[62v29] already applied")
+else:
+    n = t.count(old)
+    if n != 1:
+        print(f"[62v29] columnStart anchor count {n} != 1"); sys.exit(1)
+    t = t.replace(old, new, 1)
+    CARD.write_text(t, encoding="utf-8")
+    print("[62v29] columnStart right 16dp ok")
+card = CARD.read_text(encoding="utf-8")
+checks = [
+    ("新文字列x唯一", card.count(new) == 1 and old not in card),
+    ("头像位不动", "val avatarStart = ((if (iosStyle) 56.dp else 60.dp) * widthRatio -" in card),
+    ("spacer推导跟随", "val avatarSpacer = (columnStart - avatarStart - avatarBoxSize)" in card),
+    ("板块形状不动", "w * 0.40f + g + i" in card and "w * 0.353f + g + i" in card),
+    ("内容保留", '"HarBox"' in card and '"观影统计"' in card),
+]
+# 几何：358锚点及窄/宽卡，文字列左缘须在右上板块顶边(0.40w+4)与右下板块顶边(0.353w+4)右侧留边距
+for w in (328.0, 358.0, 398.0):
+    col = 154.0 * w / 358.0
+    checks.append((f"几何 w={int(w)} 字进板块", col > 0.40 * w + 4 + 2 and col > 0.353 * w + 4 + 2))
+failed = [n for n, ok in checks if not ok]
+for n, ok in checks:
+    print("[62v29] check", n, "ok" if ok else "FAIL")
+if failed:
+    print("[62v29] FAILED", failed); sys.exit(1)
+# ---- 列表分割黑线：v27 outline派生在莫奈下过深成黑线，恢复v18照图色 ----
+SG = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/components/SettingsGroup.kt")
+if not SG.is_file():
+    print("[62v29] missing", SG); sys.exit(1)
+g = SG.read_text(encoding="utf-8")
+g_old = """                    color = if (mochi) { // [62v18][62v27] 分割线跟主题 outline 派生
+                        lerp(
+                            MaterialTheme.colorScheme.outlineVariant,
+                            MaterialTheme.colorScheme.outline,
+                            0.35f,
+                        )
+"""
+g_new = """                    color = if (mochi) { // [62v18][62v29] 分割线照图浅灰蓝，outline派生莫奈下变黑线已退回
+                        if (mochiLight) Color(0xFFCDD4E4) else Color(0xFF485062)
+"""
+if "[62v29] 分割线照图" in g:
+    if g.count(g_new) != 1 or g_old in g:
+        print("[62v29] divider partial state"); sys.exit(1)
+    print("[62v29] divider already applied")
+else:
+    n = g.count(g_old)
+    if n != 1:
+        print(f"[62v29] divider anchor count {n} != 1"); sys.exit(1)
+    g = g.replace(g_old, g_new, 1)
+    SG.write_text(g, encoding="utf-8")
+    print("[62v29] divider color restored ok")
+g = SG.read_text(encoding="utf-8")
+g_checks = [
+    ("分割线照图色唯一", g.count(g_new) == 1 and g_old not in g),
+    ("分割线1dp左58右16保留", "thickness = 1.dp" in g
+     and "start = if (mochi && wechat) 58.dp else if (mochi) 16.dp else 52.dp" in g
+     and "end = if (mochi) 16.dp else 0.dp" in g),
+    ("关流光分割线原样", "MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)" in g),
+]
+g_failed = [n for n, ok in g_checks if not ok]
+for n, ok in g_checks:
+    print("[62v29] check", n, "ok" if ok else "FAIL")
+if g_failed:
+    print("[62v29] FAILED", g_failed); sys.exit(1)
+print("[62v29] all checks ok")
+PY62V29
+echo "[62v29] done"
+
 # === 62 v25 全覆盖断言：任一关键文件缺包裹/函数即大声失败，禁静默缺页 ===
 python3 - <<'PY62V25CHECK'
 import pathlib, re, sys
@@ -4612,7 +4700,7 @@ EXPECT = {
     'ui/components/BottomSheet.kt': ['val mochi = LiquidGlassState.iosStyleEnabled', '.mochiGlass(', '[62v22]'],
     'ui/components/OptionMenu.kt': ['mochiMenuContainerColor()', 'mochiCardContainerColor(MaterialTheme.colorScheme.surfaceBright, offAlpha = 1f)'],
     'ui/page/SettingsPage.kt': ['MochiGlowBackdrop {', 'wechat = true', 'AppInfoHeaderCard('],
-    'ui/page/SettingsAppInfoCard.kt': ['leftPlateShape', 'harbox_avatar_custom', '[62v24]', 'importCustomAvatar', 'BoxWithConstraints', 'mochiDialogContainerColor()', 'avatarStart', 'cardHeight'],
+    'ui/page/SettingsAppInfoCard.kt': ['leftPlateShape', 'harbox_avatar_custom', '[62v24]', '[62v29]', 'importCustomAvatar', 'BoxWithConstraints', 'mochiDialogContainerColor()', 'avatarStart', 'cardHeight'],
     'ui/page/ThemeSettingsPage.kt': ['LiquidGlassState.iosStyleEnabled', 'MochiGlowBackdrop {', '首页、详情、设置页与弹窗毛玻璃彩色柔光', 'title = "流光玻璃"', 'LiquidGlassState.iosStyleEnabled = false'],
     'ui/page/PlaySettingsPage.kt': ['import com.github.avbox.osc.ui.components.MochiGlowBackdrop', 'MochiGlowBackdrop {'],
     'ui/page/PreferenceSettingsPage.kt': ['import com.github.avbox.osc.ui.components.MochiGlowBackdrop', 'MochiGlowBackdrop {'],
