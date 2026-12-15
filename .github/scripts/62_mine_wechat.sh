@@ -140,7 +140,7 @@ patch(GROUP, [
                         R.drawable.ic_settings_preference -> if (light) Color(0xFF16A34A) else Color(0xFF4ADE80) // 偏好绿
                         R.drawable.ic_settings_receive -> if (light) Color(0xFF0891B2) else Color(0xFF22D3EE) // 接收青
                         R.drawable.ic_settings_send -> if (light) Color(0xFF7C3AED) else Color(0xFFA78BFA) // 发送紫
-                        R.drawable.ic_watch_room -> if (light) Color(0xFFEA580C) else Color(0xFFFB923C) // 一起看橙
+                        R.drawable.ic_watch_room -> if (light) Color(0xFF2563EB) else Color(0xFF60A5FA) // 一起看蓝（微信朋友圈式）[62v6]
                         R.drawable.ic_settings_start -> if (light) Color(0xFF2563EB) else Color(0xFF60A5FA) // 启动蓝
                         R.drawable.ic_settings_history -> if (light) Color(0xFFD97706) else Color(0xFFFBBF24) // 历史琥珀
                         R.drawable.ic_delete -> if (light) Color(0xFFDC2626) else Color(0xFFF87171) // 清除红
@@ -665,7 +665,7 @@ echo "[62v4] done"
 # ② 列表小图标真上色按含义：主题 primary/secondary/tertiary 本身灰蓝染不出
 #    区别（实机除播放红外全灰），改语义固定色深浅两套只染图标无底座：
 #    配置/启动/关于蓝、主题粉紫、播放/清除红、偏好绿、接收青、发送紫、
-#    一起看橙、历史琥珀、DOH 青绿、GitHub 黑白。页面其余颜色全走主题 Token。
+#    一起看蓝（微信朋友圈式）、历史琥珀、DOH 青绿、GitHub 黑白。页面其余颜色全走主题 Token。
 # ③ 浅色协调：灰页底 + 顶卡/列表同白卡 + 彩色图标，对比度图标浅色套均 >3:1。
 python3 - <<'PY62V5'
 import pathlib, sys
@@ -691,7 +691,7 @@ checks = [
 for icon, hexv in [("ic_settings_api","2563EB"),("ic_settings_theme","C026D3"),
                    ("ic_settings_play","DC2626"),("ic_settings_preference","16A34A"),
                    ("ic_settings_receive","0891B2"),("ic_settings_send","7C3AED"),
-                   ("ic_watch_room","EA580C"),("ic_settings_history","D97706"),
+                   ("ic_watch_room","2563EB"),("ic_settings_history","D97706"),
                    ("ic_settings_doh","0D9488")]:
     checks.append((f"图标 {icon} 上色 {hexv}",
                    f"R.drawable.{icon} -> if (light) Color(0xFF{hexv})" in group))
@@ -704,3 +704,9 @@ if failed:
 print("[62v5] all checks ok")
 PY62V5
 echo "[62v5] done"
+# === 62 v6 (2026-12-15 用户发微信截图定) ===
+# 图标线条本身彩色照微信：服务绿/收藏多色/朋友圈蓝/表情黄/设置蓝；
+# 本页对应：偏好绿、主题粉紫（调色盘单色染）、一起看改朋友圈式蓝、
+# 历史琥珀黄、配置蓝；只染图标线条、无底座不越界（v5 语义色微调）。
+grep -q "一起看蓝（微信朋友圈式）" avbox/app/src/main/java/com/github/avbox/osc/ui/components/SettingsGroup.kt
+echo "[62v6] done"
