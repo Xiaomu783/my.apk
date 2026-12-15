@@ -21,6 +21,9 @@
 # [62v21] 顶卡四接头断开留 6dp 间隙（斜线上下/横线左右全不碰）。
 # [62v22] 剩余二级页同iOS风：配置管理/接收发送/一起看入口大厅/观影统计包单源柔光，
 # 自有卡玻璃化，弹窗单源玻璃（AVBox弹窗/底 sheet 走 SheetSurface，material AlertDialog 同色同圆角）。
+# [62v23] 构建红修复：v22 一起看卡 replace_all 替换串带行尾注释，原行逗号落进注释
+# （border = mochiCardBorder() // [62v22] 卡玻璃描边,）致 modifier 参数无分隔符，7 处同型红；
+# v22 替换串去注释保原逗号，v23 块修复已应用坏树并断言逗号在注释前。
 # （主体 kyant backdrop 同底栏/顶栏玻璃），安卓12+ 真模糊、以下半透明降级。
 # 去副标题/去分组标题/两边留空12dp。颜色全走 MaterialTheme.colorScheme Token。
 # 起始记录/回退点：HEAD 7e4674db（49v96）。不喜欢回退=删 build.yml 里 62 调用行即恢复，
@@ -28,15 +31,23 @@
 # 必须排在 61 之后最后跑（57/59/61 往设置页加的行一并微信化）。
 set -e
 cd "$(dirname "$0")/../.."
-# [62v22] 已全量应用则幂等跳过；已到 v21 只跑 v22，只到 v19 跑 v20+v21+v22
+# [62v23] 已全量应用（含 v23 修复）则幂等跳过；已到 v22 只跑 v23 修复，
+# 已到 v21 只跑 v22+v23，只到 v19 跑 v20+v21+v22+v23
 if grep -q "\[62v22\]" avbox/app/src/main/java/com/github/avbox/osc/ui/components/SettingsGroup.kt \
-   && grep -q "\[62v22\]" avbox/app/src/main/java/com/github/avbox/osc/ui/components/BottomSheet.kt; then
-  echo "[62v22] already applied, skip"
+   && grep -q "\[62v22\]" avbox/app/src/main/java/com/github/avbox/osc/ui/components/BottomSheet.kt \
+   && grep -q "\[62v23\]" avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt; then
+  echo "[62v23] already applied, skip"
   exit 0
 fi
 SKIP_OLD=""
 SKIP_V20=""
 SKIP_V21=""
+SKIP_V22=""
+if grep -q "\[62v22\]" avbox/app/src/main/java/com/github/avbox/osc/ui/components/SettingsGroup.kt \
+   && grep -q "\[62v22\]" avbox/app/src/main/java/com/github/avbox/osc/ui/components/BottomSheet.kt; then
+  SKIP_V22=1
+  echo "[62v23] v22 applied, run v23 repair only"
+fi
 if grep -q "\[62v21\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt; then
   SKIP_V21=1
   echo "[62v22] v21 applied, skip v21"
@@ -3102,6 +3113,7 @@ echo "[62v21] done"
 
 fi # [62v22] SKIP_V21 结束
 
+if [ -z "$SKIP_V22" ]; then
 # === 62 v22 (2026-12-15 用户定继续剩余二级页+弹窗也做iOS风) ===
 # 配置管理/接收发送/一起看入口大厅/观影统计包单源柔光 MochiGlowBackdrop，
 # 自有卡走 MochiSurface/玻璃色助手同我的页规格（圆角24/半透明/白描边/真模糊采样），
@@ -3602,13 +3614,14 @@ apply(ROOM, [
 ], "WatchRoomUi 入口大厅包单源")
 
 # 一起看自有卡：玻璃色/圆角/描边全走单源助手（入口6+聊天1+约定1）
+# [62v23] 替换串不带行尾注释：原行尾逗号必须留在代码里，注释会把逗号吃掉致参数无分隔
 replace_all(ROOM,
     "MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)",
-    "mochiCardContainerColor(MaterialTheme.colorScheme.surfaceContainer) // [62v22] 卡玻璃色",
+    "mochiCardContainerColor(MaterialTheme.colorScheme.surfaceContainer)",
     8, "WatchRoomUi 卡玻璃色")
 replace_all(ROOM,
     "BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))",
-    "mochiCardBorder() // [62v22] 卡玻璃描边",
+    "mochiCardBorder()",
     8, "WatchRoomUi 卡玻璃描边")
 t = ROOM.read_text(encoding="utf-8")
 if "mochiCardShape(), // [62v22]" not in t:
@@ -3684,3 +3697,62 @@ if failed:
 print("[62v22] all checks ok")
 PY62V22
 echo "[62v22] done"
+
+fi # [62v23] SKIP_V22 结束
+
+# === 62 v23 (2026-12-15 构建红修复：逗号落进注释) ===
+# v22 一起看卡 7 处 border + 7 处 containerColor 行逗号在 // 注释里，
+# modifier 参数无分隔符致 Argument type mismatch 'Modifier' vs 'BorderStroke?' 连环红。
+# 本块修复已应用坏树（新鲜树 v22 已生成正确行，本块只断言+打标记），幂等可重入。
+python3 - <<'PY62V23'
+import pathlib, re, sys
+ROOM = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt")
+if not ROOM.is_file():
+    print("[62v23] missing", ROOM); sys.exit(1)
+t = ROOM.read_text(encoding="utf-8")
+fixes = [
+    ("border = mochiCardBorder() // [62v22] 卡玻璃描边,",
+     "border = mochiCardBorder(), // [62v22][62v23] 卡玻璃描边", 7),
+    ("containerColor = mochiCardContainerColor(MaterialTheme.colorScheme.surfaceContainer) // [62v22] 卡玻璃色, //",
+     "containerColor = mochiCardContainerColor(MaterialTheme.colorScheme.surfaceContainer), // [62v22][62v23] 卡玻璃色 //", 4),
+    ("containerColor = mochiCardContainerColor(MaterialTheme.colorScheme.surfaceContainer) // [62v22] 卡玻璃色,",
+     "containerColor = mochiCardContainerColor(MaterialTheme.colorScheme.surfaceContainer), // [62v22][62v23] 卡玻璃色", 3),
+]
+for old, new, expect in fixes:
+    n = t.count(old)
+    if n == expect:
+        t = t.replace(old, new)
+        print("[62v23] repair ok x", n, old[:50])
+    elif n == 0 and t.count(new) in (0, expect):
+        print("[62v23] already clean:", old[:50])
+    else:
+        print(f"[62v23] repair count {n} != {expect} (new {t.count(new)}): {old[:70]!r}"); sys.exit(1)
+# v23 标记落 import 行，新鲜树与修复树都有，守卫据此幂等跳过
+old_imp = "import com.github.avbox.osc.ui.components.mochiCardBorder // [62v22] 卡玻璃描边"
+new_imp = "import com.github.avbox.osc.ui.components.mochiCardBorder // [62v22][62v23] 卡玻璃描边"
+if new_imp not in t:
+    if t.count(old_imp) != 1:
+        print("[62v23] import anchor count", t.count(old_imp)); sys.exit(1)
+    t = t.replace(old_imp, new_imp, 1)
+ROOM.write_text(t, encoding="utf-8")
+room = ROOM.read_text(encoding="utf-8")
+checks = [
+    ("逗号不在注释里", not re.search(r"(?m)^.*// \[62v22\].*,$", room)
+     and "卡玻璃色, //" not in room and "卡玻璃描边," not in room),
+    ("border逗号在注释前x7", room.count("border = mochiCardBorder(),") == 7),
+    ("container逗号在注释前x7",
+     room.count("containerColor = mochiCardContainerColor(MaterialTheme.colorScheme.surfaceContainer),") == 7),
+    ("聊天卡if块无逗号保留",
+     re.search(r"(?m)^            mochiCardBorder\(\)( // \[62v22\] 卡玻璃描边)?\n        \} else \{", room)
+     and re.search(r"(?m)^                mochiCardContainerColor\(MaterialTheme\.colorScheme\.surfaceContainer\)( // \[62v22\] 卡玻璃色)?\n            \} else \{", room)),
+    ("卡玻璃总数不变", room.count("mochiCardBorder()") == 8
+     and room.count("mochiCardContainerColor(MaterialTheme.colorScheme.surfaceContainer)") == 8),
+]
+failed = [n for n, ok in checks if not ok]
+for n, ok in checks:
+    print("[62v23] check", n, "ok" if ok else "FAIL")
+if failed:
+    print("[62v23] FAILED", failed); sys.exit(1)
+print("[62v23] all checks ok")
+PY62V23
+echo "[62v23] done"
