@@ -130,6 +130,8 @@ jobs:
         run: bash .github/scripts/61_watch_stats.sh
       - name: 62 我的页微信列表版
         run: bash .github/scripts/62_mine_wechat.sh
+      - name: 63 JS源首页超时
+        run: bash .github/scripts/63_js_home_timeout.sh
       - name: 设置 JDK
         uses: actions/setup-java@v4
         with:
