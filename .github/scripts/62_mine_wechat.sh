@@ -634,3 +634,29 @@ grep -q "\[62v3\] 图标按含义上色" avbox/app/src/main/java/com/github/avbo
 grep -q "surfaceContainerLowest" avbox/app/src/main/java/com/github/avbox/osc/ui/components/SettingsGroup.kt
 grep -q "\[62v3\] 切割线同页底" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt
 echo "[62v3] done"
+
+# === 62 v4 (2026-12-15 用户实机定) ===
+# 只挪 HarBox 标题名字配合斜分割线：标题右移 6dp，与下方版本行到斜线的
+# 间距拉匀；分割线、卡色、列表、图标一律不动，不大改。
+python3 - <<'PY62V4'
+import pathlib, sys
+CARD = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt")
+if not CARD.is_file():
+    print("[62v4] missing", CARD); sys.exit(1)
+t = CARD.read_text(encoding="utf-8")
+old = """                Text(
+                    text = "HarBox","""
+new = """                Text(
+                    modifier = Modifier.padding(start = 6.dp), // [62v4] 标题右移配合斜分割线
+                    text = "HarBox","""
+if new in t:
+    print("[62v4] already done")
+else:
+    n = t.count(old)
+    if n != 1:
+        print(f"[62v4] title anchor count {n} != 1"); sys.exit(1)
+    CARD.write_text(t.replace(old, new, 1), encoding="utf-8")
+    print("[62v4] title ok")
+PY62V4
+grep -q "\[62v4\] 标题右移配合斜分割线" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt
+echo "[62v4] done"
