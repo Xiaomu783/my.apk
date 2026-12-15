@@ -1,0 +1,530 @@
+#!/bin/bash
+# [62v1] 我的页微信列表版（2026-12-15 用户定构建一版）：顶部三段切割卡+头像环/称号徽章+
+# 头像自定义更换（选图存应用私有目录）+微信式列表（两边留空12dp白卡/圆角16dp同大卡/灰间隔/分割线左缩进/
+# 无副标题/彩色图标无底座/标题17sp常规/右小箭头）。只在“我的”页开启 wechat 参数，
+# 其他设置子页默认关、零影响。颜色全走 MaterialTheme.colorScheme Token。
+# 起始记录/回退点：HEAD 7e4674db（49v96）。不喜欢回退=删 build.yml 里 62 调用行即恢复，
+# 或 revert 本版提交；自定义头像文件留私有目录不显示、不影响数据。
+# 必须排在 61 之后最后跑（57/59/61 往设置页加的行一并微信化）。
+set -e
+cd "$(dirname "$0")/../.."
+python3 - <<'PY62'
+import pathlib, re, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+PAGE = BASE / "ui/page/SettingsPage.kt"
+CARD = BASE / "ui/page/SettingsAppInfoCard.kt"
+GROUP = BASE / "ui/components/SettingsGroup.kt"
+MENU = BASE / "ui/components/OptionMenu.kt"
+for p in (PAGE, CARD, GROUP, MENU):
+    if not p.is_file():
+        print("[62v1] missing", p); sys.exit(1)
+
+def patch(path, pairs, label):
+    t = path.read_text(encoding="utf-8")
+    for old, new in pairs:
+        if new in t:
+            continue
+        n = t.count(old)
+        if n != 1:
+            print(f"[62v1] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
+        t = t.replace(old, new, 1)
+    path.write_text(t, encoding="utf-8")
+    print("[62v1]", label, "ok")
+
+# ---- SettingsGroup：wechat 参数（默认关）----
+patch(GROUP, [
+    ("import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi",
+     "import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi\nimport androidx.compose.material3.HorizontalDivider // [62v1]"),
+    ("import androidx.compose.ui.unit.dp",
+     "import androidx.compose.ui.unit.dp\nimport androidx.compose.ui.unit.sp // [62v1]"),
+    ("""fun SettingsCard(
+    position: SettingsCardPosition,
+    modifier: Modifier = Modifier,
+    color: Color? = null,
+    shape: Shape? = null,""",
+     """fun SettingsCard(
+    position: SettingsCardPosition,
+    modifier: Modifier = Modifier,
+    color: Color? = null,
+    shape: Shape? = null,
+    wechat: Boolean = false, // [62v1]"""),
+    ("""    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = shape ?: shapeFor(position),
+        color = color ?: MaterialTheme.colorScheme.cardContainer,
+    ) {
+        Column(content = content)
+    }""",
+     """    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = shape ?: if (wechat) {
+            when (position) {
+                SettingsCardPosition.SINGLE -> RoundedCornerShape(16.dp)
+                SettingsCardPosition.FIRST ->
+                    RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+                SettingsCardPosition.MIDDLE -> RoundedCornerShape(0.dp)
+                SettingsCardPosition.LAST ->
+                    RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp)
+            }
+        } else {
+            shapeFor(position)
+        }, // [62v1] 列表卡圆角16dp同大卡
+        color = color ?: MaterialTheme.colorScheme.cardContainer,
+    ) {
+        Column {
+            content()
+            if (wechat && (position == SettingsCardPosition.FIRST ||
+                    position == SettingsCardPosition.MIDDLE)
+            ) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 56.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                )
+            }
+        }
+    }"""),
+    ("""fun SettingsGroup(
+    title: String?,
+    modifier: Modifier = Modifier,""",
+     """fun SettingsGroup(
+    title: String?,
+    modifier: Modifier = Modifier,
+    wechat: Boolean = false, // [62v1]"""),
+    ("verticalArrangement = Arrangement.spacedBy(2.dp),",
+     "verticalArrangement = Arrangement.spacedBy(if (wechat) 0.dp else 2.dp), // [62v1]"),
+    ("""        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(if (wechat) 0.dp else 2.dp), // [62v1]""",
+     """        modifier = modifier
+            .fillMaxWidth()
+            .then(if (wechat) Modifier.padding(horizontal = 12.dp) else Modifier), // [62v1] 列表两边留空
+        verticalArrangement = Arrangement.spacedBy(if (wechat) 0.dp else 2.dp), // [62v1]"""),
+    ("        title?.let {", "        if (!wechat) title?.let { // [62v1]"),
+    ("""    iconRes: Int? = null,
+    leadingIconRes: Int? = null,
+    onClick: (() -> Unit)? = null,
+) {""",
+     """    iconRes: Int? = null,
+    leadingIconRes: Int? = null,
+    onClick: (() -> Unit)? = null,
+    wechat: Boolean = false, // [62v1]
+) {"""),
+    ("""            .heightIn(min = 64.dp)
+            .then(
+                if (onClick != null) {""",
+     """            .heightIn(min = if (wechat) 57.dp else 64.dp) // [62v1]
+            .then(
+                if (onClick != null) {"""),
+    ("""        if (iconRes != null) {
+            SettingsIconBadge(iconRes, title)
+            Spacer(Modifier.width(16.dp))
+        }""",
+     """        if (iconRes != null) {
+            if (wechat) {
+                Icon(
+                    painter = painterResource(iconRes),
+                    contentDescription = null,
+                    tint = when (iconRes) {
+                        R.drawable.ic_settings_api -> MaterialTheme.colorScheme.primary
+                        R.drawable.ic_settings_theme -> MaterialTheme.colorScheme.tertiary
+                        R.drawable.ic_settings_play -> MaterialTheme.colorScheme.error
+                        R.drawable.ic_settings_preference -> MaterialTheme.colorScheme.secondary
+                        else -> MaterialTheme.colorScheme.primary
+                    },
+                    modifier = Modifier.size(24.dp),
+                )
+            } else {
+                SettingsIconBadge(iconRes, title)
+            }
+            Spacer(Modifier.width(16.dp))
+        }"""),
+    ("            RowTitle(title = title, enabled = enabled)\n            if (subtitle != null) {\n                RowSubtitle(text = subtitle, enabled = enabled)",
+     "            RowTitle(title = title, enabled = enabled, wechat = wechat) // [62v1]\n            if (subtitle != null && !wechat) {\n                RowSubtitle(text = subtitle, enabled = enabled)"),
+    ("""            Icon(
+                imageVector = Icons.Filled.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )""",
+     """            Icon(
+                imageVector = Icons.Filled.ChevronRight,
+                contentDescription = null,
+                tint = if (wechat) MaterialTheme.colorScheme.outline
+                else MaterialTheme.colorScheme.onSurfaceVariant, // [62v1]
+                modifier = Modifier.size(if (wechat) 20.dp else 24.dp),
+            )"""),
+    ("private fun RowTitle(title: String, enabled: Boolean, modifier: Modifier = Modifier) {",
+     "private fun RowTitle(title: String, enabled: Boolean, modifier: Modifier = Modifier, wechat: Boolean = false) { // [62v1]"),
+    ("""    Text(
+        text = title,
+        style = MaterialTheme.typography.titleMedium,""",
+     """    Text(
+        text = title,
+        style = if (wechat) {
+            MaterialTheme.typography.bodyLarge.copy(
+                fontSize = 17.sp,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Normal,
+            )
+        } else {
+            MaterialTheme.typography.titleMedium
+        },"""),
+], "SettingsGroup")
+
+# SettingsRow 纵向内边距：首处（Row 在 SwitchRow 前）
+t = GROUP.read_text(encoding="utf-8")
+old = ".padding(horizontal = 16.dp, vertical = 8.dp),"
+if "vertical = if (wechat) 0.dp else 8.dp" not in t:
+    if t.count(old) < 1:
+        print("[62v1] row padding anchor miss"); sys.exit(1)
+    t = t.replace(old, ".padding(horizontal = 16.dp, vertical = if (wechat) 0.dp else 8.dp), // [62v1]", 1)
+    GROUP.write_text(t, encoding="utf-8")
+
+# ---- OptionMenuRow 透传 wechat ----
+patch(MENU, [
+    ("""    leadingIconRes: Int? = null,
+    enabled: Boolean = true,
+) {""",
+     """    leadingIconRes: Int? = null,
+    enabled: Boolean = true,
+    wechat: Boolean = false, // [62v1]
+) {"""),
+    ("""            iconRes = iconRes,
+            leadingIconRes = leadingIconRes,
+            onClick = if (enabled) ({ expanded = true }) else null,""",
+     """            iconRes = iconRes,
+            leadingIconRes = leadingIconRes,
+            wechat = wechat, // [62v1]
+            onClick = if (enabled) ({ expanded = true }) else null,"""),
+], "OptionMenu")
+
+# ---- SettingsPage：版式 + 全行微信化 ----
+patch(PAGE, [
+    ("import androidx.compose.foundation.layout.Arrangement",
+     "import androidx.compose.foundation.layout.Arrangement\nimport androidx.compose.foundation.layout.Box // [62v1]"),
+    ("style = MaterialTheme.typography.headlineSmall,",
+     "style = MaterialTheme.typography.headlineMedium, // [62v1]"),
+    (".padding(horizontal = 16.dp)\n                .padding(start = navStart, bottom = 8.dp + navBottom),",
+     ".padding(start = navStart, bottom = 8.dp + navBottom), // [62v1]"),
+    ("verticalArrangement = Arrangement.spacedBy(28.dp),",
+     "verticalArrangement = Arrangement.spacedBy(12.dp), // [62v1]"),
+    ("            AppInfoHeaderCard(versionName = versionName)",
+     "            Box(Modifier.padding(horizontal = 16.dp)) { AppInfoHeaderCard(versionName = versionName) } // [62v1]"),
+], "SettingsPage layout")
+
+t = PAGE.read_text(encoding="utf-8")
+if "[62v1] wechat rows" not in t:
+    counts = {}
+    t, counts["group"] = re.subn(r"SettingsGroup\(title =", "SettingsGroup(wechat = true, title =", t)
+    t, counts["card"] = re.subn(r"SettingsCard\((SettingsCardPosition\.\w+)\)", r"SettingsCard(\1, wechat = true)", t)
+    t, counts["row"] = re.subn(r"SettingsRow\(\n", "SettingsRow(wechat = true,\n", t)
+    t, counts["menu"] = re.subn(r"SettingsOptionMenuRow\(\n", "SettingsOptionMenuRow(wechat = true,\n", t)
+    print("[62v1] wechat counts", counts)
+    if counts["group"] < 3 or counts["card"] < 8 or counts["row"] < 6:
+        print("[62v1] wechat transform too few, abort"); sys.exit(1)
+    t = t.replace("AppInfoHeaderCard(versionName = versionName) } // [62v1]",
+                  "AppInfoHeaderCard(versionName = versionName) } // [62v1] wechat rows")
+    PAGE.write_text(t, encoding="utf-8")
+print("[62v1] patch ok")
+PY62
+cat > avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt <<'EOF62'
+package com.github.avbox.osc.ui.page
+
+import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.github.avbox.osc.R
+import com.github.avbox.osc.ui.WatchStatsActivity
+import com.github.avbox.osc.util.WatchStats
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+// [62v1] 我的页顶部三段切割卡（2026-12-15 用户定微信列表版）：
+// 左头像（进度环=距下一称号进度、右下称号徽章、点按自定义更换/恢复默认）、
+// 右上 HarBox+版本一栏、右下观影统计大标题+今日/本周；卡压矮、无整块蓝底。
+// 标题与版本、统计标题与今日/本周各留 6dp 间距不靠太挤（卡高 144dp，用户 2026-12-15 定）。
+// 自定义头像复制到应用私有目录 filesDir/harbox_avatar_custom.img，不依赖相册权限。
+private fun avatarFile(context: android.content.Context): File =
+    File(context.filesDir, "harbox_avatar_custom.img")
+
+private fun formatWatchHours(sec: Long): String {
+    val hours = sec / 3600.0
+    return if (hours >= 10) "%.0fh".format(hours) else "%.1fh".format(hours)
+}
+
+@Composable
+internal fun AppInfoHeaderCard(versionName: String) {
+    val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var avatarVersion by remember { mutableIntStateOf(0) }
+    var showAvatarDialog by remember { mutableStateOf(false) }
+    val customBitmap = remember(avatarVersion) {
+        val file = avatarFile(context)
+        if (!file.isFile || file.length() <= 0L) {
+            null
+        } else {
+            try {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, bounds)
+                var sample = 1
+                while (bounds.outWidth / sample > 512 || bounds.outHeight / sample > 512) {
+                    sample *= 2
+                }
+                BitmapFactory.decodeFile(
+                    file.absolutePath,
+                    BitmapFactory.Options().apply { inSampleSize = sample },
+                )
+            } catch (e: Exception) {
+                null
+            }
+        }
+    }
+    val pickAvatar = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    try {
+                        val input = context.contentResolver.openInputStream(uri)
+                        if (input == null) {
+                            false
+                        } else {
+                            input.use { stream ->
+                                avatarFile(context).outputStream().use { out ->
+                                    stream.copyTo(out)
+                                }
+                            }
+                            avatarFile(context).length() > 0L
+                        }
+                    } catch (e: Exception) {
+                        false
+                    }
+                }
+                if (ok) avatarVersion++
+            }
+        }
+    }
+    val todaySec = WatchStats.daySec(WatchStats.todayKey())
+    val weekSec = WatchStats.rangeSec(7)
+    val titleName = WatchStats.currentTitle()?.name ?: "还没称号"
+    val nextTitle = WatchStats.nextTitle()
+    val ringProgress = if (nextTitle == null) {
+        1f
+    } else {
+        (WatchStats.totalSec().toFloat() / (nextTitle.hours * 3600L).toFloat())
+            .coerceIn(0f, 1f)
+    }
+    val cutColor = scheme.background
+    val ringColor = scheme.primary
+    val ringTrackColor = scheme.outlineVariant
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(144.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(scheme.surfaceContainerLow),
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawLine(
+                color = cutColor,
+                start = Offset(size.width * 0.47f, 0f),
+                end = Offset(size.width * 0.37f, size.height),
+                strokeWidth = 8.dp.toPx(),
+            )
+            drawLine(
+                color = cutColor,
+                start = Offset(size.width * 0.42f, size.height * 0.52f),
+                end = Offset(size.width, size.height * 0.52f),
+                strokeWidth = 6.dp.toPx(),
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 20.dp, end = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(96.dp)
+                    .clickable { showAvatarDialog = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(modifier = Modifier.size(92.dp)) {
+                    val stroke = 4.dp.toPx()
+                    val arcSize = Size(size.width - stroke, size.height - stroke)
+                    val topLeft = Offset(stroke / 2f, stroke / 2f)
+                    drawArc(
+                        color = ringTrackColor,
+                        startAngle = -90f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = stroke),
+                    )
+                    drawArc(
+                        color = ringColor,
+                        startAngle = -90f,
+                        sweepAngle = 360f * ringProgress,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = stroke),
+                    )
+                }
+                val bitmap = customBitmap
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = "头像，点按更换",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(82.dp)
+                            .clip(CircleShape),
+                    )
+                } else {
+                    Image(
+                        painter = painterResource(R.drawable.ic_cat_avatar),
+                        contentDescription = "头像，点按更换",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(82.dp)
+                            .clip(CircleShape),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .offset(x = 4.dp, y = (-2).dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(scheme.tertiaryContainer)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = titleName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onTertiaryContainer,
+                        maxLines = 1,
+                    )
+                }
+            }
+            Spacer(Modifier.width(30.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "HarBox",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onSurface,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "版本  " + versionName.ifEmpty { "-" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(16.dp))
+                Column(
+                    modifier = Modifier.clickable { WatchStatsActivity.start(context) },
+                ) {
+                    Text(
+                        text = "观影统计",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onSurface,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text(
+                            text = "今日 " + formatWatchHours(todaySec),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "本周 " + formatWatchHours(weekSec),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAvatarDialog) {
+        AlertDialog(
+            onDismissRequest = { showAvatarDialog = false },
+            title = { Text("头像") },
+            text = { Text("从相册选一张图做头像，只存本机。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showAvatarDialog = false
+                    pickAvatar.launch(arrayOf("image/*"))
+                }) { Text("更换头像") }
+            },
+            dismissButton = {
+                Row {
+                    if (customBitmap != null) {
+                        TextButton(onClick = {
+                            showAvatarDialog = false
+                            avatarFile(context).delete()
+                            avatarVersion++
+                        }) { Text("恢复默认") }
+                    }
+                    TextButton(onClick = { showAvatarDialog = false }) { Text("取消") }
+                }
+            },
+        )
+    }
+}
+EOF62
+grep -q "\[62v1\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt
+grep -q "wechat = true" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsPage.kt
+grep -q "harbox_avatar_custom" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt
+echo "[62v1] done"
