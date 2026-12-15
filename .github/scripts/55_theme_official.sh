@@ -19,6 +19,8 @@
 # [55v7] 主题对比度整改：副标题去 alpha、玻璃胶囊联动色+alpha 下限、底栏垫底、
 # 分区罩纱保对比、质感 SPEC 显示值、色圆选中描边、pill 跟 App 主题。
 # [55v8] 构建红修复：右侧胶囊行尾注释吃掉参数逗号（verticalAlignment 误入 Modifier 链），逗号移注释前。
+# [55v9] 默认种子改 HarBox 蓝（预设蓝 2196F3 单源引用）；存量莫奈开+旧默认红迁移到蓝，
+# 自定义来源自选的红不动。关莫奈落蓝、彩虹复位落蓝。
 set -e
 cd avbox
 python3 - <<'PYEOF'
@@ -1508,3 +1510,77 @@ print("[55v8] 参数表核对通过：modifier 逗号在注释前，verticalAlig
 PYEOF
 grep -F -q "), // [55v6][55v8] 右侧胶囊跟海报底联动" app/src/main/java/com/github/avbox/osc/ui/page/HomePage.kt || { echo "[55v8] 收尾缺修复行"; exit 1; }
 echo "[55v8] done"
+
+python3 - <<'PYEOF'
+import pathlib, sys
+def die(m): print("[55v9] ERROR " + m); sys.exit(1)
+def read(p):
+    f = pathlib.Path(p)
+    if not f.exists(): die("缺失文件 " + p)
+    return f.read_text(encoding="utf-8")
+def rep(s, old, new, label):
+    n = s.count(old)
+    if n != 1: die("%s 锚点异常（期望 1，实际 %d）" % (label, n))
+    return s.replace(old, new, 1)
+
+BASE = "app/src/main/java/com/github/avbox/osc/"
+TC = BASE + "ui/theme/ThemeConfig.kt"
+ATS = BASE + "ui/theme/AppThemeState.kt"
+tc = read(TC); ats = read(ATS)
+if "[55v9]" in tc:
+    if "[55v9]" not in ats: die("ThemeConfig 已标记但 AppThemeState 缺 [55v9]")
+    if tc.count("val DefaultSeedArgb: Int = SeedBlueArgb") != 1: die("默认种子非蓝")
+    print("[55v9] 已应用，跳过"); sys.exit(0)
+if "[55v9]" in ats: die("AppThemeState 已标记但 ThemeConfig 未标记，半成品")
+
+# ---- ThemeConfig：默认种子红 -> HarBox 蓝，预设蓝同源引用 ----
+tc = rep(tc, """private val SeedRedArgb: Int = 0xFFF44336.toInt()
+
+val DefaultSeedArgb: Int = SeedRedArgb""",
+        """private val SeedRedArgb: Int = 0xFFF44336.toInt()
+
+private val SeedBlueArgb: Int = 0xFF2196F3.toInt() // [55v9] HarBox 蓝
+
+val LegacyDefaultSeedArgb: Int = SeedRedArgb // [55v9] 旧默认红，存量迁移判据
+
+val DefaultSeedArgb: Int = SeedBlueArgb // [55v9] 默认种子改 HarBox 蓝""",
+        "DefaultSeedArgb 改蓝")
+tc = rep(tc, "    R.string.theme_seed_blue to 0xFF2196F3.toInt(),",
+        "    R.string.theme_seed_blue to SeedBlueArgb, // [55v9] 与默认种子同源，选中圈纯值比较不脱节",
+        "预设蓝同源")
+pathlib.Path(TC).write_text(tc, encoding="utf-8")
+
+# ---- AppThemeState：存量迁移（莫奈开+旧默认红 -> 蓝；自定义自选红不动）----
+ats = rep(ats, """        seedArgb = kvInt(KVKeys.THEME_SEED, DefaultSeedArgb).let {
+            if (it ushr 24 == 0) it or (0xFF shl 24) else it // [55v6] alpha 异常补不透明
+        },""",
+        """        seedArgb = kvInt(KVKeys.THEME_SEED, DefaultSeedArgb).let {
+            val argb = if (it ushr 24 == 0) it or (0xFF shl 24) else it // [55v6] alpha 异常补不透明
+            // [55v9] 存量迁移：莫奈开且种子仍是旧默认红=从未自选，迁 HarBox 蓝；
+            // 自定义来源的红是用户自选，不动
+            if (argb == LegacyDefaultSeedArgb &&
+                kvInt(KVKeys.THEME_SOURCE, ThemeSource.SYSTEM) == ThemeSource.SYSTEM
+            ) {
+                DefaultSeedArgb
+            } else {
+                argb
+            }
+        },""",
+        "存量种子迁移")
+pathlib.Path(ATS).write_text(ats, encoding="utf-8")
+
+tc = read(TC); ats = read(ATS)
+for ok, label in [
+    (tc.count("val DefaultSeedArgb: Int = SeedBlueArgb") == 1, "默认种子=蓝"),
+    (tc.count("0xFF2196F3") == 1, "蓝值单源一处"),
+    (tc.count("theme_seed_blue to SeedBlueArgb") == 1, "预设蓝引用同源"),
+    (tc.count("val DefaultSeedArgb: Int = SeedRedArgb") == 0, "旧默认红已去"),
+    (ats.count("LegacyDefaultSeedArgb") == 1, "迁移判据一处"),
+    (ats.count("[55v9]") >= 1, "迁移标记"),
+]:
+    if not ok: die("自检失败：" + label)
+print("[55v9] 默认种子改 HarBox 蓝已落盘，自检 6 项 ok")
+PYEOF
+grep -F -q "val DefaultSeedArgb: Int = SeedBlueArgb" app/src/main/java/com/github/avbox/osc/ui/theme/ThemeConfig.kt || { echo "[55v9] 收尾缺蓝默认"; exit 1; }
+grep -F -q "LegacyDefaultSeedArgb" app/src/main/java/com/github/avbox/osc/ui/theme/AppThemeState.kt || { echo "[55v9] 收尾缺存量迁移"; exit 1; }
+echo "[55v9] done"

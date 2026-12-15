@@ -5,6 +5,7 @@
 # [62v7] 二级页同规范：组件默认即紧凑规格（见 v7 块），wechat 参数只管我的页
 # [62v9] 卡色单源 settingsCardColor()：设置页/二级页/顶卡共用（见 v9 块）。
 # [62v10] 深色卡加深一点：单源深色分支向页底色靠一半（见 v10 块），浅色白卡不动。
+# [62v11] 构建红修复：v8 下拉锚点改 CI 真实形态（55v3 已包副标题条件渲染）。
 # 去副标题/去分组标题/两边留空12dp。颜色全走 MaterialTheme.colorScheme Token。
 # 起始记录/回退点：HEAD 7e4674db（49v96）。不喜欢回退=删 build.yml 里 62 调用行即恢复，
 # 或 revert 本版提交；自定义头像文件留私有目录不显示、不影响数据。
@@ -946,16 +947,21 @@ pairs = [
                 .padding(horizontal = 16.dp, vertical = 8.dp),""",
      """                .clickable(enabled = enabled) { expanded = true }
                 .padding(horizontal = 16.dp, vertical = 4.dp), // [62v8] 下拉行纵垫收小"""),
+    # [62v11] 构建红修复：下拉副标题在 CI 态已被 55v3 包成 if(isNotEmpty)
+    # 条件渲染（仿真基线误用未包的残缺 55 产物，锚点 count 0 构建红）；
+    # 锚点改 CI 真实形态，[55v3] 标记保留。
     ("""                Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )""",
+                if (subtitle.isNotEmpty()) { // [55v3] 无副标题不占行
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }""",
      """                Text(
                     text = title,
                     style = MaterialTheme.typography.bodyLarge.copy( // [62v8] 标题17sp常规同列表行
@@ -964,7 +970,7 @@ pairs = [
                     ),
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                if (subtitle.isNotEmpty()) { // [62v8] 空副标题不占行
+                if (subtitle.isNotEmpty()) { // [62v8] 空副标题不占行 [55v3]
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
