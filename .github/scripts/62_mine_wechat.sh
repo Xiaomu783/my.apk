@@ -528,3 +528,79 @@ grep -q "\[62v1\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/Settings
 grep -q "wechat = true" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsPage.kt
 grep -q "harbox_avatar_custom" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt
 echo "[62v1] done"
+
+# === 62 v2 (2026-12-15 用户实机定) ===
+# 顶卡色调加深与主题一致（surfaceContainerLow 发白 -> primaryContainer，文字 onPrimaryContainer）；
+# 斜切割线左移（0.47/0.37 -> 0.40/0.31，横线起点 0.42 -> 0.35），HarBox 名字不越切割线；
+# 列表观影统计行去掉，只留顶卡入口（一起看改 LAST 收圆角）。
+python3 - <<'PY62V2'
+import pathlib, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+PAGE = BASE / "ui/page/SettingsPage.kt"
+CARD = BASE / "ui/page/SettingsAppInfoCard.kt"
+for p in (PAGE, CARD):
+    if not p.is_file():
+        print("[62v2] missing", p); sys.exit(1)
+
+# ---- 顶卡色调 + 切割线（卡文件每跑由 v1 heredoc 重写，故每跑都套）----
+t = CARD.read_text(encoding="utf-8")
+pairs = [
+    (".background(scheme.surfaceContainerLow),",
+     ".background(scheme.primaryContainer), // [62v2] 顶卡色调与主题一致"),
+    ("start = Offset(size.width * 0.47f, 0f),",
+     "start = Offset(size.width * 0.40f, 0f), // [62v2] 切割线左移，名字不越界"),
+    ("end = Offset(size.width * 0.37f, size.height),",
+     "end = Offset(size.width * 0.31f, size.height),"),
+    ("start = Offset(size.width * 0.42f, size.height * 0.52f),",
+     "start = Offset(size.width * 0.35f, size.height * 0.52f),"),
+    ("val ringTrackColor = scheme.outlineVariant",
+     "val ringTrackColor = scheme.onPrimaryContainer.copy(alpha = 0.25f) // [62v2]"),
+]
+for old, new in pairs:
+    if new in t:
+        continue
+    n = t.count(old)
+    if n != 1:
+        print(f"[62v2] card anchor count {n} != 1: {old[:60]!r}"); sys.exit(1)
+    t = t.replace(old, new, 1)
+# 文字色随底色：标题 onSurface x2、副文 onSurfaceVariant x3
+if "color = scheme.onPrimaryContainer," not in t:
+    if t.count("color = scheme.onSurface,") != 2 or t.count("color = scheme.onSurfaceVariant,") != 3:
+        print("[62v2] card text color counts", t.count("color = scheme.onSurface,"),
+              t.count("color = scheme.onSurfaceVariant,")); sys.exit(1)
+    t = t.replace("color = scheme.onSurface,", "color = scheme.onPrimaryContainer, // [62v2]")
+    t = t.replace("color = scheme.onSurfaceVariant,",
+                  "color = scheme.onPrimaryContainer.copy(alpha = 0.75f), // [62v2]")
+CARD.write_text(t, encoding="utf-8")
+print("[62v2] card ok")
+
+# ---- 列表观影统计行去掉，只留顶卡入口 ----
+t = PAGE.read_text(encoding="utf-8")
+stats_block = """                SettingsCard(SettingsCardPosition.LAST, wechat = true) { // [61v1]
+                    SettingsRow(wechat = true,
+                        title = "观影统计",
+                        subtitle = "观看时长、集数和称号，只存本机",
+                        iconRes = R.drawable.ic_settings_history,
+                        onClick = { WatchStatsActivity.start(context) },
+                    )
+                }
+"""
+room_middle = "SettingsCard(SettingsCardPosition.MIDDLE, wechat = true) { // [59v1][61v1]"
+room_last = "SettingsCard(SettingsCardPosition.LAST, wechat = true) { // [59v1][61v1][62v2]"
+if "[62v2]" in t:
+    if stats_block in t:
+        print("[62v2] stats row still present after marker"); sys.exit(1)
+    print("[62v2] page already done")
+else:
+    if t.count(stats_block) != 1:
+        print("[62v2] stats block count", t.count(stats_block)); sys.exit(1)
+    if t.count(room_middle) != 1:
+        print("[62v2] room card count", t.count(room_middle)); sys.exit(1)
+    t = t.replace(stats_block, "", 1)
+    t = t.replace(room_middle, room_last, 1)
+    PAGE.write_text(t, encoding="utf-8")
+    print("[62v2] page ok")
+PY62V2
+grep -q "primaryContainer), // \[62v2\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt
+grep -q "\[62v2\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsPage.kt
+echo "[62v2] done"
