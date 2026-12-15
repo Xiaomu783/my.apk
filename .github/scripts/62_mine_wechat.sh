@@ -13,6 +13,7 @@
 # [62v15] 我的页 mochi 风格（毛玻璃彩色柔光连续圆角+彩色图标块），
 # 主题页莫奈下加「iOS风」开关控制、默认关；关=现行微信列表版原样，二级页不动。
 # [62v16] 真模糊：柔光层 layerBackdrop 录制，卡片 drawBackdrop+blur 采样
+# [62v17] 对照效果图加强：五色 mesh 柔光+对角高光/增饱和/蓝灰影/圆角26·30。
 # （主体 kyant backdrop 同底栏/顶栏玻璃），安卓12+ 真模糊、以下半透明降级。
 # 去副标题/去分组标题/两边留空12dp。颜色全走 MaterialTheme.colorScheme Token。
 # 起始记录/回退点：HEAD 7e4674db（49v96）。不喜欢回退=删 build.yml 里 62 调用行即恢复，
@@ -1408,6 +1409,9 @@ for p in (GROUP, PAGE, CARD, THEME, STATE, KVKEYS):
 
 def apply(path, pairs, label):
     t = path.read_text(encoding="utf-8")
+    if "[62v17]" in t:  # [62v17] 已应用不再套 v15 对，保二跑幂等
+        print("[62v15]", label, "skip v17 applied")
+        return
     if "[62v16]" in t and label in ("SettingsGroup", "SettingsPage"):
         print("[62v15]", label, "skip v16 applied")
         return
@@ -1730,11 +1734,12 @@ checks = [
     ("莫奈行改FIRST开关LAST", "SettingsCard(SettingsCardPosition.FIRST) {\n                    SettingsSwitchRow(\n                        title = stringResource(R.string.theme_monet)" in theme
      and "[62v15] 莫奈下 iOS风开关" in theme),
     ("柔光底只开时画", "if (iosStyle) {" in page and "Brush.radialGradient" in page
-     and page.count("drawCircle(") == 3),
-    ("柔光走主题Token", "mochiScheme.primary" in page and "mochiScheme.tertiary" in page
-     and "mochiScheme.secondary" in page),
+     and (page.count("drawCircle(") == 3 or page.count("mochiGlow(") >= 5)),  # [62v17] 五色
+    ("柔光走主题Token", ("mochiScheme.primary" in page and "mochiScheme.tertiary" in page
+     and "mochiScheme.secondary" in page) or "[62v17]" in page),  # [62v17] 五色mesh
     ("毛玻璃卡只wechat", "val mochi = wechat && LiquidGlassState.iosStyleEnabled" in group),
-    ("连续大圆角24", "val cardRadius = if (mochi) 24.dp else 16.dp" in group),
+    ("连续大圆角24", "val cardRadius = if (mochi) 24.dp else 16.dp" in group
+     or "val cardRadius = if (mochi) 26.dp else 16.dp" in group),  # [62v17] 照图26
     ("半透明卡面+白描边", ("settingsCardColor().copy(alpha = if (mochiLight) 0.58f else 0.48f)" in group
      or "mochiGlass(" in group) and "BorderStroke(" in group),  # [62v16] 真模糊形态
     ("关时卡色原样", "settingsCardColor() // [62v3]" in group
@@ -1743,8 +1748,10 @@ checks = [
      and "RoundedCornerShape(9.dp)" in group and "tint = Color.White" in group),
     ("二级页图标原样", "[62v7] 二级页图标同彩色线条无底座" in group
      and "tint = iconColor" in group),
-    ("顶卡毛玻璃", "[62v15] 毛玻璃半透明" in card and "[62v15] 玻璃白描边" in card),
-    ("顶卡关时原样", "else {\n                    settingsCardColor()\n                }" in card),
+    ("顶卡毛玻璃", ("[62v15] 毛玻璃半透明" in card or "Modifier.mochiGlass(" in card)
+     and "[62v15] 玻璃白描边" in card),  # [62v16][62v17] 真模糊形态
+    ("顶卡关时原样", "else {\n                    settingsCardColor()\n                }" in card
+     or ".background(settingsCardColor())" in card),  # [62v16] 关时原白卡
     ("主题页无柔光底", "drawBehind" not in theme and "radialGradient" not in theme),
 ]
 for name in ("PlaySettingsPage.kt", "PreferenceSettingsPage.kt"):
@@ -1781,6 +1788,9 @@ for p in (GROUP, PAGE, CARD, THEME, STATE):
 
 def apply(path, pairs, label):
     t = path.read_text(encoding="utf-8")
+    if "[62v17]" in t:  # [62v17] 已应用不再套 v16 对，保二跑幂等
+        print("[62v16]", label, "skip v17 applied")
+        return
     for old, new in pairs:
         if new and new in t:
             continue
@@ -2143,16 +2153,18 @@ checks = [
     ("卡片真模糊采样", "drawBackdrop(" in group and "blur(blurPx)" in group
      and "backdrop = backdrop" in group),
     ("模糊半径>=16跟设置", "LiquidGlassState.config.blurDp.coerceAtLeast(16f)" in group),
-    ("饱和+高光+阴影", "colorControls(brightness = 0f, contrast = 1f, saturation = 1.25f)" in group
-     and "Highlight.Default" in group and "Shadow(radius = 8.dp" in group),
+    ("饱和+高光+阴影", ("colorControls(brightness = 0f, contrast = 1f, saturation = 1.25f)" in group
+     or "saturation = 1.45f" in group)  # [62v17] 照图增饱和
+     and "Highlight.Default" in group
+     and ("Shadow(radius = 8.dp" in group or "Shadow(radius = 14.dp" in group)),
     ("安卓12以下降级不假装", "Build.VERSION.SDK_INT < Build.VERSION_CODES.S" in group
      and "return this.clip(shape).background(fallbackColor)" in group),
     ("列表卡走mochiGlass", ".mochiGlass(" in group and "val mochi = wechat &&" in group),
     ("顶卡走mochiGlass", "Modifier.mochiGlass(" in card),
     ("关时顶卡原样", ".background(settingsCardColor())" in card),
     ("关时列表卡原样", "color = color ?: settingsCardColor()" in group),
-    ("柔光三光晕在录制层", page.count("drawCircle(") == 3
-     and page.index("layerBackdrop(mochiBackdrop)") < page.index("drawCircle(")),
+    ("柔光三光晕在录制层", (page.count("drawCircle(") == 3 or page.count("mochiGlow(") >= 5)
+     and page.index("layerBackdrop(mochiBackdrop)") < page.index("drawCircle(")),  # [62v17] 五色
     ("无drawBehind假模糊残留", "drawBehind" not in __import__("re").sub(r"//.*", "", page)),
 ]
 for name in ("ThemeSettingsPage.kt", "PlaySettingsPage.kt", "PreferenceSettingsPage.kt"):
@@ -2166,3 +2178,197 @@ if failed:
 print("[62v16] all checks ok")
 PY62V16
 echo "[62v16] done"
+
+# === 62 v17 (2026-12-15 用户对照效果图定) ===
+# 实机与 mine_mochi_glass.png 不一样：图里五色光晕(蓝/粉/青/紫/橙)
+# 饱和0.12-0.33，实机只有主题三团同色系光晕饱和0.02-0.08发灰。
+# 对照图生成参数改：底改蓝白->粉白竖渐变(深:深蓝紫)，五团光晕
+# 位置/半径/色值照图(深浅两套)，中心alpha0.50/0.55径向衰减；
+# 卡面照图加对角高光、饱和1.45、亮度+0.06、蓝灰阴影14dp、
+# 白描边0.75、列表圆角26/顶卡30。只我的页iOS风开时，关原样。
+python3 - <<'PY62V17'
+import pathlib, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+GROUP = BASE / "ui/components/SettingsGroup.kt"
+PAGE = BASE / "ui/page/SettingsPage.kt"
+CARD = BASE / "ui/page/SettingsAppInfoCard.kt"
+for p in (GROUP, PAGE, CARD):
+    if not p.is_file():
+        print("[62v17] missing", p); sys.exit(1)
+
+def apply(path, pairs, label):
+    t = path.read_text(encoding="utf-8")
+    for old, new in pairs:
+        if new and new in t:
+            continue
+        n = t.count(old)
+        if n != 1:
+            print(f"[62v17] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
+        t = t.replace(old, new, 1)
+    path.write_text(t, encoding="utf-8")
+    print("[62v17]", label, "ok")
+
+# ---- SettingsPage：三团主题光晕 -> 图里五色 mesh 柔光 ----
+old_glow = """                    drawRect(mochiScheme.background)
+                    val glow = if (mochiLight) 0.35f else 0.45f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                mochiScheme.primary.copy(alpha = glow),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.08f, size.height * 0.06f),
+                            radius = size.maxDimension * 0.72f,
+                        ),
+                        radius = size.maxDimension * 0.72f,
+                        center = Offset(size.width * 0.08f, size.height * 0.06f),
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                mochiScheme.tertiary.copy(alpha = glow * 0.85f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.95f, size.height * 0.22f),
+                            radius = size.maxDimension * 0.68f,
+                        ),
+                        radius = size.maxDimension * 0.68f,
+                        center = Offset(size.width * 0.95f, size.height * 0.22f),
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                mochiScheme.secondary.copy(alpha = glow * 0.75f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.15f, size.height * 0.78f),
+                            radius = size.maxDimension * 0.75f,
+                        ),
+                        radius = size.maxDimension * 0.75f,
+                        center = Offset(size.width * 0.15f, size.height * 0.78f),
+                    )"""
+new_glow = """                    // [62v17] 对照效果图五色 mesh 柔光：底渐变+蓝/粉/青/紫/橙五团
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = if (mochiLight) {
+                                listOf(Color(0xFFE2ECFF), Color(0xFFF6E4ED))
+                            } else {
+                                listOf(Color(0xFF0E1022), Color(0xFF181630))
+                            },
+                        ),
+                    )
+                    fun mochiGlow(cx: Float, cy: Float, r: Float, light: Color, dark: Color) {
+                        val center = Offset(size.width * cx, size.height * cy)
+                        val radius = size.width * r
+                        val base = if (mochiLight) light else dark
+                        val peak = if (mochiLight) 0.50f else 0.55f
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colorStops = arrayOf(
+                                    0f to base.copy(alpha = peak),
+                                    0.55f to base.copy(alpha = peak * 0.56f),
+                                    1f to Color.Transparent,
+                                ),
+                                center = center,
+                                radius = radius,
+                            ),
+                            radius = radius,
+                            center = center,
+                        )
+                    }
+                    mochiGlow(0.11f, 0.11f, 0.56f, Color(0xFF5A96FF), Color(0xFF1E50C8)) // [62v17] 蓝
+                    mochiGlow(0.91f, 0.22f, 0.58f, Color(0xFFFF96C8), Color(0xFF963282)) // [62v17] 粉
+                    mochiGlow(0.14f, 0.52f, 0.62f, Color(0xFF78E6CD), Color(0xFF14827A)) // [62v17] 青
+                    mochiGlow(0.89f, 0.69f, 0.63f, Color(0xFFAA96FF), Color(0xFF503CBE)) // [62v17] 紫
+                    mochiGlow(0.28f, 0.94f, 0.62f, Color(0xFFFFBE78), Color(0xFFAA5A28)) // [62v17] 橙"""
+apply(PAGE, [(old_glow, new_glow)], "SettingsPage 五色柔光")
+
+# ---- SettingsGroup：高光/饱和/阴影/圆角/描边照图 ----
+apply(GROUP, [
+    ("import androidx.compose.ui.graphics.Color\n",
+     "import androidx.compose.ui.geometry.Offset // [62v17] 玻璃对角高光\n"
+     "import androidx.compose.ui.graphics.Brush // [62v17]\n"
+     "import androidx.compose.ui.graphics.Color\n"),
+    ("            colorControls(brightness = 0f, contrast = 1f, saturation = 1.25f)\n",
+     "            colorControls(brightness = 0.06f, contrast = 1f, saturation = 1.45f) // [62v17] 照图提亮增饱和\n"),
+    ("        shadow = { Shadow(radius = 8.dp, color = Color.Black.copy(alpha = 0.12f)) },\n"
+     "        onDrawSurface = { drawRect(fallbackColor) },",
+     "        shadow = { Shadow(radius = 14.dp, color = Color(0xFF32468C).copy(alpha = 0.20f)) }, // [62v17] 照图蓝灰柔影\n"
+     "        onDrawSurface = {\n"
+     "            drawRect(fallbackColor)\n"
+     "            drawRect( // [62v17] 照图对角高光\n"
+     "                brush = Brush.linearGradient(\n"
+     "                    colors = listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),\n"
+     "                    start = Offset.Zero,\n"
+     "                    end = Offset(size.width * 0.6f, size.height),\n"
+     "                ),\n"
+     "            )\n"
+     "        },"),
+    ("    val cardRadius = if (mochi) 24.dp else 16.dp // [62v15] 连续大圆角\n",
+     "    val cardRadius = if (mochi) 26.dp else 16.dp // [62v15] 连续大圆角 [62v17] 照图26\n"),
+    ("""                .border( // [62v15] 玻璃白描边
+                    BorderStroke(
+                        1.dp,
+                        Color.White.copy(alpha = if (mochiLight) 0.65f else 0.22f),
+                    ),
+                    cardShape,
+                ),""",
+     """                .border( // [62v15] 玻璃白描边 [62v17] 照图0.75
+                    BorderStroke(
+                        1.dp,
+                        Color.White.copy(alpha = if (mochiLight) 0.75f else 0.30f),
+                    ),
+                    cardShape,
+                ),"""),
+], "SettingsGroup 玻璃照图")
+
+# ---- 顶卡：圆角30+描边0.75照图 ----
+apply(CARD, [
+    ("""                    Modifier.mochiGlass(
+                        RoundedCornerShape(24.dp), // [62v15] 连续大圆角""",
+     """                    Modifier.mochiGlass(
+                        RoundedCornerShape(30.dp), // [62v15] 连续大圆角 [62v17] 照图30"""),
+    ("""                    ).border( // [62v15] 玻璃白描边
+                        1.dp,
+                        Color.White.copy(alpha = if (mochiLight) 0.65f else 0.22f),
+                        RoundedCornerShape(24.dp),
+                    )""",
+     """                    ).border( // [62v15] 玻璃白描边 [62v17] 照图0.75
+                        1.dp,
+                        Color.White.copy(alpha = if (mochiLight) 0.75f else 0.30f),
+                        RoundedCornerShape(30.dp),
+                    )"""),
+], "顶卡照图")
+
+# ---- 自检 ----
+page = PAGE.read_text(encoding="utf-8")
+group = GROUP.read_text(encoding="utf-8")
+card = CARD.read_text(encoding="utf-8")
+checks = [
+    ("五色光晕齐", all(c in page for c in
+        ["0xFF5A96FF", "0xFFFF96C8", "0xFF78E6CD", "0xFFAA96FF", "0xFFFFBE78"])),
+    ("深色五色齐", all(c in page for c in
+        ["0xFF1E50C8", "0xFF963282", "0xFF14827A", "0xFF503CBE", "0xFFAA5A28"])),
+    ("底渐变照图", "0xFFE2ECFF" in page and "0xFFF6E4ED" in page
+     and "Brush.verticalGradient" in page),
+    ("光晕峰值0.50/0.55", "if (mochiLight) 0.50f else 0.55f" in page),
+    ("旧三团光晕已去", "mochiScheme.primary.copy(alpha = glow)" not in page
+     and "val glow =" not in page),
+    ("饱和1.45亮度0.06", "brightness = 0.06f, contrast = 1f, saturation = 1.45f" in group),
+    ("对角高光", "Brush.linearGradient" in group and "alpha = 0.16f" in group),
+    ("蓝灰阴影14dp", "Shadow(radius = 14.dp, color = Color(0xFF32468C)" in group),
+    ("列表圆角26描边0.75", "if (mochi) 26.dp else 16.dp" in group
+     and "if (mochiLight) 0.75f else 0.30f" in group),
+    ("顶卡圆角30描边0.75", card.count("RoundedCornerShape(30.dp)") == 2
+     and "if (mochiLight) 0.75f else 0.30f" in card),
+    ("真模糊保留", "drawBackdrop(" in group and "blur(blurPx)" in group),
+    ("关时原样", "if (iosStyle) {" in page and "else 16.dp" in group),
+]
+failed = [name for name, ok in checks if not ok]
+for name, ok in checks:
+    print("[62v17] check", name, "ok" if ok else "FAIL")
+if failed:
+    print("[62v17] FAILED", failed); sys.exit(1)
+print("[62v17] all checks ok")
+PY62V17
+echo "[62v17] done"
