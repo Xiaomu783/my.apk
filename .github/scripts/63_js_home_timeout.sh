@@ -2458,4 +2458,150 @@ print('[63v7] LivePlayActivity.kt 已应用')
 open(path, 'w', encoding='utf-8', newline='\n').write(s)
 PYEOF
 
+# --- [63v8] 首页进不去修复：列表/详情超时 30 秒 + 首页看门狗对齐 ---
+# 用户 2026-12-16 新包截图：蝴蝶半糖直播源分类/筛选已出、格子占位、
+# toast「首页加载失败」直接进不去。定性非 63v7 回归（v7 六件只动
+# 直播播放链/ApiConfig.loadLives，不碰首页列表链）：SortLoader 首页
+# 63v1/v2 已抬 30 秒，但 ListLoader.categoryContent/homeVideoContent 与
+# DetailLoader.detailContent 仍默认 15 秒，py 源连发鉴权+列表多跳易被掐；
+# 且 HomeViewModel 看门狗 20 秒 < 首页 30 秒、< 列表 15 秒+重试一次，
+# 加载还在跑就把分区打 Error 并弹失败 toast（截图形态正是分类已出、
+# 分区占位、toast 失败）。修：JS/Py 列表/详情超时下限同抬 30 秒
+# （显式 timeout 更大保留、jar 不动、详情 fallback 探活 6 秒不动）；
+# 看门狗 20->40 秒，且 sort 未出或分区请求在途时续命重计时、不误报，
+# 真死源由 BoundedCall 超时先落 Error，看门狗不会无限续命。
+LIST_LOADER="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/sourcedata/ListLoader.kt"
+DETAIL_LOADER="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/sourcedata/DetailLoader.kt"
+HOME_VM="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/ui/page/HomeViewModel.kt"
+[ -f "$LIST_LOADER" ] || die "缺文件：$LIST_LOADER"
+[ -f "$DETAIL_LOADER" ] || die "缺文件：$DETAIL_LOADER"
+[ -f "$HOME_VM" ] || die "缺文件：$HOME_VM"
+
+python3 - "$LIST_LOADER" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v8]', 'fun spiderTimeoutSeconds', 'spiderTimeoutSeconds(sourceBean) * 1000L, "echo--getList--"', 'spiderTimeoutSeconds(sourceBean) * 1000L, "echo--homeRecList--"']
+if '[63v8]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: ListLoader.kt 已有 [63v8] 标记但缺 %r，部分应用态' % missing, file=sys.stderr)
+        sys.exit(1)
+    print('[63v8] ListLoader.kt 已应用，跳过')
+    sys.exit(0)
+old = '    private suspend fun listFromSpider(sourceBean: SourceBean, sortData: MovieSort.SortData, page: Int) {\n'
+new = ('    // [63v8] JS/Py 列表连发多跳请求，默认 15 秒不够（FongMi 30 秒）；\n'
+       '    // 只抬 JS/Py 下限，显式 timeout 更大保留，jar 不动\n'
+       '    private fun spiderTimeoutSeconds(sourceBean: SourceBean): Int {\n'
+       '        val api = sourceBean.api ?: ""\n'
+       '        return if (api.endsWith(".js") || api.contains(".js?") || api.endsWith(".py") || api.contains(".py?")) {\n'
+       '            maxOf(sourceBean.playTimeoutSeconds(), 30)\n'
+       '        } else {\n'
+       '            sourceBean.playTimeoutSeconds()\n'
+       '        }\n'
+       '    }\n\n'
+       '    private suspend fun listFromSpider(sourceBean: SourceBean, sortData: MovieSort.SortData, page: Int) {\n')
+if s.count(old) != 1:
+    print('[63] ERROR: ListLoader.kt 锚点1出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+for tag in ('echo--getList--', 'echo--homeRecList--'):
+    old = '}, sourceBean.playTimeoutSeconds() * 1000L, "%s" + sourceBean.key)' % tag
+    new = '}, spiderTimeoutSeconds(sourceBean) * 1000L, "%s" + sourceBean.key)' % tag
+    if s.count(old) != 1:
+        print('[63] ERROR: ListLoader.kt 锚点 %s 出现 %d 次，应为 1' % (tag, s.count(old)), file=sys.stderr)
+        sys.exit(1)
+    s = s.replace(old, new)
+missing = [t for t in tokens if t not in s]
+if missing:
+    print('[63] ERROR: ListLoader.kt 后验缺 %r' % missing, file=sys.stderr)
+    sys.exit(1)
+print('[63v8] ListLoader.kt 已应用')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+PYEOF
+
+python3 - "$DETAIL_LOADER" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v8]', 'fun spiderTimeoutSeconds', 'if (fallback) 6_000L else spiderTimeoutSeconds(sourceBean) * 1000L']
+if '[63v8]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: DetailLoader.kt 已有 [63v8] 标记但缺 %r，部分应用态' % missing, file=sys.stderr)
+        sys.exit(1)
+    print('[63v8] DetailLoader.kt 已应用，跳过')
+    sys.exit(0)
+old = '    private suspend fun detailFromSpider(sourceBean: SourceBean, id: String, fallback: Boolean, requestToken: Int?) {\n'
+new = ('    // [63v8] JS/Py 详情连发多跳请求，默认 15 秒不够（FongMi 30 秒）；\n'
+       '    // 只抬 JS/Py 下限，显式 timeout 更大保留，jar 不动，fallback 探活 6 秒不动\n'
+       '    private fun spiderTimeoutSeconds(sourceBean: SourceBean): Int {\n'
+       '        val api = sourceBean.api ?: ""\n'
+       '        return if (api.endsWith(".js") || api.contains(".js?") || api.endsWith(".py") || api.contains(".py?")) {\n'
+       '            maxOf(sourceBean.playTimeoutSeconds(), 30)\n'
+       '        } else {\n'
+       '            sourceBean.playTimeoutSeconds()\n'
+       '        }\n'
+       '    }\n\n'
+       '    private suspend fun detailFromSpider(sourceBean: SourceBean, id: String, fallback: Boolean, requestToken: Int?) {\n')
+if s.count(old) != 1:
+    print('[63] ERROR: DetailLoader.kt 锚点1出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '}, if (fallback) 6_000L else sourceBean.playTimeoutSeconds() * 1000L, "echo--getDetail--" + sourceBean.key)'
+new = '}, if (fallback) 6_000L else spiderTimeoutSeconds(sourceBean) * 1000L, "echo--getDetail--" + sourceBean.key)'
+if s.count(old) != 1:
+    print('[63] ERROR: DetailLoader.kt 锚点2出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+missing = [t for t in tokens if t not in s]
+if missing:
+    print('[63] ERROR: DetailLoader.kt 后验缺 %r' % missing, file=sys.stderr)
+    sys.exit(1)
+print('[63v8] DetailLoader.kt 已应用')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+PYEOF
+
+python3 - "$HOME_VM" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v8]', 'delay(40_000)', 'loaders.values.any { it.busy }']
+if '[63v8]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: HomeViewModel.kt 已有 [63v8] 标记但缺 %r，部分应用态' % missing, file=sys.stderr)
+        sys.exit(1)
+    print('[63v8] HomeViewModel.kt 已应用，跳过')
+    sys.exit(0)
+old = ('    private fun onHomeLoadTimeout() {\n'
+       '        val recLoading = _rec.value.state == PartitionState.Loading\n')
+new = ('    private fun onHomeLoadTimeout() {\n'
+       '        // [63v8] sort 还没出（首页超时 30 秒+重试）或分区请求在途\n'
+       '        // （列表 30 秒）时续命重计时，不把还在加载的分区打 Error\n'
+       '        // 误报「首页加载失败」；真死源 BoundedCall 超时先落 Error，\n'
+       '        // busy 随之清零，看门狗不会无限续命\n'
+       '        if (!sortsLoaded.value || loaders.values.any { it.busy }) {\n'
+       '            armWatchdog()\n'
+       '            return\n'
+       '        }\n'
+       '        val recLoading = _rec.value.state == PartitionState.Loading\n')
+if s.count(old) != 1:
+    print('[63] ERROR: HomeViewModel.kt 锚点1出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '            delay(20_000)\n            onHomeLoadTimeout()\n'
+new = '            delay(40_000) // [63v8] 看门狗对齐首页/列表 30 秒超时，原 20 秒先于加载完成误报\n            onHomeLoadTimeout()\n'
+if s.count(old) != 1:
+    print('[63] ERROR: HomeViewModel.kt 锚点2出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+missing = [t for t in tokens if t not in s]
+if missing:
+    print('[63] ERROR: HomeViewModel.kt 后验缺 %r' % missing, file=sys.stderr)
+    sys.exit(1)
+print('[63v8] HomeViewModel.kt 已应用')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+PYEOF
+
 info "done"
