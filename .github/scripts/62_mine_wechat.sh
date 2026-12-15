@@ -12,6 +12,8 @@
 # [62v14] 配色风格/色彩规范弹出小卡同主体风格：复用主体 AVBoxOptionMenu。
 # [62v15] 我的页 mochi 风格（毛玻璃彩色柔光连续圆角+彩色图标块），
 # 主题页莫奈下加「iOS风」开关控制、默认关；关=现行微信列表版原样，二级页不动。
+# [62v16] 真模糊：柔光层 layerBackdrop 录制，卡片 drawBackdrop+blur 采样
+# （主体 kyant backdrop 同底栏/顶栏玻璃），安卓12+ 真模糊、以下半透明降级。
 # 去副标题/去分组标题/两边留空12dp。颜色全走 MaterialTheme.colorScheme Token。
 # 起始记录/回退点：HEAD 7e4674db（49v96）。不喜欢回退=删 build.yml 里 62 调用行即恢复，
 # 或 revert 本版提交；自定义头像文件留私有目录不显示、不影响数据。
@@ -1406,6 +1408,9 @@ for p in (GROUP, PAGE, CARD, THEME, STATE, KVKEYS):
 
 def apply(path, pairs, label):
     t = path.read_text(encoding="utf-8")
+    if "[62v16]" in t and label in ("SettingsGroup", "SettingsPage"):
+        print("[62v15]", label, "skip v16 applied")
+        return
     for old, new in pairs:
         if new in t:
             continue
@@ -1730,9 +1735,10 @@ checks = [
      and "mochiScheme.secondary" in page),
     ("毛玻璃卡只wechat", "val mochi = wechat && LiquidGlassState.iosStyleEnabled" in group),
     ("连续大圆角24", "val cardRadius = if (mochi) 24.dp else 16.dp" in group),
-    ("半透明卡面+白描边", "settingsCardColor().copy(alpha = if (mochiLight) 0.58f else 0.48f)" in group
-     and "BorderStroke(" in group),
-    ("关时卡色原样", "settingsCardColor() // [62v3]" in group),
+    ("半透明卡面+白描边", ("settingsCardColor().copy(alpha = if (mochiLight) 0.58f else 0.48f)" in group
+     or "mochiGlass(" in group) and "BorderStroke(" in group),  # [62v16] 真模糊形态
+    ("关时卡色原样", "settingsCardColor() // [62v3]" in group
+     or "color = color ?: settingsCardColor()," in group),
     ("图标块只mochi行", "val mochiRow = wechat && LiquidGlassState.iosStyleEnabled" in group
      and "RoundedCornerShape(9.dp)" in group and "tint = Color.White" in group),
     ("二级页图标原样", "[62v7] 二级页图标同彩色线条无底座" in group
@@ -1752,3 +1758,411 @@ if failed:
 print("[62v15] all checks ok")
 PY62V15
 echo "[62v15] done"
+
+# === 62 v16 (2026-12-15 用户强调真模糊真开关不敷衍) ===
+# v15 毛玻璃是半透明视觉，本版升级真模糊：我的页柔光底单独一层
+# layerBackdrop 录制（主体 kyant backdrop，与底栏/顶栏液态玻璃同一库），
+# 列表卡/顶卡 drawBackdrop 采样该层 + blur(>=16dp，跟主题页模糊设置
+# 取大) + colorControls 饱和 + Highlight/Shadow。安卓 12+ 真模糊，
+# 以下或无 backdrop 时半透明卡面降级（不假装模糊）。开关真接线：
+# 主题页「iOS风」-> LiquidGlassState.iosStyleEnabled -> KV 落盘默认关，
+# 我的页柔光/卡/顶卡/图标块全读同一状态，关即原样、二级页零影响。
+python3 - <<'PY62V16'
+import pathlib, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+GROUP = BASE / "ui/components/SettingsGroup.kt"
+PAGE = BASE / "ui/page/SettingsPage.kt"
+CARD = BASE / "ui/page/SettingsAppInfoCard.kt"
+THEME = BASE / "ui/page/ThemeSettingsPage.kt"
+STATE = BASE / "ui/theme/LiquidGlassState.kt"
+for p in (GROUP, PAGE, CARD, THEME, STATE):
+    if not p.is_file():
+        print("[62v16] missing", p); sys.exit(1)
+
+def apply(path, pairs, label):
+    t = path.read_text(encoding="utf-8")
+    for old, new in pairs:
+        if new and new in t:
+            continue
+        if not new and old not in t:
+            continue
+        n = t.count(old)
+        if n != 1:
+            print(f"[62v16] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
+        t = t.replace(old, new, 1)
+    path.write_text(t, encoding="utf-8")
+    print("[62v16]", label, "ok")
+
+# ---- SettingsGroup：真模糊 Modifier + 卡走 drawBackdrop ----
+apply(GROUP, [
+    ("import androidx.annotation.DrawableRes\n",
+     "import android.os.Build // [62v16]\n"
+     "import androidx.annotation.DrawableRes\n"),
+    ("import androidx.compose.foundation.background\n",
+     "import androidx.compose.foundation.background\n"
+     "import androidx.compose.foundation.border // [62v16] 玻璃白描边\n"),
+    ("import androidx.compose.runtime.Composable\n",
+     "import androidx.compose.runtime.Composable\n"
+     "import androidx.compose.runtime.compositionLocalOf // [62v16]\n"),
+    ("import androidx.compose.ui.platform.LocalFocusManager\n",
+     "import androidx.compose.ui.platform.LocalDensity // [62v16]\n"
+     "import androidx.compose.ui.platform.LocalFocusManager\n"),
+    ("import com.github.avbox.osc.ui.theme.LiquidGlassState // [62v15] iOS风开关状态\n",
+     "import com.github.avbox.osc.ui.theme.LiquidGlassState // [62v15] iOS风开关状态\n"
+     "import com.kyant.backdrop.backdrops.LayerBackdrop // [62v16] 真模糊\n"
+     "import com.kyant.backdrop.drawBackdrop // [62v16]\n"
+     "import com.kyant.backdrop.effects.blur // [62v16]\n"
+     "import com.kyant.backdrop.effects.colorControls // [62v16]\n"
+     "import com.kyant.backdrop.highlight.Highlight // [62v16]\n"
+     "import com.kyant.backdrop.shadow.Shadow // [62v16]\n"),
+    ("""@Composable
+fun SettingsCard(""",
+     """// [62v16] 我的页柔光层 backdrop：SettingsPage 录制柔光底，卡片采样真模糊
+val LocalMochiBackdrop = compositionLocalOf<LayerBackdrop?> { null }
+
+@Composable
+fun Modifier.mochiGlass(shape: Shape, fallbackColor: Color): Modifier { // [62v16] 真模糊
+    val backdrop = LocalMochiBackdrop.current
+    if (backdrop == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        // 安卓 12 以下无 RenderEffect 模糊：半透明卡面降级，不假装
+        return this.clip(shape).background(fallbackColor)
+    }
+    val density = LocalDensity.current
+    val blurPx = with(density) {
+        LiquidGlassState.config.blurDp.coerceAtLeast(16f).dp.toPx()
+    }
+    return this.drawBackdrop(
+        backdrop = backdrop,
+        shape = { shape },
+        effects = {
+            colorControls(brightness = 0f, contrast = 1f, saturation = 1.25f)
+            blur(blurPx)
+        },
+        highlight = { Highlight.Default },
+        shadow = { Shadow(radius = 8.dp, color = Color.Black.copy(alpha = 0.12f)) },
+        onDrawSurface = { drawRect(fallbackColor) },
+    )
+}
+
+@Composable
+fun SettingsCard("""),
+    ("""    val mochi = wechat && LiquidGlassState.iosStyleEnabled // [62v15] iOS风只我的页
+    val mochiLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val cardRadius = if (mochi) 24.dp else 16.dp // [62v15] 连续大圆角
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = shape ?: when (position) { // [62v7] 二级页同规范：圆角16dp同大卡
+            SettingsCardPosition.SINGLE -> RoundedCornerShape(cardRadius)
+            SettingsCardPosition.FIRST ->
+                RoundedCornerShape(topStart = cardRadius, topEnd = cardRadius)
+            SettingsCardPosition.MIDDLE -> RoundedCornerShape(0.dp)
+            SettingsCardPosition.LAST ->
+                RoundedCornerShape(bottomStart = cardRadius, bottomEnd = cardRadius)
+        },
+        color = color ?: if (mochi) { // [62v15] 毛玻璃半透明卡面
+            settingsCardColor().copy(alpha = if (mochiLight) 0.58f else 0.48f)
+        } else {
+            settingsCardColor() // [62v3] 页底压一档、列表白卡 [62v7] 二级页同白卡 [62v9] 单源
+        },
+        border = if (mochi) { // [62v15] 玻璃白描边
+            BorderStroke(
+                1.dp,
+                Color.White.copy(alpha = if (mochiLight) 0.65f else 0.22f),
+            )
+        } else {
+            null
+        },
+    ) {
+        Column {
+            content()
+            if (position == SettingsCardPosition.FIRST ||
+                position == SettingsCardPosition.MIDDLE
+            ) { // [62v7] 二级页同分割线左缩进对齐标题
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = if (mochi) 60.dp else 52.dp), // [62v15] 图标块后对齐标题
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(
+                        alpha = if (mochi) 0.35f else 0.6f,
+                    ),
+                )
+            }
+        }
+    }""",
+     """    val mochi = wechat && LiquidGlassState.iosStyleEnabled // [62v15] iOS风只我的页
+    val mochiLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val cardRadius = if (mochi) 24.dp else 16.dp // [62v15] 连续大圆角
+    val cardShape = shape ?: when (position) { // [62v7] 二级页同规范：圆角16dp同大卡
+        SettingsCardPosition.SINGLE -> RoundedCornerShape(cardRadius)
+        SettingsCardPosition.FIRST ->
+            RoundedCornerShape(topStart = cardRadius, topEnd = cardRadius)
+        SettingsCardPosition.MIDDLE -> RoundedCornerShape(0.dp)
+        SettingsCardPosition.LAST ->
+            RoundedCornerShape(bottomStart = cardRadius, bottomEnd = cardRadius)
+    }
+    val cardContent: @Composable () -> Unit = {
+        Column {
+            content()
+            if (position == SettingsCardPosition.FIRST ||
+                position == SettingsCardPosition.MIDDLE
+            ) { // [62v7] 二级页同分割线左缩进对齐标题
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = if (mochi) 60.dp else 52.dp), // [62v15] 图标块后对齐标题
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(
+                        alpha = if (mochi) 0.35f else 0.6f,
+                    ),
+                )
+            }
+        }
+    }
+    if (mochi) { // [62v16] 真模糊玻璃卡：采样柔光层 blur
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .mochiGlass(
+                    cardShape,
+                    color ?: settingsCardColor().copy(
+                        alpha = if (mochiLight) 0.58f else 0.48f,
+                    ),
+                )
+                .border( // [62v15] 玻璃白描边
+                    BorderStroke(
+                        1.dp,
+                        Color.White.copy(alpha = if (mochiLight) 0.65f else 0.22f),
+                    ),
+                    cardShape,
+                ),
+        ) {
+            cardContent()
+        }
+    } else {
+        Surface(
+            modifier = modifier.fillMaxWidth(),
+            shape = cardShape,
+            color = color ?: settingsCardColor(), // [62v3] 页底压一档、列表白卡 [62v7] 二级页同白卡 [62v9] 单源
+        ) {
+            cardContent()
+        }
+    }"""),
+], "SettingsGroup")
+
+# ---- SettingsPage：柔光层录制 + Provider ----
+apply(PAGE, [
+    ("import androidx.compose.foundation.layout.Arrangement\n",
+     "import androidx.compose.foundation.Canvas // [62v16] 柔光层\n"
+     "import androidx.compose.foundation.layout.Arrangement\n"),
+    ("import androidx.compose.runtime.Composable\n",
+     "import androidx.compose.runtime.Composable\n"
+     "import androidx.compose.runtime.CompositionLocalProvider // [62v16]\n"),
+    ("import androidx.compose.ui.draw.drawBehind // [62v15]\n", ""),  # [62v16] 假模糊 import 删
+    ("import com.github.avbox.osc.ui.components.LocalSheetDismissThen\n",
+     "import com.github.avbox.osc.ui.components.LocalMochiBackdrop // [62v16] 真模糊\n"
+     "import com.github.avbox.osc.ui.components.LocalSheetDismissThen\n"),
+    ("import com.github.avbox.osc.ui.theme.LiquidGlassState // [62v15] iOS风开关状态\n",
+     "import com.github.avbox.osc.ui.theme.LiquidGlassState // [62v15] iOS风开关状态\n"
+     "import com.kyant.backdrop.backdrops.layerBackdrop // [62v16] 真模糊录制\n"
+     "import com.kyant.backdrop.backdrops.rememberLayerBackdrop // [62v16]\n"),
+    ("    val iosStyle = LiquidGlassState.iosStyleEnabled // [62v15] iOS风开关，默认关\n",
+     "    val iosStyle = LiquidGlassState.iosStyleEnabled // [62v15] iOS风开关，默认关\n"
+     "    val mochiBackdrop = rememberLayerBackdrop() // [62v16] 柔光层录制供卡片真模糊\n"),
+    ("""    ) { topPad, _ ->
+        Column(""",
+     """    ) { topPad, _ ->
+        CompositionLocalProvider( // [62v16] 真模糊 backdrop 只供我的页
+            LocalMochiBackdrop provides if (iosStyle) mochiBackdrop else null,
+        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (iosStyle) { // [62v16] 彩色柔光底录制层，卡片采样 blur
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .layerBackdrop(mochiBackdrop),
+                ) {
+                    drawRect(mochiScheme.background)
+                    val glow = if (mochiLight) 0.35f else 0.45f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                mochiScheme.primary.copy(alpha = glow),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.08f, size.height * 0.06f),
+                            radius = size.maxDimension * 0.72f,
+                        ),
+                        radius = size.maxDimension * 0.72f,
+                        center = Offset(size.width * 0.08f, size.height * 0.06f),
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                mochiScheme.tertiary.copy(alpha = glow * 0.85f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.95f, size.height * 0.22f),
+                            radius = size.maxDimension * 0.68f,
+                        ),
+                        radius = size.maxDimension * 0.68f,
+                        center = Offset(size.width * 0.95f, size.height * 0.22f),
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                mochiScheme.secondary.copy(alpha = glow * 0.75f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.15f, size.height * 0.78f),
+                            radius = size.maxDimension * 0.75f,
+                        ),
+                        radius = size.maxDimension * 0.75f,
+                        center = Offset(size.width * 0.15f, size.height * 0.78f),
+                    )
+                }
+            }
+        Column("""),
+    ("""                .then( // [62v15] iOS风彩色柔光底，关时无背景改动
+                    if (iosStyle) {
+                        Modifier.drawBehind {
+                            drawRect(mochiScheme.background)
+                            val glow = if (mochiLight) 0.35f else 0.45f
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        mochiScheme.primary.copy(alpha = glow),
+                                        Color.Transparent,
+                                    ),
+                                    center = Offset(size.width * 0.08f, size.height * 0.06f),
+                                    radius = size.maxDimension * 0.72f,
+                                ),
+                                radius = size.maxDimension * 0.72f,
+                                center = Offset(size.width * 0.08f, size.height * 0.06f),
+                            )
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        mochiScheme.tertiary.copy(alpha = glow * 0.85f),
+                                        Color.Transparent,
+                                    ),
+                                    center = Offset(size.width * 0.95f, size.height * 0.22f),
+                                    radius = size.maxDimension * 0.68f,
+                                ),
+                                radius = size.maxDimension * 0.68f,
+                                center = Offset(size.width * 0.95f, size.height * 0.22f),
+                            )
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        mochiScheme.secondary.copy(alpha = glow * 0.75f),
+                                        Color.Transparent,
+                                    ),
+                                    center = Offset(size.width * 0.15f, size.height * 0.78f),
+                                    radius = size.maxDimension * 0.75f,
+                                ),
+                                radius = size.maxDimension * 0.75f,
+                                center = Offset(size.width * 0.15f, size.height * 0.78f),
+                            )
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
+                .verticalScroll(listState)""",
+     """                .verticalScroll(listState) // [62v16] 柔光改独立录制层，见上方 Canvas"""),
+    ("""            }
+        }
+    }
+
+    if (aboutSheet) {""",
+     """            }
+        }
+        }
+        }
+    }
+
+    if (aboutSheet) {"""),
+], "SettingsPage")
+
+# ---- 顶卡：真模糊 ----
+apply(CARD, [
+    ("import com.github.avbox.osc.ui.components.settingsCardColor // [62v9] 卡色单源\n",
+     "import com.github.avbox.osc.ui.components.mochiGlass // [62v16] 真模糊\n"
+     "import com.github.avbox.osc.ui.components.settingsCardColor // [62v9] 卡色单源\n"),
+    ("""            .clip(RoundedCornerShape(if (iosStyle) 24.dp else 16.dp)) // [62v15] 连续大圆角
+            .background( // [62v5] 顶卡去蓝底与列表白卡一致 [62v9] 单源 [62v15] 毛玻璃半透明
+                if (iosStyle) {
+                    settingsCardColor().copy(alpha = if (mochiLight) 0.58f else 0.48f)
+                } else {
+                    settingsCardColor()
+                }
+            )
+            .then( // [62v15] 玻璃白描边
+                if (iosStyle) {
+                    Modifier.border(
+                        1.dp,
+                        Color.White.copy(alpha = if (mochiLight) 0.65f else 0.22f),
+                        RoundedCornerShape(24.dp),
+                    )
+                } else {
+                    Modifier
+                }
+            ),""",
+     """            .then( // [62v16] 顶卡真模糊采样柔光层，关时原白卡
+                if (iosStyle) {
+                    Modifier.mochiGlass(
+                        RoundedCornerShape(24.dp), // [62v15] 连续大圆角
+                        settingsCardColor().copy( // [62v5] 顶卡去蓝底与列表白卡一致 [62v9] 单源
+                            alpha = if (mochiLight) 0.58f else 0.48f,
+                        ),
+                    ).border( // [62v15] 玻璃白描边
+                        1.dp,
+                        Color.White.copy(alpha = if (mochiLight) 0.65f else 0.22f),
+                        RoundedCornerShape(24.dp),
+                    )
+                } else {
+                    Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(settingsCardColor())
+                }
+            ),"""),
+], "SettingsAppInfoCard")
+
+# ---- 真模糊真开关逐项自检 ----
+group = GROUP.read_text(encoding="utf-8")
+page = PAGE.read_text(encoding="utf-8")
+card = CARD.read_text(encoding="utf-8")
+theme = THEME.read_text(encoding="utf-8")
+state = STATE.read_text(encoding="utf-8")
+checks = [
+    ("真开关默认关", "KV.get(KVKeys.LIQUID_GLASS_IOS_STYLE, false)" in state),
+    ("真开关落盘", "KV.put(KVKeys.LIQUID_GLASS_IOS_STYLE, value)" in state
+     and "iosStyle = value" in state),
+    ("真开关主题页接线", 'title = "iOS风"' in theme
+     and "checked = LiquidGlassState.iosStyleEnabled" in theme
+     and "onCheckedChange = { LiquidGlassState.iosStyleEnabled = it }" in theme),
+    ("开关在莫奈下", theme.index("theme_monet") < theme.index('"iOS风"')),
+    ("柔光层真录制", ".layerBackdrop(mochiBackdrop)" in page
+     and "rememberLayerBackdrop()" in page),
+    ("backdrop只供我的页", "LocalMochiBackdrop provides if (iosStyle) mochiBackdrop else null" in page),
+    ("卡片真模糊采样", "drawBackdrop(" in group and "blur(blurPx)" in group
+     and "backdrop = backdrop" in group),
+    ("模糊半径>=16跟设置", "LiquidGlassState.config.blurDp.coerceAtLeast(16f)" in group),
+    ("饱和+高光+阴影", "colorControls(brightness = 0f, contrast = 1f, saturation = 1.25f)" in group
+     and "Highlight.Default" in group and "Shadow(radius = 8.dp" in group),
+    ("安卓12以下降级不假装", "Build.VERSION.SDK_INT < Build.VERSION_CODES.S" in group
+     and "return this.clip(shape).background(fallbackColor)" in group),
+    ("列表卡走mochiGlass", ".mochiGlass(" in group and "val mochi = wechat &&" in group),
+    ("顶卡走mochiGlass", "Modifier.mochiGlass(" in card),
+    ("关时顶卡原样", ".background(settingsCardColor())" in card),
+    ("关时列表卡原样", "color = color ?: settingsCardColor()" in group),
+    ("柔光三光晕在录制层", page.count("drawCircle(") == 3
+     and page.index("layerBackdrop(mochiBackdrop)") < page.index("drawCircle(")),
+    ("无drawBehind假模糊残留", "drawBehind" not in __import__("re").sub(r"//.*", "", page)),
+]
+for name in ("ThemeSettingsPage.kt", "PlaySettingsPage.kt", "PreferenceSettingsPage.kt"):
+    s = (BASE / "ui/page" / name).read_text(encoding="utf-8")
+    checks.append((name + " 无真模糊录制", "layerBackdrop" not in s and "mochiGlass" not in s))
+failed = [n for n, ok in checks if not ok]
+for n, ok in checks:
+    print("[62v16] check", n, "ok" if ok else "FAIL")
+if failed:
+    print("[62v16] FAILED", failed); sys.exit(1)
+print("[62v16] all checks ok")
+PY62V16
+echo "[62v16] done"
