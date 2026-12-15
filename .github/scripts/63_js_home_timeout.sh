@@ -1,5 +1,5 @@
 #!/bin/bash
-# [63] JS/Py 源首页超时 30 秒 + Python FongMi 接口兼容层（用户 2026-12-15 定“修/补”）
+# [63] JS/Py 源首页超时 30 秒 + Python FongMi 接口兼容层 + self.net 共用 OkHttp（用户 2026-12-15 定“修/补”）
 #
 # 问题：JS 豆瓣源（蝴蝶全量独享专线）在 FongMi 能看、HarBox 首页“加载失败”。
 # 根因：该源 init 同步连发多次请求填筛选，home 本身不联网；HarBox 首页
@@ -634,6 +634,641 @@ elif s.count(anchor) == 1:
 else:
     print('[63] ERROR: PythonSpider.kt playerContent 锚点出现 %d 次，应为 1' % s.count(anchor), file=sys.stderr)
     sys.exit(1)
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+PYEOF
+
+# --- [63v3] PyNetBridge.kt：self.net 桥 HarBox 共用 OkHttp（FongMi 思路）---
+# 根因：v2 self.net 用 Python requests 另起网络，无 cookie 请求每次新建
+# Session 丢连接池（每请求重做 DNS/TCP/TLS），且绕过 HttpClients 的
+# CustomDns(DoH/hosts)/OkProxySelector(代理规则)。FongMi 的 self.net 是
+# App 共用网络接口。v3 新增 Kotlin 桥走 HttpClients.defaultClient/
+# noRedirectClient 共用连接池（newBuilder 派生共享 pool/dispatcher/dns/
+# proxy/SSL），cookie jar 按 siteKey+session 隔离，缓存仍按源隔离；
+# 不动播放（Exo/ItvClient）与 JS（Connect/JsSession）任何代码。
+# 桥不可用（桌面仿真/类缺失）时 Python 侧回落 requests，但无条件复用
+# 同一 Session，不再每请求新建。localhost（/cache KV）走本地回落，
+# 不进共用池，避免代理规则误伤本机请求。
+PY_NET_KT="${AVBOX_DIR}/app/src/python/java/com/undcover/freedom/pyramid/PyNetBridge.kt"
+python3 - "$PY_NET_KT" <<'PYEOF'
+import os, sys
+path = sys.argv[1]
+KT = r'''package com.undcover.freedom.pyramid
+
+import android.util.Base64
+
+import com.github.avbox.osc.net.HttpClients
+import com.github.avbox.osc.util.AppLog
+
+import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+
+import okhttp3.Call
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+
+import org.json.JSONObject
+
+// [63v3] Python self.net 共用 OkHttp 桥（FongMi 思路）：
+// 走 HttpClients.defaultClient/noRedirectClient 共用连接池、CustomDns
+// (DoH/hosts)、OkProxySelector(代理规则) 与信任全部证书的 SSL；
+// cookie jar 按 siteKey+session 隔离，派生 client 由 newBuilder 生成，
+// 与共用 client 共享 connectionPool/dispatcher，不影响播放与 JS。
+// Python 侧经 Chaquopy jclass 调用，入参/出参一律 JSON 字符串，
+// body/content 用 base64，避免跨语言类型摩擦。
+object PyNetBridge {
+
+    private class Jar : CookieJar {
+        private val lock = Any()
+        private val cookies = LinkedHashMap<String, Cookie>()
+
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+            if (cookies.isEmpty()) return
+            synchronized(lock) {
+                val now = System.currentTimeMillis()
+                for (cookie in cookies) {
+                    val key = cookie.domain + "|" + cookie.path + "|" + cookie.name
+                    if (cookie.expiresAt <= now) this.cookies.remove(key) else this.cookies[key] = cookie
+                }
+            }
+        }
+
+        override fun loadForRequest(url: HttpUrl): List<Cookie> {
+            synchronized(lock) {
+                val now = System.currentTimeMillis()
+                val iterator = cookies.values.iterator()
+                while (iterator.hasNext()) if (iterator.next().expiresAt <= now) iterator.remove()
+                return cookies.values.filter { it.matches(url) }
+            }
+        }
+
+        fun getCookie(url: String): String {
+            val httpUrl = url.toHttpUrlOrNull() ?: return ""
+            return loadForRequest(httpUrl).joinToString("; ") { it.name + "=" + it.value }
+        }
+
+        fun setCookie(url: String, cookie: String): Boolean {
+            val httpUrl = url.toHttpUrlOrNull() ?: return false
+            val parsed = Cookie.parse(httpUrl, cookie) ?: return false
+            saveFromResponse(httpUrl, listOf(parsed))
+            return true
+        }
+
+        fun clear() {
+            synchronized(lock) { cookies.clear() }
+        }
+    }
+
+    private val jars = ConcurrentHashMap<String, Jar>()
+    private val clients = ConcurrentHashMap<String, OkHttpClient>()
+    private val streams = ConcurrentHashMap<String, Response>()
+    private val streamSeq = AtomicLong()
+
+    private fun jarKey(site: String, session: String): String = site + "|" + session
+
+    private fun jar(site: String, session: String): Jar =
+        jars.getOrPut(jarKey(site, session)) { Jar() }
+
+    private fun tag(site: String, session: String): String = "py_net_" + site + "_" + session
+
+    private fun client(site: String, session: String, redirect: Boolean, cookie: Boolean): OkHttpClient {
+        val base = if (redirect) HttpClients.defaultClient else HttpClients.noRedirectClient
+        val baseClient = requireNotNull(base) { "okhttp client not ready" }
+        if (!cookie && session.isEmpty()) return baseClient
+        // 派生 client 缓存键含 base 身份：HttpClients 重建（代理/DoH 变更）
+        // 后自动换新派生，不抱着旧 dns/proxy 不放；newBuilder 共享连接池。
+        val key = jarKey(site, session) + "|" + redirect + "|" + System.identityHashCode(baseClient)
+        return clients.getOrPut(key) { baseClient.newBuilder().cookieJar(jar(site, session)).build() }
+    }
+
+    private fun withTimeout(base: OkHttpClient, timeoutMs: Long, callTimeoutMs: Long): OkHttpClient {
+        val timeout = if (timeoutMs > 0) timeoutMs else HttpClients.DEFAULT_MILLISECONDS
+        if (timeout == HttpClients.DEFAULT_MILLISECONDS && callTimeoutMs <= 0) return base
+        val builder = base.newBuilder()
+        if (timeout != HttpClients.DEFAULT_MILLISECONDS) {
+            builder.connectTimeout(timeout, TimeUnit.MILLISECONDS)
+                .readTimeout(timeout, TimeUnit.MILLISECONDS)
+                .writeTimeout(timeout, TimeUnit.MILLISECONDS)
+        }
+        if (callTimeoutMs > 0) builder.callTimeout(callTimeoutMs, TimeUnit.MILLISECONDS)
+        return builder.build()
+    }
+
+    private fun buildCall(site: String, session: String, payload: JSONObject): Call {
+        val redirect = payload.optBoolean("redirect", true)
+        val cookie = payload.optBoolean("cookie", false)
+        val base = client(site, session, redirect, cookie)
+        val httpClient = withTimeout(base, payload.optLong("timeoutMs", 0), payload.optLong("callTimeoutMs", 0))
+        val method = payload.optString("method", "GET").uppercase()
+        val builder = Request.Builder().url(payload.getString("url")).tag(tag(site, session))
+        val headers = payload.optJSONObject("headers")
+        if (headers != null) {
+            val names = headers.keys()
+            while (names.hasNext()) {
+                val name = names.next()
+                val lower = name.lowercase()
+                if (lower == "host" || lower == "content-length" || lower == "connection") continue
+                builder.header(name, headers.optString(name))
+            }
+        }
+        if (method == "GET" || method == "HEAD") {
+            builder.method(method, null)
+        } else {
+            val bodyBase64 = if (payload.has("bodyBase64") && !payload.isNull("bodyBase64")) payload.optString("bodyBase64") else null
+            val bytes = if (bodyBase64.isNullOrEmpty()) ByteArray(0) else Base64.decode(bodyBase64, Base64.DEFAULT)
+            val mediaType = payload.optString("contentType", "").ifEmpty { null }?.toMediaTypeOrNull()
+            builder.method(method, bytes.toRequestBody(mediaType))
+        }
+        return httpClient.newCall(builder.build())
+    }
+
+    private fun headersJson(response: Response): JSONObject {
+        val obj = JSONObject()
+        for ((name, values) in response.headers.toMultimap()) {
+            obj.put(name, if (name.equals("set-cookie", true)) values.joinToString("\n") else values.joinToString(", "))
+        }
+        return obj
+    }
+
+    private fun errorJson(message: String): String =
+        JSONObject().put("code", 0).put("headers", JSONObject()).put("contentBase64", "").put("error", message).toString()
+
+    @JvmStatic
+    fun request(site: String, session: String, payloadJson: String): String {
+        return try {
+            val payload = JSONObject(payloadJson)
+            buildCall(site, session, payload).execute().use { response ->
+                val bytes = response.body.bytes()
+                JSONObject()
+                    .put("code", response.code)
+                    .put("headers", headersJson(response))
+                    .put("contentBase64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                    .put("error", "")
+                    .toString()
+            }
+        } catch (e: Exception) {
+            AppLog.d("PyNetBridge", "request failed: " + e.message)
+            errorJson(e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    @JvmStatic
+    fun openStream(site: String, session: String, payloadJson: String): String {
+        return try {
+            val payload = JSONObject(payloadJson)
+            val response = buildCall(site, session, payload).execute()
+            val id = streamSeq.incrementAndGet().toString()
+            streams[id] = response
+            JSONObject()
+                .put("id", id)
+                .put("code", response.code)
+                .put("headers", headersJson(response))
+                .put("error", "")
+                .toString()
+        } catch (e: Exception) {
+            AppLog.d("PyNetBridge", "openStream failed: " + e.message)
+            JSONObject().put("id", "").put("code", 0).put("headers", JSONObject())
+                .put("error", e.message ?: e.javaClass.simpleName).toString()
+        }
+    }
+
+    @JvmStatic
+    fun readStream(id: String, size: Int): String {
+        val response = streams[id]
+            ?: return JSONObject().put("dataBase64", "").put("eof", true).put("error", "stream closed").toString()
+        return try {
+            val input: InputStream = response.body.byteStream()
+            val buffer = ByteArray(if (size > 0) size else 65536)
+            val read = input.read(buffer)
+            if (read < 0) {
+                closeStream(id)
+                JSONObject().put("dataBase64", "").put("eof", true).put("error", "").toString()
+            } else {
+                val chunk = if (read == buffer.size) buffer else buffer.copyOf(read)
+                JSONObject()
+                    .put("dataBase64", Base64.encodeToString(chunk, Base64.NO_WRAP))
+                    .put("eof", false).put("error", "").toString()
+            }
+        } catch (e: Exception) {
+            closeStream(id)
+            JSONObject().put("dataBase64", "").put("eof", true)
+                .put("error", e.message ?: e.javaClass.simpleName).toString()
+        }
+    }
+
+    @JvmStatic
+    fun closeStream(id: String) {
+        try {
+            streams.remove(id)?.close()
+        } catch (ignored: Exception) {
+        }
+    }
+
+    @JvmStatic
+    fun getCookie(site: String, session: String, url: String): String = jar(site, session).getCookie(url)
+
+    @JvmStatic
+    fun setCookie(site: String, session: String, url: String, cookie: String): Boolean =
+        jar(site, session).setCookie(url, cookie)
+
+    @JvmStatic
+    fun closeSession(site: String, session: String) {
+        val target = tag(site, session)
+        val prefix = jarKey(site, session) + "|"
+        val keys = clients.keys.filter { it.startsWith(prefix) }
+        for (key in keys) {
+            val httpClient = clients.remove(key) ?: continue
+            for (call in httpClient.dispatcher.queuedCalls()) if (target == call.request().tag()) call.cancel()
+            for (call in httpClient.dispatcher.runningCalls()) if (target == call.request().tag()) call.cancel()
+        }
+        jars.remove(jarKey(site, session))?.clear()
+    }
+}
+'''
+tokens = ['[63v3]', 'object PyNetBridge', 'HttpClients.defaultClient', 'fun request(', 'fun openStream(', 'fun closeSession(']
+if os.path.exists(path):
+    s = open(path, encoding='utf-8').read()
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: PyNetBridge.kt 已存在但缺 %r，部分应用态，拒绝覆盖' % missing, file=sys.stderr)
+        sys.exit(1)
+    print('[63v3] PyNetBridge.kt 已应用，跳过')
+else:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, 'w', encoding='utf-8', newline='\n').write(KT)
+    print('[63v3] PyNetBridge.kt 已应用')
+PYEOF
+
+# --- [63v3] spider.py：_Net 改走共用 OkHttp 桥，requests 只作回落 ---
+python3 - "$PY_SPIDER" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[63v2] FongMi Python' not in s:
+    print('[63] ERROR: spider.py 缺 [63v2] 兼容层，v3 无从叠加', file=sys.stderr)
+    sys.exit(1)
+
+V3 = r'''
+# [63v3] self.net 桥 HarBox 共用 OkHttp（FongMi 思路，修 py 源网卡）：
+# v2 用 requests 另起网络，无 cookie 请求每请求新建 Session 丢连接池，
+# 且绕过 DoH/hosts/代理规则。v3 经 PyNetBridge 走 HttpClients 共用
+# 连接池，cookie 按 siteKey+session 隔离、缓存按源隔离；桥不可用或
+# localhost 时回落 requests 且无条件复用同一 Session。旧 fetch/post
+# 同走此路（返回同形状响应），播放与 JS 不受影响。
+import uuid as _uuid
+from urllib.parse import urlencode as _urlencode, urlparse as _urlparse
+
+try:
+    from java import jclass as _jclass
+    _PyNetBridge = _jclass('com.undcover.freedom.pyramid.PyNetBridge')
+except Exception:
+    _PyNetBridge = None
+
+
+class _Rsp3:
+    """requests.Response 形状垫片：status_code/headers/content/text/json。"""
+
+    def __init__(self, code, headers, content=b'', reader=None):
+        self.status_code = code
+        self.headers = headers or {}
+        self._content = content
+        self._reader = reader
+        self.encoding = None
+        self.raw = None
+
+    @property
+    def content(self):
+        if self._reader is not None:
+            chunks = []
+            try:
+                while True:
+                    chunk = self._reader.read()
+                    if chunk is None:
+                        break
+                    chunks.append(chunk)
+            finally:
+                self._reader.close()
+                self._reader = None
+            self._content = b''.join(chunks)
+        return self._content
+
+    @property
+    def text(self):
+        charset = self.encoding
+        if not charset:
+            ctype = ''
+            for key, value in self.headers.items():
+                if key.lower() == 'content-type':
+                    ctype = value
+                    break
+            charset = 'utf-8'
+            for part in ctype.split(';'):
+                part = part.strip()
+                if part.lower().startswith('charset='):
+                    charset = part.split('=', 1)[1].strip() or 'utf-8'
+        try:
+            return self.content.decode(charset, 'replace')
+        except Exception:
+            return self.content.decode('utf-8', 'replace')
+
+    def json(self):
+        return json.loads(self.text)
+
+    def iter_content(self, size=65536):
+        if self._reader is not None:
+            try:
+                while True:
+                    chunk = self._reader.read(size)
+                    if chunk is None:
+                        break
+                    yield chunk
+            finally:
+                self._reader.close()
+                self._reader = None
+        else:
+            data = self._content
+            for i in range(0, len(data), size):
+                yield data[i:i + size]
+
+    def close(self):
+        if self._reader is not None:
+            self._reader.close()
+            self._reader = None
+
+
+class _StreamReader3:
+    def __init__(self, stream_id, code, headers):
+        self._id = stream_id
+        self.code = code
+        self.headers = headers or {}
+        self.contentType = ''
+        for key, value in self.headers.items():
+            if key.lower() == 'content-type':
+                self.contentType = value
+                break
+
+    def read(self, size=65536):
+        if not self._id:
+            return None
+        result = json.loads(str(_PyNetBridge.readStream(self._id, int(size))))
+        if result.get('error'):
+            self._id = ''
+            raise Exception(result['error'])
+        if result.get('eof'):
+            self._id = ''
+            return None
+        return _b64.b64decode(result.get('dataBase64') or '')
+
+    def close(self):
+        if self._id:
+            try:
+                _PyNetBridge.closeStream(self._id)
+            except Exception:
+                pass
+            self._id = ''
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+
+
+class _Net3(_Net):
+    """self.net 共用 OkHttp 实现；session() 隔离 cookie+cache。"""
+
+    def __init__(self, spider, session_id=''):
+        _Net.__init__(self, spider)
+        self._session_id = session_id
+        self._key_locks = {}
+
+    def _site(self):
+        return str(getattr(self._spider, 'siteKey', None) or type(self._spider).__name__)
+
+    def _prepare(self, url, options):
+        options = options or {}
+        headers = {str(k): str(v) for k, v in (options.get('headers') or {}).items()}
+        if not any(k.lower() == 'user-agent' for k in headers):
+            headers['User-Agent'] = _FONGMI_UA
+        params = options.get('params')
+        if params:
+            sep = '&' if '?' in url else '?'
+            url = url + sep + _urlencode(params, doseq=True)
+        data = options.get('data')
+        body = options.get('body')
+        method = str(options.get('method') or ('POST' if (data is not None or body is not None) else 'GET')).upper()
+        body_bytes = None
+        if body is not None:
+            if isinstance(body, (list, tuple)):
+                body_bytes = bytes(body)
+            elif isinstance(body, str):
+                body_bytes = body.encode('utf-8')
+            else:
+                body_bytes = bytes(body)
+        elif data is not None:
+            post_type = options.get('postType')
+            if post_type == 'json' or (post_type is None and isinstance(data, (dict, list))):
+                body_bytes = json.dumps(data, ensure_ascii=False).encode('utf-8')
+                if not any(k.lower() == 'content-type' for k in headers):
+                    headers['Content-Type'] = 'application/json'
+            elif post_type == 'form-data' and isinstance(data, dict):
+                boundary = '----py63' + _uuid.uuid4().hex
+                parts = []
+                for key, value in data.items():
+                    parts.append(('--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n'
+                                  % (boundary, key, value)).encode('utf-8'))
+                parts.append(('--%s--\r\n' % boundary).encode('utf-8'))
+                body_bytes = b''.join(parts)
+                headers['Content-Type'] = 'multipart/form-data; boundary=' + boundary
+            elif isinstance(data, dict):
+                body_bytes = _urlencode(data, doseq=True).encode('utf-8')
+                if not any(k.lower() == 'content-type' for k in headers):
+                    headers['Content-Type'] = 'application/x-www-form-urlencoded'
+            elif isinstance(data, str):
+                body_bytes = data.encode('utf-8')
+            else:
+                body_bytes = bytes(data)
+        content_type = ''
+        for key, value in headers.items():
+            if key.lower() == 'content-type':
+                content_type = value
+                break
+        return {
+            'url': url, 'method': method, 'headers': headers,
+            'body': body_bytes, 'contentType': content_type,
+            'redirect': options.get('redirect', 1) != 0,
+            'cookie': bool(options.get('cookie')) or bool(self._session_id),
+            'timeoutMs': int(options.get('timeout') or 15000),
+            'callTimeoutMs': int(options.get('callTimeout') or 0),
+        }
+
+    def _payload(self, prepared):
+        payload = {
+            'url': prepared['url'], 'method': prepared['method'],
+            'headers': prepared['headers'], 'contentType': prepared['contentType'],
+            'redirect': prepared['redirect'], 'cookie': prepared['cookie'],
+            'timeoutMs': prepared['timeoutMs'], 'callTimeoutMs': prepared['callTimeoutMs'],
+        }
+        if prepared['body'] is not None:
+            payload['bodyBase64'] = _b64.b64encode(prepared['body']).decode('ascii')
+        return json.dumps(payload, ensure_ascii=False)
+
+    def _use_bridge(self, url):
+        if _PyNetBridge is None:
+            return False
+        host = (_urlparse(url).hostname or '').lower()
+        return host not in ('127.0.0.1', 'localhost', '::1')
+
+    def _fallback(self, prepared, stream=False):
+        # 回落 requests：无条件复用同一 Session（连接池不断），
+        # cookie 只在 cookie/session 模式下由 Session 携带。
+        kwargs = {
+            'headers': prepared['headers'],
+            'allow_redirects': prepared['redirect'],
+            'verify': False,
+            'stream': stream,
+            'timeout': max(1, prepared['timeoutMs']) / 1000.0,
+        }
+        if prepared['body'] is not None:
+            kwargs['data'] = prepared['body']
+        rsp = self._session.request(prepared['method'], prepared['url'], **kwargs)
+        if stream:
+            return rsp
+        return _Rsp3(rsp.status_code, dict(rsp.headers), rsp.content)
+
+    def _request(self, url, options, stream=False):
+        prepared = self._prepare(url, options)
+        if not self._use_bridge(prepared['url']):
+            return self._fallback(prepared, stream=stream)
+        if stream:
+            result = json.loads(str(_PyNetBridge.openStream(
+                self._site(), self._session_id, self._payload(prepared))))
+            if result.get('error'):
+                raise Exception(result['error'])
+            reader = _StreamReader3(result.get('id') or '', result.get('code') or 0,
+                                     result.get('headers') or {})
+            return _Rsp3(reader.code, reader.headers, reader=reader)
+        result = json.loads(str(_PyNetBridge.request(
+            self._site(), self._session_id, self._payload(prepared))))
+        if result.get('error'):
+            raise Exception(result['error'])
+        return _Rsp3(result.get('code') or 0, result.get('headers') or {},
+                     _b64.b64decode(result.get('contentBase64') or ''))
+
+    def openStream(self, url, options=None):
+        prepared = self._prepare(url, options)
+        if not self._use_bridge(prepared['url']):
+            return _StreamReader(self._fallback(prepared, stream=True))
+        result = json.loads(str(_PyNetBridge.openStream(
+            self._site(), self._session_id, self._payload(prepared))))
+        if result.get('error'):
+            raise Exception(result['error'])
+        return _StreamReader3(result.get('id') or '', result.get('code') or 0,
+                              result.get('headers') or {})
+
+    def getCookie(self, url):
+        if _PyNetBridge is not None:
+            return str(_PyNetBridge.getCookie(self._site(), self._session_id, url))
+        return _Net.getCookie(self, url)
+
+    def setCookie(self, url, cookie):
+        if _PyNetBridge is not None:
+            return bool(_PyNetBridge.setCookie(self._site(), self._session_id, url, cookie))
+        return _Net.setCookie(self, url, cookie)
+
+    def session(self):
+        return _Net3(self._spider, _uuid.uuid4().hex)
+
+    def close(self):
+        self._closed = True
+        if _PyNetBridge is not None:
+            try:
+                _PyNetBridge.closeSession(self._site(), self._session_id)
+            except Exception:
+                pass
+        self._session.close()
+
+    def cached(self, key, options, loader):
+        # 同 key 并发合并载入（FongMi 语义），其余 TTL/stale/persist 同 v2。
+        options = options or {}
+        if not options.get('ttl'):
+            return loader()
+        with self._lock:
+            key_lock = self._key_locks.get(key)
+            if key_lock is None:
+                key_lock = _threading.Lock()
+                self._key_locks[key] = key_lock
+        with key_lock:
+            return _Net.cached(self, key, options, loader)
+
+
+def _spider_net3(self):
+    net = self.__dict__.get('_compat_net3')
+    if net is None:
+        net = _Net3(self)
+        self.__dict__['_compat_net3'] = net
+    return net
+
+
+def _spider_fetch3(self, url, headers=None, cookies=None, params=None, timeout=15,
+                   verify=True, stream=False, allow_redirects=True):
+    hdrs = dict(headers or {})
+    if cookies:
+        hdrs['Cookie'] = '; '.join('%s=%s' % (k, v) for k, v in cookies.items())
+    options = {'headers': hdrs, 'params': params, 'timeout': int(timeout * 1000),
+               'redirect': 1 if allow_redirects else 0}
+    rsp = self.net._request(url, options, stream=stream)
+    if isinstance(rsp, _Rsp3):
+        rsp.encoding = 'utf-8'
+    return rsp
+
+
+def _spider_post3(self, url, data=None, headers=None, cookies=None, params=None,
+                  json=None, timeout=15, verify=True, stream=False, allow_redirects=True):
+    hdrs = dict(headers or {})
+    if cookies:
+        hdrs['Cookie'] = '; '.join('%s=%s' % (k, v) for k, v in cookies.items())
+    options = {'method': 'POST', 'headers': hdrs, 'params': params,
+               'timeout': int(timeout * 1000),
+               'redirect': 1 if allow_redirects else 0}
+    if json is not None:
+        options['data'] = json
+        options['postType'] = 'json'
+    elif data is not None:
+        options['data'] = data
+    rsp = self.net._request(url, options, stream=stream)
+    if isinstance(rsp, _Rsp3):
+        rsp.encoding = 'utf-8'
+    return rsp
+
+
+def _spider_post_json3(self, url, json, headers=None, cookies=None):
+    return _spider_post3(self, url, headers=headers, cookies=cookies, json=json)
+
+
+Spider.net = property(_spider_net3)
+Spider.fetch = _spider_fetch3
+Spider.post = _spider_post3
+Spider.postJson = _spider_post_json3
+'''
+tokens = ['[63v3] self.net 桥', 'class _Net3', 'PyNetBridge', 'Spider.net = property(_spider_net3)']
+if '[63v3] self.net 桥' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: spider.py 已有 [63v3] 标记但缺 %r，部分应用态' % missing, file=sys.stderr)
+        sys.exit(1)
+    print('[63v3] spider.py 共用 OkHttp 已应用，跳过')
+else:
+    s = s.rstrip('\n') + '\n' + V3
+    print('[63v3] spider.py 共用 OkHttp 已应用')
 open(path, 'w', encoding='utf-8', newline='\n').write(s)
 PYEOF
 
