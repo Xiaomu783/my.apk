@@ -823,3 +823,194 @@ if failed:
 print("[62v7] all checks ok")
 PY62V7
 echo "[62v7] done"
+
+# === 62 v8 (2026-12-15 用户实机定) ===
+# 主题颜色没缩小（v7 漏检：仿真基线没带 55 号产物，主题页自定义行不在
+# SettingsGroup 组件内）：色圆 56->44dp（6 个一行 336dp 本就溢出切边，
+# 44dp 后 264dp 放得下）、占位同步、内垫 4->3dp、网格上下垫 16->12dp、
+# 行距 16->12dp；主题颜色组四卡 SINGLE 改 FIRST/MIDDLE/MIDDLE/LAST
+# 拼合成分割线一整片（同我的页）；配色风格/色彩规范下拉行 64->57dp、
+# 纵垫 8->4dp、标题 17sp 常规、右值 15sp、空副标题不占行；
+# 液态玻璃头行纵垫 12->8dp+标题 17sp、滑杆标题 17sp+间距 8->4dp；
+# 手机预览上下垫 24->12dp、页底留白 36->24dp。逐项自检断言在块尾。
+python3 - <<'PY62V8'
+import pathlib, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+THEME = BASE / "ui/page/ThemeSettingsPage.kt"
+if not THEME.is_file():
+    print("[62v8] missing", THEME); sys.exit(1)
+t = THEME.read_text(encoding="utf-8")
+TITLE17 = """style = MaterialTheme.typography.bodyLarge.copy( // [62v8] 标题17sp常规同列表行
+                    fontSize = 17.sp,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Normal,
+                ),"""
+pairs = [
+    ("import androidx.compose.ui.unit.dp\n",
+     "import androidx.compose.ui.unit.dp\nimport androidx.compose.ui.unit.sp // [62v8]\n"),
+    # 手机预览上下垫收小
+    (".padding(vertical = 24.dp),",
+     ".padding(vertical = 12.dp), // [62v8] 预览上下垫收小"),
+    # 主题颜色组四卡拼合一整片
+    ("""                SettingsCard(SettingsCardPosition.SINGLE) {
+                    SeedColorGrid(""",
+     """                SettingsCard(SettingsCardPosition.FIRST) { // [62v8] 主题颜色组拼合一整片
+                    SeedColorGrid("""),
+    ("""                SettingsCard(SettingsCardPosition.SINGLE) {
+                    ThemeDropdownRow(
+                        title = stringResource(R.string.theme_palette_style),""",
+     """                SettingsCard(SettingsCardPosition.MIDDLE) { // [62v8] 拼合
+                    ThemeDropdownRow(
+                        title = stringResource(R.string.theme_palette_style),"""),
+    ("""                SettingsCard(SettingsCardPosition.SINGLE) {
+                    ThemeDropdownRow(
+                        title = stringResource(R.string.theme_spec),""",
+     """                SettingsCard(SettingsCardPosition.MIDDLE) { // [62v8] 拼合
+                    ThemeDropdownRow(
+                        title = stringResource(R.string.theme_spec),"""),
+    ("""                SettingsCard(SettingsCardPosition.SINGLE) {
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.theme_pure_black),""",
+     """                SettingsCard(SettingsCardPosition.LAST) { // [62v8] 拼合收尾
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.theme_pure_black),"""),
+    # 液态玻璃头行收小
+    ("""                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),""",
+     """                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp), // [62v8] 液态玻璃头行收小"""),
+    ("""                                text = stringResource(R.string.theme_liquid_glass),
+                                style = MaterialTheme.typography.titleMedium,""",
+     """                                text = stringResource(R.string.theme_liquid_glass),
+                                style = MaterialTheme.typography.bodyLarge.copy( // [62v8] 标题17sp常规同列表行
+                                    fontSize = 17.sp,
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Normal,
+                                ),"""),
+    # 页底留白收小
+    ("Spacer(Modifier.height(36.dp))",
+     "Spacer(Modifier.height(24.dp)) // [62v8] 页底留白收小"),
+    # 滑杆行标题+间距收小
+    ("""            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,""",
+     """            Text(
+                text = title,
+                """ + TITLE17),
+    ("""    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {""",
+     """    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp), // [62v8] 滑杆行纵垫收小
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {"""),
+    ("""        Spacer(Modifier.height(8.dp))
+        Slider(""",
+     """        Spacer(Modifier.height(4.dp)) // [62v8] 滑杆间距收小
+        Slider("""),
+    # 色圆网格收小
+    ("""            .padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),""",
+     """            .padding(horizontal = 16.dp, vertical = 12.dp), // [62v8] 色圆网格上下垫收小
+        verticalArrangement = Arrangement.spacedBy(12.dp), // [62v8] 色圆行距收小"""),
+    ("repeat(6 - rowCells.size) { Spacer(Modifier.size(56.dp)) }",
+     "repeat(6 - rowCells.size) { Spacer(Modifier.size(44.dp)) } // [62v8] 占位同色圆44dp"),
+    ("""        modifier = Modifier
+            .size(56.dp)""",
+     """        modifier = Modifier
+            .size(44.dp) // [62v8] 色圆56->44dp缩小"""),
+    ("""            )
+            .padding(4.dp),
+        contentAlignment = Alignment.Center,""",
+     """            )
+            .padding(3.dp), // [62v8] 色圆内垫收小
+        contentAlignment = Alignment.Center,"""),
+    # 下拉行收小
+    ("""                .heightIn(min = 64.dp)""",
+     """                .heightIn(min = 57.dp) // [62v8] 下拉行高57dp同列表行"""),
+    ("""                .clickable(enabled = enabled) { expanded = true }
+                .padding(horizontal = 16.dp, vertical = 8.dp),""",
+     """                .clickable(enabled = enabled) { expanded = true }
+                .padding(horizontal = 16.dp, vertical = 4.dp), // [62v8] 下拉行纵垫收小"""),
+    ("""                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )""",
+     """                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge.copy( // [62v8] 标题17sp常规同列表行
+                        fontSize = 17.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Normal,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (subtitle.isNotEmpty()) { // [62v8] 空副标题不占行
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }"""),
+    ("""            Text(
+                text = valueText,
+                style = MaterialTheme.typography.bodyLarge,""",
+     """            Text(
+                text = valueText,
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp), // [62v8] 右值15sp"""),
+]
+for old, new in pairs:
+    if new in t:
+        continue
+    n = t.count(old)
+    if n != 1:
+        print(f"[62v8] theme anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
+    t = t.replace(old, new, 1)
+THEME.write_text(t, encoding="utf-8")
+print("[62v8] theme ok")
+
+# ---- 逐项自检断言（写完检查一遍，别漏）----
+s = THEME.read_text(encoding="utf-8")
+checks = [
+    ("色圆44dp", ".size(44.dp) // [62v8] 色圆56->44dp缩小" in s),
+    ("无56dp色圆残留", "size(56.dp)" not in s),
+    ("占位44dp", "Spacer(Modifier.size(44.dp))" in s),
+    ("色圆内垫3dp", ".padding(3.dp), // [62v8] 色圆内垫收小" in s),
+    ("网格上下垫12", "vertical = 12.dp), // [62v8] 色圆网格上下垫收小" in s),
+    ("色圆行距12", "spacedBy(12.dp), // [62v8] 色圆行距收小" in s),
+    ("主题颜色组拼合FIRST", "SettingsCardPosition.FIRST) { // [62v8] 主题颜色组拼合一整片" in s),
+    ("拼合MIDDLE两处", s.count("SettingsCardPosition.MIDDLE) { // [62v8] 拼合") == 2),
+    ("拼合LAST收尾", "SettingsCardPosition.LAST) { // [62v8] 拼合收尾" in s),
+    ("SINGLE只剩预览/动态取色/主题模式三组", s.count("SettingsCardPosition.SINGLE") == 3),
+    ("下拉行高57", ".heightIn(min = 57.dp) // [62v8] 下拉行高57dp同列表行" in s),
+    ("无64行高残留", "heightIn(min = 64.dp)" not in s),
+    ("下拉纵垫4", "vertical = 4.dp), // [62v8] 下拉行纵垫收小" in s),
+    ("空副标题不占行", "if (subtitle.isNotEmpty()) { // [62v8] 空副标题不占行" in s),
+    ("右值15sp", "bodyLarge.copy(fontSize = 15.sp), // [62v8] 右值15sp" in s),
+    ("标题17常规三处(液态/滑杆/下拉)", s.count("[62v8] 标题17sp常规同列表行") == 3),
+    ("无titleMedium残留", "typography.titleMedium" not in s),
+    ("液态玻璃头行纵垫8", "vertical = 8.dp), // [62v8] 液态玻璃头行收小" in s),
+    ("滑杆间距4", "Spacer(Modifier.height(4.dp)) // [62v8] 滑杆间距收小" in s),
+    ("滑杆纵垫4", "vertical = 4.dp), // [62v8] 滑杆行纵垫收小" in s),
+    ("预览上下垫12", "vertical = 12.dp), // [62v8] 预览上下垫收小" in s),
+    ("页底留白24", "Spacer(Modifier.height(24.dp)) // [62v8] 页底留白收小" in s),
+    ("sp import", "import androidx.compose.ui.unit.sp // [62v8]" in s),
+]
+failed = [name for name, ok in checks if not ok]
+for name, ok in checks:
+    print("[62v8] check", name, "ok" if ok else "FAIL")
+if failed:
+    print("[62v8] FAILED", failed); sys.exit(1)
+print("[62v8] all checks ok")
+PY62V8
+echo "[62v8] done"
