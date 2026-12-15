@@ -1272,4 +1272,321 @@ else:
 open(path, 'w', encoding='utf-8', newline='\n').write(s)
 PYEOF
 
+# --- [63v4] net.stream 真串流：直播 proxy 不再收齐 bytes 才交付 ---
+# 根因：v2/v3 的 net.stream 把生成器/上游响应全部收齐 join 成 bytes 才返回，
+# PythonSpider.getStream 也只认 bytes/str。FongMi 语义是生成器在播放器读时
+# 才执行、原样转送边读边给；直播是连续流，收齐永远等不到尾，表现为卡死
+# 低速。v4 三处一起改：spider.py stream 返回懒读对象（生成器不预消费、
+# URL 转送走 openStream 分块）、PythonSpider 把带 read 的对象桥成
+# InputStream 边读边给 NanoHTTPD、RemoteServer 非 m3u8 不再预读首字节
+# 挡住响应头。proxy params 里的请求头补 Title-Case 别名（NanoHTTPD
+# 头名小写，脚本按 Range/User-Agent 取时不落空）。
+REMOTE_SERVER="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/server/RemoteServer.kt"
+[ -f "$REMOTE_SERVER" ] || die "缺文件：$REMOTE_SERVER"
+
+python3 - "$PY_SPIDER" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[63v3] self.net 桥' not in s:
+    print('[63] ERROR: spider.py 缺 [63v3]，v4 无从叠加', file=sys.stderr)
+    sys.exit(1)
+V4 = r'''
+
+# [63v4] net.stream 真串流（FongMi 语义：生成器在播放器读时才执行）：
+# v2/v3 收齐 join 成 bytes 才交付，直播连续流等不到尾就卡死。
+# stream(url) 原样转送走 openStream 分块读；stream(generator) 懒迭代，
+# read(size) 才拉下一块。返回对象带 code/contentType/headers，
+# 并兼容旧 dict 取法 result['code'] / result['stream']。
+class _ProxyStream4:
+    def __init__(self, reader=None, iterator=None, code=200, content_type='', headers=None):
+        self._reader = reader
+        self._iterator = iterator
+        self._buffer = b''
+        self._closed = False
+        self.code = getattr(reader, 'code', code) if reader is not None else code
+        self.contentType = getattr(reader, 'contentType', content_type) if reader is not None else content_type
+        self.headers = getattr(reader, 'headers', headers) if reader is not None else (headers or {})
+
+    def __getitem__(self, key):
+        if key == 'stream':
+            return self
+        if key == 'code':
+            return self.code
+        if key == 'contentType':
+            return self.contentType
+        if key == 'headers':
+            return self.headers
+        raise KeyError(key)
+
+    def _pull(self):
+        if self._reader is not None:
+            chunk = self._reader.read(65536)
+        elif self._iterator is not None:
+            try:
+                chunk = next(self._iterator)
+            except StopIteration:
+                chunk = None
+        else:
+            chunk = None
+        if chunk is None:
+            return False
+        if isinstance(chunk, str):
+            chunk = chunk.encode('utf-8')
+        else:
+            chunk = bytes(chunk)
+        if not chunk:
+            return self._pull()
+        self._buffer += chunk
+        return True
+
+    def read(self, size=65536):
+        if self._closed:
+            return None
+        size = int(size) if size else 65536
+        while not self._buffer:
+            if not self._pull():
+                return None
+        chunk = self._buffer[:size]
+        self._buffer = self._buffer[size:]
+        return chunk
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        if self._reader is not None:
+            try:
+                self._reader.close()
+            except Exception:
+                pass
+        close = getattr(self._iterator, 'close', None)
+        if close is not None:
+            try:
+                close()
+            except Exception:
+                pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+
+
+def _net_stream4(self, arg, options=None):
+    if isinstance(arg, str):
+        return _ProxyStream4(reader=self.openStream(arg, options))
+    if isinstance(arg, (bytes, bytearray, memoryview)):
+        return _ProxyStream4(iterator=iter([bytes(arg)]))
+    return _ProxyStream4(iterator=iter(arg))
+
+
+_HEADER_ALIASES4 = {
+    'range': 'Range', 'user-agent': 'User-Agent', 'referer': 'Referer',
+    'origin': 'Origin', 'cookie': 'Cookie', 'accept': 'Accept',
+    'accept-language': 'Accept-Language', 'host': 'Host',
+}
+
+
+def _spider_local_proxy4(self, param):
+    # NanoHTTPD 请求头名小写（range/user-agent），脚本常按 Title-Case 取；
+    # 补别名不覆盖已有键，Range 等转发头不落空。
+    if isinstance(param, dict):
+        param = dict(param)
+        for lower, title in _HEADER_ALIASES4.items():
+            if lower in param and title not in param:
+                param[title] = param[lower]
+    if type(self).proxy is not Spider.proxy:
+        result = self.proxy(param)
+    else:
+        result = Spider._local_proxy_base(self, param)
+    # 第三格直接给生成器/迭代器时包装成懒读对象，播放器读时才执行。
+    if isinstance(result, (list, tuple)) and len(result) >= 3:
+        body = result[2]
+        if hasattr(body, '__next__') and not hasattr(body, 'read'):
+            result = list(result)
+            result[2] = _ProxyStream4(iterator=body)
+    return result
+
+
+Spider._local_proxy_base = Spider.localProxy
+_Net.stream = _net_stream4
+Spider.localProxy = _spider_local_proxy4
+'''
+tokens = ['[63v4] net.stream 真串流', 'class _ProxyStream4', '_Net.stream = _net_stream4',
+          'Spider.localProxy = _spider_local_proxy4']
+if '[63v4] net.stream 真串流' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: spider.py 已有 [63v4] 标记但缺 %r，部分应用态' % missing, file=sys.stderr)
+        sys.exit(1)
+    print('[63v4] spider.py 真串流已应用，跳过')
+else:
+    s = s.rstrip('\n') + '\n' + V4
+    print('[63v4] spider.py 真串流已应用')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+PYEOF
+
+python3 - "$PY_KT" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v4]', 'PyProxyInputStream', 'hasAttr("read")']
+if '[63v4]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: PythonSpider.kt 已有 [63v4] 标记但缺 %r，部分应用态' % missing, file=sys.stderr)
+        sys.exit(1)
+    print('[63v4] PythonSpider.kt 真串流已应用，跳过')
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+    sys.exit(0)
+import_anchor = 'import java.io.ByteArrayInputStream\n'
+if s.count(import_anchor) != 1:
+    print('[63] ERROR: PythonSpider.kt import 锚点出现 %d 次，应为 1' % s.count(import_anchor), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(import_anchor, import_anchor + 'import java.io.IOException\nimport java.io.InputStream\n')
+old = '''    private fun getStream(o: PyObject?, base64: Boolean): ByteArrayInputStream {
+        if (o == null) return ByteArrayInputStream(ByteArray(0))
+        val typeStr = o.type().toString()
+        if (typeStr.contains("bytes")) return ByteArrayInputStream(o.toJava(ByteArray::class.java))
+        var content = o.toString()
+        if (base64 && content.contains("base64,")) {
+            content = RegexUtils.getPattern("base64,").split(content)[1]
+        }
+        return ByteArrayInputStream(if (base64) decode(content) else content.toByteArray(Charset.defaultCharset()))
+    }
+'''
+new = '''    // [63v4] proxy 第三格真串流：带 read 的对象（net.stream 懒读对象/
+    // 生成器包装）桥成 InputStream 边读边给，不再收齐 bytes 才交付，
+    // 直播连续流才不会等尾卡死。dict 形状取 stream 格兼容旧写法。
+    private fun getStream(o: PyObject?, base64: Boolean): InputStream {
+        if (o == null) return ByteArrayInputStream(ByteArray(0))
+        val typeStr = o.type().toString()
+        if (typeStr.contains("bytes") || typeStr.contains("bytearray")) return ByteArrayInputStream(o.toJava(ByteArray::class.java))
+        if (typeStr.contains("dict")) {
+            for ((key, value) in o.asMap()) {
+                if (key.toString() == "stream") return getStream(value, false)
+            }
+        }
+        if (o.hasAttr("read")) return PyProxyInputStream(o)
+        var content = o.toString()
+        if (base64 && content.contains("base64,")) {
+            content = RegexUtils.getPattern("base64,").split(content)[1]
+        }
+        return ByteArrayInputStream(if (base64) decode(content) else content.toByteArray(Charset.defaultCharset()))
+    }
+
+    private class PyProxyInputStream(private val stream: PyObject) : InputStream() {
+        private var closed = false
+        private var pending = ByteArray(0)
+        private var pendingPos = 0
+        private val single = ByteArray(1)
+
+        override fun read(): Int {
+            val count = read(single, 0, 1)
+            return if (count < 0) -1 else single[0].toInt() and 0xFF
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (len == 0) return 0
+            if (closed) return -1
+            while (pendingPos >= pending.size) {
+                val chunk = try {
+                    stream.callAttr("read", len)
+                } catch (e: Exception) {
+                    throw IOException(e)
+                } ?: return -1
+                pending = try {
+                    chunk.toJava(ByteArray::class.java)
+                } catch (e: Exception) {
+                    if (chunk.type().toString().contains("str")) {
+                        chunk.toString().toByteArray(Charsets.UTF_8)
+                    } else {
+                        throw IOException(e)
+                    }
+                }
+                pendingPos = 0
+            }
+            val count = minOf(len, pending.size - pendingPos)
+            System.arraycopy(pending, pendingPos, b, off, count)
+            pendingPos += count
+            return count
+        }
+
+        override fun close() {
+            if (closed) return
+            closed = true
+            try {
+                stream.callAttr("close")
+            } catch (ignored: Exception) {
+            }
+        }
+    }
+'''
+if s.count(old) != 1:
+    print('[63] ERROR: PythonSpider.kt getStream 锚点出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+print('[63v4] PythonSpider.kt 真串流已应用')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+PYEOF
+
+python3 - "$REMOTE_SERVER" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v4]', 'val probe = if (body != null && m3u8)']
+if '[63v4]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: RemoteServer.kt 已有 [63v4] 标记但缺 %r，部分应用态' % missing, file=sys.stderr)
+        sys.exit(1)
+    print('[63v4] RemoteServer.kt 已应用，跳过')
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+    sys.exit(0)
+old = '''            val probe = if (body != null) PushbackInputStream(body, 1) else null
+            val firstByte = try {
+                probe?.read() ?: -1
+            } catch (th: Throwable) {
+                -1
+            }
+            val m3u8 = ProxyResponsePolicy.isM3u8Mime(mime)
+            val status = ProxyResponsePolicy.effectiveStatus(code, mime, firstByte)
+            if (status != code) {
+                AppLog.e("echo-proxy-m3u8 empty body code=$code url=" + url.orEmpty().takeLast(80))
+                return NanoHTTPD.newFixedLengthResponse(nanoStatus(status), NanoHTTPD.MIME_PLAINTEXT, "empty m3u8")
+            }
+            if (firstByte >= 0) probe?.unread(firstByte)
+            val stream = if (probe != null && m3u8) ProxyBodyStream(probe, url) else probe
+'''
+new = '''            // [63v4] 只有 m3u8 需要预读首字节判空；直播/分片真串流
+            // 不预读，响应头先行、边读边给，不挡首字节。
+            val m3u8 = ProxyResponsePolicy.isM3u8Mime(mime)
+            val probe = if (body != null && m3u8) PushbackInputStream(body, 1) else null
+            val firstByte = if (m3u8) {
+                try {
+                    probe?.read() ?: -1
+                } catch (th: Throwable) {
+                    -1
+                }
+            } else {
+                0
+            }
+            val status = ProxyResponsePolicy.effectiveStatus(code, mime, firstByte)
+            if (status != code) {
+                AppLog.e("echo-proxy-m3u8 empty body code=$code url=" + url.orEmpty().takeLast(80))
+                return NanoHTTPD.newFixedLengthResponse(nanoStatus(status), NanoHTTPD.MIME_PLAINTEXT, "empty m3u8")
+            }
+            if (m3u8 && firstByte >= 0) probe?.unread(firstByte)
+            val stream = if (probe != null) ProxyBodyStream(probe, url) else body
+'''
+if s.count(old) != 1:
+    print('[63] ERROR: RemoteServer.kt getProxy 锚点出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+print('[63v4] RemoteServer.kt 已应用')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+PYEOF
+
 info "done"
