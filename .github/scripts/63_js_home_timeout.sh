@@ -2036,4 +2036,426 @@ if '.hasAttr(' in s:
 open(path, 'w', encoding='utf-8', newline='\n').write(s)
 PYEOF
 
+
+# --- [63v7] 直播链六件（用户 2026-12-16 定修：有些直播站不能看、
+# FongMi 秒放）---
+# ①直播 proxy:// 替换（txt/m3u 放行 + 入库 checkReplaceProxy，与点播同口径）
+# ②go=live 全头透传（白名单丢 Authorization/X-Token 等自定义头）+
+#   主清单 query token 带相对分片 + Set-Cookie 并入传播 + 不二次解码
+# ③go=bom 单 GET 带头（原无头双 GET 消耗一次性签名 token）
+# ④格式嗅探回落（/live/*.flv|ts 不再误判 HLS；判错双向各重试一次）
+# ⑤换台倒计时（单源起播/缓冲不自动跳台；档位 30-55 秒不摆设）
+# ⑥默认 UA + 播放 CookieJar（不再吃 okhttp UA；manifest Set-Cookie
+#   回带分片，显式 Cookie 种子注入防 jar 覆盖）
+# 落 63 末位不新建设号；点播自动换线独立链不动，爬虫链不动。
+TXT_SUBSCRIBE="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/util/live/TxtSubscribe.kt"
+API_CONFIG="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/api/ApiConfig.kt"
+STREAM_PROXY="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/net/StreamProxy.kt"
+PROXY_ENTRY="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/api/ProxyEntry.kt"
+PLAYER_ENGINE="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/player/engine/PlayerEngine.kt"
+OKHTTP_DS="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/player/core/OkHttpDataSource.kt"
+LIVE_PLAY="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/ui/LivePlayActivity.kt"
+for f in "$TXT_SUBSCRIBE" "$API_CONFIG" "$STREAM_PROXY" "$PROXY_ENTRY" "$PLAYER_ENGINE" "$OKHTTP_DS" "$LIVE_PLAY"; do
+  [ -f "$f" ] || die "缺文件：$f"
+done
+
+python3 - "$TXT_SUBSCRIBE" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v7]', 'url.startsWith("proxy://")']
+if '[63v7]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: TxtSubscribe.kt 已有 [63v7] 标记但缺 %r，部分应用态' % missing, file=sys.stderr)
+        sys.exit(1)
+    print('[63v7] TxtSubscribe.kt 已应用，跳过')
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+    sys.exit(0)
+old = '        return !url.isEmpty() && (url.startsWith("http") || url.startsWith("rtp") || url.startsWith("rtsp") || url.startsWith("rtmp"))\n'
+new = '        return !url.isEmpty() && (url.startsWith("proxy://") || url.startsWith("http") || url.startsWith("rtp") || url.startsWith("rtsp") || url.startsWith("rtmp")) // [63v7] 直播 proxy:// 频道放行，入库时统一替换\n'
+if s.count(old) != 1:
+    print('[63] ERROR: TxtSubscribe.kt 锚点1出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+missing = [t for t in tokens if t not in s]
+if missing:
+    print('[63] ERROR: TxtSubscribe.kt 后验缺 %r' % missing, file=sys.stderr)
+    sys.exit(1)
+print('[63v7] TxtSubscribe.kt 已应用')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+PYEOF
+
+python3 - "$API_CONFIG" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v7]', 'checkReplaceProxy(splitText[0]', '"30s", "35s"', '30 + KV.get(KVKeys.LIVE_CONNECT_TIMEOUT']
+if '[63v7]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: ApiConfig.kt 已有 [63v7] 标记但缺 %r，部分应用态' % missing, file=sys.stderr)
+        sys.exit(1)
+    print('[63v7] ApiConfig.kt 已应用，跳过')
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+    sys.exit(0)
+old = '                    sourceUrls.add(splitText[0])\n'
+new = "                    sourceUrls.add(DefaultConfig.checkReplaceProxy(splitText[0].trim { it <= ' ' })) // [63v7] 直播频道 proxy:// 与点播同口径替换\n"
+if s.count(old) != 1:
+    print('[63] ERROR: ApiConfig.kt 锚点1出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '        val timeoutItems = ArrayList(listOf("5s", "10s", "15s", "20s", "25s", "30s"))\n'
+new = '        val timeoutItems = ArrayList(listOf("30s", "35s", "40s", "45s", "50s", "55s")) // [63v7] 超时换源档位 30 秒起，慢源给足时间且档位不摆设\n'
+if s.count(old) != 1:
+    print('[63] ERROR: ApiConfig.kt 锚点2出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '        get() = (KV.get(KVKeys.LIVE_CONNECT_TIMEOUT, 1) + 1) * 5\n'
+new = '        get() = 30 + KV.get(KVKeys.LIVE_CONNECT_TIMEOUT, 1) * 5 // [63v7] 与档位表同步 30-55 秒\n'
+if s.count(old) != 1:
+    print('[63] ERROR: ApiConfig.kt 锚点3出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+missing = [t for t in tokens if t not in s]
+if missing:
+    print('[63] ERROR: ApiConfig.kt 后验缺 %r' % missing, file=sys.stderr)
+    sys.exit(1)
+print('[63v7] ApiConfig.kt 已应用')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+PYEOF
+
+python3 - "$STREAM_PROXY" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v7]', 'collectHeaders', 'decodeProxyUrl', 'headerQuery(params, sameHost', 'Set-Cookie', 'seedPlayerCookies']
+if '[63v7]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: StreamProxy.kt 已有 [63v7] 标记但缺 %r，部分应用态' % missing, file=sys.stderr)
+        sys.exit(1)
+    print('[63v7] StreamProxy.kt 已应用，跳过')
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+    sys.exit(0)
+old = 'import com.github.avbox.osc.util.AppLog\n'
+new = 'import com.github.avbox.osc.util.AppLog\nimport com.github.avbox.osc.util.HeaderGuard\n'
+if s.count(old) != 1:
+    print('[63] ERROR: StreamProxy.kt 锚点1出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = 'import java.nio.charset.Charset\n'
+new = ''
+if s.count(old) != 1:
+    print('[63] ERROR: StreamProxy.kt 锚点2出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = 'import okhttp3.HttpUrl\n'
+new = 'import okhttp3.HttpUrl\nimport okhttp3.HttpUrl.Companion.toHttpUrlOrNull\n'
+if s.count(old) != 1:
+    print('[63] ERROR: StreamProxy.kt 锚点3出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '            var url = params["url"]\n            val type = params["type"]\n            url = URLDecoder.decode(url, "UTF-8")\n'
+new = '            val url = decodeProxyUrl(params["url"]) // [63v7] 不二次解码\n            val type = params["type"]\n'
+if s.count(old) != 1:
+    print('[63] ERROR: StreamProxy.kt 锚点4出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '                        val respContent = response.body.string()\n                        val finalUrl = response.request.url.toString()\n                        val m3u8Content = processM3u8Content(respContent, finalUrl, params)\n'
+new = '                        val respContent = response.body.string()\n                        val finalUrl = response.request.url.toString()\n                        // [63v7] 主清单 Set-Cookie 并入传播参数，分片带 cookie 鉴权\n                        val effectiveParams = params.toMutableMap()\n                        val setCookie = response.headers("Set-Cookie")\n                            .map { it.substringBefore(\';\').trim() }\n                            .filter { it.contains(\'=\') }\n                            .joinToString("; ")\n                        if (setCookie.isNotEmpty() && effectiveParams["cookie"].isNullOrEmpty() && effectiveParams["Cookie"].isNullOrEmpty()) {\n                            effectiveParams["cookie"] = setCookie\n                        }\n                        val m3u8Content = processM3u8Content(respContent, finalUrl, effectiveParams)\n'
+if s.count(old) != 1:
+    print('[63] ERROR: StreamProxy.kt 锚点5出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '            var url = params["url"]\n            url = URLDecoder.decode(url, "UTF-8")\n\n            val client = requireNotNull(HttpClients.itvClient()) { "itv client not initialized" }\n            val redirectUrl = redirectedUrl(url)\n\n            val request = Request.Builder().url(redirectUrl).build()\n'
+new = '            val url = decodeProxyUrl(params["url"]) // [63v7] 不二次解码\n\n            val client = requireNotNull(HttpClients.itvClient()) { "itv client not initialized" }\n            // [63v7] 单 GET 带头，OkHttp 自跟重定向；原无头双 GET\n            // 消耗一次性签名 token、需头源直接 403\n            val request = buildRequest(url, params)\n'
+if s.count(old) != 1:
+    print('[63] ERROR: StreamProxy.kt 锚点6出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = 'm3u8Content.toByteArray(Charset.defaultCharset())'
+new = 'm3u8Content.toByteArray(Charsets.UTF_8)'
+if s.count(old) != 1:
+    print('[63] ERROR: StreamProxy.kt 锚点7出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '    private fun buildRequest(url: String, params: Map<String, String>): Request {\n        val builder = Request.Builder().url(url)\n        copyHeader(builder, params, "ua", "User-Agent")\n        copyHeader(builder, params, "user-agent", "User-Agent")\n        copyHeader(builder, params, "User-Agent", "User-Agent")\n        copyHeader(builder, params, "referer", "Referer")\n        copyHeader(builder, params, "Referer", "Referer")\n        copyHeader(builder, params, "origin", "Origin")\n        copyHeader(builder, params, "Origin", "Origin")\n        copyHeader(builder, params, "cookie", "Cookie")\n        copyHeader(builder, params, "Cookie", "Cookie")\n        copyHeader(builder, params, "range", "Range")\n        copyHeader(builder, params, "Range", "Range")\n        copyHeader(builder, params, "accept", "Accept")\n        copyHeader(builder, params, "Accept", "Accept")\n        copyHeader(builder, params, "accept-language", "Accept-Language")\n        copyHeader(builder, params, "Accept-Language", "Accept-Language")\n        return builder.build()\n    }\n\n    private fun copyHeader(builder: Request.Builder, params: Map<String, String>?, paramKey: String, headerKey: String) {\n        if (params == null) return\n        val value = params[paramKey]\n        if (value == null || value.length == 0) return\n        builder.header(headerKey, value)\n    }\n'
+new = '    // [63v7] go=live 请求头通用转发：保留参数与逐跳头不转发，\n    // 其余（含 Authorization/X-Token 等自定义头）透传上游；\n    // 原白名单只认 7 类头，靠自定义头鉴权的站分片直接 403。\n    private val RESERVED_PARAMS = setOf("go", "type", "url", "do", "sitekey", "ext", "flag", "action", "vodname", "vodindex")\n    private val HOP_HEADERS = setOf("host", "connection", "content-length", "transfer-encoding", "accept-encoding", "te", "trailer", "upgrade", "proxy-authorization", "proxy-connection", "keep-alive")\n    private val REQUEST_ONLY_HEADERS = setOf("range", "accept", "accept-language", "if-range", "if-modified-since", "if-none-match", "cache-control", "pragma")\n    private val SENSITIVE_HEADERS = setOf("authorization", "token", "x-token", "x-api-key", "api-key", "x-auth-token")\n\n    private fun collectHeaders(params: Map<String, String>?, propagate: Boolean): LinkedHashMap<String, Pair<String, String>> {\n        val out = LinkedHashMap<String, Pair<String, String>>()\n        if (params == null) return out\n        fun put(name: String, value: String?) {\n            if (value.isNullOrEmpty()) return\n            val lower = name.lowercase()\n            if (lower in HOP_HEADERS) return\n            if (propagate && lower in REQUEST_ONLY_HEADERS) return\n            if (!name.all { it.isLetterOrDigit() || it == \'-\' }) return\n            if (!HeaderGuard.isSendable(name, value)) return\n            if (!out.containsKey(lower)) out[lower] = name to value\n        }\n        put("User-Agent", listOf(params["ua"], params["user-agent"], params["User-Agent"]).firstOrNull { !it.isNullOrEmpty() })\n        put("Referer", listOf(params["referer"], params["Referer"]).firstOrNull { !it.isNullOrEmpty() })\n        put("Origin", listOf(params["origin"], params["Origin"]).firstOrNull { !it.isNullOrEmpty() })\n        put("Cookie", listOf(params["cookie"], params["Cookie"]).firstOrNull { !it.isNullOrEmpty() })\n        for ((key, value) in params) {\n            val lower = key.lowercase()\n            when {\n                lower.startsWith("h_") -> put(key.substring(2), value)\n                lower in RESERVED_PARAMS || lower in HOP_HEADERS -> Unit\n                lower == "ua" || lower == "user-agent" || lower == "referer" || lower == "origin" || lower == "cookie" -> Unit\n                else -> put(key, value)\n            }\n        }\n        return out\n    }\n\n    // [63v7] NanoHTTPD 已解一层：含 scheme 即明文不再解，防毁签名串\n    // %XX 与 +；无 scheme 才解，兼容双重编码源。\n    @JvmStatic\n    fun decodeProxyUrl(url: String?): String {\n        if (url.isNullOrEmpty()) return ""\n        if (url.contains("://")) return url\n        return try {\n            URLDecoder.decode(url, "UTF-8")\n        } catch (_: Exception) {\n            url\n        }\n    }\n\n    private fun buildRequest(url: String, params: Map<String, String>): Request {\n        // [63v7] 显式 Cookie 种子注入播放 Jar，防 jar 非空时 OkHttp\n        // 用 jar 值替换显式 Cookie 头（种子后覆盖的是并集且显式最新）\n        url.toHttpUrlOrNull()?.let { httpUrl ->\n            HttpClients.seedPlayerCookies(httpUrl, params["cookie"] ?: params["Cookie"])\n        }\n        val builder = Request.Builder().url(url)\n        val headers = collectHeaders(params, propagate = false)\n        for ((_, nameValue) in headers) {\n            try {\n                builder.header(nameValue.first, nameValue.second)\n            } catch (_: IllegalArgumentException) {\n                // [63v7] 单个非法头跳过，不拖垮整请求\n            }\n        }\n        if (!headers.containsKey("user-agent")) {\n            builder.header("User-Agent", HttpClients.DEFAULT_USER_AGENT)\n        }\n        return builder.build()\n    }\n'
+if s.count(old) != 1:
+    print('[63] ERROR: StreamProxy.kt 锚点8出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '    @JvmStatic\n    fun joinUrl(base: String?, url: String?, type: String, params: Map<String, String>?): String {\n        var b = base\n        var u = url\n        if (b == null) b = ""\n        if (u == null) u = ""\n        try {\n            u = u.trim { it <= \' \' }\n            if (u.startsWith("data:") || u.startsWith("blob:")) return u\n            val baseUri = URI(b.trim { it <= \' \' })\n            val urlUri = URI(u)\n            val proxyUrl = LocalAddress.get() + "proxy?go=live&type=" + type + headerQuery(params) + "&url="\n            if (u.startsWith("http://") || u.startsWith("https://")) {\n                return proxyUrl + URLEncoder.encode(urlUri.toString(), "UTF-8")\n            } else if (u.startsWith("://")) {\n                return proxyUrl + URLEncoder.encode(URI(baseUri.scheme + u).toString(), "UTF-8")\n            } else if (u.startsWith("//")) {\n                return proxyUrl + URLEncoder.encode(URI(baseUri.scheme + ":" + u).toString(), "UTF-8")\n            } else {\n                val resolvedUri = baseUri.resolve(u)\n                return proxyUrl + URLEncoder.encode(resolvedUri.toString(), "UTF-8")\n            }\n        } catch (e: Exception) {\n            AppLog.e("Proxy", e)\n            return fallbackUrl(u, type, params)\n        }\n    }\n'
+new = '    @JvmStatic\n    fun joinUrl(base: String?, url: String?, type: String, params: Map<String, String>?): String {\n        var b = base\n        var u = url\n        if (b == null) b = ""\n        if (u == null) u = ""\n        try {\n            u = u.trim { it <= \' \' }\n            if (u.startsWith("data:") || u.startsWith("blob:")) return u\n            val baseUri = URI(b.trim { it <= \' \' })\n            val absolute = u.startsWith("http://") || u.startsWith("https://") || u.startsWith("://") || u.startsWith("//")\n            val resolved = when {\n                u.startsWith("http://") || u.startsWith("https://") -> URI(u)\n                u.startsWith("://") -> URI(baseUri.scheme + u)\n                u.startsWith("//") -> URI(baseUri.scheme + ":" + u)\n                else -> baseUri.resolve(u)\n            }\n            var target = resolved.toString()\n            // [63v7] 主清单 query token 带到无 query 的相对分片/子清单；\n            // 绝对地址是源站写死的完整地址，不乱加\n            if (!absolute && resolved.rawQuery == null && !baseUri.rawQuery.isNullOrEmpty()) {\n                target += "?" + baseUri.rawQuery\n            }\n            val sameHost = baseUri.host != null && baseUri.host.equals(resolved.host, ignoreCase = true)\n            return LocalAddress.get() + "proxy?go=live&type=" + type + headerQuery(params, sameHost) +\n                    "&url=" + URLEncoder.encode(target, "UTF-8")\n        } catch (e: Exception) {\n            AppLog.e("Proxy", e)\n            return fallbackUrl(u, type, params)\n        }\n    }\n'
+if s.count(old) != 1:
+    print('[63] ERROR: StreamProxy.kt 锚点9出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = 'headerQuery(params) + "&url=" + URLEncoder.encode(url, "UTF-8")'
+new = 'headerQuery(params, sameHost = false) + "&url=" + URLEncoder.encode(url, "UTF-8")'
+if s.count(old) != 1:
+    print('[63] ERROR: StreamProxy.kt 锚点10出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '    @Throws(Exception::class)\n    private fun headerQuery(params: Map<String, String>?): String {\n        val sb = StringBuilder()\n        appendQueryHeader(sb, params, "User-Agent", "ua")\n        appendQueryHeader(sb, params, "user-agent", "ua")\n        appendQueryHeader(sb, params, "Referer", "referer")\n        appendQueryHeader(sb, params, "referer", "referer")\n        appendQueryHeader(sb, params, "Origin", "origin")\n        appendQueryHeader(sb, params, "origin", "origin")\n        appendQueryHeader(sb, params, "Cookie", "cookie")\n        appendQueryHeader(sb, params, "cookie", "cookie")\n        return sb.toString()\n    }\n\n    @Throws(Exception::class)\n    private fun appendQueryHeader(sb: StringBuilder, params: Map<String, String>?, from: String, to: String) {\n        if (params == null) return\n        if (sb.indexOf("&" + to + "=") >= 0) return\n        val value = params[from]\n        if (value == null || value.length == 0) return\n        sb.append("&").append(to).append("=").append(URLEncoder.encode(value, "UTF-8"))\n    }\n'
+new = '    // [63v7] 传播头编码：旧四类保持 ua/referer/origin/cookie 兼容\n    // 既有 URL，其余 h_<name>；敏感头仅同 host 传播，防跨 CDN 泄漏\n    @Throws(Exception::class)\n    private fun headerQuery(params: Map<String, String>?, sameHost: Boolean): String {\n        val sb = StringBuilder()\n        for ((lower, nameValue) in collectHeaders(params, propagate = true)) {\n            if (lower in SENSITIVE_HEADERS && !sameHost) continue\n            val key = when (lower) {\n                "user-agent" -> "ua"\n                "referer" -> "referer"\n                "origin" -> "origin"\n                "cookie" -> "cookie"\n                else -> "h_$lower"\n            }\n            sb.append("&").append(key).append("=").append(URLEncoder.encode(nameValue.second, "UTF-8"))\n        }\n        return sb.toString()\n    }\n'
+if s.count(old) != 1:
+    print('[63] ERROR: StreamProxy.kt 锚点11出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+missing = [t for t in tokens if t not in s]
+if missing:
+    print('[63] ERROR: StreamProxy.kt 后验缺 %r' % missing, file=sys.stderr)
+    sys.exit(1)
+print('[63v7] StreamProxy.kt 已应用')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+PYEOF
+
+python3 - "$PROXY_ENTRY" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v7]', 'StreamProxy.decodeProxyUrl(url)']
+if '[63v7]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: ProxyEntry.kt 已有 [63v7] 标记但缺 %r，部分应用态' % missing, file=sys.stderr)
+        sys.exit(1)
+    print('[63v7] ProxyEntry.kt 已应用，跳过')
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+    sys.exit(0)
+old = 'import java.net.URLDecoder\n'
+new = ''
+if s.count(old) != 1:
+    print('[63] ERROR: ProxyEntry.kt 锚点1出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '            url = URLDecoder.decode(url, "UTF-8")\n'
+new = '            url = StreamProxy.decodeProxyUrl(url) // [63v7] 不二次解码，防毁签名串\n'
+if s.count(old) != 1:
+    print('[63] ERROR: ProxyEntry.kt 锚点2出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+missing = [t for t in tokens if t not in s]
+if missing:
+    print('[63] ERROR: ProxyEntry.kt 后验缺 %r' % missing, file=sys.stderr)
+    sys.exit(1)
+print('[63v7] ProxyEntry.kt 已应用')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+PYEOF
+
+python3 - "$HTTP_CLIENTS" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v7]', 'DEFAULT_USER_AGENT', 'playerCookieJar', 'seedPlayerCookies', 'builder.cookieJar(playerCookieJar)']
+if '[63v7]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: HttpClients.kt 已有 [63v7] 标记但缺 %r，部分应用态' % missing, file=sys.stderr)
+        sys.exit(1)
+    print('[63v7] HttpClients.kt 已应用，跳过')
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+    sys.exit(0)
+old = 'import okhttp3.Cache\n'
+new = 'import okhttp3.Cache\nimport okhttp3.Cookie\nimport okhttp3.CookieJar\nimport okhttp3.HttpUrl\n'
+if s.count(old) != 1:
+    print('[63] ERROR: HttpClients.kt 锚点1出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '    const val DEFAULT_MILLISECONDS = 10000L\n'
+new = '    const val DEFAULT_MILLISECONDS = 10000L\n\n    // [63v7] 播放默认 UA：源站没给 UA 时不再发 okhttp/x（直播 CDN\n    // 普遍 403），与 63 spider.py _FONGMI_UA 同串同一面孔。\n    const val DEFAULT_USER_AGENT =\n        "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 " +\n            "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"\n\n    // [63v7] 播放 CookieJar：manifest Set-Cookie 回带分片/跳转。\n    // 全局单例内存级（播放层拿不到 siteKey），cookie 按 domain/path\n    // 匹配；by lazy 与播放池同口径，init 重跑不丢已拿到的 cookie。\n    private class PlayerCookieJar : CookieJar {\n        private val lock = Any()\n        private val cookies = LinkedHashMap<String, Cookie>()\n\n        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {\n            if (cookies.isEmpty()) return\n            synchronized(lock) {\n                val now = System.currentTimeMillis()\n                for (cookie in cookies) {\n                    val key = cookie.domain + "|" + cookie.path + "|" + cookie.name\n                    if (cookie.expiresAt <= now) this.cookies.remove(key)\n                    else this.cookies[key] = cookie\n                }\n                while (this.cookies.size > 512) {\n                    this.cookies.remove(this.cookies.keys.first())\n                }\n            }\n        }\n\n        override fun loadForRequest(url: HttpUrl): List<Cookie> {\n            synchronized(lock) {\n                val now = System.currentTimeMillis()\n                val iterator = cookies.values.iterator()\n                while (iterator.hasNext()) if (iterator.next().expiresAt <= now) iterator.remove()\n                return cookies.values.filter { it.matches(url) }\n            }\n        }\n\n        fun seed(url: HttpUrl, cookieHeader: String) {\n            val parsed = cookieHeader.split(\';\').mapNotNull { pair ->\n                val name = pair.substringBefore(\'=\').trim()\n                val value = pair.substringAfter(\'=\', "").trim()\n                if (name.isEmpty()) null else try {\n                    Cookie.Builder().name(name).value(value)\n                        .hostOnlyDomain(url.host).path("/").build()\n                } catch (e: IllegalArgumentException) {\n                    null\n                }\n            }\n            if (parsed.isNotEmpty()) saveFromResponse(url, parsed)\n        }\n    }\n\n    val playerCookieJar: CookieJar by lazy { PlayerCookieJar() }\n\n    @JvmStatic\n    fun seedPlayerCookies(url: HttpUrl, cookieHeader: String?) {\n        if (cookieHeader.isNullOrBlank()) return\n        (playerCookieJar as PlayerCookieJar).seed(url, cookieHeader)\n    }\n'
+if s.count(old) != 1:
+    print('[63] ERROR: HttpClients.kt 锚点2出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '        builder.writeTimeout(PLAYER_TIMEOUT_SECONDS, TimeUnit.SECONDS)\n'
+new = '        builder.writeTimeout(PLAYER_TIMEOUT_SECONDS, TimeUnit.SECONDS)\n        builder.cookieJar(playerCookieJar) // [63v7] 播放 CookieJar\n'
+if s.count(old) != 1:
+    print('[63] ERROR: HttpClients.kt 锚点3出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+missing = [t for t in tokens if t not in s]
+if missing:
+    print('[63] ERROR: HttpClients.kt 后验缺 %r' % missing, file=sys.stderr)
+    sys.exit(1)
+print('[63v7] HttpClients.kt 已应用')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+PYEOF
+
+python3 - "$MEDIA_SOURCES" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v7]', 'progressiveMediaSource', 'PROGRESSIVE_EXTENSIONS', 'isProgressiveFormat', 'DEFAULT_USER_AGENT', 'playerCookieJar']
+if '[63v7]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: MediaSources.kt 已有 [63v7] 标记但缺 %r，部分应用态' % missing, file=sys.stderr)
+        sys.exit(1)
+    print('[63v7] MediaSources.kt 已应用，跳过')
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+    sys.exit(0)
+old = 'import okhttp3.OkHttpClient\n'
+new = 'import okhttp3.CookieJar\nimport okhttp3.OkHttpClient\n'
+if s.count(old) != 1:
+    print('[63] ERROR: MediaSources.kt 锚点1出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '    fun hlsMediaSource(uri: String, headers: Map<String, String>?): MediaSource =\n        getMediaSource(uri, headers, false, false, C.TYPE_HLS)\n'
+new = '    fun hlsMediaSource(uri: String, headers: Map<String, String>?): MediaSource =\n        getMediaSource(uri, headers, false, false, C.TYPE_HLS)\n\n    // [63v7] 反向回落入口：初始误判 HLS 时 PlayerEngine 换 Progressive 重试\n    fun progressiveMediaSource(uri: String, headers: Map<String, String>?): MediaSource =\n        getMediaSource(uri, headers, false, false, C.TYPE_OTHER)\n'
+if s.count(old) != 1:
+    print('[63] ERROR: MediaSources.kt 锚点2出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '        val httpFactory = OkHttpDataSource.Factory(client ?: HttpClients.itvClient() ?: FallbackClient.INSTANCE)\n        httpFactory.setUserAgent(userAgent)\n'
+new = '        val baseClient = client ?: HttpClients.itvClient() ?: FallbackClient.INSTANCE\n        // [63v7] 自定义 client 没装 jar 时派生包装（共享池/Dispatcher，播放池隔离不变）\n        val effectiveClient = if (baseClient.cookieJar == CookieJar.NO_COOKIES) {\n            baseClient.newBuilder().cookieJar(HttpClients.playerCookieJar).build()\n        } else baseClient\n        val httpFactory = OkHttpDataSource.Factory(effectiveClient)\n        httpFactory.setUserAgent(userAgent?.takeIf { it.isNotBlank() } ?: HttpClients.DEFAULT_USER_AGENT)\n'
+if s.count(old) != 1:
+    print('[63] ERROR: MediaSources.kt 锚点3出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '            val INSTANCE: OkHttpClient = OkHttpClient.Builder()\n                .connectTimeout(30, TimeUnit.SECONDS)\n'
+new = '            val INSTANCE: OkHttpClient = OkHttpClient.Builder()\n                .cookieJar(HttpClients.playerCookieJar) // [63v7] 回落 client 同装播放 Jar\n                .connectTimeout(30, TimeUnit.SECONDS)\n'
+if s.count(old) != 1:
+    print('[63] ERROR: MediaSources.kt 锚点4出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '        @JvmStatic\n        fun inferContentType(fileName: String, headers: Map<String, String>?): Int {\n            val formatType = inferFormatContentType(headers)\n            if (formatType != C.TYPE_OTHER) {\n                return formatType\n            }\n            val name = fileName.lowercase(Locale.getDefault())\n            return when {\n                name.contains(".mpd") || name.contains("type=mpd") || name.contains("type=dash")\n                    || name.contains("format=mpd") || name.contains("format=dash") -> C.TYPE_DASH\n                isHlsUri(name) -> C.TYPE_HLS\n                else -> C.TYPE_OTHER\n            }\n        }\n'
+new = '        @JvmStatic\n        fun inferContentType(fileName: String, headers: Map<String, String>?): Int {\n            val formatType = inferFormatContentType(headers)\n            if (formatType != C.TYPE_OTHER) {\n                return formatType\n            }\n            // [63v7] 源站显式声明 Progressive 格式时不再按 URL 猜 HLS/DASH\n            if (isProgressiveFormat(headers)) return C.TYPE_OTHER\n            val path = Uri.parse(fileName).path?.lowercase(Locale.ROOT).orEmpty()\n            val type = extractQueryParam(fileName, "type")?.lowercase(Locale.ROOT)\n            val format = extractQueryParam(fileName, "format")?.lowercase(Locale.ROOT)\n            return when {\n                path.endsWith(".mpd") || type == "mpd" || type == "dash" ||\n                    format == "mpd" || format == "dash" -> C.TYPE_DASH\n                isHlsUri(fileName) -> C.TYPE_HLS\n                else -> C.TYPE_OTHER\n            }\n        }\n\n        // [63v7] 显式 Format 否决：flv/ts 等声明压过 /live/ 猜测\n        private fun isProgressiveFormat(headers: Map<String, String>?): Boolean {\n            val format = headers?.get(HEADER_FORMAT)?.trim()?.lowercase(Locale.ROOT) ?: return false\n            val subtype = format.substringAfterLast(\'/\')\n            return subtype in setOf("flv", "x-flv", "ts", "mp2t", "mp4", "x-matroska", "quicktime", "webm")\n        }\n'
+if s.count(old) != 1:
+    print('[63] ERROR: MediaSources.kt 锚点5出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '        @JvmStatic\n        fun isHlsUri(uri: String): Boolean {\n            if (isAudioUri(uri)) {\n                return false\n            }\n            if (uri.contains("m3u8") || uri.contains("type=hls") || uri.contains("format=hls")) {\n                return true\n            }\n            val parsedUri: Uri? = Uri.parse(uri)\n            val path = parsedUri?.path ?: return false\n            val lower = path.lowercase(Locale.getDefault())\n            return lower.endsWith("/live.php") || lower.contains("/live/")\n        }\n'
+new = '        // [63v7] Progressive 扩展名一票否决：/live/xxx.flv、xxx.ts\n        // 是直播常态，原判定见 /live/ 或全串含 m3u8 就强制 HLS，\n        // flv/ts 必死且无反向回落；query 只认精确 type/format 参数。\n        private val PROGRESSIVE_EXTENSIONS = listOf(\n            ".flv", ".ts", ".mp4", ".m4v", ".mkv", ".mov", ".avi", ".webm", ".wmv", ".mpg", ".mpeg",\n        )\n\n        @JvmStatic\n        fun isHlsUri(uri: String): Boolean {\n            if (isAudioUri(uri)) return false\n            val path = Uri.parse(uri).path?.lowercase(Locale.ROOT) ?: return false\n            if (PROGRESSIVE_EXTENSIONS.any { path.endsWith(it) }) return false\n            if (path.endsWith(".m3u8") || path.endsWith(".m3u") || path.endsWith("/live.php")) return true\n            val type = extractQueryParam(uri, "type")?.lowercase(Locale.ROOT)\n            val format = extractQueryParam(uri, "format")?.lowercase(Locale.ROOT)\n            if (type == "hls" || format == "hls") return true\n            extractQueryParam(uri, "url")?.let { if (isHlsUri(it)) return true }\n            val lastSegment = path.substringAfterLast(\'/\')\n            return path.contains("/live/") && !lastSegment.contains(\'.\')\n        }\n'
+if s.count(old) != 1:
+    print('[63] ERROR: MediaSources.kt 锚点6出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+missing = [t for t in tokens if t not in s]
+if missing:
+    print('[63] ERROR: MediaSources.kt 后验缺 %r' % missing, file=sys.stderr)
+    sys.exit(1)
+print('[63v7] MediaSources.kt 已应用')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+PYEOF
+
+python3 - "$PLAYER_ENGINE" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v7]', 'retryAlternateFormat', 'retriedAsProgressive', 'progressiveMediaSource']
+if '[63v7]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: PlayerEngine.kt 已有 [63v7] 标记但缺 %r，部分应用态' % missing, file=sys.stderr)
+        sys.exit(1)
+    print('[63v7] PlayerEngine.kt 已应用，跳过')
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+    sys.exit(0)
+old = '    private var retriedAsHls = false\n'
+new = '    private var retriedAsHls = false\n    private var retriedAsProgressive = false // [63v7] 与 retriedAsHls 对称，防双向乒乓\n'
+if s.count(old) != 1:
+    print('[63] ERROR: PlayerEngine.kt 锚点1出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '        retriedAsHls = false\n        retriedAsBdav = false\n'
+new = '        retriedAsHls = false\n        retriedAsProgressive = false // [63v7]\n        retriedAsBdav = false\n'
+if s.count(old) != 1:
+    print('[63] ERROR: PlayerEngine.kt 锚点2出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '        if (retryAsHls(error)) {\n'
+new = '        if (retryAlternateFormat(error)) { // [63v7] 双向回落\n'
+if s.count(old) != 1:
+    print('[63] ERROR: PlayerEngine.kt 锚点3出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '    private fun retryAsHls(error: PlaybackException): Boolean {\n        val exo = internalPlayer ?: return false\n        val path = currentPlayPath ?: return false\n        if (retriedAsHls || !isParsingError(error)) {\n            return false\n        }\n        retriedAsHls = true\n        AppLog.i("echo-Exo retry as HLS: $path")\n        val hlsSource = mediaSources.hlsMediaSource(path, copyHeaders(currentHeaders)) ?: return false\n        mediaSource = hlsSource\n        retryAsHlsListener?.invoke()\n        exo.setMediaSource(hlsSource, startPositionMs)\n        startPositionApplied = true\n        exo.prepare()\n        exo.playWhenReady = true\n        return true\n    }\n'
+new = '    // [63v7] 双向格式回落：判 HLS 失败换 Progressive（flv/ts 误判），\n    // 判 Progressive 失败换 HLS（无扩展名 HLS）；每方向只试一次。\n    // 原 retryAsHls 不查初始类型，HLS 误判时同型空转一次后直接报错。\n    private fun retryAlternateFormat(error: PlaybackException): Boolean {\n        val exo = internalPlayer ?: return false\n        val path = currentPlayPath ?: return false\n        if (!isParsingError(error)) return false\n        val initialType = MediaSources.inferContentType(path, currentHeaders)\n        val alternate = when {\n            initialType == C.TYPE_HLS && !retriedAsProgressive -> {\n                retriedAsProgressive = true\n                AppLog.i("echo-Exo retry as Progressive: $path")\n                mediaSources.progressiveMediaSource(path, copyHeaders(currentHeaders))\n            }\n            initialType == C.TYPE_OTHER && !retriedAsHls -> {\n                retriedAsHls = true\n                AppLog.i("echo-Exo retry as HLS: $path")\n                mediaSources.hlsMediaSource(path, copyHeaders(currentHeaders))\n            }\n            else -> return false\n        }\n        mediaSource = alternate\n        retryAsHlsListener?.invoke()\n        exo.setMediaSource(alternate, startPositionMs)\n        startPositionApplied = true\n        exo.prepare()\n        exo.playWhenReady = true\n        return true\n    }\n'
+if s.count(old) != 1:
+    print('[63] ERROR: PlayerEngine.kt 锚点4出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+missing = [t for t in tokens if t not in s]
+if missing:
+    print('[63] ERROR: PlayerEngine.kt 后验缺 %r' % missing, file=sys.stderr)
+    sys.exit(1)
+print('[63v7] PlayerEngine.kt 已应用')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+PYEOF
+
+python3 - "$OKHTTP_DS" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v7]', 'seedPlayerCookies', 'builder.header("User-Agent", userAgent)']
+if '[63v7]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: OkHttpDataSource.kt 已有 [63v7] 标记但缺 %r，部分应用态' % missing, file=sys.stderr)
+        sys.exit(1)
+    print('[63v7] OkHttpDataSource.kt 已应用，跳过')
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+    sys.exit(0)
+old = 'import com.google.common.base.Predicate\n'
+new = 'import com.github.avbox.osc.net.HttpClients\nimport com.google.common.base.Predicate\n'
+if s.count(old) != 1:
+    print('[63] ERROR: OkHttpDataSource.kt 锚点1出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '        for ((key, value) in headers) {\n            builder.header(key, value)\n        }\n'
+new = '        for ((key, value) in headers) {\n            builder.header(key, value)\n        }\n        // [63v7] 显式 Cookie 种子注入播放 Jar，防 jar 覆盖显式头\n        HttpClients.seedPlayerCookies(\n            url,\n            headers.entries.firstOrNull { it.key.equals("Cookie", ignoreCase = true) }?.value,\n        )\n'
+if s.count(old) != 1:
+    print('[63] ERROR: OkHttpDataSource.kt 锚点2出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '            builder.addHeader("User-Agent", userAgent)\n'
+new = '            builder.header("User-Agent", userAgent) // [63v7] header 替换防双 UA 头\n'
+if s.count(old) != 1:
+    print('[63] ERROR: OkHttpDataSource.kt 锚点3出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+missing = [t for t in tokens if t not in s]
+if missing:
+    print('[63] ERROR: OkHttpDataSource.kt 后验缺 %r' % missing, file=sys.stderr)
+    sys.exit(1)
+print('[63v7] OkHttpDataSource.kt 已应用')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+PYEOF
+
+python3 - "$LIVE_PLAY" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v7]', '30_000L + KV.get(KVKeys.LIVE_CONNECT_TIMEOUT', 'attempts >=']
+if '[63v7]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: LivePlayActivity.kt 已有 [63v7] 标记但缺 %r，部分应用态' % missing, file=sys.stderr)
+        sys.exit(1)
+    print('[63v7] LivePlayActivity.kt 已应用，跳过')
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+    sys.exit(0)
+old = '            PlayState.PREPARING, PlayState.BUFFERING -> {\n                startSourceSwitchCountdown((KV.get(KVKeys.LIVE_CONNECT_TIMEOUT, 1) + 1) * 5000L)\n            }\n'
+new = '            PlayState.PREPARING, PlayState.BUFFERING -> {\n                // [63v7] 单源频道起播/缓冲不自动跳台（慢源给足时间，\n                // 只手动切；ERROR 3.5 秒跳台保留）；多源档位 30-55 秒，\n                // 订阅 timeout 覆盖 KV 也压不回 10 秒\n                if ((currentLiveChannelItem?.sourceNum ?: 0) > 1) {\n                    startSourceSwitchCountdown(30_000L + KV.get(KVKeys.LIVE_CONNECT_TIMEOUT, 1) * 5000L)\n                }\n            }\n'
+if s.count(old) != 1:
+    print('[63] ERROR: LivePlayActivity.kt 锚点1出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+old = '            if (currentLiveChannelItem?.sourceNum == attempts) {\n'
+new = '            if (attempts >= (currentLiveChannelItem?.sourceNum ?: 0)) { // [63v7] >= 防手动切台残留 attempts 越界永不跳台\n'
+if s.count(old) != 1:
+    print('[63] ERROR: LivePlayActivity.kt 锚点2出现 %d 次，应为 1' % s.count(old), file=sys.stderr)
+    sys.exit(1)
+s = s.replace(old, new)
+missing = [t for t in tokens if t not in s]
+if missing:
+    print('[63] ERROR: LivePlayActivity.kt 后验缺 %r' % missing, file=sys.stderr)
+    sys.exit(1)
+print('[63v7] LivePlayActivity.kt 已应用')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+PYEOF
+
 info "done"
