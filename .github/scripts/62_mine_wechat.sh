@@ -21,6 +21,8 @@
 # [62v21] 顶卡四接头断开留 6dp 间隙（斜线上下/横线左右全不碰）。
 # [62v22] 剩余二级页同iOS风：配置管理/接收发送/一起看入口大厅/观影统计包单源柔光，
 # 自有卡玻璃化，弹窗单源玻璃（AVBox弹窗/底 sheet 走 SheetSurface，material AlertDialog 同色同圆角）。
+# [62v24] 顶卡断开成三个独立板块：左头像/右上HarBox+版本/右下观影统计各自成卡，
+# 沿原斜线与横线留 8dp 真间隙透页底，不再是一整块卡上画切割线。
 # [62v23] 构建红修复：v22 一起看卡 replace_all 替换串带行尾注释，原行逗号落进注释
 # （border = mochiCardBorder() // [62v22] 卡玻璃描边,）致 modifier 参数无分隔符，7 处同型红；
 # v22 替换串去注释保原逗号，v23 块修复已应用坏树并断言逗号在注释前。
@@ -35,18 +37,24 @@ cd "$(dirname "$0")/../.."
 # 已到 v21 只跑 v22+v23，只到 v19 跑 v20+v21+v22+v23
 if grep -q "\[62v22\]" avbox/app/src/main/java/com/github/avbox/osc/ui/components/SettingsGroup.kt \
    && grep -q "\[62v22\]" avbox/app/src/main/java/com/github/avbox/osc/ui/components/BottomSheet.kt \
-   && grep -q "\[62v23\]" avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt; then
-  echo "[62v23] already applied, skip"
+   && grep -q "\[62v23\]" avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt \
+   && grep -q "\[62v24\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt; then
+  echo "[62v24] already applied, skip"
   exit 0
 fi
 SKIP_OLD=""
 SKIP_V20=""
 SKIP_V21=""
 SKIP_V22=""
+SKIP_V23=""
 if grep -q "\[62v22\]" avbox/app/src/main/java/com/github/avbox/osc/ui/components/SettingsGroup.kt \
    && grep -q "\[62v22\]" avbox/app/src/main/java/com/github/avbox/osc/ui/components/BottomSheet.kt; then
   SKIP_V22=1
   echo "[62v23] v22 applied, run v23 repair only"
+fi
+if grep -q "\[62v23\]" avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt; then
+  SKIP_V23=1
+  echo "[62v24] v23 applied, skip v23"
 fi
 if grep -q "\[62v21\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt; then
   SKIP_V21=1
@@ -3700,6 +3708,7 @@ echo "[62v22] done"
 
 fi # [62v23] SKIP_V22 结束
 
+if [ -z "$SKIP_V23" ]; then
 # === 62 v23 (2026-12-15 构建红修复：逗号落进注释) ===
 # v22 一起看卡 7 处 border + 7 处 containerColor 行逗号在 // 注释里，
 # modifier 参数无分隔符致 Argument type mismatch 'Modifier' vs 'BorderStroke?' 连环红。
@@ -3756,3 +3765,194 @@ if failed:
 print("[62v23] all checks ok")
 PY62V23
 echo "[62v23] done"
+fi # [62v24] SKIP_V23 结束
+
+# === 62 v24 (2026-12-15 用户定顶卡断开成三个独立板块) ===
+python3 - <<'PY62V24'
+import pathlib, re, sys
+CARD = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt")
+if not CARD.is_file():
+    print("[62v24] missing", CARD); sys.exit(1)
+t = CARD.read_text(encoding="utf-8")
+if "[62v24]" in t:
+    print("[62v24] already applied")
+    sys.exit(0)
+
+def rep(old, new, label):
+    global t
+    n = t.count(old)
+    if n != 1:
+        print(f"[62v24] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
+    t = t.replace(old, new, 1)
+    print("[62v24]", label, "ok")
+
+rep("import androidx.compose.foundation.shape.CircleShape\n",
+    "import androidx.compose.foundation.shape.CircleShape\nimport androidx.compose.foundation.shape.GenericShape // [62v24] 三板块斜切形状\n",
+    "GenericShape import")
+rep("import androidx.compose.ui.platform.LocalContext\n",
+    "import androidx.compose.ui.platform.LocalContext\nimport androidx.compose.ui.platform.LocalDensity // [62v24] 板块间隙/圆角换算\n",
+    "LocalDensity import")
+
+# 切割线颜色定义换成三板块形状+各自卡面（沿原斜线 40%->31% 与横线 52% 断开，间隙 8dp）
+cut_old = """    val cutColor = if (iosStyle) { // [62v15] 玻璃卡内淡切割线
+        scheme.onSurface.copy(alpha = 0.08f)
+    } else {
+        scheme.surfaceContainer // [62v3] 切割线同页底
+    }
+"""
+plates_def = """    // [62v20][62v21][62v24] 顶卡断开成三个独立板块：左头像/右上名称版本/右下观影统计，
+    // 沿原斜线（上 40% 到下 31%）与横线（52%）各留 8dp 真间隙透出页底，不再画切割线。
+    val plateDensity = LocalDensity.current
+    val plateGapPx = with(plateDensity) { 4.dp.toPx() }
+    val plateRadiusPx = with(plateDensity) { (if (iosStyle) 24.dp else 16.dp).toPx() }
+    val plateInnerPx = with(plateDensity) { 10.dp.toPx() }
+    val leftPlateShape = GenericShape { size, _ ->
+        val w = size.width
+        val h = size.height
+        val r = plateRadiusPx
+        val i = plateInnerPx
+        val g = plateGapPx
+        moveTo(r, 0f)
+        lineTo(w * 0.40f - g - i, 0f)
+        quadraticBezierTo(w * 0.40f - g, 0f, w * 0.40f - g - i * 0.25f, i)
+        lineTo(w * 0.31f - g + i * 0.25f, h - i)
+        quadraticBezierTo(w * 0.31f - g, h, w * 0.31f - g - i, h)
+        lineTo(r, h)
+        quadraticBezierTo(0f, h, 0f, h - r)
+        lineTo(0f, r)
+        quadraticBezierTo(0f, 0f, r, 0f)
+        close()
+    }
+    val namePlateShape = GenericShape { size, _ ->
+        val w = size.width
+        val h = size.height
+        val r = plateRadiusPx
+        val i = plateInnerPx
+        val g = plateGapPx
+        val joinY = h * 0.52f - g
+        moveTo(w * 0.40f + g + i, 0f)
+        lineTo(w - r, 0f)
+        quadraticBezierTo(w, 0f, w, r)
+        lineTo(w, joinY - i)
+        quadraticBezierTo(w, joinY, w - i, joinY)
+        lineTo(w * 0.353f + g + i, joinY)
+        quadraticBezierTo(w * 0.353f + g, joinY, w * 0.353f + g + i * 0.25f, joinY - i)
+        lineTo(w * 0.40f + g - i * 0.25f, i)
+        quadraticBezierTo(w * 0.40f + g, 0f, w * 0.40f + g + i, 0f)
+        close()
+    }
+    val statsPlateShape = GenericShape { size, _ ->
+        val w = size.width
+        val h = size.height
+        val r = plateRadiusPx
+        val i = plateInnerPx
+        val g = plateGapPx
+        val joinY = h * 0.52f + g
+        moveTo(w * 0.353f + g + i, joinY)
+        lineTo(w - i, joinY)
+        quadraticBezierTo(w, joinY, w, joinY + i)
+        lineTo(w, h - r)
+        quadraticBezierTo(w, h, w - r, h)
+        lineTo(w * 0.31f + g + i, h)
+        quadraticBezierTo(w * 0.31f + g, h, w * 0.31f + g + i * 0.25f, h - i)
+        lineTo(w * 0.353f + g - i * 0.25f, joinY + i)
+        quadraticBezierTo(w * 0.353f + g, joinY, w * 0.353f + g + i, joinY)
+        close()
+    }
+    val plateGlassColor = settingsCardColor().copy(
+        alpha = if (mochiLight) 0.58f else 0.48f,
+    )
+    val plateBorderColor = Color.White.copy(alpha = if (mochiLight) 0.75f else 0.30f)
+    val leftPlateModifier = Modifier.fillMaxSize().then(
+        if (iosStyle) {
+            Modifier.mochiGlass(leftPlateShape, plateGlassColor)
+                .border(1.dp, plateBorderColor, leftPlateShape)
+        } else {
+            Modifier.clip(leftPlateShape).background(settingsCardColor())
+        },
+    )
+    val namePlateModifier = Modifier.fillMaxSize().then(
+        if (iosStyle) {
+            Modifier.mochiGlass(namePlateShape, plateGlassColor)
+                .border(1.dp, plateBorderColor, namePlateShape)
+        } else {
+            Modifier.clip(namePlateShape).background(settingsCardColor())
+        },
+    )
+    val statsPlateModifier = Modifier.fillMaxSize().then(
+        if (iosStyle) {
+            Modifier.mochiGlass(statsPlateShape, plateGlassColor)
+                .border(1.dp, plateBorderColor, statsPlateShape)
+        } else {
+            Modifier.clip(statsPlateShape).background(settingsCardColor())
+        },
+    )
+"""
+rep(cut_old, plates_def, "三板块形状定义")
+
+# 整块卡 Box 换成三板块底 + 原内容 Row（内容原样保留，只收徽章进左板块）
+start_anchor = """    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(if (iosStyle) 136.dp else 144.dp)"""
+end_anchor = "\n    if (showAvatarDialog) {"
+assert t.count(start_anchor) == 1, ("start", t.count(start_anchor))
+assert t.count(end_anchor) == 1, ("end", t.count(end_anchor))
+start = t.index(start_anchor)
+end = t.index(end_anchor)
+span = t[start:end]
+for token in ("cutColor", "drawLine", "HarBox", "观影统计", "showAvatarDialog = true"):
+    assert token in span, token
+row_anchor = """        Row(
+            modifier = Modifier
+                .fillMaxSize()"""
+assert span.count(row_anchor) == 1
+row = span[span.index(row_anchor):]
+assert row.rstrip().endswith("}\n    }") or row.rstrip().endswith("}"), row[-80:]
+row = row.rstrip()
+assert row.endswith("    }"), row[-80:]
+row = row[: -len("    }")].rstrip() + "\n"
+badge_old = ".offset(x = 4.dp, y = (-2).dp)"
+assert row.count(badge_old) == 1
+row = row.replace(badge_old, ".offset(x = (-2).dp, y = (-2).dp)", 1)
+new_span = """    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(if (iosStyle) 136.dp else 144.dp),
+    ) {
+        Box(modifier = leftPlateModifier)
+        Box(modifier = namePlateModifier)
+        Box(modifier = statsPlateModifier)
+""" + row + "    }\n"
+t = t[:start] + new_span + t[end:]
+print("[62v24] 三板块替换 ok")
+CARD.write_text(t, encoding="utf-8")
+
+card = CARD.read_text(encoding="utf-8")
+checks = [
+    ("三板块形状各一", card.count("GenericShape { size, _ ->") == 3
+     and "leftPlateShape" in card and "namePlateShape" in card and "statsPlateShape" in card),
+    ("三板块底各一", card.count("Box(modifier = leftPlateModifier)") == 1
+     and card.count("Box(modifier = namePlateModifier)") == 1
+     and card.count("Box(modifier = statsPlateModifier)") == 1),
+    ("切割线已去", "cutColor" not in card and "drawLine" not in card and "drawPath" not in card),
+    ("间隙8dp", "val plateGapPx = with(plateDensity) { 4.dp.toPx() }" in card),
+    ("iOS三块毛玻璃", card.count("Modifier.mochiGlass(") == 3
+     and card.count(".border(1.dp, plateBorderColor,") == 3),
+    ("关iOS三块卡色", card.count("Modifier.clip(") == 3
+     and card.count(".background(settingsCardColor())") == 3),
+    ("内容保留", '"HarBox"' in card and '"观影统计"' in card
+     and "showAvatarDialog = true" in card and "WatchStatsActivity.start(context)" in card),
+    ("旧标记保留", "[62v20][62v21][62v24]" in card),
+    ("import齐", "import androidx.compose.foundation.shape.GenericShape // [62v24]" in card
+     and "import androidx.compose.ui.platform.LocalDensity // [62v24]" in card),
+    ("注释不吞逗号括号", not re.search(r"(?m)^.*//.*[,)]\s*$", card.replace("// [62v20][62v21][62v24] 顶卡断开成三个独立板块：左头像/右上名称版本/右下观影统计，", ""))),
+]
+failed = [n for n, ok in checks if not ok]
+for n, ok in checks:
+    print("[62v24] check", n, "ok" if ok else "FAIL")
+if failed:
+    print("[62v24] FAILED", failed); sys.exit(1)
+print("[62v24] all checks ok")
+PY62V24
+echo "[62v24] done"
