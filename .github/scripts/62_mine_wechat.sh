@@ -4,6 +4,7 @@
 # 无副标题/彩色图标无底座/标题17sp常规/右小箭头）。只在“我的”页开启 wechat 参数，
 # [62v7] 二级页同规范：组件默认即紧凑规格（见 v7 块），wechat 参数只管我的页
 # [62v9] 卡色单源 settingsCardColor()：设置页/二级页/顶卡共用（见 v9 块）。
+# [62v10] 深色卡加深一点：单源深色分支向页底色靠一半（见 v10 块），浅色白卡不动。
 # 去副标题/去分组标题/两边留空12dp。颜色全走 MaterialTheme.colorScheme Token。
 # 起始记录/回退点：HEAD 7e4674db（49v96）。不喜欢回退=删 build.yml 里 62 调用行即恢复，
 # 或 revert 本版提交；自定义头像文件留私有目录不显示、不影响数据。
@@ -36,7 +37,7 @@ def patch(path, pairs, label):
 # ---- SettingsGroup：wechat 参数（默认关）----
 patch(GROUP, [
     ("import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi",
-     "import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi\nimport androidx.compose.material3.HorizontalDivider // [62v1]\nimport androidx.compose.ui.graphics.luminance // [62v3]"),
+     "import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi\nimport androidx.compose.material3.HorizontalDivider // [62v1]\nimport androidx.compose.ui.graphics.luminance // [62v3]\nimport androidx.compose.ui.graphics.lerp // [62v10]"),
     ("import androidx.compose.ui.unit.dp",
      "import androidx.compose.ui.unit.dp\nimport androidx.compose.ui.unit.sp // [62v1]"),
     ("""fun SettingsCard(
@@ -48,7 +49,11 @@ patch(GROUP, [
     if (MaterialTheme.colorScheme.background.luminance() > 0.5f) {
         MaterialTheme.colorScheme.surfaceContainerLowest // 浅色白卡
     } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh // 深色高一档
+        lerp( // [62v10] 深色卡加深一点：向页底色靠一半，仍与页底拉开
+            MaterialTheme.colorScheme.surfaceContainerHigh,
+            MaterialTheme.colorScheme.surfaceContainer,
+            0.5f,
+        )
     }
 
 @Composable
@@ -1081,3 +1086,42 @@ if failed:
 print("[62v9] all checks ok")
 PY62V9
 echo "[62v9] done"
+
+# === 62 v10 (2026-12-15 用户实机定) ===
+# 统一我的页卡色再加深一点：用户深色截图定。只动单源 settingsCardColor()
+# 深色分支（改在 v1 块内保幂等）：surfaceContainerHigh 向页底
+# surfaceContainer 靠一半（lerp 0.5），卡面加深、仍与页底拉开不合并；
+# 浅色白卡 surfaceContainerLowest 不动（灰页底白卡已定版）。
+# 设置页/二级页/顶卡共用单源，一处改全部跟随；文字 onSurface 不变，
+# 深色卡加深后与浅字对比只增不减。
+python3 - <<'PY62V10'
+import pathlib, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+GROUP = BASE / "ui/components/SettingsGroup.kt"
+CARD = BASE / "ui/page/SettingsAppInfoCard.kt"
+for p in (GROUP, CARD):
+    if not p.is_file():
+        print("[62v10] missing", p); sys.exit(1)
+group = GROUP.read_text(encoding="utf-8")
+card = CARD.read_text(encoding="utf-8")
+checks = [
+    ("单源函数只定义一处", group.count("fun settingsCardColor(): Color") == 1),
+    ("lerp import在位", group.count("import androidx.compose.ui.graphics.lerp // [62v10]") == 1),
+    ("深色加深lerp一半", group.count("lerp( // [62v10]") == 1
+     and "MaterialTheme.colorScheme.surfaceContainerHigh," in group
+     and "            0.5f," in group),
+    ("深色旧直用High已去掉", "surfaceContainerHigh // 深色高一档" not in group),
+    ("浅色白卡不动", group.count("surfaceContainerLowest") == 1),
+    ("SettingsCard默认走单源", group.count("color = color ?: settingsCardColor()") == 1),
+    ("顶卡走单源无自写卡色", ".background(settingsCardColor())" in card
+     and "surfaceContainerHigh" not in card and "surfaceContainerLowest" not in card),
+    ("输入框内嵌面保留", group.count("color = MaterialTheme.colorScheme.surfaceContainer,") == 1),
+]
+failed = [name for name, ok in checks if not ok]
+for name, ok in checks:
+    print("[62v10] check", name, "ok" if ok else "FAIL")
+if failed:
+    print("[62v10] FAILED", failed); sys.exit(1)
+print("[62v10] all checks ok")
+PY62V10
+echo "[62v10] done"
