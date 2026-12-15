@@ -36,6 +36,9 @@
 # 列表分割线恢复照图浅灰蓝（v27改outline派生后莫奈下变黑线，退回浅CDD4E4/深485062）。
 # [62v30] 列表分割线满宽补两边：每行玻璃高光行间满宽白线，缩进分割线只占中间
 # 致中间深两边白（用户实机指）；流光开 start/end 0 满宽，关时左52缩进原样。
+# [62v31] 徽章湖字裁剪+17h顶边：头像外层圆裁切过徽章胶囊右上（湖字被圆弧切），
+# 改外层不裁、只裁内层头像涟漪层，徽章移裁剪外；观影统计板块不放大，
+# 只调内边距（左内距收10dp+今日/本中间距14->10dp+右内边距12dp）让17h离右边缘。
 # 沿原斜线与横线留 8dp 真间隙透页底，不再是一整块卡上画切割线。
 # [62v23] 构建红修复：v22 一起看卡 replace_all 替换串带行尾注释，原行逗号落进注释
 # （border = mochiCardBorder() // [62v22] 卡玻璃描边,）致 modifier 参数无分隔符，7 处同型红；
@@ -4575,6 +4578,8 @@ for rel, old, new, label, expect in PAIRS:
         print("[62v27]", label, "already (v29)"); continue
     if label == "divider comment" and "[62v30] 分割线满宽" in t: # [62v30] 分割线已满宽终形，二跑认终形
         print("[62v27]", label, "already (v30)"); continue
+    if label in ("AI avatar a11y", "AI stats a11y") and "[62v31]" in t: # [62v31] 头像/统计已终形，二跑认终形
+        print("[62v27]", label, "already (v31)"); continue
     n = t.count(old)
     if n != expect:
         print(f"[62v27] {label} anchor count {n} != {expect}: {old[:70]!r}"); sys.exit(1)
@@ -4748,6 +4753,125 @@ print("[62v30] all checks ok")
 PY62V30
 echo "[62v30] done"
 
+# === 62 v31 (2026-12-15 用户定板块不放大只调内边距17h不顶边+修徽章湖字) ===
+# 根因一：头像外层Box clip(CircleShape)（v27涟漪裁圆），徽章胶囊在盒内右下，
+# 右上角落在圆外，圆弧斜切湖字。修：外层不裁，内层头像层单独圆裁+点按，
+# 徽章作外层子项在裁剪外，位置/大小/点按区不变。
+# 根因二：17h贴右边缘。板块形状/大小不动，只调统计区内边距：
+# 左内距收10dp（offset-10，仍在右下板块斜边内）、今日/本中间距14->10dp、
+# 按钮框满列宽+右内边距12dp，17h合计左移14dp离边。
+python3 - <<'PY62V31'
+import pathlib, sys
+CARD = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt")
+if not CARD.is_file():
+    print("[62v31] missing", CARD); sys.exit(1)
+PAIRS = [
+    ("""            Box(
+                modifier = Modifier
+                    .size(avatarBoxSize) // [62v18][62v25]
+                    .clip(CircleShape) // [62v27] 涟漪裁圆同环
+                    .semantics { contentDescription = "头像，点按更换" } // [62v27] 无障碍
+                    .clickable(role = Role.Button) { showAvatarDialog = true },
+                contentAlignment = Alignment.Center,
+            ) {
+""",
+     """            Box(
+                modifier = Modifier.size(avatarBoxSize), // [62v31] 外层不裁圆，徽章湖字不被圆弧切
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(avatarBoxSize) // [62v18][62v25]
+                        .clip(CircleShape) // [62v27][62v31] 只裁头像涟漪层同环
+                        .semantics { contentDescription = "头像，点按更换" } // [62v27] 无障碍
+                        .clickable(role = Role.Button) { showAvatarDialog = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+""", "avatar outer unclip"),
+    ("""                        modifier = Modifier
+                            .size(avatarImageSize) // [62v25][62v27] 环内径留间隙
+                            .clip(CircleShape),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+""",
+     """                        modifier = Modifier
+                            .size(avatarImageSize) // [62v25][62v27] 环内径留间隙
+                            .clip(CircleShape),
+                    )
+                }
+                } // [62v31] 圆裁层结束，徽章在裁剪外湖字全显
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+""", "badge outside clip"),
+    ("""                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp)) // [62v27] 涟漪不压斜板块
+""",
+     """                Column(
+                    modifier = Modifier
+                        .fillMaxWidth() // [62v31] 统计按钮框满列宽
+                        .offset(x = (-10).dp) // [62v31] 板块不放大，左内距收10dp让17h离右边缘
+                        .clip(RoundedCornerShape(12.dp)) // [62v27] 涟漪不压斜板块
+""", "stats left inset"),
+    ("""                        .clickable(role = Role.Button) { WatchStatsActivity.start(context) },
+                ) {
+""",
+     """                        .clickable(role = Role.Button) { WatchStatsActivity.start(context) }
+                        .padding(end = 12.dp), // [62v31] 右内边距留白，17h不顶边
+                ) {
+""", "stats right padding"),
+    ("                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {\n",
+     "                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { // [62v31] 今日/本中间距收4dp，17h再左移\n",
+     "today week gap"),
+]
+t = CARD.read_text(encoding="utf-8")
+for old, new, label in PAIRS:
+    if t.count(new) == 1:
+        print("[62v31]", label, "already"); continue
+    n = t.count(old)
+    if n != 1:
+        print(f"[62v31] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
+    t = t.replace(old, new, 1)
+    print("[62v31]", label, "ok")
+CARD.write_text(t, encoding="utf-8")
+card = CARD.read_text(encoding="utf-8")
+checks = [
+    ("外层不裁圆", "Modifier.size(avatarBoxSize), // [62v31] 外层不裁圆" in card
+     and ".clip(CircleShape) // [62v27] 涟漪裁圆同环" not in card),
+    ("内层圆裁点按保留", card.count(".clip(CircleShape) // [62v27][62v31]") == 1
+     and 'contentDescription = "头像，点按更换"' in card
+     and "clickable(role = Role.Button) { showAvatarDialog = true }" in card),
+    ("徽章在裁剪外", 0 < card.index("[62v31] 圆裁层结束") < card.index(".align(Alignment.BottomEnd)")
+     and "text = titleName" in card),
+    ("统计内边距", ".offset(x = (-10).dp) // [62v31]" in card
+     and ".padding(end = 12.dp), // [62v31]" in card
+     and "Arrangement.spacedBy(10.dp)" in card
+     and "Arrangement.spacedBy(14.dp)" not in card),
+    ("板块不放大", "w * 0.40f + g + i" in card and "w * 0.353f + g + i" in card
+     and "h * 0.52f" in card
+     and "val columnStart = (if (iosStyle) 154.dp else 162.dp) * widthRatio" in card),
+    ("内容保留", '"HarBox"' in card and '"观影统计"' in card and "formatWatchHours(weekSec)" in card),
+]
+# 几何：统计左缘=columnStart-10，须仍在右下板块斜边右侧；17h右缘估算
+# 今日约72dp+间距10+本周约68dp，右余量须明显大于原16dp行边距
+for w in (328.0, 358.0, 398.0):
+    left = 154.0 * w / 358.0 - 10.0
+    diag = 0.348 * w + 4.0
+    right_margin = w - 16.0 - (left + 72.0 + 10.0 + 68.0)
+    checks.append((f"几何 w={int(w)} 左进板块右离边", left > diag + 8 and right_margin > 24))
+failed = [n for n, ok in checks if not ok]
+for n, ok in checks:
+    print("[62v31] check", n, "ok" if ok else "FAIL")
+if failed:
+    print("[62v31] FAILED", failed); sys.exit(1)
+print("[62v31] all checks ok")
+PY62V31
+echo "[62v31] done"
+
 # === 62 v25 全覆盖断言：任一关键文件缺包裹/函数即大声失败，禁静默缺页 ===
 python3 - <<'PY62V25CHECK'
 import pathlib, re, sys
@@ -4757,7 +4881,7 @@ EXPECT = {
     'ui/components/BottomSheet.kt': ['val mochi = LiquidGlassState.iosStyleEnabled', '.mochiGlass(', '[62v22]'],
     'ui/components/OptionMenu.kt': ['mochiMenuContainerColor()', 'mochiCardContainerColor(MaterialTheme.colorScheme.surfaceBright, offAlpha = 1f)'],
     'ui/page/SettingsPage.kt': ['MochiGlowBackdrop {', 'wechat = true', 'AppInfoHeaderCard('],
-    'ui/page/SettingsAppInfoCard.kt': ['leftPlateShape', 'harbox_avatar_custom', '[62v24]', '[62v29]', 'importCustomAvatar', 'BoxWithConstraints', 'mochiDialogContainerColor()', 'avatarStart', 'cardHeight'],
+    'ui/page/SettingsAppInfoCard.kt': ['leftPlateShape', 'harbox_avatar_custom', '[62v24]', '[62v29]', '[62v31]', 'importCustomAvatar', 'BoxWithConstraints', 'mochiDialogContainerColor()', 'avatarStart', 'cardHeight'],
     'ui/page/ThemeSettingsPage.kt': ['LiquidGlassState.iosStyleEnabled', 'MochiGlowBackdrop {', '首页、详情、设置页与弹窗毛玻璃彩色柔光', 'title = "流光玻璃"', 'LiquidGlassState.iosStyleEnabled = false'],
     'ui/page/PlaySettingsPage.kt': ['import com.github.avbox.osc.ui.components.MochiGlowBackdrop', 'MochiGlowBackdrop {'],
     'ui/page/PreferenceSettingsPage.kt': ['import com.github.avbox.osc.ui.components.MochiGlowBackdrop', 'MochiGlowBackdrop {'],
@@ -4772,7 +4896,7 @@ EXPECT = {
 }
 FORBID = {
     "ui/components/SettingsGroup.kt": ["coerceAtLeast(16f)", "fun shapeFor", "Color(0xFF5A96FF)"],
-    "ui/page/SettingsAppInfoCard.kt": ["avatarFile(context).outputStream()"],
+    "ui/page/SettingsAppInfoCard.kt": ["avatarFile(context).outputStream()", ".clip(CircleShape) // [62v27] 涟漪裁圆同环"], # [62v31] 外层圆裁残留即失败
     "ui/page/ThemeSettingsPage.kt": ['title = "iOS风"'],  # [62v26] 旧开关名残留即失败
 }
 failed = []
