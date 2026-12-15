@@ -34,7 +34,7 @@ def patch(path, pairs, label):
 # ---- SettingsGroup：wechat 参数（默认关）----
 patch(GROUP, [
     ("import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi",
-     "import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi\nimport androidx.compose.material3.HorizontalDivider // [62v1]"),
+     "import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi\nimport androidx.compose.material3.HorizontalDivider // [62v1]\nimport androidx.compose.ui.graphics.luminance // [62v3]"),
     ("import androidx.compose.ui.unit.dp",
      "import androidx.compose.ui.unit.dp\nimport androidx.compose.ui.unit.sp // [62v1]"),
     ("""fun SettingsCard(
@@ -69,7 +69,15 @@ patch(GROUP, [
         } else {
             shapeFor(position)
         }, // [62v1] 列表卡圆角16dp同大卡
-        color = color ?: MaterialTheme.colorScheme.cardContainer,
+        color = color ?: if (wechat) {
+            if (MaterialTheme.colorScheme.background.luminance() > 0.5f) {
+                MaterialTheme.colorScheme.surfaceContainerLowest
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            }
+        } else {
+            MaterialTheme.colorScheme.cardContainer
+        }, // [62v3] 页底压一档、列表白卡
     ) {
         Column {
             content()
@@ -123,11 +131,20 @@ patch(GROUP, [
                 Icon(
                     painter = painterResource(iconRes),
                     contentDescription = null,
-                    tint = when (iconRes) {
+                    tint = when (iconRes) { // [62v3] 图标按含义上色，只染图标本身
                         R.drawable.ic_settings_api -> MaterialTheme.colorScheme.primary
                         R.drawable.ic_settings_theme -> MaterialTheme.colorScheme.tertiary
                         R.drawable.ic_settings_play -> MaterialTheme.colorScheme.error
                         R.drawable.ic_settings_preference -> MaterialTheme.colorScheme.secondary
+                        R.drawable.ic_settings_receive -> MaterialTheme.colorScheme.primary
+                        R.drawable.ic_settings_send -> MaterialTheme.colorScheme.secondary
+                        R.drawable.ic_watch_room -> MaterialTheme.colorScheme.tertiary
+                        R.drawable.ic_settings_start -> MaterialTheme.colorScheme.primary
+                        R.drawable.ic_settings_history -> MaterialTheme.colorScheme.secondary
+                        R.drawable.ic_delete -> MaterialTheme.colorScheme.error
+                        R.drawable.ic_settings_doh -> MaterialTheme.colorScheme.secondary
+                        R.drawable.ic_settings_about -> MaterialTheme.colorScheme.primary
+                        R.drawable.ic_settings_github -> MaterialTheme.colorScheme.onSurface
                         else -> MaterialTheme.colorScheme.primary
                     },
                     modifier = Modifier.size(24.dp),
@@ -357,7 +374,7 @@ internal fun AppInfoHeaderCard(versionName: String) {
         (WatchStats.totalSec().toFloat() / (nextTitle.hours * 3600L).toFloat())
             .coerceIn(0f, 1f)
     }
-    val cutColor = scheme.background
+    val cutColor = scheme.surfaceContainer // [62v3] 切割线同页底
     val ringColor = scheme.primary
     val ringTrackColor = scheme.outlineVariant
 
@@ -604,3 +621,16 @@ PY62V2
 grep -q "primaryContainer), // \[62v2\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt
 grep -q "\[62v2\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsPage.kt
 echo "[62v2] done"
+
+# === 62 v3 (2026-12-15 用户实机定) ===
+# 浅色整页协调：页底 surfaceContainer（脚手架现行）压一档，微信列表卡改白
+# （浅色 surfaceContainerLowest / 深色 surfaceContainerHigh，按背景亮度选，改在 v1 块内保幂等），
+# 顶卡切割线色改同页底 surfaceContainer 不再发白错位。
+# 图标按各自含义上色、只染图标本身不越界、无底座：配置/接收/启动/关于=主色蓝、
+# 主题/一起看=三级粉紫、播放/清除=错误红、偏好/发送/历史/DOH盾=二级绿、
+# GitHub=onSurface 黑白。颜色全走主题 Token，深浅色自动适配；
+# M3 基线 Token 在白卡上对比度约 6.4:1，onSurface 约 17:1。
+grep -q "\[62v3\] 图标按含义上色" avbox/app/src/main/java/com/github/avbox/osc/ui/components/SettingsGroup.kt
+grep -q "surfaceContainerLowest" avbox/app/src/main/java/com/github/avbox/osc/ui/components/SettingsGroup.kt
+grep -q "\[62v3\] 切割线同页底" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt
+echo "[62v3] done"
