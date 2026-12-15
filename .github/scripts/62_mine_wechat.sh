@@ -34,6 +34,8 @@
 # [62v29] 顶卡文字列右挪居中一点：HarBox/版本/观影统计/今日本周同列右移16dp
 # （138/146->154/162，随卡宽等比），字全进右上/右下板块内不再压斜边间隙；
 # 列表分割线恢复照图浅灰蓝（v27改outline派生后莫奈下变黑线，退回浅CDD4E4/深485062）。
+# [62v30] 列表分割线满宽补两边：每行玻璃高光行间满宽白线，缩进分割线只占中间
+# 致中间深两边白（用户实机指）；流光开 start/end 0 满宽，关时左52缩进原样。
 # 沿原斜线与横线留 8dp 真间隙透页底，不再是一整块卡上画切割线。
 # [62v23] 构建红修复：v22 一起看卡 replace_all 替换串带行尾注释，原行逗号落进注释
 # （border = mochiCardBorder() // [62v22] 卡玻璃描边,）致 modifier 参数无分隔符，7 处同型红；
@@ -4571,6 +4573,8 @@ for rel, old, new, label, expect in PAIRS:
         print("[62v27]", label, "already"); continue
     if label == "divider theme" and "[62v29] 分割线照图" in t: # [62v29] 分割线已退回照图色终形，二跑认终形
         print("[62v27]", label, "already (v29)"); continue
+    if label == "divider comment" and "[62v30] 分割线满宽" in t: # [62v30] 分割线已满宽终形，二跑认终形
+        print("[62v27]", label, "already (v30)"); continue
     n = t.count(old)
     if n != expect:
         print(f"[62v27] {label} anchor count {n} != {expect}: {old[:70]!r}"); sys.exit(1)
@@ -4677,9 +4681,10 @@ else:
 g = SG.read_text(encoding="utf-8")
 g_checks = [
     ("分割线照图色唯一", g.count(g_new) == 1 and g_old not in g),
-    ("分割线1dp左58右16保留", "thickness = 1.dp" in g
-     and "start = if (mochi && wechat) 58.dp else if (mochi) 16.dp else 52.dp" in g
-     and "end = if (mochi) 16.dp else 0.dp" in g),
+    ("分割线1dp保留", "thickness = 1.dp" in g
+     and (("start = if (mochi && wechat) 58.dp else if (mochi) 16.dp else 52.dp" in g
+           and "end = if (mochi) 16.dp else 0.dp" in g)
+          or "start = if (mochi) 0.dp else 52.dp" in g)), # [62v30] 满宽终形同样认
     ("关流光分割线原样", "MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)" in g),
 ]
 g_failed = [n for n, ok in g_checks if not ok]
@@ -4691,12 +4696,64 @@ print("[62v29] all checks ok")
 PY62V29
 echo "[62v29] done"
 
+# === 62 v30 (2026-12-15 用户实机指列表分割线中间黑两边没有) ===
+# 根因：每行是独立玻璃卡，drawBackdrop 高光在行间画满宽白线；
+# 分割线左58/16右16缩进只占中间段，叠出中间深、两边只有白线。
+# 修：流光开分割线 start/end 0 满宽补齐两边（色仍v29照图浅灰蓝1dp），
+# 关流光左52缩进+outlineVariant原样不动。我的页与二级页同走这一处。
+python3 - <<'PY62V30'
+import pathlib, sys
+SG = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/components/SettingsGroup.kt")
+if not SG.is_file():
+    print("[62v30] missing", SG); sys.exit(1)
+g = SG.read_text(encoding="utf-8")
+old = """                    modifier = Modifier.padding( // [62v18] 分割线恢复照图：左对齐标题右收16
+                        // [62v27] 58=行垫16+图标块30+间距12；52=16+图标24+12
+                        start = if (mochi && wechat) 58.dp else if (mochi) 16.dp else 52.dp, // [62v19] 二级页对齐标题
+                        end = if (mochi) 16.dp else 0.dp,
+                    ),
+"""
+new = """                    modifier = Modifier.padding( // [62v18] 分割线恢复照图 [62v30] 流光开满宽补两边
+                        // [62v30] 分割线满宽：行间玻璃高光满宽白线，缩进只占中间致中间深两边白；关时52缩进原样
+                        start = if (mochi) 0.dp else 52.dp, // [62v30] 满宽补两边
+                        end = 0.dp,
+                    ),
+"""
+if "[62v30] 分割线满宽" in g:
+    if g.count(new) != 1 or old in g:
+        print("[62v30] partial state, divider form unexpected"); sys.exit(1)
+    print("[62v30] already applied")
+else:
+    n = g.count(old)
+    if n != 1:
+        print(f"[62v30] divider anchor count {n} != 1"); sys.exit(1)
+    g = g.replace(old, new, 1)
+    SG.write_text(g, encoding="utf-8")
+    print("[62v30] divider full width ok")
+g = SG.read_text(encoding="utf-8")
+checks = [
+    ("满宽终形唯一", g.count(new) == 1 and old not in g),
+    ("流光开两边补齐", "start = if (mochi) 0.dp else 52.dp" in g and "end = 0.dp" in g),
+    ("缩进旧形清零", "if (mochi && wechat) 58.dp" not in g and "end = if (mochi) 16.dp" not in g),
+    ("色厚保留", "thickness = 1.dp" in g and "Color(0xFFCDD4E4)" in g and "Color(0xFF485062)" in g),
+    ("关流光原样", "else 52.dp" in g
+     and "MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)" in g),
+]
+failed = [n for n, ok in checks if not ok]
+for n, ok in checks:
+    print("[62v30] check", n, "ok" if ok else "FAIL")
+if failed:
+    print("[62v30] FAILED", failed); sys.exit(1)
+print("[62v30] all checks ok")
+PY62V30
+echo "[62v30] done"
+
 # === 62 v25 全覆盖断言：任一关键文件缺包裹/函数即大声失败，禁静默缺页 ===
 python3 - <<'PY62V25CHECK'
 import pathlib, re, sys
 BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
 EXPECT = {
-    'ui/components/SettingsGroup.kt': ['fun MochiGlowBackdrop(', 'fun Modifier.mochiGlass(', 'fun MochiSurface(', 'fun mochiDialogContainerColor(', 'fun mochiMenuContainerColor(', 'fun settingsCardColor()', 'val LocalMochiBackdrop', 'blur(blurPx)', 'mochiBlurDp', '(color ?: settingsCardColor()).copy('],
+    'ui/components/SettingsGroup.kt': ['fun MochiGlowBackdrop(', 'fun Modifier.mochiGlass(', 'fun MochiSurface(', 'fun mochiDialogContainerColor(', 'fun mochiMenuContainerColor(', 'fun settingsCardColor()', 'val LocalMochiBackdrop', 'blur(blurPx)', 'mochiBlurDp', '[62v30] 分割线满宽', '(color ?: settingsCardColor()).copy('],
     'ui/components/BottomSheet.kt': ['val mochi = LiquidGlassState.iosStyleEnabled', '.mochiGlass(', '[62v22]'],
     'ui/components/OptionMenu.kt': ['mochiMenuContainerColor()', 'mochiCardContainerColor(MaterialTheme.colorScheme.surfaceBright, offAlpha = 1f)'],
     'ui/page/SettingsPage.kt': ['MochiGlowBackdrop {', 'wechat = true', 'AppInfoHeaderCard('],
