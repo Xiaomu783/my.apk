@@ -30,6 +30,7 @@
 # （莫奈跟壁纸/自定义跟种子/纯黑减弱不盖黑），首页分类胶囊假玻璃、详情卡
 # detailGlass对齐规格（列表多实例禁真模糊防掉帧，海报柔光底保留）；P2单源常量/
 # 行高字号/死代码/KV返回值/涟漪clip/弹窗禁用对比/成员卡/QR小屏/无障碍/复位关流光。
+# [62v28] 构建红修复：v25改v23干净判定漏新鲜树（new==0被误判repair count 0），三态判定恢复。
 # 沿原斜线与横线留 8dp 真间隙透页底，不再是一整块卡上画切割线。
 # [62v23] 构建红修复：v22 一起看卡 replace_all 替换串带行尾注释，原行逗号落进注释
 # （border = mochiCardBorder() // [62v22] 卡玻璃描边,）致 modifier 参数无分隔符，7 处同型红；
@@ -3747,7 +3748,9 @@ for old, new, expect in fixes:
     if n == expect:
         t = t.replace(old, new)
         print("[62v23] repair ok x", n, old[:50])
-    elif n == 0 and t.count(new) >= expect:  # [62v25] 干净树重跑：新串可为同型合计
+    elif n == 0 and (t.count(new) == 0 or t.count(new) >= expect):
+        # [62v28] 三态：new==0=新鲜树v22已生成干净行（无注释新串，靠块尾逗号x7断言证明）；
+        # new>=expect=已修复树重跑（container新串同型合计可超expect）；中间值=部分应用仍exit1
         print("[62v23] already clean:", old[:50])
     else:
         print(f"[62v23] repair count {n} != {expect} (new {t.count(new)}): {old[:70]!r}"); sys.exit(1)
