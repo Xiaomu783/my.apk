@@ -2,7 +2,8 @@
 # [62v1] 我的页微信列表版（2026-12-15 用户定构建一版）：顶部三段切割卡+头像环/称号徽章+
 # 头像自定义更换（选图存应用私有目录）+微信式列表（两边留空12dp白卡/圆角16dp同大卡/灰间隔/分割线左缩进/
 # 无副标题/彩色图标无底座/标题17sp常规/右小箭头）。只在“我的”页开启 wechat 参数，
-# 其他设置子页默认关、零影响。颜色全走 MaterialTheme.colorScheme Token。
+# [62v7] 二级页同规范：组件默认即紧凑规格（见 v7 块），wechat 参数只管我的页
+# 去副标题/去分组标题/两边留空12dp。颜色全走 MaterialTheme.colorScheme Token。
 # 起始记录/回退点：HEAD 7e4674db（49v96）。不喜欢回退=删 build.yml 里 62 调用行即恢复，
 # 或 revert 本版提交；自定义头像文件留私有目录不显示、不影响数据。
 # 必须排在 61 之后最后跑（57/59/61 往设置页加的行一并微信化）。
@@ -57,35 +58,27 @@ patch(GROUP, [
     }""",
      """    Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = shape ?: if (wechat) {
-            when (position) {
-                SettingsCardPosition.SINGLE -> RoundedCornerShape(16.dp)
-                SettingsCardPosition.FIRST ->
-                    RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
-                SettingsCardPosition.MIDDLE -> RoundedCornerShape(0.dp)
-                SettingsCardPosition.LAST ->
-                    RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp)
-            }
+        shape = shape ?: when (position) { // [62v7] 二级页同规范：圆角16dp同大卡
+            SettingsCardPosition.SINGLE -> RoundedCornerShape(16.dp)
+            SettingsCardPosition.FIRST ->
+                RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+            SettingsCardPosition.MIDDLE -> RoundedCornerShape(0.dp)
+            SettingsCardPosition.LAST ->
+                RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp)
+        },
+        color = color ?: if (MaterialTheme.colorScheme.background.luminance() > 0.5f) {
+            MaterialTheme.colorScheme.surfaceContainerLowest
         } else {
-            shapeFor(position)
-        }, // [62v1] 列表卡圆角16dp同大卡
-        color = color ?: if (wechat) {
-            if (MaterialTheme.colorScheme.background.luminance() > 0.5f) {
-                MaterialTheme.colorScheme.surfaceContainerLowest
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerHigh
-            }
-        } else {
-            MaterialTheme.colorScheme.cardContainer
-        }, // [62v3] 页底压一档、列表白卡
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        }, // [62v3] 页底压一档、列表白卡 [62v7] 二级页同白卡
     ) {
         Column {
             content()
-            if (wechat && (position == SettingsCardPosition.FIRST ||
-                    position == SettingsCardPosition.MIDDLE)
-            ) {
+            if (position == SettingsCardPosition.FIRST ||
+                position == SettingsCardPosition.MIDDLE
+            ) { // [62v7] 二级页同分割线左缩进对齐标题
                 HorizontalDivider(
-                    modifier = Modifier.padding(start = 56.dp),
+                    modifier = Modifier.padding(start = 52.dp),
                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
                 )
             }
@@ -99,13 +92,13 @@ patch(GROUP, [
     modifier: Modifier = Modifier,
     wechat: Boolean = false, // [62v1]"""),
     ("verticalArrangement = Arrangement.spacedBy(2.dp),",
-     "verticalArrangement = Arrangement.spacedBy(if (wechat) 0.dp else 2.dp), // [62v1]"),
+     "verticalArrangement = Arrangement.spacedBy(0.dp), // [62v1][62v7] 组内卡拼合无间隙"),
     ("""        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(if (wechat) 0.dp else 2.dp), // [62v1]""",
+        verticalArrangement = Arrangement.spacedBy(0.dp), // [62v1][62v7] 组内卡拼合无间隙""",
      """        modifier = modifier
             .fillMaxWidth()
             .then(if (wechat) Modifier.padding(horizontal = 12.dp) else Modifier), // [62v1] 列表两边留空
-        verticalArrangement = Arrangement.spacedBy(if (wechat) 0.dp else 2.dp), // [62v1]"""),
+        verticalArrangement = Arrangement.spacedBy(0.dp), // [62v1][62v7] 组内卡拼合无间隙"""),
     ("        title?.let {", "        if (!wechat) title?.let { // [62v1]"),
     ("""    iconRes: Int? = null,
     leadingIconRes: Int? = null,
@@ -119,7 +112,7 @@ patch(GROUP, [
     ("""            .heightIn(min = 64.dp)
             .then(
                 if (onClick != null) {""",
-     """            .heightIn(min = if (wechat) 57.dp else 64.dp) // [62v1]
+     """            .heightIn(min = 57.dp) // [62v1][62v7] 行高57dp二级页同
             .then(
                 if (onClick != null) {"""),
     ("""        if (iconRes != null) {
@@ -127,7 +120,7 @@ patch(GROUP, [
             Spacer(Modifier.width(16.dp))
         }""",
      """        if (iconRes != null) {
-            if (wechat) {
+            run { // [62v7] 二级页图标同彩色线条无底座
                 Icon(
                     painter = painterResource(iconRes),
                     contentDescription = null,
@@ -152,10 +145,8 @@ patch(GROUP, [
                     },
                     modifier = Modifier.size(24.dp),
                 )
-            } else {
-                SettingsIconBadge(iconRes, title)
             }
-            Spacer(Modifier.width(16.dp))
+            Spacer(Modifier.width(12.dp)) // [62v7] 图标标题间距收小
         }"""),
     ("            RowTitle(title = title, enabled = enabled)\n            if (subtitle != null) {\n                RowSubtitle(text = subtitle, enabled = enabled)",
      "            RowTitle(title = title, enabled = enabled, wechat = wechat) // [62v1]\n            if (subtitle != null && !wechat) {\n                RowSubtitle(text = subtitle, enabled = enabled)"),
@@ -167,9 +158,8 @@ patch(GROUP, [
      """            Icon(
                 imageVector = Icons.Filled.ChevronRight,
                 contentDescription = null,
-                tint = if (wechat) MaterialTheme.colorScheme.outline
-                else MaterialTheme.colorScheme.onSurfaceVariant, // [62v1]
-                modifier = Modifier.size(if (wechat) 20.dp else 24.dp),
+                tint = MaterialTheme.colorScheme.outline, // [62v1][62v7] 右小箭头二级页同
+                modifier = Modifier.size(20.dp),
             )"""),
     ("private fun RowTitle(title: String, enabled: Boolean, modifier: Modifier = Modifier) {",
      "private fun RowTitle(title: String, enabled: Boolean, modifier: Modifier = Modifier, wechat: Boolean = false) { // [62v1]"),
@@ -178,23 +168,19 @@ patch(GROUP, [
         style = MaterialTheme.typography.titleMedium,""",
      """    Text(
         text = title,
-        style = if (wechat) {
-            MaterialTheme.typography.bodyLarge.copy(
-                fontSize = 17.sp,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Normal,
-            )
-        } else {
-            MaterialTheme.typography.titleMedium
-        },"""),
+        style = MaterialTheme.typography.bodyLarge.copy( // [62v7] 标题17sp常规二级页同
+            fontSize = 17.sp,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Normal,
+        ),"""),
 ], "SettingsGroup")
 
 # SettingsRow 纵向内边距：首处（Row 在 SwitchRow 前）
 t = GROUP.read_text(encoding="utf-8")
 old = ".padding(horizontal = 16.dp, vertical = 8.dp),"
-if "vertical = if (wechat) 0.dp else 8.dp" not in t:
+if "vertical = 4.dp), // [62v1][62v7]" not in t:
     if t.count(old) < 1:
         print("[62v1] row padding anchor miss"); sys.exit(1)
-    t = t.replace(old, ".padding(horizontal = 16.dp, vertical = if (wechat) 0.dp else 8.dp), // [62v1]", 1)
+    t = t.replace(old, ".padding(horizontal = 16.dp, vertical = 4.dp), // [62v1][62v7] 行纵向内边距收小", 1)
     GROUP.write_text(t, encoding="utf-8")
 
 # ---- OptionMenuRow 透传 wechat ----
@@ -410,7 +396,7 @@ internal fun AppInfoHeaderCard(versionName: String) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 20.dp, end = 16.dp),
+                .padding(start = 12.dp, end = 16.dp), // [62v7] 头像往左移一点
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -478,7 +464,7 @@ internal fun AppInfoHeaderCard(versionName: String) {
                     )
                 }
             }
-            Spacer(Modifier.width(30.dp))
+            Spacer(Modifier.width(38.dp)) // [62v7] 头像左移后文字位置不变
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "HarBox",
@@ -710,3 +696,130 @@ echo "[62v5] done"
 # 历史琥珀黄、配置蓝；只染图标线条、无底座不越界（v5 语义色微调）。
 grep -q "一起看蓝（微信朋友圈式）" avbox/app/src/main/java/com/github/avbox/osc/ui/components/SettingsGroup.kt
 echo "[62v6] done"
+
+# === 62 v7 (2026-12-15 用户实机定) ===
+# ① 头像往左移一点：顶卡 Row 左内边距 20->12dp，头像后间距 30->38dp，
+#    HarBox/版本/观影统计文字位置不变（改在 v1 heredoc 内）。
+# ② 列表项二级页面照我的页规范套、该缩小就缩小：组件默认即紧凑规格单源，
+#    配置/主题/播放/偏好等二级页自动同规格，不逐页改调用点：
+#    卡圆角16dp同大卡+白卡（浅 Lowest/深 High）+分割线左缩进52dp对齐标题+
+#    组内卡拼合无间隙；行高64->57dp、纵向内边距8->4dp、标题17sp常规不加粗、
+#    图标彩色线条24dp无底座（去40dp齿轮底座）、图标标题间距16->12dp、
+#    右箭头20dp浅灰；开关行同57dp/4dp，滑杆行纵向8->4dp，
+#    单选行56->52dp+标题17sp，输入框圆角22->16dp+标签间距8/8->6/6，
+#    分组标题左缩进16->4dp/下距8->6dp，副标题上距4->2dp。
+#    二级页副标题和分组标题保留（带真实说明信息，不学我的页去掉）；
+#    我的页 wechat 参数只管去副标题/去分组标题/两边留空12dp，其余同规格。
+# ③ 二级页组距28->12dp同我的页：播放/偏好 Spacer、主题 spacedBy。
+python3 - <<'PY62V7'
+import pathlib, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+GROUP = BASE / "ui/components/SettingsGroup.kt"
+CARD = BASE / "ui/page/SettingsAppInfoCard.kt"
+for p in (GROUP, CARD):
+    if not p.is_file():
+        print("[62v7] missing", p); sys.exit(1)
+t = GROUP.read_text(encoding="utf-8")
+pairs = [
+    ("private val RowLeadingIconGap = 16.dp",
+     "private val RowLeadingIconGap = 12.dp // [62v7] 图标标题间距收小"),
+    ("modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),",
+     "modifier = Modifier.padding(start = 4.dp, bottom = 6.dp), // [62v7] 分组标题收小"),
+    (".heightIn(min = 64.dp)",
+     ".heightIn(min = 57.dp) // [62v7] 开关行高57dp同列表行"),
+    (".padding(horizontal = 16.dp, vertical = 8.dp),",
+     ".padding(horizontal = 16.dp, vertical = 4.dp), // [62v7] 开关行纵向内边距收小"),
+    ("""        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),""",
+     """        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp), // [62v7] 滑杆行纵向收小"""),
+    (".heightIn(min = 56.dp)",
+     ".heightIn(min = 52.dp) // [62v7] 单选行高收小"),
+    ("""            style = MaterialTheme.typography.titleMedium,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,""",
+     """            style = MaterialTheme.typography.bodyLarge.copy( // [62v7] 单选标题17sp常规
+                fontSize = 17.sp,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Normal,
+            ),
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,"""),
+    ("""        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.padding(top = 4.dp),""",
+     """        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.padding(top = 2.dp), // [62v7] 副标题上距收小"""),
+    ("private val TextFieldShape = RoundedCornerShape(22.dp)",
+     "private val TextFieldShape = RoundedCornerShape(16.dp) // [62v7] 输入框圆角同卡"),
+    ("modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),",
+     "modifier = Modifier.padding(top = 6.dp, bottom = 6.dp), // [62v7] 输入框标签间距收小"),
+]
+for old, new in pairs:
+    if new in t:
+        continue
+    n = t.count(old)
+    if n != 1:
+        print(f"[62v7] group anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
+    t = t.replace(old, new, 1)
+GROUP.write_text(t, encoding="utf-8")
+print("[62v7] group ok")
+
+# ---- 二级页组距 28 -> 12 同我的页 ----
+for name, old, new in [
+    ("PlaySettingsPage.kt", "Spacer(Modifier.height(28.dp))",
+     "Spacer(Modifier.height(12.dp)) // [62v7] 组距同我的页"),
+    ("PreferenceSettingsPage.kt", "Spacer(Modifier.height(28.dp))",
+     "Spacer(Modifier.height(12.dp)) // [62v7] 组距同我的页"),
+    ("ThemeSettingsPage.kt", "verticalArrangement = Arrangement.spacedBy(28.dp),",
+     "verticalArrangement = Arrangement.spacedBy(12.dp), // [62v7] 组距同我的页"),
+]:
+    p = BASE / "ui/page" / name
+    if not p.is_file():
+        print("[62v7] missing", p); sys.exit(1)
+    s = p.read_text(encoding="utf-8")
+    if old in s:
+        s = s.replace(old, new)
+        p.write_text(s, encoding="utf-8")
+        print("[62v7]", name, "gap ok")
+    elif new in s:
+        print("[62v7]", name, "gap already done")
+    else:
+        print("[62v7]", name, "gap anchor miss"); sys.exit(1)
+
+# ---- 逐项自检断言 ----
+group = GROUP.read_text(encoding="utf-8")
+card = CARD.read_text(encoding="utf-8")
+checks = [
+    ("头像左移12dp", "[62v7] 头像往左移一点" in card and "start = 12.dp" in card),
+    ("头像后间距38dp文字不动", "Spacer(Modifier.width(38.dp))" in card),
+    ("卡圆角16同大卡", "[62v7] 二级页同规范：圆角16dp同大卡" in group),
+    ("卡白底同列表", "[62v7] 二级页同白卡" in group),
+    ("分割线52对齐标题", "Modifier.padding(start = 52.dp)" in group),
+    ("组内拼合无间隙", group.count("组内卡拼合无间隙") >= 1
+     and "spacedBy(if (wechat) 0.dp else 2.dp)" not in group),
+    ("行高57", ".heightIn(min = 57.dp) // [62v1][62v7]" in group),
+    ("开关行57", "[62v7] 开关行高57dp同列表行" in group),
+    ("无64行高残留", ".heightIn(min = 64.dp)" not in group),
+    ("标题17常规", "[62v7] 标题17sp常规二级页同" in group),
+    ("图标彩色无底座", "[62v7] 二级页图标同彩色线条无底座" in group
+     and "SettingsIconBadge(iconRes, title)" not in group),
+    ("图标间距12", "RowLeadingIconGap = 12.dp" in group),
+    ("右箭头20浅灰", "[62v7] 右小箭头二级页同" in group),
+    ("滑杆收小", "[62v7] 滑杆行纵向收小" in group),
+    ("单选52/17", "[62v7] 单选行高收小" in group and "[62v7] 单选标题17sp常规" in group),
+    ("输入框圆角16", "[62v7] 输入框圆角同卡" in group),
+    ("分组标题收小保留", "[62v7] 分组标题收小" in group),
+    ("副标题保留上距2", "[62v7] 副标题上距收小" in group
+     and "if (subtitle != null && !wechat)" in group),
+]
+for name in ("PlaySettingsPage.kt", "PreferenceSettingsPage.kt", "ThemeSettingsPage.kt"):
+    s = (BASE / "ui/page" / name).read_text(encoding="utf-8")
+    checks.append((name + " 组距12", "[62v7] 组距同我的页" in s
+                   and "height(28.dp)" not in s and "spacedBy(28.dp)" not in s))
+failed = [name for name, ok in checks if not ok]
+for name, ok in checks:
+    print("[62v7] check", name, "ok" if ok else "FAIL")
+if failed:
+    print("[62v7] FAILED", failed); sys.exit(1)
+print("[62v7] all checks ok")
+PY62V7
+echo "[62v7] done"
