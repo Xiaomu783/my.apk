@@ -9,6 +9,7 @@
 # [62v12] 深色卡改官方灰度 surfaceBright（官方 cardContainer 同源），和官方版一样；浅色白卡不动。
 # [62v13] 主题颜色组改回官方分卡（四卡 SINGLE+12dp 间隔，不再拼合一整片），
 # 下拉箭头改官方上下箭头；色圆 44dp 缩小与行高 57dp 保留。
+# [62v14] 配色风格/色彩规范弹出小卡同主体风格：复用主体 AVBoxOptionMenu。
 # 去副标题/去分组标题/两边留空12dp。颜色全走 MaterialTheme.colorScheme Token。
 # 起始记录/回退点：HEAD 7e4674db（49v96）。不喜欢回退=删 build.yml 里 62 调用行即恢复，
 # 或 revert 本版提交；自定义头像文件留私有目录不显示、不影响数据。
@@ -1247,3 +1248,127 @@ if failed:
 print("[62v13] all checks ok")
 PY62V13
 echo "[62v13] done"
+
+# === 62 v14 (2026-12-15 用户实机定) ===
+# 配色风格/色彩规范弹出小卡和主体风格一样：旧弹窗是自写 DropdownMenu +
+# DropdownMenuItem 平铺（默认 M3 菜单面、选中靠文字变色+左对勾），与主体
+# 设置页下拉（默认启动页/历史记录上限等 SettingsOptionMenuRow 里的
+# AVBoxOptionMenu：ContinuousMenuContainer 容器 + surfaceContainer 面 +
+# 内嵌 surfaceBright 小卡 + 选中 primary 对勾在右）不是一套。
+# 改为直接复用主体 AVBoxOptionMenu 同一组件，主体改菜单样式这里自动跟随；
+# 锚点位置（底部右内缩）与 280dp 限高滚动保留，选中/点击逻辑不变。
+python3 - <<'PY62V14'
+import pathlib, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+THEME = BASE / "ui/page/ThemeSettingsPage.kt"
+MENU = BASE / "ui/components/OptionMenu.kt"
+for p in (THEME, MENU):
+    if not p.is_file():
+        print("[62v14] missing", p); sys.exit(1)
+# 主体组件签名先核：不存在或参数变了就大声失败，不凭想象调用
+menu = MENU.read_text(encoding="utf-8")
+for sig in ("""fun AVBoxOptionMenu(
+    expanded: Boolean,
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+) {""",
+            "shape = ContinuousMenuContainer,", "color = MaterialTheme.colorScheme.surfaceBright,"):
+    if menu.count(sig) != 1:
+        print("[62v14] 主体 AVBoxOptionMenu 签名异常:", sig); sys.exit(1)
+t = THEME.read_text(encoding="utf-8")
+if "[62v14]" in t:
+    print("[62v14] 已应用，跳过"); sys.exit(0)
+pairs = [
+    ("import com.github.avbox.osc.ui.components.AppTopBarScaffold\n",
+     "import com.github.avbox.osc.ui.components.AVBoxOptionMenu // [62v14] 主体弹出小卡\n"
+     "import com.github.avbox.osc.ui.components.AppTopBarScaffold\n"),
+    ("""        Box(modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp)) { // [55v5][55v6] 底部右内缩锚点
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                modifier = Modifier.heightIn(max = 280.dp), // [55v4] 限高约 5 项，超出滚动
+            ) {
+                options.forEach { (value, label) ->
+                    val selected = label == valueText // [55v6] 菜单选中态
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                label,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                            )
+                        },
+                        leadingIcon = if (selected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        onClick = {
+                            expanded = false
+                            onSelected(value)
+                        },
+                    )
+                }
+            }
+        }""",
+     """        Box(modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp)) { // [55v5][55v6] 底部右内缩锚点
+            // [62v14] 弹出小卡同主体风格：复用主体 AVBoxOptionMenu，与设置页
+            // 默认启动页等下拉同一组件（容器/内嵌小卡/选中对勾全走主体单源）
+            AVBoxOptionMenu(
+                expanded = expanded,
+                options = options.map { it.second },
+                selectedIndex = options.indexOfFirst { it.second == valueText },
+                onSelect = { index ->
+                    expanded = false
+                    onSelected(options[index].first)
+                },
+                onDismissRequest = { expanded = false },
+                modifier = Modifier.heightIn(max = 280.dp), // [55v4] 限高约 5 项，超出滚动
+            )
+        }"""),
+    # 弹窗换主体组件后本页不再直用这三个符号，删死 import
+    ("import androidx.compose.material.icons.filled.Check\n", ""),
+    ("import androidx.compose.material3.DropdownMenu\n", ""),
+    ("import androidx.compose.material3.DropdownMenuItem\n", ""),
+]
+for old, new in pairs:
+    if new and new in t:
+        continue
+    n = t.count(old)
+    if n != 1:
+        print(f"[62v14] theme anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
+    t = t.replace(old, new, 1)
+THEME.write_text(t, encoding="utf-8")
+s = THEME.read_text(encoding="utf-8")
+checks = [
+    ("复用主体AVBoxOptionMenu", s.count("AVBoxOptionMenu(") == 1),
+    ("主体组件import", "import com.github.avbox.osc.ui.components.AVBoxOptionMenu // [62v14]" in s),
+    ("选项标签映射", "options = options.map { it.second }," in s),
+    ("选中索引按值文本", "selectedIndex = options.indexOfFirst { it.second == valueText }," in s),
+    ("点击回传原值", "onSelected(options[index].first)" in s),
+    ("限高280保留", "modifier = Modifier.heightIn(max = 280.dp), // [55v4]" in s),
+    ("无自写DropdownMenu残留", "DropdownMenu" not in s),
+    ("无Check死import", "filled.Check" not in s and "Icons.Filled.Check" not in s),
+    ("上下箭头保留", "Icons.Filled.UnfoldMore, // [62v13]" in s),
+    ("下拉行高57保留", ".heightIn(min = 57.dp) // [62v8] 下拉行高57dp同列表行" in s),
+]
+failed = [n for n, ok in checks if not ok]
+for n, ok in checks:
+    print("[62v14] check", n, "ok" if ok else "FAIL")
+if failed:
+    print("[62v14] FAILED", failed); sys.exit(1)
+print("[62v14] all checks ok")
+PY62V14
+echo "[62v14] done"
