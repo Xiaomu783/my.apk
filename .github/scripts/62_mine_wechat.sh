@@ -18,6 +18,7 @@
 # [62v19] 二级页同iOS风：柔光抽单源MochiGlowBackdrop我的页+主题/播放/偏好共用，
 # 组件门控去wechat同规格（玻璃卡/圆角24/行52/图标块30/标题16），关开关原样。
 # [62v20] 顶卡切割线四接头对齐无断口（斜口贴合不重叠），保持分段不连成一体。
+# [62v21] 顶卡四接头断开留 6dp 间隙（斜线上下/横线左右全不碰）。
 # （主体 kyant backdrop 同底栏/顶栏玻璃），安卓12+ 真模糊、以下半透明降级。
 # 去副标题/去分组标题/两边留空12dp。颜色全走 MaterialTheme.colorScheme Token。
 # 起始记录/回退点：HEAD 7e4674db（49v96）。不喜欢回退=删 build.yml 里 62 调用行即恢复，
@@ -25,17 +26,22 @@
 # 必须排在 61 之后最后跑（57/59/61 往设置页加的行一并微信化）。
 set -e
 cd "$(dirname "$0")/../.."
-# [62v20] 已全量应用则幂等跳过；只应用到 v19 时跳过旧块、只跑 v20
-if grep -q "\[62v20\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt \
+# [62v21] 已全量应用则幂等跳过；已到 v20 只跑 v21，只到 v19 跑 v20+v21
+if grep -q "\[62v21\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt \
    && grep -q "\[62v19\]" avbox/app/src/main/java/com/github/avbox/osc/ui/components/SettingsGroup.kt; then
-  echo "[62v20] already applied, skip"
+  echo "[62v21] already applied, skip"
   exit 0
 fi
 SKIP_OLD=""
+SKIP_V20=""
 if grep -q "\[62v19\]" avbox/app/src/main/java/com/github/avbox/osc/ui/components/SettingsGroup.kt \
    && grep -q "\[62v19\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt; then
   SKIP_OLD=1
-  echo "[62v20] v19 applied, run v20 only"
+  echo "[62v21] v19 applied, skip old"
+fi
+if grep -q "\[62v20\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt; then
+  SKIP_V20=1
+  echo "[62v21] v20 applied, run v21 only"
 fi
 if [ -z "$SKIP_OLD" ]; then
 python3 - <<'PY62'
@@ -2881,6 +2887,8 @@ echo "[62v19] done"
 
 fi # [62v20] SKIP_OLD 旧块结束
 
+if [ -z "$SKIP_V20" ]; then
+
 # === 62 v20 (2026-12-15 用户实机定顶卡切割线接头) ===
 # 接头对齐无断口，但不连成一体、线条保持分段感：斜线仍 8dp、
 # 横线仍 6dp 独立一段；横线左端切与斜线右缘平行的斜口贴合
@@ -2981,3 +2989,104 @@ if failed:
 print("[62v20] all checks ok")
 PY62V20
 echo "[62v20] done"
+
+fi # [62v21] SKIP_V20 结束
+
+# === 62 v21 (2026-12-15 用户定顶卡四接头断开) ===
+# 四接头全断开留 6dp 间隙：斜线上端不碰卡上边、下端不碰卡下边、
+# 横线左端不碰斜线（T 接头断开）、右端不碰卡右边；线宽不变。
+python3 - <<'PY62V21'
+import pathlib, sys
+CARD = pathlib.Path(
+    "avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt")
+if not CARD.is_file():
+    print("[62v21] missing", CARD); sys.exit(1)
+
+def apply(pairs, label):
+    t = CARD.read_text(encoding="utf-8")
+    for old, new in pairs:
+        if new and new in t:
+            continue
+        n = t.count(old)
+        if n != 1:
+            print(f"[62v21] {label} anchor count {n} != 1: {old[:70]!r}")
+            sys.exit(1)
+        t = t.replace(old, new, 1)
+    CARD.write_text(t, encoding="utf-8")
+    print("[62v21]", label, "ok")
+
+apply([
+    ("""            // [62v20] 接头对齐无断口、保持分段：斜线 8dp 与横线 6dp 仍是两段
+            val slopeX = -0.09f * size.width / size.height // 斜线中心 x 随高度的变化率
+            val ext = 10.dp.toPx()
+            drawLine(
+                color = cutColor,
+                start = Offset(size.width * 0.40f - slopeX * ext, -ext), // [62v2] 切割线左移，名字不越界
+                end = Offset(size.width * 0.31f + slopeX * ext, size.height + ext),
+                strokeWidth = 8.dp.toPx(),
+            )
+            // 横线左端斜口与斜线右缘平行贴合：不重叠不叠深、不留缝
+            val joinY = size.height * 0.52f
+            val halfH = 3.dp.toPx()
+            val diagHalf = 4.dp.toPx() * kotlin.math.sqrt(1f + slopeX * slopeX)
+            val centerX = size.width * (0.40f - 0.09f * 0.52f)
+            val topX = centerX - slopeX * halfH + diagHalf
+            val botX = centerX + slopeX * halfH + diagHalf
+            val joinPath = Path().apply {
+                moveTo(topX, joinY - halfH)
+                lineTo(size.width, joinY - halfH)
+                lineTo(size.width, joinY + halfH)
+                lineTo(botX, joinY + halfH)
+                close()
+            }
+""",
+     """            // [62v20][62v21] 四接头断开留间隙：斜线 8dp 与横线 6dp 仍是两段
+            val slopeX = -0.09f * size.width / size.height // 斜线中心 x 随高度的变化率
+            val gap = 6.dp.toPx() // [62v21] 四接头统一断开间隙
+            drawLine(
+                color = cutColor,
+                start = Offset(size.width * 0.40f + slopeX * gap, gap), // [62v2] 切割线左移，名字不越界
+                end = Offset(size.width * 0.31f - slopeX * gap, size.height - gap),
+                strokeWidth = 8.dp.toPx(),
+            )
+            // 横线左端斜口与斜线右缘平行、断开 gap；右端离卡右边 gap
+            val joinY = size.height * 0.52f
+            val halfH = 3.dp.toPx()
+            val diagHalf = 4.dp.toPx() * kotlin.math.sqrt(1f + slopeX * slopeX)
+            val centerX = size.width * (0.40f - 0.09f * 0.52f)
+            val topX = centerX - slopeX * halfH + diagHalf + gap
+            val botX = centerX + slopeX * halfH + diagHalf + gap
+            val joinPath = Path().apply {
+                moveTo(topX, joinY - halfH)
+                lineTo(size.width - gap, joinY - halfH)
+                lineTo(size.width - gap, joinY + halfH)
+                lineTo(botX, joinY + halfH)
+                close()
+            }
+"""),
+], "顶卡四接头断开留间隙")
+
+card = CARD.read_text(encoding="utf-8")
+checks = [
+    ("斜线上端断开", "start = Offset(size.width * 0.40f + slopeX * gap, gap)" in card),
+    ("斜线下端断开", "end = Offset(size.width * 0.31f - slopeX * gap, size.height - gap)" in card),
+    ("T接头断开", "val topX = centerX - slopeX * halfH + diagHalf + gap" in card
+     and "val botX = centerX + slopeX * halfH + diagHalf + gap" in card),
+    ("横线右端断开", "lineTo(size.width - gap, joinY - halfH)" in card
+     and "lineTo(size.width - gap, joinY + halfH)" in card),
+    ("间隙6dp", "val gap = 6.dp.toPx() // [62v21]" in card),
+    ("旧贴合已去", "- slopeX * ext, -ext" not in card
+     and "lineTo(size.width, joinY" not in card),
+    ("分段感保留", "strokeWidth = 8.dp.toPx()" in card
+     and "val halfH = 3.dp.toPx()" in card),
+    ("旧标记保留", "[62v20][62v21]" in card
+     and "[62v2] 切割线左移，名字不越界" in card),
+]
+failed = [n for n, ok in checks if not ok]
+for n, ok in checks:
+    print("[62v21] check", n, "ok" if ok else "FAIL")
+if failed:
+    print("[62v21] FAILED", failed); sys.exit(1)
+print("[62v21] all checks ok")
+PY62V21
+echo "[62v21] done"
