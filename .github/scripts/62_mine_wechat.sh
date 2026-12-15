@@ -14,6 +14,7 @@
 # 主题页莫奈下加「iOS风」开关控制、默认关；关=现行微信列表版原样，二级页不动。
 # [62v16] 真模糊：柔光层 layerBackdrop 录制，卡片 drawBackdrop+blur 采样
 # [62v17] 对照效果图加强：五色 mesh 柔光+对角高光/增饱和/蓝灰影/圆角26·30。
+# [62v18] 分割线恢复照图+外框描边，卡片UI压小（行52/图标30/顶卡136）。
 # （主体 kyant backdrop 同底栏/顶栏玻璃），安卓12+ 真模糊、以下半透明降级。
 # 去副标题/去分组标题/两边留空12dp。颜色全走 MaterialTheme.colorScheme Token。
 # 起始记录/回退点：HEAD 7e4674db（49v96）。不喜欢回退=删 build.yml 里 62 调用行即恢复，
@@ -21,6 +22,12 @@
 # 必须排在 61 之后最后跑（57/59/61 往设置页加的行一并微信化）。
 set -e
 cd "$(dirname "$0")/../.."
+# [62v18] 已全量应用则幂等跳过（旧块锚点已被 v18 改形，重套会回滚）
+if grep -q "\[62v18\]" avbox/app/src/main/java/com/github/avbox/osc/ui/components/SettingsGroup.kt \
+   && grep -q "\[62v18\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt; then
+  echo "[62v18] already applied, skip"
+  exit 0
+fi
 python3 - <<'PY62'
 import pathlib, re, sys
 BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
@@ -812,10 +819,11 @@ checks = [
     ("卡圆角16同大卡", "[62v7] 二级页同规范：圆角16dp同大卡" in group),
     ("卡白底同列表", "[62v7] 二级页同白卡" in group),
     ("分割线52对齐标题", "Modifier.padding(start = 52.dp)" in group
-     or "else 52.dp)" in group),  # [62v15] mochi 时缩进60
+     or "else 52.dp" in group),  # [62v15][62v18] mochi 时缩进58
     ("组内拼合无间隙", group.count("组内卡拼合无间隙") >= 1
      and "spacedBy(if (wechat) 0.dp else 2.dp)" not in group),
-    ("行高57", ".heightIn(min = 57.dp) // [62v1][62v7]" in group),
+    ("行高57", ".heightIn(min = 57.dp) // [62v1][62v7]" in group
+     or "if (mochiRow) 52.dp else 57.dp" in group),  # [62v18] iOS风52
     ("开关行57", "[62v7] 开关行高57dp同列表行" in group),
     ("无64行高残留", ".heightIn(min = 64.dp)" not in group),
     ("标题17常规", "[62v7] 标题17sp常规二级页同" in group),
@@ -1409,7 +1417,7 @@ for p in (GROUP, PAGE, CARD, THEME, STATE, KVKEYS):
 
 def apply(path, pairs, label):
     t = path.read_text(encoding="utf-8")
-    if "[62v17]" in t:  # [62v17] 已应用不再套 v15 对，保二跑幂等
+    if "[62v17]" in t or "[62v18]" in t:  # [62v17][62v18] 已应用不再套 v15 对，保二跑幂等
         print("[62v15]", label, "skip v17 applied")
         return
     if "[62v16]" in t and label in ("SettingsGroup", "SettingsPage"):
@@ -1788,7 +1796,7 @@ for p in (GROUP, PAGE, CARD, THEME, STATE):
 
 def apply(path, pairs, label):
     t = path.read_text(encoding="utf-8")
-    if "[62v17]" in t:  # [62v17] 已应用不再套 v16 对，保二跑幂等
+    if "[62v17]" in t or "[62v18]" in t:  # [62v17][62v18] 已应用不再套 v16 对，保二跑幂等
         print("[62v16]", label, "skip v17 applied")
         return
     for old, new in pairs:
@@ -2198,6 +2206,9 @@ for p in (GROUP, PAGE, CARD):
 
 def apply(path, pairs, label):
     t = path.read_text(encoding="utf-8")
+    if "[62v18]" in t:  # [62v18] 已应用不再套 v17 对，保二跑幂等
+        print("[62v17]", label, "skip v18 applied")
+        return
     for old, new in pairs:
         if new and new in t:
             continue
@@ -2357,9 +2368,11 @@ checks = [
     ("饱和1.45亮度0.06", "brightness = 0.06f, contrast = 1f, saturation = 1.45f" in group),
     ("对角高光", "Brush.linearGradient" in group and "alpha = 0.16f" in group),
     ("蓝灰阴影14dp", "Shadow(radius = 14.dp, color = Color(0xFF32468C)" in group),
-    ("列表圆角26描边0.75", "if (mochi) 26.dp else 16.dp" in group
+    ("列表圆角26描边0.75", ("if (mochi) 26.dp else 16.dp" in group
+     or "if (mochi) 24.dp else 16.dp" in group)  # [62v18] 压小24
      and "if (mochiLight) 0.75f else 0.30f" in group),
-    ("顶卡圆角30描边0.75", card.count("RoundedCornerShape(30.dp)") == 2
+    ("顶卡圆角30描边0.75", (card.count("RoundedCornerShape(30.dp)") == 2
+     or card.count("RoundedCornerShape(26.dp)") == 2)  # [62v18] 压小26
      and "if (mochiLight) 0.75f else 0.30f" in card),
     ("真模糊保留", "drawBackdrop(" in group and "blur(blurPx)" in group),
     ("关时原样", "if (iosStyle) {" in page and "else 16.dp" in group),
@@ -2372,3 +2385,205 @@ if failed:
 print("[62v17] all checks ok")
 PY62V17
 echo "[62v17] done"
+
+# === 62 v18 (2026-12-15 用户实机定) ===
+# 列表行之间分割线被修没了：每行卡白描边上下叠成白线，盖住
+# outlineVariant 0.35 的淡分割线。恢复照图：分割线色照图
+# 浅CDD4E4/深485062、1dp、左缩进对齐标题、右收16；白描边只画
+# 外框（首卡上+两侧/中卡两侧/末卡下+两侧），行间不再白线。
+# 卡片UI再压小（只iOS风我的页）：行高57->52、图标块32->30、
+# 字形20->18、标题17->16、列表圆角26->24、顶卡144->136、
+# 头像96->88、顶卡圆角30->26。关开关/二级页原样。
+python3 - <<'PY62V18'
+import pathlib, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+GROUP = BASE / "ui/components/SettingsGroup.kt"
+CARD = BASE / "ui/page/SettingsAppInfoCard.kt"
+for p in (GROUP, CARD):
+    if not p.is_file():
+        print("[62v18] missing", p); sys.exit(1)
+
+def apply(path, pairs, label):
+    t = path.read_text(encoding="utf-8")
+    for old, new in pairs:
+        if new and new in t:
+            continue
+        n = t.count(old)
+        if n != 1:
+            print(f"[62v18] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
+        t = t.replace(old, new, 1)
+    path.write_text(t, encoding="utf-8")
+    print("[62v18]", label, "ok")
+
+apply(GROUP, [
+    ("import androidx.compose.ui.geometry.Offset // [62v17] 玻璃对角高光\n",
+     "import androidx.compose.ui.draw.drawBehind // [62v18] 玻璃外框描边\n"
+     "import androidx.compose.ui.geometry.CornerRadius // [62v18]\n"
+     "import androidx.compose.ui.geometry.Offset // [62v17] 玻璃对角高光\n"
+     "import androidx.compose.ui.geometry.Rect // [62v18]\n"
+     "import androidx.compose.ui.geometry.Size // [62v18]\n"),
+    ("import androidx.compose.ui.graphics.Color\n",
+     "import androidx.compose.ui.graphics.Color\n"
+     "import androidx.compose.ui.graphics.Path // [62v18]\n"
+     "import androidx.compose.ui.graphics.drawscope.Stroke // [62v18]\n"),
+    # 外框描边 helper：行间不画白线，分割线才看得见
+    ("""@Composable
+fun SettingsCard(""",
+     """// [62v18] 玻璃卡外框描边：首卡上+两侧/中卡两侧/末卡下+两侧，行间留分割线
+fun Modifier.mochiBorder(position: SettingsCardPosition, radiusDp: Float, color: Color): Modifier =
+    this.drawBehind {
+        val s = 0.5.dp.toPx()
+        val r = radiusDp.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = 1.dp.toPx())
+        when (position) {
+            SettingsCardPosition.SINGLE -> drawRoundRect(
+                color = color,
+                topLeft = Offset(s, s),
+                size = Size(w - 2 * s, h - 2 * s),
+                cornerRadius = CornerRadius(r, r),
+                style = stroke,
+            )
+            SettingsCardPosition.FIRST -> drawPath(
+                path = Path().apply {
+                    moveTo(s, h)
+                    lineTo(s, r)
+                    arcTo(Rect(s, s, 2 * r, 2 * r), 180f, 90f, false)
+                    lineTo(w - r, s)
+                    arcTo(Rect(w - 2 * r, s, w - s, 2 * r), 270f, 90f, false)
+                    lineTo(w - s, h)
+                },
+                color = color,
+                style = stroke,
+            )
+            SettingsCardPosition.MIDDLE -> {
+                drawLine(color, Offset(s, 0f), Offset(s, h), strokeWidth = 1.dp.toPx())
+                drawLine(color, Offset(w - s, 0f), Offset(w - s, h), strokeWidth = 1.dp.toPx())
+            }
+            SettingsCardPosition.LAST -> drawPath(
+                path = Path().apply {
+                    moveTo(s, 0f)
+                    lineTo(s, h - r)
+                    arcTo(Rect(s, h - 2 * r, 2 * r, h - s), 180f, -90f, false)
+                    lineTo(w - r, h - s)
+                    arcTo(Rect(w - 2 * r, h - 2 * r, w - s, h - s), 90f, -90f, false)
+                    lineTo(w - s, 0f)
+                },
+                color = color,
+                style = stroke,
+            )
+        }
+    }
+
+@Composable
+fun SettingsCard("""),
+    # 分割线恢复照图
+    ("""                HorizontalDivider(
+                    modifier = Modifier.padding(start = if (mochi) 60.dp else 52.dp), // [62v15] 图标块后对齐标题
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(
+                        alpha = if (mochi) 0.35f else 0.6f,
+                    ),
+                )""",
+     """                HorizontalDivider(
+                    modifier = Modifier.padding( // [62v18] 分割线恢复照图：左对齐标题右收16
+                        start = if (mochi) 58.dp else 52.dp,
+                        end = if (mochi) 16.dp else 0.dp,
+                    ),
+                    thickness = 1.dp,
+                    color = if (mochi) { // [62v18] 照图灰蓝线，浅CDD4E4深485062
+                        if (mochiLight) Color(0xFFCDD4E4) else Color(0xFF485062)
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                    },
+                )"""),
+    # 圆角压小 + 外框描边替整圈 border
+    ("    val cardRadius = if (mochi) 26.dp else 16.dp // [62v15] 连续大圆角 [62v17] 照图26\n",
+     "    val cardRadius = if (mochi) 24.dp else 16.dp // [62v15] 连续大圆角 [62v18] 压小24\n"),
+    ("""                .border( // [62v15] 玻璃白描边 [62v17] 照图0.75
+                    BorderStroke(
+                        1.dp,
+                        Color.White.copy(alpha = if (mochiLight) 0.75f else 0.30f),
+                    ),
+                    cardShape,
+                ),""",
+     """                .mochiBorder( // [62v18] 只画外框，行间分割线不被白线盖
+                    position,
+                    24f,
+                    Color.White.copy(alpha = if (mochiLight) 0.75f else 0.30f),
+                ),"""),
+    # 行高/图标压小（只 mochi）
+    ("""    wechat: Boolean = false, // [62v1]
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 57.dp) // [62v1][62v7] 行高57dp二级页同""",
+     """    wechat: Boolean = false, // [62v1]
+) {
+    val mochiRow = wechat && LiquidGlassState.iosStyleEnabled // [62v18] iOS风行压小
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = if (mochiRow) 52.dp else 57.dp) // [62v18] iOS风行高52"""),
+    ("            val mochiRow = wechat && LiquidGlassState.iosStyleEnabled // [62v15]\n",
+     ""),
+    ("""                Box(
+                    modifier = Modifier
+                        .size(32.dp)""",
+     """                Box(
+                    modifier = Modifier
+                        .size(30.dp) // [62v18] 图标块压小"""),
+    ("""                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),""",
+     """                        tint = Color.White,
+                        modifier = Modifier.size(18.dp), // [62v18] 字形压小"""),
+    # 标题压小（只 iOS风我的页）
+    ("""        style = MaterialTheme.typography.bodyLarge.copy( // [62v7] 标题17sp常规二级页同
+            fontSize = 17.sp,""",
+     """        style = MaterialTheme.typography.bodyLarge.copy( // [62v7] 标题17sp常规二级页同
+            fontSize = if (wechat && LiquidGlassState.iosStyleEnabled) 16.sp else 17.sp, // [62v18] iOS风标题16"""),
+], "SettingsGroup 分割线+压小")
+
+apply(CARD, [
+    ("            .height(144.dp)\n",
+     "            .height(if (iosStyle) 136.dp else 144.dp) // [62v18] iOS风顶卡压小\n"),
+    ("                        RoundedCornerShape(30.dp), // [62v15] 连续大圆角 [62v17] 照图30\n",
+     "                        RoundedCornerShape(26.dp), // [62v15] 连续大圆角 [62v18] 压小26\n"),
+    ("""                        Color.White.copy(alpha = if (mochiLight) 0.75f else 0.30f),
+                        RoundedCornerShape(30.dp),""",
+     """                        Color.White.copy(alpha = if (mochiLight) 0.75f else 0.30f),
+                        RoundedCornerShape(26.dp), // [62v18] 压小26"""),
+    ("                    .size(96.dp)\n",
+     "                    .size(if (iosStyle) 88.dp else 96.dp) // [62v18] iOS风头像压小\n"),
+    ("                Canvas(modifier = Modifier.size(92.dp)) {\n",
+     "                Canvas(modifier = Modifier.size(if (iosStyle) 84.dp else 92.dp)) { // [62v18]\n"),
+], "顶卡压小")
+
+group = GROUP.read_text(encoding="utf-8")
+card = CARD.read_text(encoding="utf-8")
+checks = [
+    ("分割线色照图", "Color(0xFFCDD4E4)" in group and "Color(0xFF485062)" in group),
+    ("分割线1dp左58右16", "thickness = 1.dp" in group
+     and "start = if (mochi) 58.dp else 52.dp" in group
+     and "end = if (mochi) 16.dp else 0.dp" in group),
+    ("外框描边行间无白线", "fun Modifier.mochiBorder(" in group
+     and ".mochiBorder(" in group and "SettingsCardPosition.MIDDLE -> {" in group),
+    ("行高52只mochi", "heightIn(min = if (mochiRow) 52.dp else 57.dp)" in group),
+    ("图标块30字形18", ".size(30.dp)" in group and "Modifier.size(18.dp)" in group),
+    ("标题16只iOS风", "if (wechat && LiquidGlassState.iosStyleEnabled) 16.sp else 17.sp" in group),
+    ("列表圆角24", "if (mochi) 24.dp else 16.dp" in group),
+    ("顶卡136头像88圆角26", "if (iosStyle) 136.dp else 144.dp" in card
+     and "if (iosStyle) 88.dp else 96.dp" in card
+     and card.count("RoundedCornerShape(26.dp)") == 2),
+    ("关时原样", "else 57.dp" in group and "else 144.dp" in card and "else 16.dp" in group),
+    ("真模糊保留", "drawBackdrop(" in group and "blur(blurPx)" in group),
+]
+failed = [name for name, ok in checks if not ok]
+for name, ok in checks:
+    print("[62v18] check", name, "ok" if ok else "FAIL")
+if failed:
+    print("[62v18] FAILED", failed); sys.exit(1)
+print("[62v18] all checks ok")
+PY62V18
+echo "[62v18] done"
