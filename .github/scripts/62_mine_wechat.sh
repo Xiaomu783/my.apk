@@ -25,6 +25,7 @@
 # [62v25] 审计P1十项一批全修：深色图标块饱和底/模糊滑杆全段映射封顶24/下拉菜单玻璃/
 # 头像弹窗玻璃/显式传色卡玻璃化/头像导入临时文件校验原子替换/顶卡坐标随宽推导/
 # 顶卡高随字号/进度环露出+公式同统计页/守卫扩全文件+末尾全覆盖断言禁静默缺页。
+# [62v26] 开关改名「流光玻璃」（原「iOS风」，只改显示名，KV键/状态名不变）。
 # 沿原斜线与横线留 8dp 真间隙透页底，不再是一整块卡上画切割线。
 # [62v23] 构建红修复：v22 一起看卡 replace_all 替换串带行尾注释，原行逗号落进注释
 # （border = mochiCardBorder() // [62v22] 卡玻璃描边,）致 modifier 参数无分隔符，7 处同型红；
@@ -4031,6 +4032,45 @@ print("[62v25] all pairs ok")
 PY62V25
 echo "[62v25] done"
 
+# === 62 v26 (2026-12-15 用户定开关改名流光玻璃) ===
+# 只改主题页开关显示名「iOS风」->「流光玻璃」；副标题/KV键
+# liquid_glass_ios_style/LiquidGlassState.iosStyleEnabled 全不变，已开用户不丢。
+python3 - <<'PY62V26'
+import pathlib, sys
+THEME = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt")
+if not THEME.is_file():
+    print("[62v26] missing", THEME); sys.exit(1)
+t = THEME.read_text(encoding="utf-8")
+old = 'title = "iOS风",'
+new = 'title = "流光玻璃", // [62v26] 原iOS风改名'
+if new in t:
+    assert t.count(new) == 1 and old not in t
+    print("[62v26] already renamed")
+else:
+    n = t.count(old)
+    if n != 1:
+        print(f"[62v26] anchor count {n} != 1: {old!r}"); sys.exit(1)
+    t = t.replace(old, new, 1)
+    THEME.write_text(t, encoding="utf-8")
+    print("[62v26] renamed ok")
+t = THEME.read_text(encoding="utf-8")
+checks = [
+    ("开关名流光玻璃", t.count(new) == 1),
+    ("旧名iOS风标题清零", old not in t),
+    ("开关在莫奈下", t.index("theme_monet") < t.index('"流光玻璃"')),
+    ("副标题不变", 'subtitle = "设置页与弹窗毛玻璃彩色柔光"' in t),
+    ("接线不变", "checked = LiquidGlassState.iosStyleEnabled" in t
+     and "onCheckedChange = { LiquidGlassState.iosStyleEnabled = it }" in t),
+]
+failed = [n for n, ok in checks if not ok]
+for n, ok in checks:
+    print("[62v26] check", n, "ok" if ok else "FAIL")
+if failed:
+    print("[62v26] FAILED", failed); sys.exit(1)
+print("[62v26] all checks ok")
+PY62V26
+echo "[62v26] done"
+
 # === 62 v25 全覆盖断言：任一关键文件缺包裹/函数即大声失败，禁静默缺页 ===
 python3 - <<'PY62V25CHECK'
 import pathlib, re, sys
@@ -4041,7 +4081,7 @@ EXPECT = {
     'ui/components/OptionMenu.kt': ['mochiMenuContainerColor()', 'mochiCardContainerColor(MaterialTheme.colorScheme.surfaceBright, offAlpha = 1f)'],
     'ui/page/SettingsPage.kt': ['MochiGlowBackdrop {', 'wechat = true', 'AppInfoHeaderCard('],
     'ui/page/SettingsAppInfoCard.kt': ['leftPlateShape', 'harbox_avatar_custom', '[62v24]', 'importCustomAvatar', 'BoxWithConstraints', 'mochiDialogContainerColor()', 'avatarStart', 'cardHeight'],
-    'ui/page/ThemeSettingsPage.kt': ['LiquidGlassState.iosStyleEnabled', 'MochiGlowBackdrop {', '设置页与弹窗毛玻璃彩色柔光'],
+    'ui/page/ThemeSettingsPage.kt': ['LiquidGlassState.iosStyleEnabled', 'MochiGlowBackdrop {', '设置页与弹窗毛玻璃彩色柔光', 'title = "流光玻璃"'],
     'ui/page/PlaySettingsPage.kt': ['import com.github.avbox.osc.ui.components.MochiGlowBackdrop', 'MochiGlowBackdrop {'],
     'ui/page/PreferenceSettingsPage.kt': ['import com.github.avbox.osc.ui.components.MochiGlowBackdrop', 'MochiGlowBackdrop {'],
     'ui/page/ConfigManagePage.kt': ['MochiGlowBackdrop', 'MochiSurface', '[62v22]'],
@@ -4054,6 +4094,7 @@ EXPECT = {
 FORBID = {
     "ui/components/SettingsGroup.kt": ["coerceAtLeast(16f)"],
     "ui/page/SettingsAppInfoCard.kt": ["avatarFile(context).outputStream()"],
+    "ui/page/ThemeSettingsPage.kt": ['title = "iOS风"'],  # [62v26] 旧开关名残留即失败
 }
 failed = []
 for rel, tokens in EXPECT.items():
