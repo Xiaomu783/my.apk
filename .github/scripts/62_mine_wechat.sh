@@ -22,6 +22,9 @@
 # [62v22] 剩余二级页同iOS风：配置管理/接收发送/一起看入口大厅/观影统计包单源柔光，
 # 自有卡玻璃化，弹窗单源玻璃（AVBox弹窗/底 sheet 走 SheetSurface，material AlertDialog 同色同圆角）。
 # [62v24] 顶卡断开成三个独立板块：左头像/右上HarBox+版本/右下观影统计各自成卡，
+# [62v25] 审计P1十项一批全修：深色图标块饱和底/模糊滑杆全段映射封顶24/下拉菜单玻璃/
+# 头像弹窗玻璃/显式传色卡玻璃化/头像导入临时文件校验原子替换/顶卡坐标随宽推导/
+# 顶卡高随字号/进度环露出+公式同统计页/守卫扩全文件+末尾全覆盖断言禁静默缺页。
 # 沿原斜线与横线留 8dp 真间隙透页底，不再是一整块卡上画切割线。
 # [62v23] 构建红修复：v22 一起看卡 replace_all 替换串带行尾注释，原行逗号落进注释
 # （border = mochiCardBorder() // [62v22] 卡玻璃描边,）致 modifier 参数无分隔符，7 处同型红；
@@ -33,28 +36,32 @@
 # 必须排在 61 之后最后跑（57/59/61 往设置页加的行一并微信化）。
 set -e
 cd "$(dirname "$0")/../.."
-# [62v23] 已全量应用（含 v23 修复）则幂等跳过；已到 v22 只跑 v23 修复，
-# 已到 v21 只跑 v22+v23，只到 v19 跑 v20+v21+v22+v23
-if grep -q "\[62v22\]" avbox/app/src/main/java/com/github/avbox/osc/ui/components/SettingsGroup.kt \
-   && grep -q "\[62v22\]" avbox/app/src/main/java/com/github/avbox/osc/ui/components/BottomSheet.kt \
-   && grep -q "\[62v23\]" avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt \
-   && grep -q "\[62v24\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt; then
-  echo "[62v24] already applied, skip"
-  exit 0
-fi
+# [62v25] 删顶部快速退出：全量已应用树靠各块逐对 continue 幂等，
+# 末尾全覆盖断言每次必跑，部分应用/前置覆盖缺页大声失败禁静默。
 SKIP_OLD=""
+SKIP_V19=""
 SKIP_V20=""
 SKIP_V21=""
 SKIP_V22=""
-SKIP_V23=""
+# [62v25] SKIP_V22 看 v22 实际写的 7 个文件全有标记才跳，部分应用重跑逐对补齐
 if grep -q "\[62v22\]" avbox/app/src/main/java/com/github/avbox/osc/ui/components/SettingsGroup.kt \
-   && grep -q "\[62v22\]" avbox/app/src/main/java/com/github/avbox/osc/ui/components/BottomSheet.kt; then
+   && grep -q "\[62v22\]" avbox/app/src/main/java/com/github/avbox/osc/ui/components/BottomSheet.kt \
+   && grep -q "\[62v22\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt \
+   && grep -q "\[62v22\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigManagePage.kt \
+   && grep -q "\[62v22\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ConfigSyncPage.kt \
+   && grep -q "\[62v22\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/WatchStatsPage.kt \
+   && grep -q "\[62v22\]" avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt; then
   SKIP_V22=1
-  echo "[62v23] v22 applied, run v23 repair only"
+  echo "[62v25] v22 applied all 7 files, skip v22"
 fi
-if grep -q "\[62v23\]" avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt; then
-  SKIP_V23=1
-  echo "[62v24] v23 applied, skip v23"
+# [62v25] SKIP_V19 看 v19 实际写的 5 个文件全有标记才跳
+if grep -q "\[62v19\]" avbox/app/src/main/java/com/github/avbox/osc/ui/components/SettingsGroup.kt \
+   && grep -q "\[62v19\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsPage.kt \
+   && grep -q "\[62v19\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt \
+   && grep -q "\[62v19\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/PlaySettingsPage.kt \
+   && grep -q "\[62v19\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/PreferenceSettingsPage.kt; then
+  SKIP_V19=1
+  echo "[62v25] v19 applied all 5 files, skip v19"
 fi
 if grep -q "\[62v21\]" avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt; then
   SKIP_V21=1
@@ -2630,6 +2637,9 @@ print("[62v18] all checks ok")
 PY62V18
 echo "[62v18] done"
 
+fi # [62v25] SKIP_OLD 旧块结束（v19 独立守卫，部分应用可重跑补齐）
+
+if [ -z "$SKIP_V19" ]; then
 # === 62 v19 (2026-12-15 用户定这一版可以，继续处理各二级页面) ===
 # 二级页跟我的页 iOS风规范不脱节：柔光底抽单源 MochiGlowBackdrop
 # （五色 mesh/底渐变/backdrop 录制只此一处，我的页与主题/播放/偏好
@@ -2911,7 +2921,7 @@ print("[62v19] all checks ok")
 PY62V19
 echo "[62v19] done"
 
-fi # [62v20] SKIP_OLD 旧块结束
+fi # [62v25] SKIP_V19 结束
 
 if [ -z "$SKIP_V20" ]; then
 
@@ -3708,7 +3718,7 @@ echo "[62v22] done"
 
 fi # [62v23] SKIP_V22 结束
 
-if [ -z "$SKIP_V23" ]; then
+# [62v25] v23 修复+断言块每次都跑（干净树自证幂等，抓前置覆盖）
 # === 62 v23 (2026-12-15 构建红修复：逗号落进注释) ===
 # v22 一起看卡 7 处 border + 7 处 containerColor 行逗号在 // 注释里，
 # modifier 参数无分隔符致 Argument type mismatch 'Modifier' vs 'BorderStroke?' 连环红。
@@ -3732,7 +3742,7 @@ for old, new, expect in fixes:
     if n == expect:
         t = t.replace(old, new)
         print("[62v23] repair ok x", n, old[:50])
-    elif n == 0 and t.count(new) in (0, expect):
+    elif n == 0 and t.count(new) >= expect:  # [62v25] 干净树重跑：新串可为同型合计
         print("[62v23] already clean:", old[:50])
     else:
         print(f"[62v23] repair count {n} != {expect} (new {t.count(new)}): {old[:70]!r}"); sys.exit(1)
@@ -3765,7 +3775,6 @@ if failed:
 print("[62v23] all checks ok")
 PY62V23
 echo "[62v23] done"
-fi # [62v24] SKIP_V23 结束
 
 # === 62 v24 (2026-12-15 用户定顶卡断开成三个独立板块) ===
 python3 - <<'PY62V24'
@@ -3956,3 +3965,117 @@ if failed:
 print("[62v24] all checks ok")
 PY62V24
 echo "[62v24] done"
+
+# === 62 v25 (2026-12-15 用户定审计P1十项一批全修) ===
+# 1深色图标块饱和底 2模糊滑杆全段映射封顶24 3下拉菜单玻璃 4头像弹窗玻璃
+# 5显式传色卡玻璃化 6头像导入临时文件校验原子替换 7顶卡坐标随宽 8顶卡高随字号
+# 9进度环露出+公式同统计页 10守卫扩全文件+末尾全覆盖断言（守卫改动见脚本头）
+python3 - <<'PY62V25'
+import pathlib, re, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+PAIRS = [
+    ('ui/components/SettingsGroup.kt', '        LiquidGlassState.config.blurDp.coerceAtLeast(16f).dp.toPx()', '        // [62v25] 滑杆0-40全段有效：0->0、默认5->16外观不变、40->24封顶防多层大半径掉帧\n        val sliderBlurDp = LiquidGlassState.config.blurDp.coerceIn(0f, 40f)\n        val mochiBlurDp = if (sliderBlurDp <= 5f) {\n            sliderBlurDp * 3.2f\n        } else {\n            16f + (sliderBlurDp - 5f) * (8f / 35f)\n        }\n        mochiBlurDp.dp.toPx()', 'P1-2 blur'),
+    ('ui/components/SettingsGroup.kt', '// [62v22] 弹窗圆角：开 iOS风 24dp，关时原 28dp\n@Composable\nfun mochiDialogShape(): Shape =\n    RoundedCornerShape(if (LiquidGlassState.iosStyleEnabled) 24.dp else 28.dp)', '// [62v22] 弹窗圆角：开 iOS风 24dp，关时原 28dp\n@Composable\nfun mochiDialogShape(): Shape =\n    RoundedCornerShape(if (LiquidGlassState.iosStyleEnabled) 24.dp else 28.dp)\n\n// [62v25] 下拉菜单玻璃色：浮层无柔光层走半透明降级同弹窗，关时原 surfaceContainer\n@Composable\nfun mochiMenuContainerColor(): Color =\n    if (LiquidGlassState.iosStyleEnabled) {\n        val mochiLight = MaterialTheme.colorScheme.background.luminance() > 0.5f\n        MaterialTheme.colorScheme.surfaceContainer.copy(\n            alpha = if (mochiLight) 0.82f else 0.78f,\n        )\n    } else {\n        MaterialTheme.colorScheme.surfaceContainer\n    }', 'P1-3 menu fn'),
+    ('ui/components/SettingsGroup.kt', '                    color ?: settingsCardColor().copy(\n                        alpha = if (mochiLight) 0.58f else 0.48f,\n                    ),', '                    (color ?: settingsCardColor()).copy( // [62v25] 显式传色同玻璃化，内嵌卡不再实色\n                        alpha = if (mochiLight) 0.58f else 0.48f,\n                    ),', 'P1-5 card color'),
+    ('ui/components/SettingsGroup.kt', '                        val light = MaterialTheme.colorScheme.background.luminance() > 0.5f', '                        val light = mochiRow || MaterialTheme.colorScheme.background.luminance() > 0.5f // [62v25] iOS风图标块白字形须饱和底，深浅都取浅色套；关时仍按背景深浅染线条', 'P1-1 icon light'),
+    ('ui/components/SettingsGroup.kt', '                        else -> MaterialTheme.colorScheme.primary', '                        else -> if (mochiRow) Color(0xFF2563EB) else MaterialTheme.colorScheme.primary // [62v25] 未知图标块底同配置蓝保白字形对比', 'P1-1 icon else'),
+    ('ui/components/OptionMenu.kt', '        containerColor = MaterialTheme.colorScheme.surfaceContainer,', '        containerColor = mochiMenuContainerColor(), // [62v25] 下拉菜单进iOS风玻璃', 'P1-3 menu container'),
+    ('ui/components/OptionMenu.kt', '        color = MaterialTheme.colorScheme.surfaceBright,', '        color = mochiCardContainerColor(MaterialTheme.colorScheme.surfaceBright, offAlpha = 1f), // [62v25] 菜单内卡同玻璃化', 'P1-3 menu card'),
+    ('ui/page/SettingsAppInfoCard.kt', 'import android.graphics.BitmapFactory\n', 'import android.graphics.BitmapFactory\nimport android.widget.Toast // [62v25] 头像更换失败提示\n', 'P1-6 toast import'),
+    ('ui/page/SettingsAppInfoCard.kt', 'import androidx.compose.foundation.layout.Box\n', 'import androidx.compose.foundation.layout.Box\nimport androidx.compose.foundation.layout.BoxWithConstraints // [62v25] 顶卡内容坐标随卡宽推导\n', 'P1-7 boxwithconstraints import'),
+    ('ui/page/SettingsAppInfoCard.kt', 'import com.github.avbox.osc.ui.components.settingsCardColor // [62v9] 卡色单源\n', 'import com.github.avbox.osc.ui.components.settingsCardColor // [62v9] 卡色单源\nimport com.github.avbox.osc.ui.components.mochiDialogContainerColor // [62v25] 头像弹窗玻璃\nimport com.github.avbox.osc.ui.components.mochiDialogShape // [62v25]\n', 'P1-4 dialog imports'),
+    ('ui/page/SettingsAppInfoCard.kt', 'private fun avatarFile(context: android.content.Context): File =\n    File(context.filesDir, "harbox_avatar_custom.img")', 'private fun avatarFile(context: android.content.Context): File =\n    File(context.filesDir, "harbox_avatar_custom.img")\n\n// [62v25] 头像导入：先写临时文件，限大小+真解码校验通过才原子替换，\n// 任何失败旧头像原样保留（旧写法原地截断，失败即毁旧图且静默）。\nprivate const val AvatarMaxBytes = 16L * 1024 * 1024\n\nprivate fun importCustomAvatar(context: android.content.Context, uri: android.net.Uri): String? {\n    val tmpFile = File(context.filesDir, "harbox_avatar_custom.tmp")\n    try {\n        val input = context.contentResolver.openInputStream(uri)\n            ?: return "头像更换失败，换一张试试"\n        input.use { stream ->\n            tmpFile.outputStream().use { out ->\n                val buffer = ByteArray(64 * 1024)\n                var total = 0L\n                while (true) {\n                    val read = stream.read(buffer)\n                    if (read < 0) break\n                    total += read\n                    if (total > AvatarMaxBytes) {\n                        return "图片太大了，换一张小一点的"\n                    }\n                    out.write(buffer, 0, read)\n                }\n            }\n        }\n        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }\n        BitmapFactory.decodeFile(tmpFile.absolutePath, bounds)\n        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {\n            return "这张图读不出来，换一张试试"\n        }\n        var sample = 1\n        while (bounds.outWidth / sample > 512 || bounds.outHeight / sample > 512) {\n            sample *= 2\n        }\n        val probe = BitmapFactory.decodeFile(\n            tmpFile.absolutePath,\n            BitmapFactory.Options().apply { inSampleSize = sample },\n        ) ?: return "这张图读不出来，换一张试试"\n        probe.recycle()\n        if (!tmpFile.renameTo(avatarFile(context))) {\n            return "头像更换失败，换一张试试"\n        }\n        return null\n    } catch (e: Exception) {\n        return "头像更换失败，换一张试试"\n    } finally {\n        tmpFile.delete()\n    }\n}', 'P1-6 import fn'),
+    ('ui/page/SettingsAppInfoCard.kt', '    val pickAvatar = rememberLauncherForActivityResult(\n        ActivityResultContracts.OpenDocument(),\n    ) { uri ->\n        if (uri != null) {\n            scope.launch {\n                val ok = withContext(Dispatchers.IO) {\n                    try {\n                        val input = context.contentResolver.openInputStream(uri)\n                        if (input == null) {\n                            false\n                        } else {\n                            input.use { stream ->\n                                avatarFile(context).outputStream().use { out ->\n                                    stream.copyTo(out)\n                                }\n                            }\n                            avatarFile(context).length() > 0L\n                        }\n                    } catch (e: Exception) {\n                        false\n                    }\n                }\n                if (ok) avatarVersion++\n            }\n        }\n    }', '    val pickAvatar = rememberLauncherForActivityResult(\n        ActivityResultContracts.OpenDocument(),\n    ) { uri ->\n        if (uri != null) {\n            scope.launch {\n                val error = withContext(Dispatchers.IO) { // [62v25] 临时文件+校验+原子替换\n                    importCustomAvatar(context, uri)\n                }\n                if (error == null) {\n                    avatarVersion++\n                } else {\n                    Toast.makeText(context, error, Toast.LENGTH_SHORT).show() // [62v25] 失败不再静默\n                }\n            }\n        }\n    }', 'P1-6 pickAvatar'),
+    ('ui/page/SettingsAppInfoCard.kt', '    val titleName = WatchStats.currentTitle()?.name ?: "还没称号"', '    val currentTitle = WatchStats.currentTitle() // [62v25] 环公式与统计页同口径需当前称号门槛\n    val titleName = currentTitle?.name ?: "还没称号"', 'P1-9 currentTitle'),
+    ('ui/page/SettingsAppInfoCard.kt', '    val ringProgress = if (nextTitle == null) {\n        1f\n    } else {\n        (WatchStats.totalSec().toFloat() / (nextTitle.hours * 3600L).toFloat())\n            .coerceIn(0f, 1f)\n    }', '    val ringProgress = if (nextTitle == null) {\n        1f\n    } else {\n        val fromSec = (currentTitle?.hours ?: 0L) * 3600L // [62v25] 与统计页 (total-from)/(to-from) 同口径\n        val toSec = nextTitle.hours * 3600L\n        if (toSec > fromSec) {\n            ((WatchStats.totalSec() - fromSec).toFloat() / (toSec - fromSec))\n                .coerceIn(0f, 1f)\n        } else {\n            1f\n        }\n    }', 'P1-9 ring formula'),
+    ('ui/page/SettingsAppInfoCard.kt', '    val ringColor = if (scheme.background.luminance() > 0.5f)', '    // [62v25] 顶卡高随系统字号放大：文字行高和约100sp，留10余量，\n    // fontScale<=1时与原144/136逐值相同，大字体不再上下溢出压板块。\n    val cardBaseHeight = if (iosStyle) 136.dp else 144.dp\n    val cardHeight = cardBaseHeight +\n        110.dp * (plateDensity.fontScale - 1f).coerceAtLeast(0f)\n    val ringColor = if (scheme.background.luminance() > 0.5f)', 'P1-8 card height'),
+    ('ui/page/SettingsAppInfoCard.kt', '    Box(\n        modifier = Modifier\n            .fillMaxWidth()\n            .height(if (iosStyle) 136.dp else 144.dp),\n    ) {', '    BoxWithConstraints(\n        modifier = Modifier\n            .fillMaxWidth()\n            .height(cardHeight), // [62v25] 高随字号\n    ) {', 'P1-7/8 box'),
+    ('ui/page/SettingsAppInfoCard.kt', '        Box(modifier = statsPlateModifier)\n        Row(', '        Box(modifier = statsPlateModifier)\n        // [62v25] 内容坐标随卡宽等比推导：锚点卡宽358dp（390屏-32边距），\n        // 头像中心/文字列x按比例缩放，与板块百分比斜线同步，390时逐值不变。\n        val widthRatio = maxWidth / 358.dp\n        val avatarBoxSize = if (iosStyle) 88.dp else 96.dp\n        val avatarStart = ((if (iosStyle) 56.dp else 60.dp) * widthRatio -\n            avatarBoxSize / 2).coerceAtLeast(0.dp)\n        val columnStart = (if (iosStyle) 138.dp else 146.dp) * widthRatio\n        val avatarSpacer = (columnStart - avatarStart - avatarBoxSize)\n            .coerceAtLeast(0.dp)\n        Row(', 'P1-7 coords'),
+    ('ui/page/SettingsAppInfoCard.kt', '                .padding(start = 12.dp, end = 16.dp), // [62v7] 头像往左移一点', '                .padding(start = avatarStart, end = 16.dp), // [62v7][62v25] 头像位随卡宽推导', 'P1-7 avatar start'),
+    ('ui/page/SettingsAppInfoCard.kt', '                    .size(if (iosStyle) 88.dp else 96.dp) // [62v18] iOS风头像压小', '                    .size(avatarBoxSize) // [62v18][62v25]', 'P1-7 avatar box'),
+    ('ui/page/SettingsAppInfoCard.kt', '            Spacer(Modifier.width(38.dp)) // [62v7] 头像左移后文字位置不变', '            Spacer(Modifier.width(avatarSpacer)) // [62v7][62v25] 文字列x随卡宽推导', 'P1-7 spacer'),
+    ('ui/page/SettingsAppInfoCard.kt', '                    text = "HarBox",', '                    text = "HarBox",\n                    maxLines = 1, // [62v25] 大字体防折行增高', 'P1-8 maxLines text = "HarB'),
+    ('ui/page/SettingsAppInfoCard.kt', '                    text = "版本  " + versionName.ifEmpty { "-" },', '                    text = "版本  " + versionName.ifEmpty { "-" },\n                    maxLines = 1, // [62v25] 大字体防折行增高', 'P1-8 maxLines text = "版本  '),
+    ('ui/page/SettingsAppInfoCard.kt', '                        text = "观影统计",', '                        text = "观影统计",\n                        maxLines = 1, // [62v25] 大字体防折行增高', 'P1-8 maxLines text = "观影统计'),
+    ('ui/page/SettingsAppInfoCard.kt', '                            text = "今日 " + formatWatchHours(todaySec),', '                            text = "今日 " + formatWatchHours(todaySec),\n                            maxLines = 1, // [62v25] 大字体防折行增高', 'P1-8 maxLines text = "今日 "'),
+    ('ui/page/SettingsAppInfoCard.kt', '                            text = "本周 " + formatWatchHours(weekSec),', '                            text = "本周 " + formatWatchHours(weekSec),\n                            maxLines = 1, // [62v25] 大字体防折行增高', 'P1-8 maxLines text = "本周 "'),
+    ('ui/page/SettingsAppInfoCard.kt', '        AlertDialog(\n            onDismissRequest = { showAvatarDialog = false },', '        AlertDialog(\n            onDismissRequest = { showAvatarDialog = false },\n            containerColor = mochiDialogContainerColor(), // [62v25] 头像弹窗玻璃色\n            shape = mochiDialogShape(), // [62v25] 头像弹窗圆角', 'P1-4 dialog glass'),
+    ('ui/page/SettingsAppInfoCard.kt', '                    if (customBitmap != null) {', '                    if (avatarFile(context).isFile) { // [62v25] 按文件存在显示，损坏文件也能清掉', 'P1-6 damaged clearable'),
+    ('ui/page/SettingsAppInfoCard.kt', '                        TextButton(onClick = {\n                            showAvatarDialog = false\n                            avatarFile(context).delete()\n                            avatarVersion++\n                        }) { Text("恢复默认") }', '                        TextButton(onClick = {\n                            showAvatarDialog = false\n                            val removed = avatarFile(context).delete() // [62v25] 查删除结果\n                            File(context.filesDir, "harbox_avatar_custom.tmp").delete()\n                            avatarVersion++\n                            if (!removed) {\n                                Toast.makeText(context, "恢复默认失败", Toast.LENGTH_SHORT).show()\n                            }\n                        }) { Text("恢复默认") }', 'P1-6 delete check'),
+]
+for rel, old, new, label in PAIRS:
+    p = BASE / rel
+    if not p.is_file():
+        print("[62v25] missing", p); sys.exit(1)
+    t = p.read_text(encoding="utf-8")
+    if new in t:
+        print("[62v25]", label, "already"); continue
+    n = t.count(old)
+    if n != 1:
+        print(f"[62v25] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
+    p.write_text(t.replace(old, new, 1), encoding="utf-8")
+    print("[62v25]", label, "ok")
+# P1-9 头像图两处同改
+card_p = BASE / "ui/page/SettingsAppInfoCard.kt"
+t = card_p.read_text(encoding="utf-8")
+size_old = '                            .size(82.dp)'
+size_new = '                            .size(if (iosStyle) 74.dp else 82.dp) // [62v25] iOS风环内径80，图74留3dp间隙同关时'
+if size_new in t:
+    assert t.count(size_new) == 2, t.count(size_new)
+    print("[62v25] P1-9 avatar img already x2")
+else:
+    assert t.count(size_old) == 2, t.count(size_old)
+    card_p.write_text(t.replace(size_old, size_new), encoding="utf-8")
+    print("[62v25] P1-9 avatar img ok x2")
+print("[62v25] all pairs ok")
+PY62V25
+echo "[62v25] done"
+
+# === 62 v25 全覆盖断言：任一关键文件缺包裹/函数即大声失败，禁静默缺页 ===
+python3 - <<'PY62V25CHECK'
+import pathlib, re, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+EXPECT = {
+    'ui/components/SettingsGroup.kt': ['fun MochiGlowBackdrop(', 'fun Modifier.mochiGlass(', 'fun MochiSurface(', 'fun mochiDialogContainerColor(', 'fun mochiMenuContainerColor(', 'fun settingsCardColor()', 'val LocalMochiBackdrop', 'blur(blurPx)', 'mochiBlurDp', '(color ?: settingsCardColor()).copy('],
+    'ui/components/BottomSheet.kt': ['val mochi = LiquidGlassState.iosStyleEnabled', '.mochiGlass(', '[62v22]'],
+    'ui/components/OptionMenu.kt': ['mochiMenuContainerColor()', 'mochiCardContainerColor(MaterialTheme.colorScheme.surfaceBright, offAlpha = 1f)'],
+    'ui/page/SettingsPage.kt': ['MochiGlowBackdrop {', 'wechat = true', 'AppInfoHeaderCard('],
+    'ui/page/SettingsAppInfoCard.kt': ['leftPlateShape', 'harbox_avatar_custom', '[62v24]', 'importCustomAvatar', 'BoxWithConstraints', 'mochiDialogContainerColor()', 'avatarStart', 'cardHeight'],
+    'ui/page/ThemeSettingsPage.kt': ['LiquidGlassState.iosStyleEnabled', 'MochiGlowBackdrop {', '设置页与弹窗毛玻璃彩色柔光'],
+    'ui/page/PlaySettingsPage.kt': ['import com.github.avbox.osc.ui.components.MochiGlowBackdrop', 'MochiGlowBackdrop {'],
+    'ui/page/PreferenceSettingsPage.kt': ['import com.github.avbox.osc.ui.components.MochiGlowBackdrop', 'MochiGlowBackdrop {'],
+    'ui/page/ConfigManagePage.kt': ['MochiGlowBackdrop', 'MochiSurface', '[62v22]'],
+    'ui/page/ConfigSyncPage.kt': ['MochiGlowBackdrop', '[62v22]'],
+    'ui/page/WatchStatsPage.kt': ['MochiGlowBackdrop', 'mochiDialogContainerColor', '[62v22]'],
+    'ui/WatchRoomUi.kt': ['MochiGlowBackdrop', 'mochiCardBorder(),', '[62v23]'],
+    'ui/theme/LiquidGlassState.kt': ['iosStyleEnabled', 'LIQUID_GLASS_IOS_STYLE'],
+    'util/KVKeys.kt': ['LIQUID_GLASS_IOS_STYLE'],
+}
+FORBID = {
+    "ui/components/SettingsGroup.kt": ["coerceAtLeast(16f)"],
+    "ui/page/SettingsAppInfoCard.kt": ["avatarFile(context).outputStream()"],
+}
+failed = []
+for rel, tokens in EXPECT.items():
+    p = BASE / rel
+    if not p.is_file():
+        failed.append(f"{rel} 文件缺失"); continue
+    t = p.read_text(encoding="utf-8")
+    for tok in tokens:
+        if tok not in t:
+            failed.append(f"{rel} 缺 {tok!r}")
+    for tok in FORBID.get(rel, []):
+        if tok in t:
+            failed.append(f"{rel} 残留旧写法 {tok!r}")
+    if re.search(r"(?m)^.*// \[62v\d+\].*,$", t):
+        failed.append(f"{rel} 疑似注释吞逗号")
+group = (BASE / "ui/components/SettingsGroup.kt").read_text(encoding="utf-8")
+if group.count("fun MochiGlowBackdrop(") != 1:
+    failed.append("SettingsGroup.kt 柔光单源不唯一")
+if failed:
+    print("[62v25] 全覆盖断言 FAILED:")
+    for f in failed: print("  -", f)
+    sys.exit(1)
+print("[62v25] 全覆盖断言 ok")
+PY62V25CHECK
+echo "[62v25] coverage check done"
