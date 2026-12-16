@@ -6184,8 +6184,8 @@ PAIRS = [
     # ---- 首页：sheet内卡卡底统一 + 胶囊底/alpha单源 ----
     (HOME, "import com.github.avbox.osc.ui.components.mochiIsLight // [62v27] 单源深浅\n",
      "import com.github.avbox.osc.ui.components.mochiIsLight // [62v27] 单源深浅\nimport com.github.avbox.osc.ui.components.mochiCardAlpha // [62v43] 胶囊alpha单源\nimport com.github.avbox.osc.ui.components.settingsCardColor // [62v43] sheet内卡/胶囊底单源\n", "home imports", 1),
-    (HOME, "                        modifier = Modifier.padding(bottom = if (index == filtered.lastIndex) 0.dp else 2.dp),\n                        color = MaterialTheme.colorScheme.surfaceBright,",
-     "                        modifier = Modifier.padding(bottom = if (index == filtered.lastIndex) 0.dp else 2.dp),\n                        color = settingsCardColor(), // [62v43] sheet内卡同设置卡底", "home sheet card color", 1),
+    (HOME, "                                } else {\n                                    MaterialTheme.colorScheme.surfaceBright\n                                },",
+     "                                } else {\n                                    settingsCardColor() // [62v43] sheet内卡同设置卡底\n                                },", "home sheet card color", 1),
     (HOME, "                            position = SettingsCardPosition.SINGLE,\n                            color = MaterialTheme.colorScheme.surfaceBright,",
      "                            position = SettingsCardPosition.SINGLE,\n                            color = settingsCardColor(), // [62v43] sheet内卡同设置卡底", "home sheet manage card color", 1),
     (HOME, "                    (containerColor ?: MaterialTheme.colorScheme.surface)\n                        .copy(alpha = 0.55f)",
@@ -6260,7 +6260,7 @@ checks = [
     ("详情卡底单源", "settingsCardColor().copy(alpha = mochiCardAlpha(mochiIsLight()))" in det
      and "surfaceContainerLowest.copy(alpha = DetailCardAlpha)" in det),
     ("sheet内卡单源", "color = settingsCardColor(), // [62v43] sheet内卡" in bs
-     and home.count("color = settingsCardColor(), // [62v43] sheet内卡") == 2
+     and home.count("[62v43] sheet内卡同设置卡底") == 2
      and "color = settingsCardColor(), // [62v43] sheet内卡" in cfg),
     ("弹窗底单源", "mochiDialogContainerColor(), // [62v43] 弹窗/sheet底统一单源" in bs
      and "surfaceContainerHigh.copy( // [62v43] 菜单底" in sg),
