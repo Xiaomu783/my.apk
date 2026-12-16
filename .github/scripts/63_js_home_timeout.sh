@@ -3982,3 +3982,45 @@ print('[63v11] PlayerEngine 已应用')
 PYEOF
 
 info "63v11 done"
+
+# --- [63v12] SubDramaBridge siteGet 位置传参修复（构建红 1072:55）---
+# 63v10 给 SourceHelper.siteGet 中间插入 retry: Boolean 参数，49 生成的
+# SubDramaBridge 位置调用 siteGet(bean, init) 把 lambda 喂给了 Boolean。
+# 改具名参数 init = init；并全树扫描同类位置传参，防再漏。
+SUB_DRAMA_BRIDGE="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/ui/SubDramaBridge.kt"
+[ -f "$SUB_DRAMA_BRIDGE" ] || die "缺文件：$SUB_DRAMA_BRIDGE（49 步产物，63 在其后运行）"
+python3 - "$SUB_DRAMA_BRIDGE" "$AVBOX_DIR" <<'PYEOF'
+import os, re, sys
+path, avbox = sys.argv[1], sys.argv[2]
+s = open(path, encoding='utf-8').read()
+old = '                BodyResult(SourceHelper.siteGet(bean, init), DramaError.NONE)\n'
+new = '                BodyResult(SourceHelper.siteGet(bean, init = init), DramaError.NONE) // [63v12] retry 参数插入后须具名传 init\n'
+if '[63v12]' in s:
+    if new not in s or old in s:
+        print('[63] ERROR: SubDramaBridge 已有 [63v12] 但形态不对，部分应用态', file=sys.stderr); sys.exit(1)
+    print('[63v12] SubDramaBridge 已应用，跳过')
+else:
+    if s.count(old) != 1:
+        print('[63] ERROR: SubDramaBridge 锚点出现 %d 次，应为 1' % s.count(old), file=sys.stderr); sys.exit(1)
+    s = s.replace(old, new)
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+    print('[63v12] SubDramaBridge 已应用')
+# 全树同类扫描：siteGet 第二位置参数不是 retry=/init= 具名即报错
+bad = []
+pat = re.compile(r'\bsiteGet\(\s*[^,()]+,(?!\s*(?:retry|init)\s*=)[^)]*\)')
+for root, _dirs, files in os.walk(os.path.join(avbox, 'app', 'src')):
+    for fn in files:
+        if not fn.endswith('.kt'):
+            continue
+        p = os.path.join(root, fn)
+        for i, line in enumerate(open(p, encoding='utf-8', errors='ignore'), 1):
+            if 'fun siteGet(' in line:
+                continue
+            if pat.search(line):
+                bad.append('%s:%d: %s' % (p, i, line.strip()))
+if bad:
+    print('[63] ERROR: 仍有 siteGet 位置传参未具名:\n' + '\n'.join(bad), file=sys.stderr); sys.exit(1)
+print('[63v12] siteGet 全树位置传参扫描清零')
+PYEOF
+
+info "63v12 done"
