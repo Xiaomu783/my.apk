@@ -68,6 +68,7 @@
 # [59v67] 构建红修复（2026-12-10 CI 报 WatchRoomUi.kt:3676-3708）：v65 手动输入框把睡眠定时（LxPlayerActivity.kt:1409，填底 TextField 用 TextFieldDefaults.colors）的 focusedIndicatorColor/unfocusedIndicatorColor 原样抄进 OutlinedTextFieldDefaults.colors()，M3 1.5.0-alpha29 里 Outlined 版没有这两个参数（只有填底 TextField 才有），重载解析失败 None candidates；改成 Outlined 版的 focusedBorderColor/unfocusedBorderColor（同文件聊天输入框与 SearchScreen.kt 早已这样用），其余颜色参数（focused/unfocusedTextColor、cursorColor、focused/unfocusedContainerColor）两边都有、不动；时/分校验、确定按钮、atTime、发送/取消都不动；后端不动。
 #
 # [59v68] 一起看真头像（方案B）：join 带 96x96 JPEG≤约12KB base64（中心裁切重编码剥 EXIF，绝不传原图，无自定义传 default）；状态广播只带 avatarHash，图片本体走 avatar 消息按 hash 缓存；WatchAvatar 真头像圆裁优先、default 显示默认猫（R.drawable.ic_cat_avatar，同 62）、解码失败/旧后端回落彩色首字，离线变淡与房主标签保留；房内换头像下次进房/重连才更新（本人显示直读本机 harbox_avatar_custom.img、无自定义默认猫，不靠后端回播——后端只发他人头像）。后端需同步支持 join.avatar 与 avatar 广播。
+# [59v69] UI 写死色批3（一起看）：成员列表/行 overlay 参数改名 onDark 并补空列表黑卡字色、黑卡错误状态显红；小条 WatchRoomBar 黑底白字改 surfaceContainerHigh/onSurface token 加 outlineVariant 描边（不压视频、跟主题）；头像首字底字配对表（primary/onPrimary…Container/on*Container，浅色不再白字压浅底）；浮层 scrim 单源 WatchScrim69(0.55)/WatchScrimStrong69(0.62)，胶囊0.20/按住说话与输入0.42/收起与+钮0.48/表情状态0.50 抬到 0.55，成员卡/气泡/开关/房主标签换单源；删气泡昵称行永假 overlay 死配色。后端不动。
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
 # 已进房：大厅（房间码/成员状态/当前剧目/聊天/退出或解散），
@@ -12244,3 +12245,172 @@ else:
 print("[59v68] manager+ui OK")
 print("[59v68] OK")
 PYEOF68
+
+# === 59 v69 UI 写死色批3：onDark/小条token/头像配对/scrim单源/删死配色 ===
+python3 - <<'PYEOF69'
+import os, sys
+UI = "avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+def die69(m):
+    print("[59v69] ERROR " + m, file=sys.stderr); sys.exit(1)
+if not os.path.isfile(UI):
+    die69("missing " + UI)
+u69 = open(UI, encoding="utf-8").read()
+TOKENS69 = ["[59v69]", "WatchScrim69", "WatchScrimStrong69", "WatchOnDark69",
+            "onDark: Boolean = false", "onDark = true", "pair.second",
+            "color = MaterialTheme.colorScheme.surfaceContainerHigh, // [59v69]"]
+GONE69 = ["Color.Black.copy(alpha = 0.48f)", "Color.Black.copy(alpha = 0.42f)",
+          "Color.Black.copy(alpha = 0.50f)", "Color.Black.copy(alpha = 0.66f)",
+          "else 0.20f", "overlay: Boolean = false, // [59v45]",
+          "overlay = true, // [59v45]"]
+if "[59v69]" in u69:
+    for t in TOKENS69:
+        if t not in u69:
+            die69("已有 [59v69] 但缺 " + t)
+    for g in GONE69:
+        if g in u69:
+            die69("已有 [59v69] 但仍有 " + g)
+    print("[59v69] 已应用，跳过 " + UI)
+else:
+    # (旧, 新, 期望次数) 全部计数核对后才写文件，全有全无
+    R69 = [
+        # 1) scrim/onDark 单源常量，插在 WatchAvatar 前
+        ("@Composable\nprivate fun WatchAvatar(\n",
+         "// [59v69] 浮层 scrim 单源：压视频黑底只两档（0.55/0.62，白字亮帧对比约 4.7/5.9），\n"
+         "// 成员行 onDark 与浮层白字共用此组，禁再散写 Color.Black.copy(alpha=…)\n"
+         "private val WatchScrim69 = Color.Black.copy(alpha = 0.55f)\n"
+         "private val WatchScrimStrong69 = Color.Black.copy(alpha = 0.62f)\n"
+         "private val WatchOnDark69 = Color.White\n"
+         "private val WatchOnDarkMuted69 = Color.White.copy(alpha = 0.72f)\n"
+         "private val WatchOnDarkError69 = Color(0xFFFF8A80)\n"
+         "\n"
+         "@Composable\nprivate fun WatchAvatar(\n", 1),
+        # 2) 头像底字配对表：底色与字色成对走 token，浅色 Container 不再白字
+        ("    val palette = listOf(\n"
+         "        MaterialTheme.colorScheme.primary,\n"
+         "        MaterialTheme.colorScheme.secondary,\n"
+         "        MaterialTheme.colorScheme.tertiary,\n"
+         "        MaterialTheme.colorScheme.error,\n"
+         "        MaterialTheme.colorScheme.primaryContainer,\n"
+         "        MaterialTheme.colorScheme.secondaryContainer,\n"
+         "        MaterialTheme.colorScheme.tertiaryContainer,\n"
+         "        MaterialTheme.colorScheme.errorContainer,\n"
+         "    )\n"
+         "    val seed = kotlin.math.abs((member.memberId + member.nickname).hashCode())\n"
+         "    val background = if (member.isOwner) {\n"
+         "        MaterialTheme.colorScheme.primary\n"
+         "    } else {\n"
+         "        palette[seed % palette.size]\n"
+         "    }.copy(alpha = if (member.online) 0.92f else 0.45f)\n",
+         "    val scheme69 = MaterialTheme.colorScheme // [59v69] 底字配对：Container 底配 on*Container 字\n"
+         "    val palette = listOf(\n"
+         "        scheme69.primary to scheme69.onPrimary,\n"
+         "        scheme69.secondary to scheme69.onSecondary,\n"
+         "        scheme69.tertiary to scheme69.onTertiary,\n"
+         "        scheme69.error to scheme69.onError,\n"
+         "        scheme69.primaryContainer to scheme69.onPrimaryContainer,\n"
+         "        scheme69.secondaryContainer to scheme69.onSecondaryContainer,\n"
+         "        scheme69.tertiaryContainer to scheme69.onTertiaryContainer,\n"
+         "        scheme69.errorContainer to scheme69.onErrorContainer,\n"
+         "    )\n"
+         "    val seed = kotlin.math.abs((member.memberId + member.nickname).hashCode())\n"
+         "    val pair = if (member.isOwner) {\n"
+         "        scheme69.primary to scheme69.onPrimary\n"
+         "    } else {\n"
+         "        palette[seed % palette.size]\n"
+         "    }\n"
+         "    val background = pair.first.copy(alpha = if (member.online) 0.92f else 0.45f)\n", 1),
+        ("                color = Color.White,\n"
+         "                style = if (size >= 40.dp) {\n",
+         "                color = pair.second, // [59v69] 首字跟底色配对，不再写死白\n"
+         "                style = if (size >= 40.dp) {\n", 1),
+        # 房主标签走 scrim 单源
+        ("                    .background(Color.Black.copy(alpha = 0.66f))\n",
+         "                    .background(WatchScrimStrong69) // [59v69]\n", 1),
+        # 3) 成员列表/行 overlay -> onDark（语义即黑底白字），空列表字补 onDark
+        ("    overlay: Boolean = false, // [59v45] 全屏黑卡白字分支\n",
+         "    onDark: Boolean = false, // [59v45][59v69] 全屏黑卡白字分支，参数改名 onDark\n", 2),
+        ("                        overlay = true, // [59v45] 黑卡白字\n",
+         "                        onDark = true, // [59v45][59v69] 黑卡白字\n", 1),
+        ("            WatchMemberRow(state = state, member = member, enabled = enabled, onSchedule = onSchedule, overlay = overlay) // [59v41][59v43][59v45]\n",
+         "            WatchMemberRow(state = state, member = member, enabled = enabled, onSchedule = onSchedule, onDark = onDark) // [59v41][59v43][59v45][59v69]\n", 1),
+        ("        contentPadding = androidx.compose.foundation.layout.PaddingValues(if (overlay) 8.dp else 16.dp), // [59v45] 黑卡内边距收小，首位成员按钮不被腰斩\n",
+         "        contentPadding = androidx.compose.foundation.layout.PaddingValues(if (onDark) 8.dp else 16.dp), // [59v45][59v69] 黑卡内边距收小，首位成员按钮不被腰斩\n", 1),
+        ("        verticalArrangement = Arrangement.spacedBy(if (overlay) 6.dp else 10.dp),\n",
+         "        verticalArrangement = Arrangement.spacedBy(if (onDark) 6.dp else 10.dp), // [59v69]\n", 1),
+        ("                    text = \"暂无成员信息，点刷新或稍等连接\",\n"
+         "                    color = MaterialTheme.colorScheme.onSurfaceVariant,\n",
+         "                    text = \"暂无成员信息，点刷新或稍等连接\",\n"
+         "                    color = if (onDark) WatchOnDarkMuted69 else MaterialTheme.colorScheme.onSurfaceVariant, // [59v69] 黑卡空列表不再灰字压黑底\n", 1),
+        ("                color = if (overlay) Color.White else MaterialTheme.colorScheme.onSurface, // [59v45] 全屏黑卡白字\n",
+         "                color = if (onDark) WatchOnDark69 else MaterialTheme.colorScheme.onSurface, // [59v45][59v69] 全屏黑卡白字\n", 1),
+        ("                    color = if (overlay) Color(0xFFFF8A80) else MaterialTheme.colorScheme.error, // [59v45]\n",
+         "                    color = if (onDark) WatchOnDarkError69 else MaterialTheme.colorScheme.error, // [59v45][59v69]\n", 1),
+        ("                color = if (overlay) Color.White.copy(alpha = 0.72f) else if (member.error.isNullOrEmpty()) { // [59v45] 全屏黑卡白字\n",
+         "                color = if (onDark) {\n"
+         "                    if (member.error.isNullOrEmpty()) WatchOnDarkMuted69 else WatchOnDarkError69 // [59v69] 黑卡上错误状态仍显红\n"
+         "                } else if (member.error.isNullOrEmpty()) { // [59v45][59v69] 全屏黑卡白字\n", 1),
+        ("color = if (overlay) Color.White else Color.Unspecified",
+         "color = if (onDark) WatchOnDark69 else Color.Unspecified", 4),
+        # 4) 小条改 token：不压视频，跟主题深浅
+        ("    Surface(\n"
+         "        color = Color.Black.copy(alpha = 0.38f),\n"
+         "        contentColor = Color.White,\n"
+         "        shape = RoundedCornerShape(13.dp),\n",
+         "    Surface(\n"
+         "        color = MaterialTheme.colorScheme.surfaceContainerHigh, // [59v69] 小条不压视频，走 token 跟主题\n"
+         "        contentColor = MaterialTheme.colorScheme.onSurface,\n"
+         "        shape = RoundedCornerShape(13.dp),\n"
+         "        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)), // [59v69] 浅色下与页底分得开\n", 1),
+        ("                tint = Color.White,\n"
+         "                modifier = Modifier.size(14.dp),\n",
+         "                tint = MaterialTheme.colorScheme.onSurface, // [59v69]\n"
+         "                modifier = Modifier.size(14.dp),\n", 1),
+        # 5) 浮层 scrim 单源化 + 偏淡档抬到 0.55（气泡已 0.55 只换单源，胶囊 0.20 抬档）
+        ("                color = Color.Black.copy(alpha = 0.48f),\n",
+         "                color = WatchScrim69, // [59v69] 0.48 抬到单源 0.55\n", 1),
+        ("                        .background(Color.Black.copy(alpha = 0.48f))\n",
+         "                        .background(WatchScrim69) // [59v69] 0.48 抬到单源 0.55\n", 1),
+        ("                color = Color.Black.copy(alpha = 0.62f),\n",
+         "                color = WatchScrimStrong69, // [59v69]\n", 1),
+        ("                    containerColor = Color.Black.copy(alpha = 0.55f), // [59v44] 黑卡底色 0.88 -> 0.55，字仍可读、不挡画面\n",
+         "                    containerColor = WatchScrim69, // [59v44][59v69] 黑卡底色单源 0.55，字仍可读、不挡画面\n", 1),
+        ("                overlay -> Color.Black.copy(alpha = 0.55f) // [59v46] 全屏亮视频上系统气泡再加深，白字对比度 4.74 达标\n",
+         "                overlay -> WatchScrim69 // [59v46][59v69] 全屏亮视频气泡单源 0.55，白字对比度 4.74 达标\n", 1),
+        ("                    color = Color.Black.copy(alpha = 0.50f),\n",
+         "                    color = WatchScrim69, // [59v69] 0.50 抬到单源 0.55\n", 2),
+        ("                    color = Color.Black.copy(alpha = if (recording) 0.38f else 0.20f),\n",
+         "                    color = if (recording) WatchScrimStrong69 else WatchScrim69, // [59v69] 胶囊 0.20 亮帧白字约 1.7:1，抬单源 0.55\n", 1),
+        ("                            .background(Color.Black.copy(alpha = 0.42f))\n",
+         "                            .background(WatchScrim69) // [59v69] 0.42 抬到单源 0.55\n", 1),
+        ("                        focusedContainerColor = Color.Black.copy(alpha = 0.42f),\n"
+         "                        unfocusedContainerColor = Color.Black.copy(alpha = 0.42f),\n",
+         "                        focusedContainerColor = WatchScrim69, // [59v69] 0.42 抬到单源 0.55\n"
+         "                        unfocusedContainerColor = WatchScrim69, // [59v69]\n", 1),
+        ("            overlay -> Color.Black.copy(alpha = 0.42f)\n",
+         "            overlay -> WatchScrim69 // [59v69] 按住说话 0.42 抬到单源 0.55\n", 1),
+        # 6) 死配色：昵称行只在 !overlay 渲染，overlay 白字分支永假，删
+        ("                        color = if (overlay) {\n"
+         "                            Color.White.copy(alpha = 0.78f)\n"
+         "                        } else {\n"
+         "                            MaterialTheme.colorScheme.onSurfaceVariant\n"
+         "                        },\n",
+         "                        color = MaterialTheme.colorScheme.onSurfaceVariant, // [59v69] 删死配色：此行只在 !overlay 渲染\n", 1),
+    ]
+    out69 = u69
+    for old69, new69, cnt69 in R69:
+        found69 = out69.count(old69)
+        if found69 != cnt69:
+            die69("锚点计数不符 期望 %d 实际 %d: %r" % (cnt69, found69, old69[:80]))
+        out69 = out69.replace(old69, new69)
+    for t in TOKENS69:
+        if t not in out69:
+            die69("补丁后缺 " + t)
+    for g in GONE69:
+        if g in out69:
+            die69("补丁后仍有 " + g)
+    with open(UI, "w", encoding="utf-8", newline="\n") as f69:
+        f69.write(out69)
+    print("[59v69] patched ui " + UI)
+print("[59v69] ui OK")
+print("[59v69] OK")
+PYEOF69

@@ -82,6 +82,9 @@
 # v22 替换串去注释保原逗号，v23 块修复已应用坏树并断言逗号在注释前。
 # （主体 kyant backdrop 同底栏/顶栏玻璃），安卓12+ 真模糊、以下半透明降级。
 # 去副标题/去分组标题/两边留空12dp。颜色全走 MaterialTheme.colorScheme Token。
+# [62v42] 批1单源：透明度滑杆接流光（默认0.5逐值不变，拖动实时预览松手落盘）/
+# 深色蓝单源+图标色表（值不变）/玻璃规格分浅深纯黑三档/luminance阈值描边宽
+# 分割线alpha常量统一（玻璃描边统一1dp）。
 # [62v41] 头像弹窗文案改口径（一起看头像方案B，用户已同意房里都看到）：
 # 原「只存本机」改「进一起看时，房内成员能看到你的头像缩略图」；
 # 只改文案，头像存取/导入/恢复默认逻辑一律不动。
@@ -4069,8 +4072,12 @@ for rel, old, new, label in PAIRS:
         'P1-3 menu fn': 'fun mochiMenuContainerColor()',
         'P1-5 card color': 'alpha = mochiCardAlpha(mochiLight)',
         'P1-1 icon else': 'else -> if (mochiRow) MochiBlue',
-        'P1-4 dialog imports': 'mochiDialogContainerColor // [62v25]',
+        'P1-4 dialog imports': 'AVBoxAlertDialog', # [62v43] 头像弹窗已迁主体弹窗
+        'P1-3 menu card': 'mochiCardContainerColor(settingsCardColor(), offAlpha = 1f)', # [62v43]
+        'P1-4 dialog glass': 'AVBoxAlertDialog(', # [62v43]
         'P1-7 coords': 'val avatarImageSize',
+        'P1-1 icon light': '[62v42] iOS风图标块白字形须饱和底', # [62v42] 深浅改单源终形
+        'P1-8 card height': 'val cardHeight = cardBaseHeight', # [62v42] 环色改色表终形
     }
     if new in t or already27.get(label, '\0') in t:
         print("[62v25]", label, "already"); continue
@@ -4622,6 +4629,10 @@ for rel, old, new, label, expect in PAIRS:
         print("[62v27]", label, "already (v31)"); continue
     if label in ("glass highlight param", "glass shadow theme") and "[62v35]" in t: # [62v35] 无缝参数/柔影终形，二跑认终形
         print("[62v27]", label, "already (v35)"); continue
+    if label in ("menu alpha", "BS imports", "BS glass", "AI imports", "theme dropdown row", "Home capsule glass", "Detail card color") and "[62v43]" in t: # [62v43] 批2对齐终形，二跑认终形
+        print("[62v27]", label, "already (v43)"); continue
+    if label in ("P2 constants", "glow monet colors", "glow monet base", "glass highlight use", "surface border", "card border", "AI ring blue", "AI imports", "Home capsule glass", "BS glass") and "[62v42]" in t: # [62v42] 单源规格/色表/描边终形，二跑认终形
+        print("[62v27]", label, "already (v35)"); continue
     n = t.count(old)
     if n != expect:
         print(f"[62v27] {label} anchor count {n} != {expect}: {old[:70]!r}"); sys.exit(1)
@@ -4636,8 +4647,8 @@ checks = [
     ("柔光跟莫奈", "glowPrimary" in sg and "scheme.primaryContainer" in sg
      and "Color(0xFF5A96FF)" not in sg and "Color(0xFFE2ECFF)" not in sg),
     ("纯黑减弱", "pureBlack -> 0.32f" in sg and "AppThemeState.config.pureBlack" in sg),
-    ("单源常量", sg.count("val MochiBlue") == 1 and "fun mochiCardAlpha" in sg
-     and "fun mochiDialogAlpha" in sg and sg.count("MochiBlue") >= 6),
+    ("单源常量", sg.count("val MochiBlue =") == 1 and "fun mochiCardAlpha" in sg # [62v42] MochiBlueDark同前缀，认带等号
+     and "fun mochiDialogAlpha" in sg and sg.count("MochiBlue") >= 4), # [62v42] 图标改色表后直引减少
     ("shapeFor已删", "fun shapeFor" not in sg),
     ("弹窗深色alpha", "if (light) 0.82f else 0.88f" in sg),
     ("首页胶囊", "首页流光玻璃" in read("ui/page/HomePage.kt")),
@@ -4739,7 +4750,8 @@ g_checks = [
           or "start = if (mochi && mochiLight) 16.dp else if (mochi) 0.dp else 52.dp" in g
           or ("start = if (mochi) 16.dp else 52.dp" in g
               and "end = if (mochi) 16.dp else 0.dp" in g))), # [62v37] 深浅缩进终形同样认
-    ("关流光分割线原样", "MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)" in g),
+    ("关流光分割线原样", ("MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)" in g or "outlineVariant.copy(alpha = MochiDividerAlphaDark)" in g)
+     or "outlineVariant.copy(alpha = MochiDividerAlphaDark)" in g), # [62v42] alpha常量终形同值0.6
 ]
 g_failed = [n for n, ok in g_checks if not ok]
 for n, ok in g_checks:
@@ -4798,7 +4810,7 @@ checks = [
     ("缩进旧形清零", "if (mochi && wechat) 58.dp" not in g and "end = if (mochi) 16.dp,\n" not in g), # [62v37] end带else终形不误报
     ("色厚保留", "thickness = 1.dp" in g and ("Color(0xFFCDD4E4)" in g or "[62v34] 浅色细线" in g) and ("Color(0xFF485062)" in g or "[62v40]" in g)), # [62v34][62v40] token终形
     ("关流光原样", "else 52.dp" in g
-     and "MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)" in g),
+     and ("MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)" in g or "outlineVariant.copy(alpha = MochiDividerAlphaDark)" in g)),
 ]
 failed = [n for n, ok in checks if not ok]
 for n, ok in checks:
@@ -5172,7 +5184,7 @@ checks = [
     ("深色不变满宽", ("else if (mochi) 0.dp else 52.dp" in sg or "[62v37]" in sg) and ("Color(0xFF485062)" in sg or "[62v40]" in sg) # [62v37][62v40] 后续终形
      and "thickness = 1.dp" in sg),
     ("关流光原样", "else 52.dp" in sg
-     and "MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)" in sg),
+     and ("MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)" in sg or "outlineVariant.copy(alpha = MochiDividerAlphaDark)" in sg)),
     ("主题模式深同我的页", "val mochiDarkDivider = LiquidGlassState.iosStyleEnabled && !mochiIsLight()" in th
      and ("if (mochiDarkDivider) Color(0xFF485062)" in th or "[62v40]" in th) # [62v40] 深色线色改token终形
      and ("horizontal = if (mochiDarkDivider) 0.dp else 16.dp" in th
@@ -5380,7 +5392,8 @@ checks = [
     ("lens安卓13门控", "if (refraction && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)" in sg
      or "if (refraction && lensShapeSupported && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)" in sg), # [62v38] 白名单形状门控终形
     ("lens色散跟开关", "lens(refractionPx, refractionPx, chromaticAberration = LiquidGlassState.config.dispersion)" in sg),
-    ("内阴影拼合行关", "InnerShadow(radius = 14.dp, alpha = if (refraction) 0.45f else 0f)" in sg),
+    ("内阴影拼合行关", "InnerShadow(radius = 14.dp, alpha = if (refraction) 0.45f else 0f)" in sg
+     or "alpha = if (refraction) spec.innerShadowAlpha else 0f" in sg), # [62v42] 量走规格终形
     ("只单卡折射", "refraction = position == SettingsCardPosition.SINGLE, // [62v36]" in sg),
     ("v35无缝保留", ("val seamlessStack = mochiLight && position != SettingsCardPosition.SINGLE" in sg
      or "val seamlessStack = position != SettingsCardPosition.SINGLE" in sg) # [62v37] 深浅拼合都无缝
@@ -5465,7 +5478,7 @@ checks = [
      and "if (mochiDarkDivider) Color(0xFF485062)" in th
      and "thickness = 1.dp" in sg and "thickness = 1.dp" in th)), # [62v40] 深色线色改token终形
     ("关流光原样", "else 52.dp" in sg
-     and "MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)" in sg
+     and ("MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)" in sg or "outlineVariant.copy(alpha = MochiDividerAlphaDark)" in sg)
      and ("else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)" in th or "[62v40]" in th)), # [62v40] token终形
     ("单卡折射保留", "refraction = position == SettingsCardPosition.SINGLE" in sg
      and "lens(refractionPx" in sg),
@@ -5528,6 +5541,8 @@ for p, old, new, label in PAIRS:
         print("[62v38]", label, "already"); continue
     if label in ("glass lens shape imports", "glass lens shape gate") and "[62v39]" in t: # [62v39] 类名反射终形，二跑认终形
         print("[62v38]", label, "already (v39)"); continue
+    if label == "glass inner shadow decouple" and "[62v42]" in t: # [62v42] 内阴影量走规格终形，二跑认终形
+        print("[62v38]", label, "already (v42)"); continue
     n = t.count(old)
     if n != 1:
         print(f"[62v38] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
@@ -5544,7 +5559,7 @@ checks = [
      and "if (refraction && lensShapeSupported && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)" in sg),
     ("无条件lens清零", "if (refraction && Build.VERSION.SDK_INT" not in sg
      and sg.count("lens(refractionPx") == 1),
-    ("内阴影解耦保留", "InnerShadow(radius = 14.dp, alpha = if (refraction) 0.45f else 0f)" in sg
+    ("内阴影解耦保留", ("InnerShadow(radius = 14.dp, alpha = if (refraction) 0.45f else 0f)" in sg or "spec.innerShadowAlpha" in sg) # [62v42] 量走规格终形
      and "alpha = if (refraction && lensShapeSupported)" not in sg),
     ("顶卡GenericShape原样走单源", card.count("GenericShape { size, _ ->") == 3
      and card.count("Modifier.mochiGlass(") == 3),
@@ -5617,7 +5632,7 @@ checks = [
      and "queue.addAll(cls.interfaces.asList())" in sg
      and "if (refraction && lensShapeSupported && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)" in sg),
     ("裸RoundedRectangularShape清零", "shape is RoundedRectangularShape" not in sg),
-    ("内阴影解耦保留", "InnerShadow(radius = 14.dp, alpha = if (refraction) 0.45f else 0f)" in sg),
+    ("内阴影解耦保留", "InnerShadow(radius = 14.dp, alpha = if (refraction) 0.45f else 0f)" in sg or "spec.innerShadowAlpha" in sg), # [62v42]
     ("模糊色散保留", "blur(blurPx)" in sg
      and "lens(refractionPx, refractionPx, chromaticAberration = LiquidGlassState.config.dispersion)" in sg),
 ]
@@ -5683,6 +5698,8 @@ for p, old, new, label in PAIRS:
     t = p.read_text(encoding="utf-8")
     if t.count(new) == 1:
         print("[62v40]", label, "already"); continue
+    if label == "settings divider dark full token" and "[62v42]" in t: # [62v42] 分割线alpha常量终形，二跑认终形
+        print("[62v40]", label, "already (v42)"); continue
     n = t.count(old)
     if n != 1:
         print(f"[62v40] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
@@ -5695,12 +5712,12 @@ checks = [
     ("主题模式深满宽浅缩进", "horizontal = if (mochiDarkDivider) 0.dp else 16.dp" in th
      and "val mochiDarkDivider = LiquidGlassState.iosStyleEnabled && !mochiIsLight()" in th),
     ("深色线色走token无写死", "Color(0xFF485062)" not in sg and "Color(0xFF485062)" not in th
-     and "outlineVariant.copy(alpha = if (mochiLight) 0.4f else 0.6f)" in sg
+     and ("outlineVariant.copy(alpha = if (mochiLight) 0.4f else 0.6f)" in sg or "MochiDividerAlphaLight else MochiDividerAlphaDark" in sg) # [62v42] alpha常量终形
      and "outlineVariant.copy(alpha = if (mochiDarkDivider) 0.6f else 0.4f)" in th),
     ("深色拼合恢复高光", "val seamlessStack = mochiLight && position != SettingsCardPosition.SINGLE" in sg
      and "highlightAlpha = if (seamlessStack) 0f else 0.16f" in sg),
     ("关流光原样", "else 52.dp" in sg
-     and "MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)" in sg),
+     and ("MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)" in sg or "outlineVariant.copy(alpha = MochiDividerAlphaDark)" in sg)),
     ("折射内阴影保留", "refraction = position == SettingsCardPosition.SINGLE" in sg
      and "InnerShadow(radius = 14.dp" in sg and "lensShapeSupported" in sg),
     ("厚度不变", "thickness = 1.dp" in sg and "thickness = 1.dp" in th),
@@ -5752,27 +5769,552 @@ print("[62v41] all checks ok")
 PY62V41
 echo "[62v41] done"
 
+# === 62 v42 (2026-12-16 用户同意批1单源：透明度接流光/图标色表/玻璃分纯黑/常量统一) ===
+# 审计 P0：透明度滑杆管不到流光卡（alpha 写死）。映射同主体 containerAlphaScale
+# 口径 scale=2-2t，默认 t=0.5 时 scale=1，卡 0.58/0.48、弹窗 0.82/0.88 逐值不变；
+# t->0 更实（卡封顶0.95/弹窗1）、t->1 更透（卡下限0.15/弹窗下限0.55保文字对比）。
+# 拖动实时预览（内存态不落盘，松手才 KV 落盘，同原 finished 口径）。
+# 深色蓝 60A5FA 五处重复收 MochiBlueDark，图标语义色收 MochiIconPair 色表（值不变）；
+# 玻璃规格 MochiGlassSpec 分浅/深/纯黑三档（浅深逐值不变，纯黑压描边/高光/彩影/
+# 内阴影/增饱和/卡alpha，弹窗alpha保0.88）；luminance 阈值/描边宽/分割线alpha 常量统一，
+# 玻璃描边宽统一 1dp（原顶卡1/拼合外框1，MochiSurface/底sheet/首页胶囊0.5->1）。
+python3 - <<'PY62V42'
+import pathlib, re, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+SG = "ui/components/SettingsGroup.kt"
+PAIRS = [
+    # ---- 单源规格区：替换 v27 常量段 ----
+    (SG, """// [62v27] 流光玻璃规格单源：卡alpha/白描边/弹窗alpha/圆角/配置蓝只此一处，
+// 各页改调这里，数值与 v26 逐值相同（弹窗深色 alpha 除外，见下对比修复）。
+val MochiRadius = 24.dp
+val MochiShape = RoundedCornerShape(MochiRadius)
+val MochiBlue = Color(0xFF2563EB)
+
+@Composable
+fun mochiIsLight(): Boolean =
+    MaterialTheme.colorScheme.background.luminance() > 0.5f
+
+fun mochiCardAlpha(light: Boolean): Float = if (light) 0.58f else 0.48f
+
+fun mochiBorderColor(light: Boolean): Color =
+    Color.White.copy(alpha = if (light) 0.75f else 0.30f)
+
+// [62v27] 深色弹窗 alpha 0.78->0.88：副文本对比约3.4:1抬到可读，浅色不变
+fun mochiDialogAlpha(light: Boolean): Float = if (light) 0.82f else 0.88f
+""",
+     """// [62v27][62v42] 流光玻璃规格单源：卡/弹窗alpha、白描边、圆角、图标色表、
+// 深浅阈值、描边宽只此一处，各页改调这里。浅/深两档数值与 v41 逐值相同，
+// 纯黑单独一档；透明度滑杆经 mochiTranslucencyScale 接入，默认 0.5 不变。
+val MochiRadius = 24.dp
+val MochiShape = RoundedCornerShape(MochiRadius)
+val MochiBlue = Color(0xFF2563EB)
+val MochiBlueDark = Color(0xFF60A5FA) // [62v42] 深色蓝单源，原五处重复收一处
+
+// [62v42] 图标语义色表：深浅成对只此一处，色值与 v41 逐值相同不改观感
+data class MochiIconPair(val light: Color, val dark: Color) {
+    fun resolve(light: Boolean): Color = if (light) this.light else dark
+}
+
+val MochiIconBlue = MochiIconPair(MochiBlue, MochiBlueDark) // 配置/一起看/启动/关于/进度环
+val MochiIconTheme = MochiIconPair(Color(0xFFC026D3), Color(0xFFE879F9)) // 主题粉紫
+val MochiIconPlay = MochiIconPair(Color(0xFFDC2626), Color(0xFFF87171)) // 播放/清除红
+val MochiIconPreference = MochiIconPair(Color(0xFF16A34A), Color(0xFF4ADE80)) // 偏好绿
+val MochiIconReceive = MochiIconPair(Color(0xFF0891B2), Color(0xFF22D3EE)) // 接收青
+val MochiIconSend = MochiIconPair(Color(0xFF7C3AED), Color(0xFFA78BFA)) // 发送紫
+val MochiIconHistory = MochiIconPair(Color(0xFFD97706), Color(0xFFFBBF24)) // 历史琥珀
+val MochiIconDoh = MochiIconPair(Color(0xFF0D9488), Color(0xFF2DD4BF)) // DOH 青绿
+val MochiIconGithubBlock = Color(0xFF374151) // GitHub 图标块底，深浅同值
+
+const val MochiLightLuminanceThreshold = 0.5f // [62v42] 深浅判定阈值单源
+
+fun mochiIsLightBackground(background: Color): Boolean =
+    background.luminance() > MochiLightLuminanceThreshold
+
+@Composable
+fun mochiIsLight(): Boolean =
+    mochiIsLightBackground(MaterialTheme.colorScheme.background)
+
+val MochiBorderWidth = 1.dp // [62v42] 玻璃描边宽单源（原 0.5/1 两套统一）
+const val MochiDividerAlphaLight = 0.4f // [62v42] 分割线 alpha 单源
+const val MochiDividerAlphaDark = 0.6f
+const val MochiOffBorderAlpha = 0.45f // 关流光卡描边 alpha
+
+// [62v42] 玻璃规格三档：浅/深逐值同 v41，纯黑压白边/高光/彩影/内阴影/增饱和，
+// 卡更透让纯黑底透出、弹窗 alpha 保 0.88 不牺牲文字对比
+data class MochiGlassSpec(
+    val cardAlpha: Float,
+    val borderAlpha: Float,
+    val highlightAlpha: Float,
+    val shadowAlpha: Float,
+    val innerShadowAlpha: Float,
+    val brightness: Float,
+    val saturation: Float,
+    val glowPeak: Float,
+)
+
+fun mochiGlassSpec(light: Boolean, pureBlack: Boolean): MochiGlassSpec {
+    val glowPeak = when {
+        light -> 0.50f
+        pureBlack -> 0.32f
+        else -> 0.55f
+    }
+    return when {
+        pureBlack && !light -> MochiGlassSpec(
+            cardAlpha = 0.42f, borderAlpha = 0.22f, highlightAlpha = 0.10f,
+            shadowAlpha = 0.10f, innerShadowAlpha = 0.30f,
+            brightness = 0.03f, saturation = 1.25f, glowPeak = glowPeak,
+        )
+        light -> MochiGlassSpec(
+            cardAlpha = 0.58f, borderAlpha = 0.75f, highlightAlpha = 0.16f,
+            shadowAlpha = 0.20f, innerShadowAlpha = 0.45f,
+            brightness = 0.06f, saturation = 1.45f, glowPeak = glowPeak,
+        )
+        else -> MochiGlassSpec(
+            cardAlpha = 0.48f, borderAlpha = 0.30f, highlightAlpha = 0.16f,
+            shadowAlpha = 0.20f, innerShadowAlpha = 0.45f,
+            brightness = 0.06f, saturation = 1.45f, glowPeak = glowPeak,
+        )
+    }
+}
+
+@Composable
+fun mochiGlassSpec(): MochiGlassSpec {
+    val light = mochiIsLight()
+    return mochiGlassSpec(light, !light && AppThemeState.config.pureBlack)
+}
+
+// [62v42] 透明度滑杆接流光：同主体 containerAlphaScale 口径 scale=2-2t，
+// 默认 t=0.5 时 scale=1 逐值不变；t 越小越实、越大越透，上下限保对比
+fun mochiTranslucencyScale(
+    translucency: Float = LiquidGlassState.config.translucency,
+): Float = 2f - translucency.coerceIn(0f, 1f) * 2f
+
+fun mochiCardAlpha(light: Boolean): Float {
+    val pureBlack = !light && AppThemeState.config.pureBlack
+    return (mochiGlassSpec(light, pureBlack).cardAlpha * mochiTranslucencyScale())
+        .coerceIn(0.15f, 0.95f) // [62v42] 下限防卡面全透字压柔光、上限防全实丢玻璃
+}
+
+fun mochiBorderColor(light: Boolean): Color =
+    Color.White.copy(
+        alpha = mochiGlassSpec(light, !light && AppThemeState.config.pureBlack).borderAlpha,
+    )
+
+// [62v27] 深色弹窗 alpha 0.78->0.88 保对比；[62v42] 同乘透明度 scale，
+// 下限 0.55 保副文本可读（纯黑同深色 0.88 基准）
+fun mochiDialogAlpha(light: Boolean): Float =
+    ((if (light) 0.82f else 0.88f) * mochiTranslucencyScale()).coerceIn(0.55f, 1f)
+""", "spec section", 1),
+    # ---- luminance 内联收单源 ----
+    (SG, "    if (MaterialTheme.colorScheme.background.luminance() > 0.5f) {\n",
+     "    if (mochiIsLight()) { // [62v42] 深浅单源\n", "card color light", 1),
+    (SG, "    val mochiLight = scheme.background.luminance() > 0.5f\n",
+     "    val mochiLight = mochiIsLightBackground(scheme.background) // [62v42] 深浅单源\n", "glow light", 1),
+    (SG, "    val mochiLight = MaterialTheme.colorScheme.background.luminance() > 0.5f\n",
+     "    val mochiLight = mochiIsLight() // [62v42] 深浅单源\n", "sg light x6", 6),
+    (SG, "                        val light = mochiRow || MaterialTheme.colorScheme.background.luminance() > 0.5f // [62v25] iOS风图标块白字形须饱和底，深浅都取浅色套；关时仍按背景深浅染线条\n",
+     "                        val light = mochiRow || mochiIsLight() // [62v25][62v42] iOS风图标块白字形须饱和底，深浅都取浅色套；关时仍按背景深浅染线条\n", "icon light", 1),
+    # ---- 柔光峰值走规格 ----
+    (SG, """                    val peak = when {
+                        mochiLight -> 0.50f
+                        pureBlack -> 0.32f
+                        else -> 0.55f
+                    } * peakScale
+""",
+     "                    val peak = mochiGlassSpec(mochiLight, pureBlack).glowPeak * peakScale // [62v42] 峰值走规格三档\n", "glow peak", 1),
+    # ---- mochiGlass 规格接入 ----
+    (SG, "    val shadowColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f) // [62v27] 柔影跟主题\n",
+     """    val spec = mochiGlassSpec() // [62v42] 玻璃规格三档单源
+    // [62v42] 高光按规格缩放：默认档 0.16 不变，纯黑压到 0.10，弹窗压高光同比例
+    val effectiveHighlightAlpha = highlightAlpha * (spec.highlightAlpha / 0.16f)
+    val shadowColor = MaterialTheme.colorScheme.primary.copy(alpha = spec.shadowAlpha) // [62v27][62v42] 柔影跟主题+规格
+""", "glass spec", 1),
+    (SG, "colors = listOf(Color.White.copy(alpha = highlightAlpha), Color.Transparent),",
+     "colors = listOf(Color.White.copy(alpha = effectiveHighlightAlpha), Color.Transparent),", "glass highlight use", 2),
+    (SG, "            colorControls(brightness = 0.06f, contrast = 1f, saturation = 1.45f) // [62v17] 照图提亮增饱和\n",
+     "            colorControls(brightness = spec.brightness, contrast = 1f, saturation = spec.saturation) // [62v17][62v42] 提亮增饱和走规格\n", "glass color controls", 1),
+    (SG, "            InnerShadow(radius = 14.dp, alpha = if (refraction) 0.45f else 0f) // [62v36][62v38] 只跟refraction不跟形状\n",
+     "            InnerShadow(radius = 14.dp, alpha = if (refraction) spec.innerShadowAlpha else 0f) // [62v36][62v38][62v42] 只跟refraction不跟形状，量走规格\n", "glass inner shadow", 1),
+    # ---- 描边宽统一 ----
+    (SG, """                .border(
+                    0.5.dp,
+                    mochiBorderColor(mochiLight), // [62v27] 单源
+                    shape,
+                ),
+""",
+     """                .border(
+                    MochiBorderWidth, // [62v42] 描边宽单源
+                    mochiBorderColor(mochiLight), // [62v27] 单源
+                    shape,
+                ),
+""", "surface border width", 1),
+    (SG, "        BorderStroke(0.5.dp, mochiBorderColor(mochiLight)) // [62v27] 单源\n",
+     "        BorderStroke(MochiBorderWidth, mochiBorderColor(mochiLight)) // [62v27][62v42] 单源\n", "card border width", 1),
+    (SG, "        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))\n",
+     "        BorderStroke(MochiBorderWidth, MaterialTheme.colorScheme.outlineVariant.copy(alpha = MochiOffBorderAlpha)) // [62v42] 常量单源\n", "off border", 1),
+    (SG, "        val s = 0.5.dp.toPx()\n",
+     "        val s = (MochiBorderWidth / 2).toPx() // [62v42] 描边宽单源半宽内缩\n", "border inset", 1),
+    (SG, "        val stroke = Stroke(width = 1.dp.toPx())\n",
+     "        val stroke = Stroke(width = MochiBorderWidth.toPx()) // [62v42] 描边宽单源\n", "border stroke", 1),
+    (SG, "strokeWidth = 1.dp.toPx())",
+     "strokeWidth = MochiBorderWidth.toPx()) // [62v42] 描边宽单源", "border lines", 2),
+    # ---- 分割线 alpha 常量 ----
+    (SG, "                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (mochiLight) 0.4f else 0.6f) // [62v34][62v40] 深浅都走主题token不写死\n",
+     "                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (mochiLight) MochiDividerAlphaLight else MochiDividerAlphaDark) // [62v34][62v40][62v42] 深浅都走主题token，alpha单源\n", "divider alpha", 1),
+    (SG, "                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)\n",
+     "                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = MochiDividerAlphaDark) // [62v42] alpha单源\n", "divider alpha off", 1),
+    # ---- 图标色表 ----
+    (SG, """                        R.drawable.ic_settings_api -> if (light) MochiBlue else Color(0xFF60A5FA) // 配置蓝
+                        R.drawable.ic_settings_theme -> if (light) Color(0xFFC026D3) else Color(0xFFE879F9) // 主题粉紫
+                        R.drawable.ic_settings_play -> if (light) Color(0xFFDC2626) else Color(0xFFF87171) // 播放红
+                        R.drawable.ic_settings_preference -> if (light) Color(0xFF16A34A) else Color(0xFF4ADE80) // 偏好绿
+                        R.drawable.ic_settings_receive -> if (light) Color(0xFF0891B2) else Color(0xFF22D3EE) // 接收青
+                        R.drawable.ic_settings_send -> if (light) Color(0xFF7C3AED) else Color(0xFFA78BFA) // 发送紫
+                        R.drawable.ic_watch_room -> if (light) MochiBlue else Color(0xFF60A5FA) // 一起看蓝（微信朋友圈式）[62v6]
+                        R.drawable.ic_settings_start -> if (light) MochiBlue else Color(0xFF60A5FA) // 启动蓝
+                        R.drawable.ic_settings_history -> if (light) Color(0xFFD97706) else Color(0xFFFBBF24) // 历史琥珀
+                        R.drawable.ic_delete -> if (light) Color(0xFFDC2626) else Color(0xFFF87171) // 清除红
+                        R.drawable.ic_settings_doh -> if (light) Color(0xFF0D9488) else Color(0xFF2DD4BF) // DOH 青绿
+                        R.drawable.ic_settings_about -> if (light) MochiBlue else Color(0xFF60A5FA) // 关于蓝
+""",
+     """                        R.drawable.ic_settings_api -> MochiIconBlue.resolve(light) // [62v42] 色表
+                        R.drawable.ic_settings_theme -> MochiIconTheme.resolve(light)
+                        R.drawable.ic_settings_play -> MochiIconPlay.resolve(light)
+                        R.drawable.ic_settings_preference -> MochiIconPreference.resolve(light)
+                        R.drawable.ic_settings_receive -> MochiIconReceive.resolve(light)
+                        R.drawable.ic_settings_send -> MochiIconSend.resolve(light)
+                        R.drawable.ic_watch_room -> MochiIconBlue.resolve(light) // 一起看蓝（微信朋友圈式）[62v6]
+                        R.drawable.ic_settings_start -> MochiIconBlue.resolve(light)
+                        R.drawable.ic_settings_history -> MochiIconHistory.resolve(light)
+                        R.drawable.ic_delete -> MochiIconPlay.resolve(light)
+                        R.drawable.ic_settings_doh -> MochiIconDoh.resolve(light)
+                        R.drawable.ic_settings_about -> MochiIconBlue.resolve(light)
+""", "icon table", 1),
+    (SG, "                                Color(0xFF374151)\n",
+     "                                MochiIconGithubBlock // [62v42] 色表\n", "github block", 1),
+    # ---- 底 sheet ----
+    ("ui/components/BottomSheet.kt", "import com.github.avbox.osc.ui.theme.ContinuousSheetTop\n",
+     "import com.github.avbox.osc.ui.theme.ContinuousSheetTop\nimport com.github.avbox.osc.ui.components.mochiIsLight // [62v42] 深浅单源\nimport com.github.avbox.osc.ui.components.MochiBorderWidth // [62v42] 描边宽单源\n", "BS imports", 1),
+    ("ui/components/BottomSheet.kt", "import androidx.compose.ui.graphics.luminance // [62v22] 弹窗玻璃深浅\n",
+     "", "BS luminance import", 1),
+    ("ui/components/BottomSheet.kt", "    val mochiLight = MaterialTheme.colorScheme.background.luminance() > 0.5f\n",
+     "    val mochiLight = mochiIsLight() // [62v42] 深浅单源\n", "BS light", 1),
+    ("ui/components/BottomSheet.kt", """                                .border(
+                                    0.5.dp,
+                                    mochiBorderColor(mochiLight), // [62v27] 单源
+                                    sheetShape,
+                                )
+""",
+     """                                .border(
+                                    MochiBorderWidth, // [62v42] 描边宽单源
+                                    mochiBorderColor(mochiLight), // [62v27] 单源
+                                    sheetShape,
+                                )
+""", "BS border width", 1),
+    # ---- 顶卡 ----
+    ("ui/page/SettingsAppInfoCard.kt", "import com.github.avbox.osc.ui.components.mochiDialogShape // [62v25]\n",
+     "import com.github.avbox.osc.ui.components.mochiDialogShape // [62v25]\nimport com.github.avbox.osc.ui.components.MochiIconBlue // [62v42] 色表\nimport com.github.avbox.osc.ui.components.MochiBorderWidth // [62v42] 描边宽单源\nimport com.github.avbox.osc.ui.components.mochiIsLightBackground // [62v42] 深浅单源\n", "AI imports", 1),
+    ("ui/page/SettingsAppInfoCard.kt", "import com.github.avbox.osc.ui.components.MochiBlue // [62v27] 单源\n",
+     "", "AI MochiBlue import", 1),
+    ("ui/page/SettingsAppInfoCard.kt", "import androidx.compose.ui.graphics.luminance // [62v5]\n",
+     "", "AI luminance import", 1),
+    ("ui/page/SettingsAppInfoCard.kt", "    val mochiLight = scheme.background.luminance() > 0.5f\n",
+     "    val mochiLight = mochiIsLightBackground(scheme.background) // [62v42] 深浅单源\n", "AI light", 1),
+    ("ui/page/SettingsAppInfoCard.kt", "    val ringColor = if (scheme.background.luminance() > 0.5f) MochiBlue else Color(0xFF60A5FA) // [62v5][62v27] 单源蓝\n",
+     "    val ringColor = MochiIconBlue.resolve(mochiLight) // [62v5][62v27][62v42] 色表蓝\n", "AI ring", 1),
+    ("ui/page/SettingsAppInfoCard.kt", ".border(1.dp, plateBorderColor, ",
+     ".border(MochiBorderWidth, plateBorderColor, ", "AI plate border", 3),
+    # ---- 首页胶囊描边 ----
+    ("ui/page/HomePage.kt", "import com.github.avbox.osc.ui.components.mochiIsLight // [62v27] 单源深浅\n",
+     "import com.github.avbox.osc.ui.components.mochiIsLight // [62v27] 单源深浅\nimport com.github.avbox.osc.ui.components.MochiBorderWidth // [62v42] 描边宽单源\n", "Home import", 1),
+    ("ui/page/HomePage.kt", "                    Modifier.border(0.5.dp, mochiBorderColor(mochiIsLight()), capsuleShape)\n",
+     "                    Modifier.border(MochiBorderWidth, mochiBorderColor(mochiIsLight()), capsuleShape) // [62v42] 描边宽单源\n", "Home border width", 1),
+    # ---- 透明度实时预览 ----
+    ("ui/theme/LiquidGlassState.kt", """    var translucency: Float
+        get() = current.translucency
+        set(value) {
+            if (runCatching { KV.put(KVKeys.LIQUID_GLASS_TRANSLUCENCY, value) }.getOrDefault(false)) { // [62v27]
+                current = current.copy(translucency = value)
+            }
+        }
+""",
+     """    var translucency: Float
+        get() = current.translucency
+        set(value) {
+            if (runCatching { KV.put(KVKeys.LIQUID_GLASS_TRANSLUCENCY, value) }.getOrDefault(false)) { // [62v27]
+                current = current.copy(translucency = value)
+            }
+        }
+
+    // [62v42] 滑杆拖动实时预览：只改内存态让流光卡当场跟随，不落盘；
+    // 松手 onValueChangeFinished 走 translucency setter 落盘，口径不变
+    fun previewTranslucency(value: Float) {
+        current = current.copy(translucency = value.coerceIn(0f, 1f))
+    }
+""", "preview translucency", 1),
+    ("ui/page/ThemeSettingsPage.kt", "                        onValueChange = { translucencyValue = it },\n",
+     "                        onValueChange = { translucencyValue = it; LiquidGlassState.previewTranslucency(it) }, // [62v42] 拖动实时预览流光\n", "slider preview", 1),
+]
+for rel, old, new, label, expect in PAIRS:
+    p = BASE / rel
+    if not p.is_file():
+        print("[62v42] missing", p); sys.exit(1)
+    t = p.read_text(encoding="utf-8")
+    if (new and t.count(new) >= expect) or (not new and old not in t): # 删除类二跑认已删
+        print("[62v42]", label, "already"); continue
+    n = t.count(old)
+    if n != expect:
+        print(f"[62v42] {label} anchor count {n} != {expect}: {old[:70]!r}"); sys.exit(1)
+    p.write_text(t.replace(old, new), encoding="utf-8")
+    print("[62v42]", label, "ok x", expect)
+
+def read(rel):
+    return (BASE / rel).read_text(encoding="utf-8")
+
+sg = read(SG)
+# 映射数值自检（与 Kotlin 公式同算）：默认不变/两端封顶下限/单调
+def scale(t): return 2 - max(0.0, min(1.0, t)) * 2
+def card(base, t): return max(0.15, min(0.95, base * scale(t)))
+def dialog(base, t): return max(0.55, min(1.0, base * scale(t)))
+checks = [
+    ("默认卡alpha不变", card(0.58, 0.5) == 0.58 and card(0.48, 0.5) == 0.48),
+    ("默认弹窗alpha不变", dialog(0.82, 0.5) == 0.82 and dialog(0.88, 0.5) == 0.88),
+    ("t0更实封顶", card(0.58, 0) == 0.95 and dialog(0.82, 0) == 1.0),
+    ("t1更透下限", card(0.58, 1) == 0.15 and dialog(0.88, 1) == 0.55),
+    ("单调", card(0.58, 0.25) > card(0.58, 0.5) > card(0.58, 0.75)),
+    ("规格三档", "data class MochiGlassSpec" in sg and "pureBlack && !light" in sg
+     and "cardAlpha = 0.42f" in sg and "cardAlpha = 0.58f" in sg and "cardAlpha = 0.48f" in sg),
+    ("深色蓝单源", sg.count("0xFF60A5FA") == 1 and "val MochiBlueDark" in sg
+     and "0xFF60A5FA" not in read("ui/page/SettingsAppInfoCard.kt")),
+    ("图标色表", sg.count("MochiIconPair(") == 9 and sg.count(".resolve(light)") == 12
+     and "0xFF374151" not in sg.replace("val MochiIconGithubBlock = Color(0xFF374151)", "")),
+    ("luminance单源", sg.count("luminance() >") == 1
+     and "luminance() >" not in read("ui/components/BottomSheet.kt")
+     and "luminance() >" not in read("ui/page/SettingsAppInfoCard.kt")),
+    ("描边宽单源", "val MochiBorderWidth = 1.dp" in sg
+     and "border(\n                    0.5.dp" not in sg
+     and "0.5.dp,\n                                    mochiBorderColor" not in read("ui/components/BottomSheet.kt")
+     and "border(0.5.dp" not in read("ui/page/HomePage.kt")),
+    ("滑杆接流光", "fun mochiTranslucencyScale" in sg
+     and "mochiTranslucencyScale()" in sg
+     and "previewTranslucency" in read("ui/theme/LiquidGlassState.kt")
+     and "previewTranslucency(it)" in read("ui/page/ThemeSettingsPage.kt")),
+    ("KV落盘口径不变", read("ui/theme/LiquidGlassState.kt").count("runCatching { KV.put") == 7),
+    ("注释不吞逗号", not re.search(r"(?m)^.*// \[62v42\].*,$", sg)),
+]
+failed = [n for n, ok in checks if not ok]
+for n, ok in checks:
+    print("[62v42] check", n, "ok" if ok else "FAIL")
+if failed:
+    print("[62v42] FAILED", failed); sys.exit(1)
+print("[62v42] all checks ok")
+PY62V42
+echo "[62v42] done"
+
+
+# === 62 v43 (2026-12-16 UI写死审计批2对齐：统计/详情/sheet卡底统一+弹窗玻璃+卡内贴片玻璃化+胶囊/称号alpha单源+禁用alpha统一) ===
+# 只改调用点走现有单源（settingsCardColor/mochiCardAlpha/mochiDialogContainerColor/
+# mochiCardContainerColor/mochiCardBorder），不碰单源定义区（批1管透明度映射/玻璃规格）。
+# 关流光：卡底改走settingsCardColor（浅白卡/深bright同设置页）；弹窗迁移主体弹窗；
+# 详情卡/称号浮层/菜单影/贴片关时逐值原样。61不改：统计页由62在61后变换，单源归62一处。
+python3 - <<'PY62V43'
+import pathlib, re, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+SG = "ui/components/SettingsGroup.kt"
+BS = "ui/components/BottomSheet.kt"
+OM = "ui/components/OptionMenu.kt"
+WS = "ui/page/WatchStatsPage.kt"
+AI = "ui/page/SettingsAppInfoCard.kt"
+HOME = "ui/page/HomePage.kt"
+CFG = "ui/page/ConfigManagePage.kt"
+DET = "ui/DetailSections.kt"
+THEME = "ui/page/ThemeSettingsPage.kt"
+PAIRS = [
+    # ---- 弹窗底三套token统一：菜单底同弹窗surfaceContainerHigh（关时原surfaceContainer） ----
+    (SG, "        MaterialTheme.colorScheme.surfaceContainer.copy(\n            alpha = mochiDialogAlpha(mochiLight), // [62v27] 单源+深色对比\n        )",
+     "        MaterialTheme.colorScheme.surfaceContainerHigh.copy( // [62v43] 菜单底同弹窗token不再三套\n            alpha = mochiDialogAlpha(mochiLight), // [62v27] 单源+深色对比\n        )", "menu base token", 1),
+    # ---- 卡内贴片：滑杆值chip/输入框实色改玻璃（关时offAlpha=1逐值原样） ----
+    (SG, "                    color = MaterialTheme.colorScheme.surfaceVariant,\n                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,",
+     "                    color = mochiCardContainerColor(MaterialTheme.colorScheme.surfaceVariant, offAlpha = 1f), // [62v43] 滑杆值chip玻璃化\n                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,\n                    border = if (LiquidGlassState.iosStyleEnabled) mochiCardBorder() else null, // [62v43] 贴片白描边", "slider chip glass", 1),
+    (SG, "        Surface(\n            shape = TextFieldShape,\n            color = MaterialTheme.colorScheme.surfaceContainer,\n            modifier = Modifier.fillMaxWidth(),\n        ) {",
+     "        Surface(\n            shape = TextFieldShape,\n            color = mochiCardContainerColor(MaterialTheme.colorScheme.surfaceContainer, offAlpha = 1f), // [62v43] 输入框贴片玻璃化\n            border = if (LiquidGlassState.iosStyleEnabled) mochiCardBorder() else null, // [62v43] 贴片白描边\n            modifier = Modifier.fillMaxWidth(),\n        ) {", "textfield glass", 1),
+    # ---- 禁用alpha统一（同文字口径：流光0.55/关0.38）：行首图标/彩色图标块/字形/箭头/输入框图标 ----
+    (SG, "        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.38f),",
+     "        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy( // [62v43] 禁用alpha统一同文字\n            alpha = if (enabled) 1f else if (LiquidGlassState.iosStyleEnabled) 0.55f else 0.38f,\n        ),", "leading icon disabled alpha", 1),
+    (SG, "                        .background(\n                            if (iconRes == R.drawable.ic_settings_github) {\n                                Color(0xFF374151)\n                            } else {\n                                iconColor\n                            }\n                        ),",
+     "                        .background( // [62v43] 禁用图标块降alpha同文字0.55\n                            (if (iconRes == R.drawable.ic_settings_github) {\n                                Color(0xFF374151)\n                            } else {\n                                iconColor\n                            }).copy(alpha = if (enabled) 1f else 0.55f),\n                        ),", "icon block disabled alpha", 1),
+    (SG, "                        tint = Color.White,",
+     "                        tint = Color.White.copy(alpha = if (enabled) 1f else 0.55f), // [62v43] 禁用字形降alpha", "icon glyph disabled alpha", 1),
+    (SG, "                    tint = iconColor,",
+     "                    tint = iconColor.copy(alpha = if (enabled) 1f else 0.38f), // [62v43] 关流光禁用图标降alpha同文字", "icon line disabled alpha", 1),
+    (SG, "                tint = MaterialTheme.colorScheme.outline, // [62v1][62v7] 右小箭头二级页同",
+     "                tint = MaterialTheme.colorScheme.outline.copy( // [62v1][62v7] 右小箭头二级页同 [62v43] 禁用箭头降alpha\n                    alpha = if (enabled) 1f else if (LiquidGlassState.iosStyleEnabled) 0.55f else 0.38f,\n                ),", "chevron disabled alpha", 1),
+    (SG, "        tint = MaterialTheme.colorScheme.onSurfaceVariant,\n        modifier = Modifier\n            .clip(RoundedCornerShape(50))",
+     "        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy( // [62v43] 禁用输入框图标降alpha同文字\n            alpha = if (enabled) 1f else if (LiquidGlassState.iosStyleEnabled) 0.55f else 0.38f,\n        ),\n        modifier = Modifier\n            .clip(RoundedCornerShape(50))", "textfield icon disabled alpha", 1),
+    # ---- sheet内卡卡底统一 + SheetSurface弹窗/sheet底单源（不随调用方token） ----
+    (BS, "                    color = MaterialTheme.colorScheme.surfaceBright,",
+     "                    color = settingsCardColor(), // [62v43] sheet内卡同设置卡底（浅白卡/深bright）", "option sheet card color", 1),
+    (BS, "                                    sheetColor.copy(alpha = mochiDialogAlpha(mochiLight)), // [62v27] 单源",
+     "                                    mochiDialogContainerColor(), // [62v43] 弹窗/sheet底统一单源，不随调用方token三套", "sheet surface dialog color", 1),
+    # ---- OptionMenu：流光开去黑影 + 内卡同设置卡底 ----
+    (OM, "import com.github.avbox.osc.ui.theme.ContinuousMenuItem\n",
+     "import com.github.avbox.osc.ui.theme.ContinuousMenuItem\nimport com.github.avbox.osc.ui.theme.LiquidGlassState // [62v43] 流光开菜单去黑影\n", "menu glass import", 1),
+    (OM, "        shadowElevation = 4.dp,",
+     "        shadowElevation = if (LiquidGlassState.iosStyleEnabled) 0.dp else 4.dp, // [62v43] 流光开去黑影，关时原4dp", "menu shadow", 1),
+    (OM, "        color = mochiCardContainerColor(MaterialTheme.colorScheme.surfaceBright, offAlpha = 1f), // [62v25] 菜单内卡同玻璃化",
+     "        color = mochiCardContainerColor(settingsCardColor(), offAlpha = 1f), // [62v25][62v43] 菜单内卡同设置卡底玻璃化", "menu card color", 1),
+    # ---- 统计页：五处卡底统一 + 两弹窗迁主体弹窗 + 称号浮层弹窗玻璃 ----
+    (WS, "import com.github.avbox.osc.ui.components.AppTopBarScaffold\n",
+     "import com.github.avbox.osc.ui.components.AVBoxAlertDialog // [62v43] 称号/源弹窗走主体弹窗玻璃\nimport com.github.avbox.osc.ui.components.AppTopBarScaffold\nimport com.github.avbox.osc.ui.components.settingsCardColor // [62v43] 统计卡底单源\n", "stats imports", 1),
+    (WS, "            color = MaterialTheme.colorScheme.surface,\n",
+     "            color = settingsCardColor(), // [62v43] 统计卡底同设置单源\n", "stats card color x3", 3),
+    (WS, "        color = MaterialTheme.colorScheme.surface,\n",
+     "        color = settingsCardColor(), // [62v43] 统计小卡底同设置单源\n", "stats statcard color", 1),
+    (WS, "                        MaterialTheme.colorScheme.surface\n",
+     "                        settingsCardColor() // [62v43] 未选周期chip同设置卡底\n", "stats chip color", 1),
+    (WS, "        AlertDialog(\n",
+     "        AVBoxAlertDialog( // [62v43] 走SheetSurface玻璃高光描边，不再直用material弹窗\n", "stats dialog migrate x2", 2),
+    (WS, "            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),\n            shadowElevation = 12.dp,",
+     "            color = if (LiquidGlassState.iosStyleEnabled) {\n                mochiDialogContainerColor() // [62v43] 称号浮层同弹窗玻璃单源，不再alpha0.55写死\n            } else {\n                MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)\n            },\n            shadowElevation = if (LiquidGlassState.iosStyleEnabled) 0.dp else 12.dp, // [62v43] 流光开去黑影，关时原12dp", "title overlay glass", 1),
+    # ---- 头像弹窗迁主体弹窗 ----
+    (AI, "import com.github.avbox.osc.ui.components.settingsCardColor // [62v9] 卡色单源\n",
+     "import com.github.avbox.osc.ui.components.settingsCardColor // [62v9] 卡色单源\nimport com.github.avbox.osc.ui.components.AVBoxAlertDialog // [62v43] 头像弹窗走主体弹窗玻璃\n", "avatar dialog import", 1),
+    (AI, "        AlertDialog(\n            onDismissRequest = { showAvatarDialog = false },",
+     "        AVBoxAlertDialog( // [62v43] 走SheetSurface玻璃高光描边，不再直用material弹窗\n            onDismissRequest = { showAvatarDialog = false },", "avatar dialog migrate", 1),
+    # ---- 首页：sheet内卡卡底统一 + 胶囊底/alpha单源 ----
+    (HOME, "import com.github.avbox.osc.ui.components.mochiIsLight // [62v27] 单源深浅\n",
+     "import com.github.avbox.osc.ui.components.mochiIsLight // [62v27] 单源深浅\nimport com.github.avbox.osc.ui.components.mochiCardAlpha // [62v43] 胶囊alpha单源\nimport com.github.avbox.osc.ui.components.settingsCardColor // [62v43] sheet内卡/胶囊底单源\n", "home imports", 1),
+    (HOME, "                        modifier = Modifier.padding(bottom = if (index == filtered.lastIndex) 0.dp else 2.dp),\n                        color = MaterialTheme.colorScheme.surfaceBright,",
+     "                        modifier = Modifier.padding(bottom = if (index == filtered.lastIndex) 0.dp else 2.dp),\n                        color = settingsCardColor(), // [62v43] sheet内卡同设置卡底", "home sheet card color", 1),
+    (HOME, "                            position = SettingsCardPosition.SINGLE,\n                            color = MaterialTheme.colorScheme.surfaceBright,",
+     "                            position = SettingsCardPosition.SINGLE,\n                            color = settingsCardColor(), // [62v43] sheet内卡同设置卡底", "home sheet manage card color", 1),
+    (HOME, "                    (containerColor ?: MaterialTheme.colorScheme.surface)\n                        .copy(alpha = 0.55f)",
+     "                    (containerColor ?: settingsCardColor())\n                        .copy(alpha = mochiCardAlpha(mochiIsLight())) // [62v43] 胶囊底同设置卡、alpha走单源不再0.55写死", "home capsule alpha", 1),
+    # ---- 配置管理：分段钮/sheet内卡/文件圆卡底统一 ----
+    (CFG, "import com.github.avbox.osc.ui.components.glassSurface\n",
+     "import com.github.avbox.osc.ui.components.glassSurface\nimport com.github.avbox.osc.ui.components.settingsCardColor // [62v43] 分段钮/sheet内卡/文件圆底单源\n", "config import", 1),
+    (CFG, "                containerColor = mochiCardContainerColor(MaterialTheme.colorScheme.surfaceBright, offAlpha = 1f), // [62v22] 分段钮玻璃色",
+     "                containerColor = mochiCardContainerColor(settingsCardColor(), offAlpha = 1f), // [62v22][62v43] 分段钮同设置卡底玻璃色", "config segment color", 1),
+    (CFG, "                    color = MaterialTheme.colorScheme.surfaceBright,",
+     "                    color = settingsCardColor(), // [62v43] sheet内卡同设置卡底", "config sheet card color", 1),
+    (CFG, "                        .glassSurface(CircleShape, MaterialTheme.colorScheme.surfaceBright)",
+     "                        .glassSurface(CircleShape, settingsCardColor()) // [62v43] 文件圆贴片同设置卡底", "config file circle color", 1),
+    # ---- 详情卡底统一（流光开深色bright不再lowest反向；关时原lowest 0.5逐值） ----
+    (DET, "import com.github.avbox.osc.ui.theme.LiquidGlassState // [62v27] 流光玻璃开关\n",
+     "import com.github.avbox.osc.ui.theme.LiquidGlassState // [62v27] 流光玻璃开关\nimport com.github.avbox.osc.ui.components.settingsCardColor // [62v43] 详情卡底单源\n", "detail import", 1),
+    (DET, "internal fun detailCardColor(): Color =\n    MaterialTheme.colorScheme.surfaceContainerLowest.copy(\n        // [62v27] 流光开卡alpha对齐设置页规格，关时原0.5逐值不变\n        alpha = if (LiquidGlassState.iosStyleEnabled) {\n            mochiCardAlpha(mochiIsLight())\n        } else {\n            DetailCardAlpha\n        },\n    )",
+     "internal fun detailCardColor(): Color =\n    if (LiquidGlassState.iosStyleEnabled) {\n        // [62v43] 流光开详情卡底同设置单源（深色bright不再lowest反向），alpha走单源\n        settingsCardColor().copy(alpha = mochiCardAlpha(mochiIsLight()))\n    } else {\n        MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = DetailCardAlpha)\n    }", "detail card color", 1),
+    # ---- 主题页：禁用alpha统一 + 滑杆值chip/加号复位圆贴片玻璃化 ----
+    (THEME, "import com.github.avbox.osc.ui.components.mochiIsLight // [62v34] 主题模式深色分割线同我的页\n",
+     "import com.github.avbox.osc.ui.components.mochiIsLight // [62v34] 主题模式深色分割线同我的页\nimport com.github.avbox.osc.ui.components.mochiCardBorder // [62v43] 贴片白描边\nimport com.github.avbox.osc.ui.components.mochiCardContainerColor // [62v43] 贴片玻璃化\n", "theme imports", 1),
+    (THEME, "private const val DisabledAlpha = 0.45f",
+     "private const val DisabledAlpha = 0.38f // [62v43] 禁用alpha统一同文字（关0.38/流光0.55）", "theme disabled alpha const", 1),
+    (THEME, "                    } else if (LiquidGlassState.iosStyleEnabled) {\n                        0.60f\n                    } else {",
+     "                    } else if (LiquidGlassState.iosStyleEnabled) {\n                        0.55f // [62v43] 禁用alpha统一同文字\n                    } else {", "theme dropdown disabled alpha", 1),
+    (THEME, "            Surface(\n                shape = RoundedCornerShape(8.dp),\n                color = MaterialTheme.colorScheme.surfaceVariant,\n                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,\n            ) {",
+     "            Surface(\n                shape = RoundedCornerShape(8.dp),\n                color = mochiCardContainerColor(MaterialTheme.colorScheme.surfaceVariant, offAlpha = 1f), // [62v43] 滑杆值chip玻璃化\n                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,\n                border = if (LiquidGlassState.iosStyleEnabled) mochiCardBorder() else null, // [62v43] 贴片白描边\n            ) {", "theme slider chip glass", 1),
+    (THEME, ".background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),",
+     ".background(mochiCardContainerColor(MaterialTheme.colorScheme.surfaceVariant, offAlpha = 1f), CircleShape), // [62v43] 加号/复位圆贴片玻璃化", "theme seed circles glass x2", 2),
+]
+# 删行类：弹窗迁移后 containerColor/shape 参数与死 import（AVBox弹窗不收这两参，底/形走SheetSurface单源）
+REMOVALS = [
+    (BS, "import com.github.avbox.osc.ui.components.mochiDialogAlpha // [62v27] 单源\n", "sheet dead alpha import", 1),
+    (WS, "import androidx.compose.material3.AlertDialog\n", "stats dead material dialog import", 1),
+    (WS, "import com.github.avbox.osc.ui.components.mochiDialogShape // [62v22]\n", "stats dead dialog shape import", 1),
+    (WS, "            containerColor = mochiDialogContainerColor(), // [62v22] 弹窗玻璃色\n            shape = mochiDialogShape(), // [62v22] 弹窗圆角\n", "stats dialog params x2", 2),
+    (AI, "import androidx.compose.material3.AlertDialog\n", "avatar dead material dialog import", 1),
+    (AI, "import com.github.avbox.osc.ui.components.mochiDialogContainerColor // [62v25] 头像弹窗玻璃\n", "avatar dead dialog color import", 1),
+    (AI, "import com.github.avbox.osc.ui.components.mochiDialogShape // [62v25]\n", "avatar dead dialog shape import", 1),
+    (AI, "            containerColor = mochiDialogContainerColor(), // [62v25] 头像弹窗玻璃色\n            shape = mochiDialogShape(), // [62v25] 头像弹窗圆角\n", "avatar dialog params", 1),
+]
+for rel, old, new, label, expect in PAIRS:
+    p = BASE / rel
+    if not p.is_file():
+        print("[62v43] missing", p); sys.exit(1)
+    t = p.read_text(encoding="utf-8")
+    if t.count(new) >= expect:
+        print("[62v43]", label, "already"); continue
+    n = t.count(old)
+    if n != expect:
+        print(f"[62v43] {label} anchor count {n} != {expect}: {old[:70]!r}"); sys.exit(1)
+    p.write_text(t.replace(old, new, expect), encoding="utf-8")
+    print("[62v43]", label, "ok x", expect)
+for rel, old, label, expect in REMOVALS:
+    p = BASE / rel
+    if not p.is_file():
+        print("[62v43] missing", p); sys.exit(1)
+    t = p.read_text(encoding="utf-8")
+    n = t.count(old)
+    if n == 0 and "[62v43]" in t:
+        print("[62v43]", label, "already"); continue
+    if n != expect:
+        print(f"[62v43] {label} anchor count {n} != {expect}: {old[:70]!r}"); sys.exit(1)
+    p.write_text(t.replace(old, "", expect), encoding="utf-8")
+    print("[62v43]", label, "ok x", expect)
+
+def read(rel):
+    return (BASE / rel).read_text(encoding="utf-8")
+sg, bs, om, ws, ai, home, cfg, det, theme = (read(r) for r in (SG, BS, OM, WS, AI, HOME, CFG, DET, THEME))
+checks = [
+    ("统计五处卡底单源", ws.count("settingsCardColor()") >= 5 and "colorScheme.surface," not in ws),
+    ("详情卡底单源", "settingsCardColor().copy(alpha = mochiCardAlpha(mochiIsLight()))" in det
+     and "surfaceContainerLowest.copy(alpha = DetailCardAlpha)" in det),
+    ("sheet内卡单源", "color = settingsCardColor(), // [62v43] sheet内卡" in bs
+     and home.count("color = settingsCardColor(), // [62v43] sheet内卡") == 2
+     and "color = settingsCardColor(), // [62v43] sheet内卡" in cfg),
+    ("弹窗底单源", "mochiDialogContainerColor(), // [62v43] 弹窗/sheet底统一单源" in bs
+     and "surfaceContainerHigh.copy( // [62v43] 菜单底" in sg),
+    ("头像称号弹窗迁移", ws.count("AVBoxAlertDialog(") == 2 and ai.count("AVBoxAlertDialog(") == 1
+     and not re.search(r"(?m)^[ ]*AlertDialog\(", ws + ai)
+     and "mochiDialogShape" not in ws + ai),
+    ("菜单去黑影内卡单源", "shadowElevation = if (LiquidGlassState.iosStyleEnabled) 0.dp else 4.dp" in om
+     and "mochiCardContainerColor(settingsCardColor(), offAlpha = 1f)" in om),
+    ("贴片玻璃化", sg.count("mochiCardContainerColor(MaterialTheme.colorScheme.surface") == 2
+     and theme.count("mochiCardContainerColor(MaterialTheme.colorScheme.surfaceVariant, offAlpha = 1f)") == 3
+     and "glassSurface(CircleShape, settingsCardColor())" in cfg
+     and "mochiCardContainerColor(settingsCardColor(), offAlpha = 1f)" in cfg),
+    ("胶囊称号alpha单源", ".copy(alpha = mochiCardAlpha(mochiIsLight())) // [62v43] 胶囊" in home
+     and "mochiDialogContainerColor() // [62v43] 称号浮层" in ws
+     and "shadowElevation = if (LiquidGlassState.iosStyleEnabled) 0.dp else 12.dp" in ws),
+    ("禁用alpha统一", sg.count("if (enabled) 1f else if (LiquidGlassState.iosStyleEnabled) 0.55f else 0.38f") == 3
+     and "copy(alpha = if (enabled) 1f else 0.55f)" in sg
+     and "iconColor.copy(alpha = if (enabled) 1f else 0.38f)" in sg
+     and "DisabledAlpha = 0.38f" in theme and "0.60f" not in theme),
+    ("关时原样锚", "else 4.dp" in om and "else 12.dp" in ws
+     and "surface.copy(alpha = 0.55f)" in ws and "offAlpha = 1f" in sg),
+    ("注释不吞逗号", not any(re.search(r"(?m)^.*// \[62v43\].*,$", s)
+     for s in (sg, bs, om, ws, ai, home, cfg, det, theme))),
+]
+failed = [n for n, ok in checks if not ok]
+for n, ok in checks:
+    print("[62v43] check", n, "ok" if ok else "FAIL")
+if failed:
+    print("[62v43] FAILED", failed); sys.exit(1)
+print("[62v43] all checks ok")
+PY62V43
+echo "[62v43] done"
+
 # === 62 v25 全覆盖断言：任一关键文件缺包裹/函数即大声失败，禁静默缺页 ===
 python3 - <<'PY62V25CHECK'
 import pathlib, re, sys
 BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
 EXPECT = {
-    'ui/components/SettingsGroup.kt': ['fun MochiGlowBackdrop(', 'fun Modifier.mochiGlass(', 'fun MochiSurface(', 'fun mochiDialogContainerColor(', 'fun mochiMenuContainerColor(', 'fun settingsCardColor()', 'val LocalMochiBackdrop', 'blur(blurPx)', 'mochiBlurDp', '[62v30] 分割线满宽', '[62v34] 浅色细线', '[62v35]', 'seamlessStack', '[62v36]', '[62v37]', '[62v38]', '[62v39]', '[62v40]', 'lensShapeSupported', 'lens(refractionPx', 'InnerShadow(radius = 14.dp', 'refraction = position == SettingsCardPosition.SINGLE', '(color ?: settingsCardColor()).copy('],
-    'ui/components/BottomSheet.kt': ['val mochi = LiquidGlassState.iosStyleEnabled', '.mochiGlass(', '[62v22]'],
-    'ui/components/OptionMenu.kt': ['mochiMenuContainerColor()', 'mochiCardContainerColor(MaterialTheme.colorScheme.surfaceBright, offAlpha = 1f)'],
+    'ui/components/SettingsGroup.kt': ['[62v42]', 'MochiGlassSpec', 'MochiBlueDark', 'mochiTranslucencyScale', 'fun MochiGlowBackdrop(', 'fun Modifier.mochiGlass(', 'fun MochiSurface(', 'fun mochiDialogContainerColor(', 'fun mochiMenuContainerColor(', 'fun settingsCardColor()', 'val LocalMochiBackdrop', 'blur(blurPx)', 'mochiBlurDp', '[62v30] 分割线满宽', '[62v34] 浅色细线', '[62v35]', 'seamlessStack', '[62v36]', '[62v37]', '[62v38]', '[62v39]', '[62v40]', '[62v43]', 'lensShapeSupported', 'lens(refractionPx', 'InnerShadow(radius = 14.dp', 'refraction = position == SettingsCardPosition.SINGLE', '(color ?: settingsCardColor()).copy('],
+    'ui/components/BottomSheet.kt': ['val mochi = LiquidGlassState.iosStyleEnabled', '.mochiGlass(', '[62v22]', '[62v43]'],
+    'ui/components/OptionMenu.kt': ['mochiMenuContainerColor()', 'mochiCardContainerColor(settingsCardColor(), offAlpha = 1f)', '[62v43]'],
     'ui/page/SettingsPage.kt': ['MochiGlowBackdrop {', 'wechat = true', 'AppInfoHeaderCard('],
-    'ui/page/SettingsAppInfoCard.kt': ['leftPlateShape', 'harbox_avatar_custom', '[62v24]', '[62v29]', '[62v31]', '[62v32]', '[62v33]', '[62v41]', '房内成员能看到你的头像缩略图', 'importCustomAvatar', 'BoxWithConstraints', 'mochiDialogContainerColor()', 'avatarStart', 'cardHeight'],
+    'ui/page/SettingsAppInfoCard.kt': ['leftPlateShape', 'harbox_avatar_custom', '[62v24]', '[62v29]', '[62v31]', '[62v32]', '[62v33]', '[62v41]', '房内成员能看到你的头像缩略图', 'importCustomAvatar', 'BoxWithConstraints', 'AVBoxAlertDialog(', '[62v43]', 'avatarStart', 'cardHeight'],
     'ui/page/ThemeSettingsPage.kt': ['LiquidGlassState.iosStyleEnabled', 'MochiGlowBackdrop {', '首页、详情、设置页与弹窗毛玻璃彩色柔光', 'title = "流光玻璃"', 'LiquidGlassState.iosStyleEnabled = false', '[62v34]', '[62v37]', '[62v40]'],
     'ui/page/PlaySettingsPage.kt': ['import com.github.avbox.osc.ui.components.MochiGlowBackdrop', 'MochiGlowBackdrop {'],
     'ui/page/PreferenceSettingsPage.kt': ['import com.github.avbox.osc.ui.components.MochiGlowBackdrop', 'MochiGlowBackdrop {'],
-    'ui/page/ConfigManagePage.kt': ['MochiGlowBackdrop', 'MochiSurface', '[62v22]'],
+    'ui/page/ConfigManagePage.kt': ['MochiGlowBackdrop', 'MochiSurface', '[62v22]', '[62v43]'],
     'ui/page/ConfigSyncPage.kt': ['MochiGlowBackdrop', '[62v22]'],
-    'ui/page/WatchStatsPage.kt': ['MochiGlowBackdrop', 'mochiDialogContainerColor', '[62v22]'],
+    'ui/page/WatchStatsPage.kt': ['MochiGlowBackdrop', 'mochiDialogContainerColor', '[62v22]', '[62v43]', 'AVBoxAlertDialog('],
     'ui/WatchRoomUi.kt': ['MochiGlowBackdrop', 'mochiCardBorder(),', '[62v23]'],
     'ui/theme/LiquidGlassState.kt': ['iosStyleEnabled', 'LIQUID_GLASS_IOS_STYLE'],
     'util/KVKeys.kt': ['LIQUID_GLASS_IOS_STYLE'],
-    'ui/page/HomePage.kt': ['首页流光玻璃', 'mochiBorderColor(mochiIsLight())'],
-    'ui/DetailSections.kt': ['mochiCardAlpha(mochiIsLight())', 'LiquidGlassState.iosStyleEnabled'],
+    'ui/page/HomePage.kt': ['首页流光玻璃', 'mochiBorderColor(mochiIsLight())', '[62v43]'],
+    'ui/DetailSections.kt': ['mochiCardAlpha(mochiIsLight())', 'LiquidGlassState.iosStyleEnabled', '[62v43]'],
 }
 FORBID = {
     "ui/components/SettingsGroup.kt": ["coerceAtLeast(16f)", "fun shapeFor", "Color(0xFF5A96FF)", "Color(0xFFCDD4E4)", "Color(0xFF485062)"], # [62v34][62v40] 实色分割线残留即失败
