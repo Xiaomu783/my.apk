@@ -39781,3 +39781,82 @@ for k, t in texts.items():
     pathlib.Path(k).write_text(t, encoding="utf-8")
 print("[49v96] applied")
 PYEOF49V96
+
+# === 49 v97 导航图标口径对齐状态栏+根底走 background（2026-12-16 UI 写死审计批5，P2）：DramaHomeActivity 导航图标旧口径只看主题（浅色主题推荐 feed 黑底上深图标看不见），改与状态栏同式（推荐白图标、剧库/历史浅色页浅色主题深图标，状态栏行逐字保留防 v28/v29 收尾断言）；DramaFeedActivity 状态栏恒白、导航改恒白并清随之未用的 systemDark 与 Configuration/AppThemeState import。DramaHomePage 根 Box 写死 Color.Black 改 MaterialTheme.colorScheme.background（浅色切 tab/露边闪黑边；推荐 feed 自带黑根、底栏自带底色，视频黑底不变；DramaFeedPage 黑根是压视频合法底、空态白字依赖它，不动）。 ===
+python3 - <<'PYEOF49V97'
+import pathlib, sys
+HOME_ACT = "app/src/main/java/com/github/avbox/osc/ui/DramaHomeActivity.kt"
+FEED_ACT = "app/src/main/java/com/github/avbox/osc/ui/DramaFeedActivity.kt"
+HOME_PAGE = "app/src/main/java/com/github/avbox/osc/ui/page/DramaHomePage.kt"
+texts = {}
+def load(k):
+    if k not in texts:
+        p = pathlib.Path(k)
+        if not p.is_file():
+            print("[49v97] FAIL missing " + k, file=sys.stderr); sys.exit(1)
+        texts[k] = p.read_text(encoding="utf-8")
+    return texts[k]
+def patch(k, marker, pairs):
+    t = load(k)
+    if marker in t:
+        return
+    for old, new in pairs:
+        if t.count(old) != 1:
+            print("[49v97] FAIL anchor count=" + str(t.count(old)) + " in " + k + ": " + old[:60], file=sys.stderr)
+            sys.exit(1)
+        t = t.replace(old, new, 1)
+    texts[k] = t
+
+patch(HOME_ACT, "[49v97] nav icons follow status", [
+    ("""            isAppearanceLightStatusBars = (selectedTab != DramaHomeTab.RECOMMEND) && !AppThemeState.isDark(systemDark)
+            isAppearanceLightNavigationBars = !AppThemeState.isDark(systemDark)""",
+     """            isAppearanceLightStatusBars = (selectedTab != DramaHomeTab.RECOMMEND) && !AppThemeState.isDark(systemDark)
+            // [49v97] nav icons follow status 导航图标与状态栏同口径：推荐 feed 黑底白图标，
+            // 剧库/历史浅色页且浅色主题深图标；旧口径只看主题，浅色主题推荐页深图标压黑底看不见。
+            isAppearanceLightNavigationBars = (selectedTab != DramaHomeTab.RECOMMEND) && !AppThemeState.isDark(systemDark)"""),
+    ("    // feed（RECOMMEND）永远白图标；导航栏那行不动。init()/onResume()",
+     "    // feed（RECOMMEND）永远白图标；导航栏图标 [49v97] 起与状态栏同口径。init()/onResume()"),
+])
+
+patch(FEED_ACT, "[49v97] feed nav icons follow status", [
+    ("""    private fun applyStatusBarAppearance() {
+        val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = !AppThemeState.isDark(systemDark)
+        }
+    }""",
+     """    private fun applyStatusBarAppearance() {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            // [49v97] feed nav icons follow status 导航图标与状态栏同口径：feed 黑底恒白图标；
+            // 旧口径只看主题，浅色主题深图标压黑底看不见。
+            isAppearanceLightNavigationBars = false
+        }
+    }"""),
+    ("import android.content.res.Configuration\n", ""),
+    ("import com.github.avbox.osc.ui.theme.AppThemeState\n", ""),
+])
+
+patch(HOME_PAGE, "[49v97] root background token", [
+    ("""    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black),
+    ) {""",
+     """    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            // [49v97] root background token 根底走主题 background：旧写死黑在浅色主题
+            // 切 tab/露边时闪黑边；推荐 feed 自带黑根、底栏自带底色，视频黑底不变。
+            .background(MaterialTheme.colorScheme.background),
+    ) {"""),
+])
+
+for k, t in texts.items():
+    if t.count("{") != t.count("}"):
+        print("[49v97] FAIL brace balance " + k, file=sys.stderr); sys.exit(1)
+    pathlib.Path(k).write_text(t, encoding="utf-8")
+print("[49v97] applied")
+PYEOF49V97
