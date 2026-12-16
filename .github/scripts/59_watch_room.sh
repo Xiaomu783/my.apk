@@ -67,6 +67,7 @@
 # [59v66] 约看弹窗按大厂规范重整（2026-12-10 用户确认 59v66 效果图）：只改 WatchScheduleSheet 排版——分组小标题 12sp Bold（快捷时间/自定义时间，组间距 24dp、组内 8dp）；快捷项改 2x2 网格（间距 8dp、高 44dp，周末日期放按钮内第二行 12sp 小字）；日期 chips 选中填主色、右端留滚动提示；时间输入框收窄 72dp/个，确定改浅色块按钮（primaryContainer/primary，高 56dp）；约在收进浅色汇总卡（primaryContainer、圆角 12dp、内边距 12dp，第一行 16sp SemiBold 主色、第二行剧名 12sp）；提醒文案 12sp 单独成段；底部取消在左、发送约定在右，按钮高 48dp；快捷项整点、atTime/atHour、7 天内校验、发送/取消逻辑、Manager/后端都不动。
 # [59v67] 构建红修复（2026-12-10 CI 报 WatchRoomUi.kt:3676-3708）：v65 手动输入框把睡眠定时（LxPlayerActivity.kt:1409，填底 TextField 用 TextFieldDefaults.colors）的 focusedIndicatorColor/unfocusedIndicatorColor 原样抄进 OutlinedTextFieldDefaults.colors()，M3 1.5.0-alpha29 里 Outlined 版没有这两个参数（只有填底 TextField 才有），重载解析失败 None candidates；改成 Outlined 版的 focusedBorderColor/unfocusedBorderColor（同文件聊天输入框与 SearchScreen.kt 早已这样用），其余颜色参数（focused/unfocusedTextColor、cursorColor、focused/unfocusedContainerColor）两边都有、不动；时/分校验、确定按钮、atTime、发送/取消都不动；后端不动。
 #
+# [59v68] 一起看真头像（方案B）：join 带 96x96 JPEG≤约12KB base64（中心裁切重编码剥 EXIF，绝不传原图，无自定义传 default）；状态广播只带 avatarHash，图片本体走 avatar 消息按 hash 缓存；WatchAvatar 真头像圆裁优先、default 显示默认猫（R.drawable.ic_cat_avatar，同 62）、解码失败/旧后端回落彩色首字，离线变淡与房主标签保留；房内换头像下次进房/重连才更新（本人显示直读本机 harbox_avatar_custom.img、无自定义默认猫，不靠后端回播——后端只发他人头像）。后端需同步支持 join.avatar 与 avatar 广播。
 # 入口：我的 -> 多设备 -> 一起看；详情页播放下圆钮排第四个一起看。
 # 未进房：创建/加入切换（昵称、可选密码、6 位纯数字房间码）。
 # 已进房：大厅（房间码/成员状态/当前剧目/聊天/退出或解散），
@@ -11814,3 +11815,432 @@ else:
 print("[59v67] ui OK")
 print("[59v67] OK")
 PYEOF67
+
+
+python3 - <<'PYEOF68'
+import pathlib, sys
+def die68(m):
+    print("[59v68] ERROR " + m, file=sys.stderr); sys.exit(1)
+def load68(rel):
+    p = pathlib.Path("avbox") / rel
+    if not p.is_file():
+        die68("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def rep68(text, label, old, new):
+    n = text.count(old)
+    if n != 1:
+        die68(label + " 锚点异常（期望 1，实际 " + str(n) + "）")
+    return text.replace(old, new, 1)
+def save68(path, text, required):
+    for token in required:
+        if token not in text:
+            die68("写入后缺 " + token + " in " + str(path))
+    path.write_text(text, encoding="utf-8")
+
+def patch_calls68(text):
+    # [59v68] 四处 WatchAvatar 调用点传 isSelf：本人头像读本机，不靠后端回播（后端只发他人）
+    for label, old, new in [
+        ("大厅成员头像 isSelf",
+         "WatchAvatar(member = member, size = 42.dp, showHostLabel = true)",
+         "WatchAvatar(member = member, size = 42.dp, showHostLabel = true, isSelf = state.selfId.isNotEmpty() && member.memberId == state.selfId)"),
+        ("收起房主头像 isSelf",
+         "WatchAvatar(member = host, size = 44.dp)",
+         "WatchAvatar(member = host, size = 44.dp, isSelf = state.selfId.isNotEmpty() && host.memberId == state.selfId)"),
+        ("全屏成员头像 isSelf",
+         "WatchAvatar(member = member, size = 44.dp, showHostLabel = true)",
+         "WatchAvatar(member = member, size = 44.dp, showHostLabel = true, isSelf = state.selfId.isNotEmpty() && member.memberId == state.selfId)"),
+        ("成员列表头像 isSelf",
+         "WatchAvatar(member = member, size = 38.dp)",
+         "WatchAvatar(member = member, size = 38.dp, isSelf = state.selfId.isNotEmpty() && member.memberId == state.selfId)"),
+    ]:
+        text = rep68(text, label, old, new)
+    return text
+def verify_self68(text):
+    if text.count("isSelf = state.selfId.isNotEmpty()") != 4:
+        die68("WatchAvatar isSelf 调用点应为 4，实际 " + str(text.count("isSelf = state.selfId.isNotEmpty()")))
+    if "ownWatchAvatarBitmap68(context)" not in text:
+        die68("本人头像本机直读未接线")
+
+
+OWN_HELPER68 = (
+    "private var ownWatchAvatarCacheKey68 = \"\" // [59v68] 本人头像文件指纹（长度+修改时间）\n"
+    "private var ownWatchAvatarCache68: Bitmap? = null // [59v68] 本人头像解码缓存，失败也缓存 null\n"
+    "\n"
+    "private fun ownWatchAvatarBitmap68(context: Context): Bitmap? { // [59v68] 本人直读本机 harbox_avatar_custom.img，后端只发他人头像、不回发本人\n"
+    "    return runCatching {\n"
+    "        val file = File(context.filesDir, \"harbox_avatar_custom.img\")\n"
+    "        if (!file.isFile || file.length() <= 0L) return@runCatching null // [59v68] 无自定义 -> 默认猫\n"
+    "        val key = file.length().toString() + \":\" + file.lastModified().toString()\n"
+    "        synchronized(watchAvatarBitmapCache68) {\n"
+    "            if (key == ownWatchAvatarCacheKey68) return@runCatching ownWatchAvatarCache68\n"
+    "        }\n"
+    "        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }\n"
+    "        BitmapFactory.decodeFile(file.absolutePath, bounds)\n"
+    "        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null\n"
+    "        var sample = 1\n"
+    "        while (bounds.outWidth / sample > 256 || bounds.outHeight / sample > 256) { // [59v68] 采样解码，原图不全量进内存，同 62 口径\n"
+    "            sample *= 2\n"
+    "        }\n"
+    "        val bitmap = BitmapFactory.decodeFile(\n"
+    "            file.absolutePath,\n"
+    "            BitmapFactory.Options().apply { inSampleSize = sample },\n"
+    "        )\n"
+    "        synchronized(watchAvatarBitmapCache68) {\n"
+    "            ownWatchAvatarCacheKey68 = key\n"
+    "            ownWatchAvatarCache68 = bitmap\n"
+    "        }\n"
+    "        bitmap\n"
+    "    }.getOrNull()\n"
+    "}\n"
+    "\n"
+)
+OWN_BODY68 = (
+    "    val context = LocalContext.current // [59v68] 本人头像读本机文件用\n"
+    "    val ownAvatarKey = if (isSelf) { // [59v68] 指纹变（房内换头像）即重读本人图\n"
+    "        val ownFile = File(context.filesDir, \"harbox_avatar_custom.img\")\n"
+    "        ownFile.length().toString() + \":\" + ownFile.lastModified().toString()\n"
+    "    } else {\n"
+    "        \"\"\n"
+    "    }\n"
+    "    val ownBitmap = remember(isSelf, ownAvatarKey) { if (isSelf) ownWatchAvatarBitmap68(context) else null } // [59v68] 本人直读本机，不依赖后端回播\n"
+    "    val remoteBitmap = remember(member.avatarHash, member.avatarData) { watchAvatarBitmap68(member) } // [59v68] 他人走 avatar 消息本体\n"
+    "    val avatarBitmap = ownBitmap ?: remoteBitmap // [59v68] 本人本机图优先\n"
+    "    val showDefaultCat = (isSelf && ownBitmap == null) || member.avatarData == \"default\" || member.avatarHash == \"default\" // [59v68] 本人无自定义/解码失败与他人 default 都显示默认猫，同 62 的 R.drawable.ic_cat_avatar\n"
+)
+
+MGR = "app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt"
+UI = "app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt"
+p68, m68 = load68(MGR)
+q68, u68 = load68(UI)
+mgr_tokens68 = ["[59v68]", "ownAvatarPayload68", "avatarCache68", "val avatarHash: String", '"avatar" -> { // [59v68]']
+ui_tokens68 = ["[59v68]", "watchAvatarBitmap68", "ownWatchAvatarBitmap68", "isSelf: Boolean = false", "harbox_avatar_custom.img", "R.drawable.ic_cat_avatar", "import androidx.compose.ui.layout.ContentScale // [59v68]"]
+if "[59v68]" in m68 or "[59v68]" in u68:
+    if "[59v68]" not in m68 or "[59v68]" not in u68:
+        die68("已有 [59v68] 但只在一边，属半成品，停手人工看")
+    for tok68 in mgr_tokens68:
+        if tok68 not in m68:
+            die68("已有 [59v68] 但 Manager 缺 " + tok68)
+    ui_old68 = ["[59v68]", "watchAvatarBitmap68", "R.drawable.ic_cat_avatar", "import androidx.compose.ui.layout.ContentScale // [59v68]"]
+    for tok68 in ui_old68:
+        if tok68 not in u68:
+            die68("已有 [59v68] 但 Ui 缺 " + tok68)
+    if all(tok68 in u68 for tok68 in ui_tokens68):
+        verify_self68(u68)
+        print("[59v68] 已应用（含本人本机直读），跳过 " + MGR + " / " + UI)
+    elif "ownWatchAvatarBitmap68" in u68 or "isSelf" in u68:
+        die68("已有 [59v68] 本人直读只做一半，停手人工看")
+    else:
+        # 旧 v68 终形（本人靠后端回播）：后端不回发本人，只补 Ui 本人直读，Manager 不动
+        u68 = rep68(u68, "本人头像本机直读函数",
+            "@Composable\n"
+            "private fun WatchAvatar(\n"
+            "    member: WatchMember,\n"
+            "    size: androidx.compose.ui.unit.Dp,\n"
+            "    showHostLabel: Boolean = false,\n"
+            ") {\n",
+            OWN_HELPER68 +
+            "@Composable\n"
+            "private fun WatchAvatar(\n"
+            "    member: WatchMember,\n"
+            "    size: androidx.compose.ui.unit.Dp,\n"
+            "    showHostLabel: Boolean = false,\n"
+            "    isSelf: Boolean = false, // [59v68] 本人头像直读本机，后端不回发本人、不靠 avatar 消息\n"
+            ") {\n")
+        u68 = rep68(u68, "本人头像优先本机",
+            "    val avatarBitmap = remember(member.avatarHash, member.avatarData) { watchAvatarBitmap68(member) } // [59v68]\n"
+            "    val showDefaultCat = member.avatarData == \"default\" || member.avatarHash == \"default\" // [59v68] 无自定义显示默认猫，同 62 的 R.drawable.ic_cat_avatar\n",
+            OWN_BODY68)
+        u68 = patch_calls68(u68)
+        verify_self68(u68)
+        save68(q68, u68, ui_tokens68 + ["watchAvatarBitmapCache68", "showDefaultCat"])
+        print("[59v68] 旧终形补本人本机直读 " + UI)
+else:
+    # ---- Manager: imports ----
+    m68 = rep68(m68, "Manager 头像 imports",
+        "import android.widget.Toast\n",
+        "import android.graphics.Bitmap // [59v68] 头像中心裁切重编码\n"
+        "import android.graphics.BitmapFactory // [59v68] 头像采样解码\n"
+        "import android.graphics.Canvas // [59v68] 透明头像压白底再转 JPEG\n"
+        "import android.util.Base64 // [59v68] 头像 base64\n"
+        "import android.widget.Toast\n"
+        "import java.io.ByteArrayOutputStream // [59v68]\n"
+        "import java.io.File // [59v68] 读 filesDir/harbox_avatar_custom.img\n")
+    # ---- Manager: WatchMember 头像字段 ----
+    m68 = rep68(m68, "WatchMember 头像字段",
+        "    val dnd: Boolean = false, // [59v53] 勿扰只自己可见：保留字段恒 false，不再广播/解析对方勿扰\n",
+        "    val dnd: Boolean = false, // [59v53] 勿扰只自己可见：保留字段恒 false，不再广播/解析对方勿扰\n"
+        "    val avatarHash: String = \"\", // [59v68] 状态广播只带 hash，图片本体走 avatar 消息\n"
+        "    val avatarData: String = \"\", // [59v68] base64 小图或 default；空=未收到/旧后端，回落首字\n")
+    # ---- Manager: 头像缓存 ----
+    m68 = rep68(m68, "Manager 头像缓存变量",
+        "    @Volatile private var lastBlockToastAt = 0L\n",
+        "    @Volatile private var lastBlockToastAt = 0L\n"
+        "    private val avatarCache68 = mutableMapOf<String, String>() // [59v68] avatarHash -> base64/default，只在主线程消息处理里读写\n"
+        "    @Volatile private var ownAvatarCacheKey68 = \"\" // [59v68] 本机头像文件指纹（长度+修改时间）\n"
+        "    @Volatile private var ownAvatarCacheValue68 = \"default\" // [59v68] 本机头像编码缓存，重连不重复编码\n")
+    # ---- Manager: join 带 avatar（onOpen 单点注入）----
+    m68 = rep68(m68, "join 带 avatar",
+        "            override fun onOpen(webSocket: WebSocket, response: Response) {\n"
+        "                if (generation != socketGeneration) return\n"
+        "                webSocket.send(joinPayload.toString())\n"
+        "            }\n",
+        "            override fun onOpen(webSocket: WebSocket, response: Response) {\n"
+        "                if (generation != socketGeneration) return\n"
+        "                // [59v68] 进房/重连统一在发 join 前带头像：onOpen 在 OkHttp 线程，读图重编码不卡主线程；建房/加入/恢复/重连四路共用此点\n"
+        "                runCatching { joinPayload.put(\"avatar\", ownAvatarPayload68(appContext)) }\n"
+        "                webSocket.send(joinPayload.toString())\n"
+        "            }\n")
+    # ---- Manager: avatar 本体消息 ----
+    m68 = rep68(m68, "avatar 消息分支",
+        "            \"room.member_updated\" -> {\n",
+        "            \"avatar\" -> { // [59v68] 图片本体单独消息：memberId/avatarHash/avatar(base64 或 default)\n"
+        "                val avatarMemberId = json.optStringClean(\"memberId\")\n"
+        "                val avatarHash = json.optStringClean(\"avatarHash\")\n"
+        "                val avatarData = json.optStringClean(\"avatar\")\n"
+        "                // [59v68] 本体上限约 48KB 原图（base64 约 64K 字符），超限/空直接忽略，回落首字不崩\n"
+        "                if (avatarMemberId.isNotEmpty() && avatarData.isNotEmpty() && avatarData.length <= 65_536) {\n"
+        "                    if (avatarHash.isNotEmpty()) {\n"
+        "                        if (avatarCache68.size > 64) avatarCache68.clear()\n"
+        "                        avatarCache68[avatarHash] = avatarData\n"
+        "                    }\n"
+        "                    _state.update { current ->\n"
+        "                        current.copy(\n"
+        "                            members = current.members.map { member ->\n"
+        "                                if (member.memberId == avatarMemberId) {\n"
+        "                                    member.copy(avatarHash = avatarHash, avatarData = avatarData)\n"
+        "                                } else {\n"
+        "                                    member\n"
+        "                                }\n"
+        "                            },\n"
+        "                        )\n"
+        "                    }\n"
+        "                }\n"
+        "            }\n"
+        "            \"room.member_updated\" -> {\n")
+    # ---- Manager: parseMember 解析 avatarHash + 缓存本体 ----
+    m68 = rep68(m68, "parseMember 头像",
+        "    private fun parseMember(json: JSONObject): WatchMember {\n"
+        "        val status = json.optJSONObject(\"status\")\n"
+        "        return WatchMember(\n"
+        "            memberId = json.optStringClean(\"memberId\"),\n"
+        "            nickname = json.optStringClean(\"nickname\").ifEmpty { \"观众\" },\n"
+        "            isOwner = json.optBoolean(\"isOwner\", false),\n"
+        "            online = json.optBoolean(\"online\", false),\n"
+        "            ready = status?.optBoolean(\"ready\", false) ?: false,\n"
+        "            buffering = status?.optBoolean(\"buffering\", false) ?: false,\n"
+        "            positionMs = status?.optLong(\"positionMs\", 0L) ?: 0L,\n"
+        "            durationMs = status?.optLong(\"durationMs\", 0L) ?: 0L,\n"
+        "            error = status?.optStringClean(\"error\")?.ifEmpty { null },\n"
+        "            dnd = false, // [59v53] 勿扰只自己可见：不再解析对方 member.status 里的 dnd，旧版发来的也忽略\n"
+        "        )\n"
+        "    }\n",
+        "    private fun parseMember(json: JSONObject): WatchMember {\n"
+        "        val status = json.optJSONObject(\"status\")\n"
+        "        val avatarHash = json.optStringClean(\"avatarHash\") // [59v68] 状态只带 hash，旧后端无此字段为空、回落首字\n"
+        "            .ifEmpty { status?.optStringClean(\"avatarHash\").orEmpty() }\n"
+        "        return WatchMember(\n"
+        "            memberId = json.optStringClean(\"memberId\"),\n"
+        "            nickname = json.optStringClean(\"nickname\").ifEmpty { \"观众\" },\n"
+        "            isOwner = json.optBoolean(\"isOwner\", false),\n"
+        "            online = json.optBoolean(\"online\", false),\n"
+        "            ready = status?.optBoolean(\"ready\", false) ?: false,\n"
+        "            buffering = status?.optBoolean(\"buffering\", false) ?: false,\n"
+        "            positionMs = status?.optLong(\"positionMs\", 0L) ?: 0L,\n"
+        "            durationMs = status?.optLong(\"durationMs\", 0L) ?: 0L,\n"
+        "            error = status?.optStringClean(\"error\")?.ifEmpty { null },\n"
+        "            dnd = false, // [59v53] 勿扰只自己可见：不再解析对方 member.status 里的 dnd，旧版发来的也忽略\n"
+        "            avatarHash = avatarHash, // [59v68]\n"
+        "            avatarData = if (avatarHash.isEmpty()) \"\" else avatarCache68[avatarHash].orEmpty(), // [59v68] 本体已到走缓存，未到先首字、avatar 消息到后补上\n"
+        "        )\n"
+        "    }\n")
+    # ---- Manager: 本机头像编码 ----
+    m68 = rep68(m68, "本机头像编码函数",
+        "    private fun joinPayload(resume: Boolean): JSONObject {\n",
+        "    // [59v68] 本机头像 -> 96x96 JPEG base64（≤约12KB）；无自定义/解码失败传 default。\n"
+        "    // [59v68] 绝不传原图：bounds+采样解码（原图再大也不全量进内存），中心裁切后重编码，EXIF 随重编码剥掉。\n"
+        "    private fun ownAvatarPayload68(context: Context): String {\n"
+        "        return runCatching {\n"
+        "            val file = File(context.filesDir, \"harbox_avatar_custom.img\")\n"
+        "            if (!file.isFile || file.length() <= 0L) return@runCatching \"default\"\n"
+        "            val cacheKey = file.length().toString() + \":\" + file.lastModified().toString()\n"
+        "            if (cacheKey == ownAvatarCacheKey68) return@runCatching ownAvatarCacheValue68\n"
+        "            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }\n"
+        "            BitmapFactory.decodeFile(file.absolutePath, bounds)\n"
+        "            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching \"default\"\n"
+        "            var sample = 1\n"
+        "            while (bounds.outWidth / (sample * 2) >= 96 && bounds.outHeight / (sample * 2) >= 96) {\n"
+        "                sample *= 2\n"
+        "            }\n"
+        "            val decoded = BitmapFactory.decodeFile(\n"
+        "                file.absolutePath,\n"
+        "                BitmapFactory.Options().apply { inSampleSize = sample },\n"
+        "            ) ?: return@runCatching \"default\"\n"
+        "            val side = minOf(decoded.width, decoded.height)\n"
+        "            val cropped = Bitmap.createBitmap(\n"
+        "                decoded,\n"
+        "                (decoded.width - side) / 2,\n"
+        "                (decoded.height - side) / 2,\n"
+        "                side,\n"
+        "                side,\n"
+        "            )\n"
+        "            val scaled = Bitmap.createScaledBitmap(cropped, 96, 96, true)\n"
+        "            val flat = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888) // [59v68] 透明图压白底，JPEG 无透明通道防变黑\n"
+        "            Canvas(flat).apply {\n"
+        "                drawColor(android.graphics.Color.WHITE)\n"
+        "                drawBitmap(scaled, 0f, 0f, null)\n"
+        "            }\n"
+        "            var bytes = ByteArray(0)\n"
+        "            for (quality in listOf(80, 65, 50, 35, 25)) {\n"
+        "                val out = ByteArrayOutputStream()\n"
+        "                flat.compress(Bitmap.CompressFormat.JPEG, quality, out)\n"
+        "                bytes = out.toByteArray()\n"
+        "                if (bytes.size <= 12 * 1024) break\n"
+        "            }\n"
+        "            flat.recycle()\n"
+        "            if (scaled !== cropped) scaled.recycle()\n"
+        "            if (cropped !== decoded) cropped.recycle()\n"
+        "            decoded.recycle()\n"
+        "            val payload = Base64.encodeToString(bytes, Base64.NO_WRAP)\n"
+        "            ownAvatarCacheKey68 = cacheKey\n"
+        "            ownAvatarCacheValue68 = payload\n"
+        "            payload\n"
+        "        }.getOrDefault(\"default\")\n"
+        "    }\n"
+        "\n"
+        "    private fun joinPayload(resume: Boolean): JSONObject {\n")
+    # ---- Ui: imports ----
+    u68 = rep68(u68, "Ui 头像 imports",
+        "import androidx.compose.ui.graphics.asImageBitmap // [59v48] 彩蛋抠字\n",
+        "import android.graphics.Bitmap // [59v68] 头像解码缓存类型\n"
+        "import androidx.compose.ui.graphics.asImageBitmap // [59v48] 彩蛋抠字\n"
+        "import androidx.compose.ui.layout.ContentScale // [59v68] 真头像圆裁填充\n")
+    # ---- Ui: WatchAvatar 真头像优先 ----
+    u68 = rep68(u68, "WatchAvatar 真头像",
+        "@Composable\n"
+        "private fun WatchAvatar(\n"
+        "    member: WatchMember,\n"
+        "    size: androidx.compose.ui.unit.Dp,\n"
+        "    showHostLabel: Boolean = false,\n"
+        ") {\n"
+        "    val palette = listOf(\n"
+        "        MaterialTheme.colorScheme.primary,\n"
+        "        MaterialTheme.colorScheme.secondary,\n"
+        "        MaterialTheme.colorScheme.tertiary,\n"
+        "        MaterialTheme.colorScheme.error,\n"
+        "        MaterialTheme.colorScheme.primaryContainer,\n"
+        "        MaterialTheme.colorScheme.secondaryContainer,\n"
+        "        MaterialTheme.colorScheme.tertiaryContainer,\n"
+        "        MaterialTheme.colorScheme.errorContainer,\n"
+        "    )\n"
+        "    val seed = kotlin.math.abs((member.memberId + member.nickname).hashCode())\n"
+        "    val background = if (member.isOwner) {\n"
+        "        MaterialTheme.colorScheme.primary\n"
+        "    } else {\n"
+        "        palette[seed % palette.size]\n"
+        "    }.copy(alpha = if (member.online) 0.92f else 0.45f)\n"
+        "    Box(\n"
+        "        modifier = Modifier\n"
+        "            .size(size)\n"
+        "            .clip(CircleShape)\n"
+        "            .background(background)\n"
+        "            .border(1.dp, Color.White.copy(alpha = 0.72f), CircleShape),\n"
+        "        contentAlignment = Alignment.Center,\n"
+        "    ) {\n"
+        "        Text(\n"
+        "            text = member.nickname.trim().firstOrNull()?.toString() ?: \"客\",\n"
+        "            color = Color.White,\n"
+        "            style = if (size >= 40.dp) {\n"
+        "                MaterialTheme.typography.titleMedium\n"
+        "            } else {\n"
+        "                MaterialTheme.typography.labelLarge\n"
+        "            },\n"
+        "            fontWeight = FontWeight.SemiBold,\n"
+        "            maxLines = 1,\n"
+        "        )\n",
+        "private val watchAvatarBitmapCache68 = mutableMapOf<String, Bitmap?>() // [59v68] 按 avatarHash 缓存解码结果，失败也缓存 null 防反复解码\n"
+        "\n"
+        "private fun watchAvatarBitmap68(member: WatchMember): Bitmap? { // [59v68] base64 解码，失败回落首字\n"
+        "    val data = member.avatarData\n"
+        "    if (data.isEmpty() || data == \"default\") return null\n"
+        "    val key = member.avatarHash.ifEmpty { data.hashCode().toString() }\n"
+        "    synchronized(watchAvatarBitmapCache68) {\n"
+        "        if (watchAvatarBitmapCache68.containsKey(key)) return watchAvatarBitmapCache68[key]\n"
+        "    }\n"
+        "    val bitmap = runCatching {\n"
+        "        val bytes = Base64.decode(data, Base64.DEFAULT)\n"
+        "        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)\n"
+        "    }.getOrNull()\n"
+        "    synchronized(watchAvatarBitmapCache68) {\n"
+        "        if (watchAvatarBitmapCache68.size > 32) watchAvatarBitmapCache68.clear()\n"
+        "        watchAvatarBitmapCache68[key] = bitmap\n"
+        "    }\n"
+        "    return bitmap\n"
+        "}\n"
+        "\n"
+        + OWN_HELPER68 +
+        "@Composable\n"
+        "private fun WatchAvatar(\n"
+        "    member: WatchMember,\n"
+        "    size: androidx.compose.ui.unit.Dp,\n"
+        "    showHostLabel: Boolean = false,\n"
+        "    isSelf: Boolean = false, // [59v68] 本人头像直读本机，后端不回发本人、不靠 avatar 消息\n"
+        ") {\n"
+        "    val palette = listOf(\n"
+        "        MaterialTheme.colorScheme.primary,\n"
+        "        MaterialTheme.colorScheme.secondary,\n"
+        "        MaterialTheme.colorScheme.tertiary,\n"
+        "        MaterialTheme.colorScheme.error,\n"
+        "        MaterialTheme.colorScheme.primaryContainer,\n"
+        "        MaterialTheme.colorScheme.secondaryContainer,\n"
+        "        MaterialTheme.colorScheme.tertiaryContainer,\n"
+        "        MaterialTheme.colorScheme.errorContainer,\n"
+        "    )\n"
+        "    val seed = kotlin.math.abs((member.memberId + member.nickname).hashCode())\n"
+        "    val background = if (member.isOwner) {\n"
+        "        MaterialTheme.colorScheme.primary\n"
+        "    } else {\n"
+        "        palette[seed % palette.size]\n"
+        "    }.copy(alpha = if (member.online) 0.92f else 0.45f)\n"
+        + OWN_BODY68 +
+        "    Box(\n"
+        "        modifier = Modifier\n"
+        "            .size(size)\n"
+        "            .clip(CircleShape)\n"
+        "            .background(background)\n"
+        "            .border(1.dp, Color.White.copy(alpha = 0.72f), CircleShape),\n"
+        "        contentAlignment = Alignment.Center,\n"
+        "    ) {\n"
+        "        when {\n"
+        "            avatarBitmap != null -> Image( // [59v68] 真头像优先圆裁，离线变淡\n"
+        "                bitmap = avatarBitmap.asImageBitmap(),\n"
+        "                contentDescription = null,\n"
+        "                contentScale = ContentScale.Crop,\n"
+        "                modifier = Modifier.fillMaxSize().alpha(if (member.online) 1f else 0.45f),\n"
+        "            )\n"
+        "            showDefaultCat -> Image( // [59v68] 默认猫，离线变淡\n"
+        "                painter = painterResource(R.drawable.ic_cat_avatar),\n"
+        "                contentDescription = null,\n"
+        "                contentScale = ContentScale.Crop,\n"
+        "                modifier = Modifier.fillMaxSize().alpha(if (member.online) 1f else 0.45f),\n"
+        "            )\n"
+        "            else -> Text( // [59v68] 未收到本体/解码失败/旧后端回落彩色首字\n"
+        "                text = member.nickname.trim().firstOrNull()?.toString() ?: \"客\",\n"
+        "                color = Color.White,\n"
+        "                style = if (size >= 40.dp) {\n"
+        "                    MaterialTheme.typography.titleMedium\n"
+        "                } else {\n"
+        "                    MaterialTheme.typography.labelLarge\n"
+        "                },\n"
+        "                fontWeight = FontWeight.SemiBold,\n"
+        "                maxLines = 1,\n"
+        "            )\n"
+        "        }\n")
+    save68(p68, m68, mgr_tokens68 + ["harbox_avatar_custom.img", "joinPayload.put(\"avatar\""])
+    print("[59v68] patched manager " + MGR)
+    u68 = patch_calls68(u68)
+    verify_self68(u68)
+    save68(q68, u68, ui_tokens68 + ["watchAvatarBitmapCache68", "showDefaultCat"])
+    print("[59v68] patched ui " + UI)
+print("[59v68] manager+ui OK")
+print("[59v68] OK")
+PYEOF68

@@ -82,6 +82,9 @@
 # v22 替换串去注释保原逗号，v23 块修复已应用坏树并断言逗号在注释前。
 # （主体 kyant backdrop 同底栏/顶栏玻璃），安卓12+ 真模糊、以下半透明降级。
 # 去副标题/去分组标题/两边留空12dp。颜色全走 MaterialTheme.colorScheme Token。
+# [62v41] 头像弹窗文案改口径（一起看头像方案B，用户已同意房里都看到）：
+# 原「只存本机」改「进一起看时，房内成员能看到你的头像缩略图」；
+# 只改文案，头像存取/导入/恢复默认逻辑一律不动。
 # 起始记录/回退点：HEAD 7e4674db（49v96）。不喜欢回退=删 build.yml 里 62 调用行即恢复，
 # 或 revert 本版提交；自定义头像文件留私有目录不显示、不影响数据。
 # 必须排在 61 之后最后跑（57/59/61 往设置页加的行一并微信化）。
@@ -5711,6 +5714,44 @@ print("[62v40] all checks ok")
 PY62V40
 echo "[62v40] done"
 
+# === 62 v41 (2026-12-16 一起看头像方案B：头像弹窗文案改房内可见口径) ===
+# 用户已同意进一起看时房里成员都看到头像。原弹窗文案「只存本机」与
+# 方案B（房内可见缩略图）不符，改文案明说；只改这一行文案，
+# 头像存取/导入校验/恢复默认逻辑一律不动。原行无旧版本标记，
+# 新标记放行尾逗号之后（逗号在注释前，防注释吞逗号）。
+python3 - <<'PY62V41'
+import pathlib, sys
+CARD = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsAppInfoCard.kt")
+if not CARD.is_file():
+    print("[62v41] missing", CARD); sys.exit(1)
+t = CARD.read_text(encoding="utf-8")
+old = '            text = { Text("从相册选一张图做头像，只存本机。") },'
+new = '            text = { Text("从相册选一张图做头像。进一起看时，房内成员能看到你的头像缩略图。") }, // [62v41] 房内可见缩略图'
+if t.count(new) == 1:
+    print("[62v41] already done")
+else:
+    n = t.count(old)
+    if n != 1:
+        print(f"[62v41] avatar dialog anchor count {n} != 1"); sys.exit(1)
+    t = t.replace(old, new, 1)
+    CARD.write_text(t, encoding="utf-8")
+    print("[62v41] ok")
+t = CARD.read_text(encoding="utf-8")
+checks = [
+    ("新文案房内可见缩略图", t.count(new) == 1),
+    ("旧只存本机文案已去", "从相册选一张图做头像，只存本机" not in t),
+    ("头像存取逻辑未动", "harbox_avatar_custom" in t and "importCustomAvatar" in t
+     and "恢复默认" in t and "更换头像" in t),
+]
+failed = [n for n, ok in checks if not ok]
+for n, ok in checks:
+    print("[62v41] check", n, "ok" if ok else "FAIL")
+if failed:
+    print("[62v41] FAILED", failed); sys.exit(1)
+print("[62v41] all checks ok")
+PY62V41
+echo "[62v41] done"
+
 # === 62 v25 全覆盖断言：任一关键文件缺包裹/函数即大声失败，禁静默缺页 ===
 python3 - <<'PY62V25CHECK'
 import pathlib, re, sys
@@ -5720,7 +5761,7 @@ EXPECT = {
     'ui/components/BottomSheet.kt': ['val mochi = LiquidGlassState.iosStyleEnabled', '.mochiGlass(', '[62v22]'],
     'ui/components/OptionMenu.kt': ['mochiMenuContainerColor()', 'mochiCardContainerColor(MaterialTheme.colorScheme.surfaceBright, offAlpha = 1f)'],
     'ui/page/SettingsPage.kt': ['MochiGlowBackdrop {', 'wechat = true', 'AppInfoHeaderCard('],
-    'ui/page/SettingsAppInfoCard.kt': ['leftPlateShape', 'harbox_avatar_custom', '[62v24]', '[62v29]', '[62v31]', '[62v32]', '[62v33]', 'importCustomAvatar', 'BoxWithConstraints', 'mochiDialogContainerColor()', 'avatarStart', 'cardHeight'],
+    'ui/page/SettingsAppInfoCard.kt': ['leftPlateShape', 'harbox_avatar_custom', '[62v24]', '[62v29]', '[62v31]', '[62v32]', '[62v33]', '[62v41]', '房内成员能看到你的头像缩略图', 'importCustomAvatar', 'BoxWithConstraints', 'mochiDialogContainerColor()', 'avatarStart', 'cardHeight'],
     'ui/page/ThemeSettingsPage.kt': ['LiquidGlassState.iosStyleEnabled', 'MochiGlowBackdrop {', '首页、详情、设置页与弹窗毛玻璃彩色柔光', 'title = "流光玻璃"', 'LiquidGlassState.iosStyleEnabled = false', '[62v34]', '[62v37]', '[62v40]'],
     'ui/page/PlaySettingsPage.kt': ['import com.github.avbox.osc.ui.components.MochiGlowBackdrop', 'MochiGlowBackdrop {'],
     'ui/page/PreferenceSettingsPage.kt': ['import com.github.avbox.osc.ui.components.MochiGlowBackdrop', 'MochiGlowBackdrop {'],
@@ -5735,7 +5776,7 @@ EXPECT = {
 }
 FORBID = {
     "ui/components/SettingsGroup.kt": ["coerceAtLeast(16f)", "fun shapeFor", "Color(0xFF5A96FF)", "Color(0xFFCDD4E4)", "Color(0xFF485062)"], # [62v34][62v40] 实色分割线残留即失败
-    "ui/page/SettingsAppInfoCard.kt": ["avatarFile(context).outputStream()", ".clip(CircleShape) // [62v27] 涟漪裁圆同环", ".offset(x = (-10).dp)", ".align(Alignment.BottomEnd)"], # [62v31] 外层圆裁/[62v32] 字左移/[62v33] 徽章右贴残留即失败
+    "ui/page/SettingsAppInfoCard.kt": ["从相册选一张图做头像，只存本机", "avatarFile(context).outputStream()", ".clip(CircleShape) // [62v27] 涟漪裁圆同环", ".offset(x = (-10).dp)", ".align(Alignment.BottomEnd)"], # [62v31] 外层圆裁/[62v32] 字左移/[62v33] 徽章右贴残留即失败
     "ui/page/ThemeSettingsPage.kt": ['title = "iOS风"', "Color(0xFF485062)"],  # [62v26][62v40] 旧开关名/写死线色残留即失败
 }
 failed = []
