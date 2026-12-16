@@ -4284,3 +4284,798 @@ print('[63v14] all checks ok')
 PY63V14
 
 info "63v14 done"
+
+# --- [63v15] 播放 retry 竞态三修 P1-1/P1-2/P1-7（2026-12-16 批次1）---
+# P1-1 裸 launch 无票据：onKernelPlayError/handle*Timeout/Overlays.errorWithRetry
+#   各起 scope.launch，await（getSavedProgress）期间用户切集/选线/新会话后，
+#   旧 retry 仍 updateSelection+play 覆盖新选择、或弹终局错误盖新内容。
+#   修：Controller.launchRetry 事件瞬间（launch 前）捕获票据
+#   gen+playbackKey+flag+index，await 后与副作用前复核，失效按已处理
+#   吞掉（return true/直接 return）不弹终局只记日志；retryJob 单飞
+#   （同票据重复事件丢弃、异票据取消旧 job 接管）；取消点=
+#   startSession（经 cancelInFlight）/cancelInFlight/onHostDestroy/
+#   切集选线入口（playAdjacentEpisode/onPlaybackCompleted/requestParse/
+#   prepareUserReplay），不挂 play/updateSelection 防 retry 自取消；
+#   Overlays 入口统一走 launchRetry 同票据，删自有 scope。
+# P1-2 resetGen 归零：旧会话 gen=1 晚到结果在新会话 gen 再走到 1 时
+#   isParseResultCurrent 等值命中复活串播；嗅探/loadFound 起播不带 gen。
+#   修：resetGen 改 invalidateGen 单调递增；嗅探 playUrl 带
+#   webSniffGeneration、loadFound 队列绑定入队代次（hasFoundUrls/
+#   consume 代次不对整队丢弃、起播带 loadFoundGeneration）；
+#   startSession 清 loadFound 队列。
+# P1-7 tryNextLine 只向后找线 + 耗尽清 tried：当前线靠后时前面没试过
+#   的线轮不到；耗尽清 tried 使下一轮错误从头循环试线。
+#   修：环形找线（当前线下一条绕回开头、每线最多一次、跳空线）；
+#   耗尽/无线路不清 tried，beginSession 补清（新会话才重置）；
+#   requestParse 清 tried 保留——用户手动选解析是自救入口，清掉才给
+#   新一轮自动换线机会，与自动耗尽不清不矛盾。
+# 不动：49 feed 门禁、59 onPlaybackCompleted 头、63v10 超时分档。
+V15_BASE="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc"
+V15_CONTROLLER="${V15_BASE}/player/PlaybackController.kt"
+V15_DELEGATE="${V15_BASE}/player/PlaybackRetryDelegate.kt"
+V15_RESOLVER="${V15_BASE}/player/PlayUrlResolver.kt"
+V15_ATTEMPT="${V15_BASE}/player/PlaybackAttemptState.kt"
+V15_OVERLAYS="${V15_BASE}/ui/player/PlayContainerOverlays.kt"
+for f in "$V15_CONTROLLER" "$V15_DELEGATE" "$V15_RESOLVER" "$V15_ATTEMPT" "$V15_OVERLAYS"; do
+    [ -f "$f" ] || die "缺文件：$f"
+done
+
+python3 - "$V15_CONTROLLER" "$V15_DELEGATE" "$V15_RESOLVER" "$V15_ATTEMPT" "$V15_OVERLAYS" <<'PY63V15'
+import sys
+
+def apply(path, pairs, checks):
+    s = open(path, encoding='utf-8').read()
+    name = path.rsplit('/', 1)[-1]
+    present = [new in s for _old, new, _label in pairs]
+    if all(present):
+        print('[63v15]', name, 'already')
+    elif any(present):
+        done = [label for (_o, _n, label), p in zip(pairs, present) if p]
+        print('[63v15] ERROR: %s 部分应用态，已落地 %r，拒绝静默跳过' % (path, done),
+              file=sys.stderr)
+        sys.exit(1)
+    else:
+        for old, new, label in pairs:
+            n = s.count(old)
+            if n != 1:
+                print('[63v15] ERROR: %s %s 锚点出现 %d 次，应为 1: %r'
+                      % (path, label, n, old[:90]), file=sys.stderr)
+                sys.exit(1)
+            s = s.replace(old, new, 1)
+            print('[63v15]', name, label, 'ok')
+        open(path, 'w', encoding='utf-8', newline='\n').write(s)
+    failed = [label for label, ok in checks(s) if not ok]
+    for label, ok in checks(s):
+        print('[63v15] check', name, label, 'ok' if ok else 'FAIL')
+    if failed:
+        print('[63v15] FAILED', path, failed, file=sys.stderr)
+        sys.exit(1)
+
+# ===== PlaybackController：票据+单飞+取消点+入口统一 =====
+apply(sys.argv[1], [
+    (
+        'import kotlinx.coroutines.SupervisorJob\n'
+        'import kotlinx.coroutines.launch\n',
+        'import kotlinx.coroutines.SupervisorJob\n'
+        'import kotlinx.coroutines.Job\n'
+        'import kotlinx.coroutines.launch\n',
+        'import Job',
+    ),
+    (
+        '''        cancelInFlight()
+        timeouts.cancelPendingCompletionDrop()
+        resolver.resetGen()
+''',
+        '''        cancelInFlight()
+        timeouts.cancelPendingCompletionDrop()
+        resolver.invalidateGen() // [63v15] 单调递增失效旧代次，禁止归零复活旧票据
+        resolver.initParseLoadFound() // [63v15] 新会话清 loadFound 队列，旧嗅探结果不串播
+''',
+        'startSession invalidateGen+清loadFound',
+    ),
+    (
+        '''    fun prepareUserReplay() {
+        resetAutoRetryState()
+''',
+        '''    fun prepareUserReplay() {
+        cancelRetryJob() // [63v15] 用户重播 supersede 在途 retry
+        resetAutoRetryState()
+''',
+        'prepareUserReplay 取消retry',
+    ),
+    (
+        '''    fun onKernelPlayError() {
+        rememberErrorHttpStatus()
+        if (isPlaybackStarted()) {
+            cancelPlayTimeout()
+            view?.hideTipOnUiThread()
+            if (retryAfterStartedError()) return
+            scope.launch {
+                if (autoRetry()) return@launch
+                stopMusicSessionForFailedPlayback()
+                showTerminalError()
+            }
+            return
+        }
+        scope.launch {
+            if (!autoRetry()) {
+                cancelPlayTimeout()
+                stopMusicSessionForFailedPlayback()
+                showTerminalError()
+            }
+        }
+    }
+''',
+        '''    fun onKernelPlayError() {
+        rememberErrorHttpStatus()
+        if (isPlaybackStarted()) {
+            cancelPlayTimeout()
+            view?.hideTipOnUiThread()
+            // [63v15] 已有 retry 在途时不再同步抢跑，走 launchRetry 单飞判定
+            if (!isRetryActive() && retryAfterStartedError()) return
+            launchRetry("kernelError-started", { isCurrent -> autoRetry(isCurrent) }) {
+                stopMusicSessionForFailedPlayback()
+                showTerminalError()
+            }
+            return
+        }
+        launchRetry("kernelError", { isCurrent -> autoRetry(isCurrent) }) {
+            cancelPlayTimeout()
+            stopMusicSessionForFailedPlayback()
+            showTerminalError()
+        }
+    }
+''',
+        'onKernelPlayError 走launchRetry',
+    ),
+    (
+        '''        if (!st.skipEndPending) return
+        st = st.consumeSkipEnd()
+        val preProgressKey = progressKey()
+''',
+        '''        if (!st.skipEndPending) return
+        cancelRetryJob() // [63v15] 集尾推进 supersede 在途 retry（59 头行不动）
+        st = st.consumeSkipEnd()
+        val preProgressKey = progressKey()
+''',
+        'onPlaybackCompleted 取消retry',
+    ),
+    (
+        '''        updateSelection(currentVod.playFlag, nextIndex)
+        setUserPickedLine(false)
+''',
+        '''        cancelRetryJob() // [63v15] 用户切集 supersede 在途 retry
+        updateSelection(currentVod.playFlag, nextIndex)
+        setUserPickedLine(false)
+''',
+        'playAdjacentEpisode 取消retry',
+    ),
+    (
+        '''    fun retryAfterStartedError(): Boolean {
+        return retry.retryAfterStartedError()
+    }
+
+    suspend fun autoRetry(): Boolean {
+        return retry.autoRetry()
+    }
+
+    suspend fun tryNextLineIfEnabled(): Boolean {
+        return retry.tryNextLineIfEnabled()
+    }
+
+    suspend fun tryNextLine(): Boolean {
+        return retry.tryNextLine()
+    }
+
+    fun handleResolvePlayUrlTimeout() {
+        scope.launch { retry.handleResolvePlayUrlTimeout() }
+    }
+
+    fun handleResolvePlayUrlFailed(err: String) {
+        scope.launch { retry.handleResolvePlayUrlFailed(err) }
+    }
+
+    fun handleSwitchLinePlayTimeout() {
+        scope.launch { retry.handleSwitchLinePlayTimeout() }
+    }
+''',
+        '''    fun retryAfterStartedError(): Boolean {
+        return retry.retryAfterStartedError()
+    }
+
+    // [63v15] retry 票据：事件瞬间（launch 前）捕获 gen+playbackKey+flag+index；
+    // await 后/副作用前复核，失效按已处理吞掉（不弹终局错误）只记日志。
+    // retryJob 单飞：同票据重复事件丢弃，异票据（新内容/新代次）取消旧 job 接管。
+    // 取消点=startSession（经 cancelInFlight）/cancelInFlight/onHostDestroy/
+    // 切集选线入口，不挂 play/updateSelection（retry 自身靠它们推进，挂了自取消）。
+    private data class RetryTicket(
+        val gen: Int,
+        val playbackKey: String?,
+        val flag: String?,
+        val index: Int,
+    )
+
+    private var retryJob: Job? = null
+
+    private var activeRetryTicket: RetryTicket? = null
+
+    private fun captureRetryTicket(): RetryTicket = RetryTicket(
+        gen = resolver.currentGen(),
+        playbackKey = currentSession?.playbackKey(),
+        flag = vod?.playFlag,
+        index = vod?.playIndex ?: -1,
+    )
+
+    private fun isRetryTicketCurrent(ticket: RetryTicket, reason: String): Boolean {
+        val current = captureRetryTicket()
+        if (ticket == current) return true
+        AppLog.i(
+            "echo-retry-stale drop (" + reason + "): ticket gen=" + ticket.gen +
+                " flag=" + ticket.flag + " idx=" + ticket.index +
+                " now gen=" + current.gen + " flag=" + current.flag + " idx=" + current.index,
+        )
+        return false
+    }
+
+    fun isRetryActive(): Boolean = retryJob?.isActive == true
+
+    fun launchRetry(
+        reason: String,
+        block: suspend (() -> Boolean) -> Boolean,
+        onUnhandled: () -> Unit = {},
+    ) {
+        val ticket = captureRetryTicket()
+        if (retryJob?.isActive == true) {
+            if (activeRetryTicket == ticket) {
+                AppLog.i("echo-retry-drop single-flight (" + reason + ")")
+                return
+            }
+            AppLog.i("echo-retry-supersede (" + reason + "): cancel stale retry job")
+            retryJob?.cancel()
+        }
+        activeRetryTicket = ticket
+        retryJob = scope.launch {
+            if (!isRetryTicketCurrent(ticket, reason)) return@launch
+            val handled = block { isRetryTicketCurrent(ticket, reason) }
+            if (!handled && isRetryTicketCurrent(ticket, reason)) onUnhandled()
+        }
+    }
+
+    fun cancelRetryJob() {
+        if (retryJob?.isActive == true) {
+            AppLog.i("echo-retry-cancel: superseded by session/selection change")
+        }
+        retryJob?.cancel()
+        retryJob = null
+        activeRetryTicket = null
+    }
+
+    suspend fun autoRetry(isCurrent: () -> Boolean): Boolean {
+        return retry.autoRetry(isCurrent)
+    }
+
+    suspend fun tryNextLineIfEnabled(isCurrent: () -> Boolean): Boolean {
+        return retry.tryNextLineIfEnabled(isCurrent)
+    }
+
+    suspend fun tryNextLine(isCurrent: () -> Boolean): Boolean {
+        return retry.tryNextLine(isCurrent)
+    }
+
+    fun handleResolvePlayUrlTimeout() {
+        launchRetry("resolveTimeout", { isCurrent ->
+            retry.handleResolvePlayUrlTimeout(isCurrent)
+            true
+        })
+    }
+
+    fun handleResolvePlayUrlFailed(err: String) {
+        launchRetry("resolveFailed", { isCurrent ->
+            retry.handleResolvePlayUrlFailed(err, isCurrent)
+            true
+        })
+    }
+
+    fun handleSwitchLinePlayTimeout() {
+        launchRetry("switchLineTimeout", { isCurrent ->
+            retry.handleSwitchLinePlayTimeout(isCurrent)
+            true
+        })
+    }
+''',
+        'launchRetry票据单飞+handle统一',
+    ),
+    (
+        '''    fun requestParse(pb: ParseBean) {
+        resetAutoRetryState()
+        clearTriedLines()
+        doParse(pb)
+    }
+''',
+        '''    fun requestParse(pb: ParseBean) {
+        cancelRetryJob() // [63v15] 用户选解析 supersede 在途 retry
+        resetAutoRetryState()
+        clearTriedLines() // [63v15] 手动选解析=自救，保留清 tried 给新一轮自动换线
+        doParse(pb)
+    }
+''',
+        'requestParse 取消retry保留清tried',
+    ),
+    (
+        '''    fun cancelInFlight() {
+        cancelPlayTimeout()
+''',
+        '''    fun cancelInFlight() {
+        cancelRetryJob() // [63v15] startSession/离页/切源经此取消在途 retry
+        cancelPlayTimeout()
+''',
+        'cancelInFlight 取消retry',
+    ),
+    (
+        '''    fun onHostDestroy() {
+        st = st.clearSessionFlags()
+''',
+        '''    fun onHostDestroy() {
+        cancelRetryJob() // [63v15] 宿主销毁取消在途 retry
+        st = st.clearSessionFlags()
+''',
+        'onHostDestroy 取消retry',
+    ),
+], lambda s: [
+    ('票据四元组在位', 'private data class RetryTicket(' in s
+     and 'playbackKey = currentSession?.playbackKey()' in s
+     and 'gen = resolver.currentGen()' in s),
+    ('单飞+supersede在位', 'echo-retry-drop single-flight' in s
+     and 'echo-retry-supersede' in s),
+    ('resetGen清零', 'resetGen' not in s),
+    ('裸launch retry清零', 'scope.launch { retry.' not in s
+     and 'if (autoRetry()) return@launch' not in s),
+    ('59头行不动', 'fun onPlaybackCompleted() { // [59v41]' in s),
+    ('63v10分档不动', '[63v10]' in s and 'RESOLVE_SPIDER_TIMEOUT_MS' in s
+     and 'RESOLVE_TYPE4_TIMEOUT_MS' in s),
+    ('49feed门禁不动', 'cancelFeedParseOnLeave' in s and 'feedLeaveSuspended' in s),
+    ('取消点齐', s.count('cancelRetryJob() // [63v15]') == 6),
+])
+
+# ===== PlaybackRetryDelegate：票据复核+环形找线+耗尽不清tried =====
+apply(sys.argv[2], [
+    (
+        '    private suspend fun retryIsoHttpError(): Boolean {\n',
+        '    private suspend fun retryIsoHttpError(isCurrent: () -> Boolean): Boolean { // [63v15]\n',
+        'retryIsoHttpError 票据参',
+    ),
+    (
+        '''            AppLog.i("echo-iso-refresh-resolve-exhausted, try next line: " + host.webPlayUrl())
+            return tryNextLineIfEnabled()
+''',
+        '''            AppLog.i("echo-iso-refresh-resolve-exhausted, try next line: " + host.webPlayUrl())
+            return tryNextLineIfEnabled(isCurrent)
+''',
+        'iso耗尽传票据',
+    ),
+    (
+        '''    suspend fun autoRetry(): Boolean {
+        if (dropRetryIfCastAborted("autoRetry")) return false
+''',
+        '''    suspend fun autoRetry(isCurrent: () -> Boolean): Boolean {
+        // [63v15] 票据失效=已被新会话/切集选线 supersede，按已处理吞掉不弹终局
+        if (!isCurrent()) return true
+        if (dropRetryIfCastAborted("autoRetry")) return false
+''',
+        'autoRetry 入口复核',
+    ),
+    (
+        '''        if (retryWithFreshResolve("autoRetry")) return true
+        if (retryIsoHttpError()) return true
+''',
+        '''        if (retryWithFreshResolve("autoRetry")) return true
+        if (retryIsoHttpError(isCurrent)) return true
+        if (!isCurrent()) return true // [63v15] await 后复核，副作用前最后一道
+''',
+        'autoRetry await后复核',
+    ),
+    (
+        '''            AppLog.i("echo-autoRetry current url failed after player switch, try next line")
+            return tryNextLineIfEnabled()
+        }
+        return tryNextLineIfEnabled()
+    }
+''',
+        '''            AppLog.i("echo-autoRetry current url failed after player switch, try next line")
+            return tryNextLineIfEnabled(isCurrent)
+        }
+        return tryNextLineIfEnabled(isCurrent)
+    }
+''',
+        'autoRetry 尾传票据',
+    ),
+    (
+        '''    suspend fun tryNextLineIfEnabled(): Boolean {
+        restoreAutoSwitchedPlayer()
+        restoreAutoSwitchedDecode()
+        if (host.attemptState().allowAutoSwitchLine && (KV.get(KVKeys.AUTO_SWITCH_LINE, KVKeys.AUTO_SWITCH_LINE_DEFAULT) as Boolean)) {
+            return tryNextLine()
+        }
+''',
+        '''    suspend fun tryNextLineIfEnabled(isCurrent: () -> Boolean): Boolean {
+        if (!isCurrent()) return true // [63v15] 失效不恢复旧播放器/解码配置盖新会话
+        restoreAutoSwitchedPlayer()
+        restoreAutoSwitchedDecode()
+        if (host.attemptState().allowAutoSwitchLine && (KV.get(KVKeys.AUTO_SWITCH_LINE, KVKeys.AUTO_SWITCH_LINE_DEFAULT) as Boolean)) {
+            return tryNextLine(isCurrent)
+        }
+''',
+        'tryNextLineIfEnabled 票据',
+    ),
+    (
+        '''    suspend fun tryNextLine(): Boolean {
+        val vod = host.vod()
+        val seriesMap = vod?.seriesMap
+        if (vod == null || seriesMap == null || seriesMap.isEmpty()) {
+            host.updateAttemptState { it.linesExhausted() }
+            return false
+        }
+''',
+        '''    suspend fun tryNextLine(isCurrent: () -> Boolean): Boolean {
+        if (!isCurrent()) return true // [63v15] 票据失效吞掉
+        val vod = host.vod()
+        val seriesMap = vod?.seriesMap
+        if (vod == null || seriesMap == null || seriesMap.isEmpty()) {
+            // [63v15] 无线路可试不清 tried（清了下一轮错误又从头循环试线）
+            AppLog.i("echo-autoRetry no lines to try")
+            return false
+        }
+''',
+        'tryNextLine 入口+无线路不清tried',
+    ),
+    (
+        '''        val lineFlags = EpisodeMatcher.lineFlagsInDisplayOrder(vod)
+        val currentLineIndex = EpisodeMatcher.lineFlagIndex(lineFlags, currentFlag)
+        val startLineIndex = if (currentLineIndex >= 0) currentLineIndex + 1 else 0
+        var nextFlag: String? = null
+        var nextIndex = 0
+        for (i in startLineIndex until lineFlags.size) {
+            val flag = lineFlags[i]
+''',
+        '''        val lineFlags = EpisodeMatcher.lineFlagsInDisplayOrder(vod)
+        val currentLineIndex = EpisodeMatcher.lineFlagIndex(lineFlags, currentFlag)
+        var nextFlag: String? = null
+        var nextIndex = 0
+        // [63v15] 环形找线：当前线下一条起绕回开头，每线最多试一次
+        // （tried 集合界定已试，空线路跳过）；旧写法只向后找，
+        // 当前线靠后时前面没试过的线永远轮不到。
+        for (offset in 1..lineFlags.size) {
+            val flag = lineFlags[(currentLineIndex + offset) % lineFlags.size]
+''',
+        '环形找线',
+    ),
+    (
+        '''        if (nextFlag == null) {
+            AppLog.i("echo-autoRetry all lines exhausted")
+            host.updateAttemptState { it.linesExhausted() }
+            return view != null && view.onLinesExhausted()
+        }
+''',
+        '''        if (nextFlag == null) {
+            AppLog.i("echo-autoRetry all lines exhausted")
+            // [63v15] 耗尽不清 tried：清了下一轮错误从头循环试线；
+            // tried 由 beginSession（新会话）/用户自救入口清。
+            if (!isCurrent()) return true
+            return view != null && view.onLinesExhausted()
+        }
+''',
+        '耗尽不清tried',
+    ),
+    (
+        '''        val savedProgress = if (preProgressKey.isNullOrEmpty()) 0L else host.getSavedProgress(preProgressKey)
+        val preProgress = Math.max(savedProgress, if (view == null) 0L else view.currentPosition())
+''',
+        '''        val savedProgress = if (preProgressKey.isNullOrEmpty()) 0L else host.getSavedProgress(preProgressKey)
+        // [63v15] await 后复核：等待期间切集/选线/新会话则吞掉，
+        // 绝不拿旧票据 updateSelection+play 覆盖新选择
+        if (!isCurrent()) return true
+        val preProgress = Math.max(savedProgress, if (view == null) 0L else view.currentPosition())
+''',
+        'getSavedProgress后复核',
+    ),
+    (
+        '    suspend fun handleResolvePlayUrlTimeout() {\n',
+        '''    suspend fun handleResolvePlayUrlTimeout(isCurrent: () -> Boolean) {
+        if (!isCurrent()) return // [63v15] 票据失效吞掉不弹终局
+''',
+        'handleResolveTimeout 入口复核',
+    ),
+    (
+        '''        if (!tryNextLineIfEnabled()) {
+            host.stopMusicSessionForFailedPlayback()
+            showErrorTip(PlaybackController.str(R.string.player_get_url_timeout))
+        }
+''',
+        '''        if (!tryNextLineIfEnabled(isCurrent) && isCurrent()) {
+            host.stopMusicSessionForFailedPlayback()
+            showErrorTip(PlaybackController.str(R.string.player_get_url_timeout))
+        }
+''',
+        'handleResolveTimeout 终局守票据',
+    ),
+    (
+        '    suspend fun handleResolvePlayUrlFailed(err: String) {\n',
+        '''    suspend fun handleResolvePlayUrlFailed(err: String, isCurrent: () -> Boolean) {
+        if (!isCurrent()) return // [63v15] 票据失效吞掉不弹终局
+''',
+        'handleResolveFailed 入口复核',
+    ),
+    (
+        '''        if (tryNextLineIfEnabled()) return
+        host.cancelPlayTimeout()
+''',
+        '''        if (tryNextLineIfEnabled(isCurrent)) return
+        if (!isCurrent()) return // [63v15] 失效不弹终局
+        host.cancelPlayTimeout()
+''',
+        'handleResolveFailed 终局守票据',
+    ),
+    (
+        '    suspend fun handleSwitchLinePlayTimeout() {\n',
+        '''    suspend fun handleSwitchLinePlayTimeout(isCurrent: () -> Boolean) {
+        if (!isCurrent()) return // [63v15] 票据失效吞掉不弹终局
+''',
+        'handleSwitchLineTimeout 入口复核',
+    ),
+    (
+        '''                host.updateAttemptState { it.copy(isoBandwidthSwitchTried = true) }
+                if (!tryNextLineIfEnabled()) {
+''',
+        '''                host.updateAttemptState { it.copy(isoBandwidthSwitchTried = true) }
+                if (!tryNextLineIfEnabled(isCurrent) && isCurrent()) {
+''',
+        'iso带宽终局守票据',
+    ),
+    (
+        '''        if (st.hasAutoSwitchedPlayer) {
+            if (!tryNextLineIfEnabled()) {
+''',
+        '''        if (st.hasAutoSwitchedPlayer) {
+            if (!tryNextLineIfEnabled(isCurrent) && isCurrent()) {
+''',
+        '切播放器后终局守票据',
+    ),
+    (
+        '''        if (!autoRetry()) {
+            host.stopMusicSessionForFailedPlayback()
+            host.cancelPlayTimeout()
+            showErrorTip(PlaybackController.str(R.string.player_play_timeout))
+        }
+''',
+        '''        if (!autoRetry(isCurrent) && isCurrent()) {
+            host.stopMusicSessionForFailedPlayback()
+            host.cancelPlayTimeout()
+            showErrorTip(PlaybackController.str(R.string.player_play_timeout))
+        }
+''',
+        'handleSwitchLineTimeout 尾守票据',
+    ),
+], lambda s: [
+    ('无参retry入口清零', 'fun autoRetry()' not in s
+     and 'fun tryNextLine()' not in s
+     and 'fun tryNextLineIfEnabled()' not in s
+     and 'tryNextLineIfEnabled()' not in s
+     and 'autoRetry()' not in s),
+    ('耗尽清tried清零', 'linesExhausted()' not in s),
+    ('环形在位', '(currentLineIndex + offset) % lineFlags.size' in s
+     and 'startLineIndex' not in s),
+    ('await复核在位', s.count('if (!isCurrent()) return true') >= 5),
+])
+
+# ===== PlayUrlResolver：单调代次+loadFound绑代次+嗅探带gen =====
+apply(sys.argv[3], [
+    (
+        '''    fun resetGen() {
+        parseGeneration.set(0)
+    }
+''',
+        '''    // [63v15] 代次只单调递增：旧 resetGen 归零会让旧会话 gen=1 的
+    // 晚到解析结果在新会话 gen 再次走到 1 时等值命中复活串播。
+    fun invalidateGen(): Int = parseGeneration.incrementAndGet()
+''',
+        'invalidateGen单调',
+    ),
+    (
+        '''    fun hasFoundUrls(): Boolean = !loadFoundVideoUrls.isEmpty()
+''',
+        '''    // [63v15] loadFound 队列绑定入队代次：代次已推进的队列是旧会话
+    // 嗅探残留，hasFoundUrls 直接判无、consume 整队丢弃，绝不串播。
+    fun hasFoundUrls(): Boolean =
+        !loadFoundVideoUrls.isEmpty() && loadFoundGeneration == parseGeneration.get()
+''',
+        'hasFoundUrls绑代次',
+    ),
+    (
+        '''    @Volatile
+    private var loadFoundVideoUrls: Queue<String> = ConcurrentLinkedQueue()
+''',
+        '''    @Volatile
+    private var loadFoundVideoUrls: Queue<String> = ConcurrentLinkedQueue()
+
+    @Volatile
+    private var loadFoundGeneration: Int = -1 // [63v15] loadFound 入队代次
+''',
+        'loadFoundGeneration字段',
+    ),
+    (
+        '''    fun initParseLoadFound() {
+        loadFoundCount.set(0)
+''',
+        '''    fun initParseLoadFound() {
+        loadFoundGeneration = -1 // [63v15] 清队列同清绑定代次
+        loadFoundCount.set(0)
+''',
+        'initParseLoadFound清代次',
+    ),
+    (
+        '''    fun autoRetryFromLoadFoundVideoUrls() {
+        val videoUrl = loadFoundVideoUrls.poll() ?: return
+        val header = loadFoundVideoUrlsHeader[videoUrl]
+        if (host.view() != null) host.playUrl(videoUrl, header)
+    }
+''',
+        '''    fun autoRetryFromLoadFoundVideoUrls() {
+        // [63v15] 带代次起播：队列代次与当前代次不一致即旧残留，整队丢弃
+        if (loadFoundGeneration != parseGeneration.get()) {
+            AppLog.i(
+                "echo-loadFound-stale drop: queueGen=" + loadFoundGeneration +
+                    " nowGen=" + parseGeneration.get(),
+            )
+            initParseLoadFound()
+            return
+        }
+        val videoUrl = loadFoundVideoUrls.poll() ?: return
+        val header = loadFoundVideoUrlsHeader[videoUrl]
+        if (host.view() != null) host.playUrl(loadFoundGeneration, videoUrl, header)
+    }
+''',
+        'loadFound带gen起播',
+    ),
+    (
+        '''                if (checkVideoFormat(url)) {
+                    loadFoundVideoUrls.add(url)
+''',
+        '''                if (checkVideoFormat(url)) {
+                    loadFoundGeneration = webSniffGeneration // [63v15] 入队绑嗅探代次
+                    loadFoundVideoUrls.add(url)
+''',
+        '嗅探入队绑代次',
+    ),
+    (
+        '                        if (host.view() != null) host.playUrl(found, headers)\n',
+        '                        if (host.view() != null) host.playUrl(webSniffGeneration, found, headers) // [63v15] 嗅探结果带代次，晚到由 Starter 拦\n',
+        '嗅探起播带gen',
+    ),
+], lambda s: [
+    ('归零清零', 'parseGeneration.set(0)' not in s and 'fun resetGen' not in s),
+    ('无gen起播清零', 'host.playUrl(found, headers)' not in s
+     and 'host.playUrl(videoUrl, header)' not in s),
+    ('代次绑定在位', s.count('loadFoundGeneration') >= 5),
+])
+
+# ===== PlaybackAttemptState：beginSession 补清 tried =====
+apply(sys.argv[4], [
+    (
+        '''    fun beginSession(): PlaybackAttemptState = copy(
+        playbackStarted = false,
+''',
+        '''    fun beginSession(): PlaybackAttemptState = copy(
+        playbackStarted = false,
+        triedLineFlags = emptySet(), // [63v15] 新会话清 tried（耗尽不清防循环试线）
+''',
+        'beginSession清tried',
+    ),
+], lambda s: [
+    ('beginSession清tried在位', s.count('triedLineFlags = emptySet(), // [63v15]') == 1),
+    ('49feed旗不动', 'feedLeaveSuspended' in s),
+])
+
+# ===== PlayContainerOverlays：统一 launchRetry 同票据 =====
+apply(sys.argv[5], [
+    (
+        '''import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+''',
+        '// [63v15] retry 统一走 Controller.launchRetry（票据+单飞），本页不再自起 scope\n',
+        '删自有scope import',
+    ),
+    (
+        '    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)\n',
+        '    // [63v15] 原自有 scope 已删：errorWithRetry 与 onKernelPlayError 同票据同单飞\n',
+        '删自有scope字段',
+    ),
+    (
+        '''    fun errorWithRetry(err: String, finish: Boolean, playbackError: Boolean = false) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            host.handler?.post { errorWithRetry(err, finish, playbackError) }
+            return
+        }
+        if (host.scheduler.isPlaybackStarted()) {
+            host.scheduler.cancelPlayTimeout()
+            hideTipOnUiThread()
+            if (host.scheduler.retryAfterStartedError()) return
+            scope.launch {
+                if (host.scheduler.autoRetry()) return@launch
+                host.scheduler.stopMusicSessionForFailedPlayback()
+                if (!host.isAttached()) return@launch
+                val text = terminalErrorText(err, playbackError)
+                setTip(text, false, true)
+                if (finish) {
+                    Toast.makeText(host.context, text, Toast.LENGTH_SHORT).show()
+                }
+            }
+            return
+        }
+        scope.launch {
+            if (!host.scheduler.autoRetry()) {
+                host.scheduler.cancelPlayTimeout()
+                host.scheduler.stopMusicSessionForFailedPlayback()
+                if (!host.isAttached()) return@launch
+                val text = terminalErrorText(err, playbackError)
+                setTip(text, false, true)
+                if (finish) {
+                    Toast.makeText(host.context, text, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+''',
+        '''    fun errorWithRetry(err: String, finish: Boolean, playbackError: Boolean = false) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            host.handler?.post { errorWithRetry(err, finish, playbackError) }
+            return
+        }
+        // [63v15] 统一走 Controller.launchRetry：事件瞬间捕获票据、单飞、
+        // 失效吞掉不弹终局；与 onKernelPlayError 不再各起裸 launch 竞态。
+        if (host.scheduler.isPlaybackStarted()) {
+            host.scheduler.cancelPlayTimeout()
+            hideTipOnUiThread()
+            if (!host.scheduler.isRetryActive() && host.scheduler.retryAfterStartedError()) return
+            host.scheduler.launchRetry(
+                "errorWithRetry-started",
+                { isCurrent -> host.scheduler.autoRetry(isCurrent) },
+            ) {
+                host.scheduler.stopMusicSessionForFailedPlayback()
+                if (!host.isAttached()) return@launchRetry
+                val text = terminalErrorText(err, playbackError)
+                setTip(text, false, true)
+                if (finish) {
+                    Toast.makeText(host.context, text, Toast.LENGTH_SHORT).show()
+                }
+            }
+            return
+        }
+        host.scheduler.launchRetry(
+            "errorWithRetry",
+            { isCurrent -> host.scheduler.autoRetry(isCurrent) },
+        ) {
+            host.scheduler.cancelPlayTimeout()
+            host.scheduler.stopMusicSessionForFailedPlayback()
+            if (!host.isAttached()) return@launchRetry
+            val text = terminalErrorText(err, playbackError)
+            setTip(text, false, true)
+            if (finish) {
+                Toast.makeText(host.context, text, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+''',
+        'errorWithRetry统一launchRetry',
+    ),
+], lambda s: [
+    ('自有scope清零', 'scope.launch' not in s and 'CoroutineScope' not in s),
+    ('统一入口在位', s.count('host.scheduler.launchRetry(') == 2),
+    ('无参autoRetry清零', 'scheduler.autoRetry()' not in s),
+])
+
+print('[63v15] all checks ok')
+PY63V15
+
+info "63v15 done"

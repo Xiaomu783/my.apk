@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# [61v1][61v2][61v3] 观影统计与称号：本地记账、统计页、解锁动画弹窗；v2 统计页对齐主体规范（AppTopBarScaffold 顶栏+整体收小）；v3 manifest 锚点兼容 59v38 adjustResize 新行（构建红修复）
+# [61v1][61v2][61v3][61v4] 观影统计与称号：本地记账、统计页、解锁动画弹窗；v2 统计页对齐主体规范（AppTopBarScaffold 顶栏+整体收小）；v3 manifest 锚点兼容 59v38 adjustResize 新行（构建红修复）；v4 无痕完全不记（口径甲：tick/markFinished 入口查 HistoryHelper.isIncognito() 直接返回，tick 清采样基准防关无痕后补记封顶 10 秒；存量不清、_pending 不新置）
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 mkdir -p avbox/app/src/main/java/com/github/avbox/osc/util
@@ -53,6 +53,10 @@ object WatchStats {
 
     // 播放采样调用：按真实间隔记时长，封顶 10 秒防暂停/切后台误记。
     fun tick(sourceKey: String, vod: VodInfo?) {
+        if (HistoryHelper.isIncognito()) { // [61v4] 无痕完全不记；清采样基准，防关无痕后首 tick 补记封顶 10 秒
+            lastTickMs = 0L
+            return
+        }
         val now = System.currentTimeMillis()
         val last = lastTickMs
         lastTickMs = now
@@ -83,6 +87,7 @@ object WatchStats {
     }
 
     fun markFinished(vod: VodInfo?) {
+        if (HistoryHelper.isIncognito()) return // [61v4] 无痕完全不记：不记追完
         val name = vod?.name?.takeIf { it.isNotEmpty() } ?: return
         val p = prefs() ?: return
         val fin = p.getStringSet("finished", emptySet()).orEmpty()
@@ -774,3 +779,40 @@ patch(detail,
 print("61 patch ok")
 PY61
 
+# === 61 v4 无痕完全不记（口径甲）产物校验 ===
+# 守卫写在上方 WatchStats.kt heredoc 源头（全量重写、天然幂等）；此处只验产物终形：
+# 两处守卫各恰好 1 处、位置在函数入口（紧跟签名、业务首行之前），HistoryHelper 同包 util 无需 import。
+# 任一锚点计数 != 1 即 exit 1 大声失败，禁静默残包。
+python3 - <<'PY61V4'
+import pathlib, sys
+ws_path = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/util/WatchStats.kt")
+hh_path = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/util/HistoryHelper.kt")
+for fp in (ws_path, hh_path):
+    if not fp.is_file():
+        print("61v4 anchor miss: file not found", fp); sys.exit(1)
+ws = ws_path.read_text(encoding="utf-8")
+hh = hh_path.read_text(encoding="utf-8")
+checks = [
+    ("WatchStats package", ws, "package com.github.avbox.osc.util", 1),
+    ("HistoryHelper package", hh, "package com.github.avbox.osc.util", 1),
+    ("HistoryHelper.isIncognito def", hh, "fun isIncognito(): Boolean", 1),
+    ("tick incognito guard", ws,
+     "    fun tick(sourceKey: String, vod: VodInfo?) {\n"
+     "        if (HistoryHelper.isIncognito()) { // [61v4] 无痕完全不记；清采样基准，防关无痕后首 tick 补记封顶 10 秒\n"
+     "            lastTickMs = 0L\n"
+     "            return\n"
+     "        }\n"
+     "        val now = System.currentTimeMillis()", 1),
+    ("markFinished incognito guard", ws,
+     "    fun markFinished(vod: VodInfo?) {\n"
+     "        if (HistoryHelper.isIncognito()) return // [61v4] 无痕完全不记：不记追完\n"
+     "        val name = vod?.name?.takeIf { it.isNotEmpty() } ?: return", 1),
+    ("isIncognito call sites", ws, "HistoryHelper.isIncognito()", 2),
+    ("61v4 markers", ws, "[61v4]", 2),
+]
+for label, text, needle, want in checks:
+    got = text.count(needle)
+    if got != want:
+        print("61v4 anchor miss:", label, "count", got, "want", want); sys.exit(1)
+print("61v4 incognito guard ok")
+PY61V4

@@ -39860,3 +39860,145 @@ for k, t in texts.items():
     pathlib.Path(k).write_text(t, encoding="utf-8")
 print("[49v97] applied")
 PYEOF49V97
+
+# === 49 v98 手动暂停不被生命周期/焦点冲掉（P1-6）：overlay 暂停/双击直达 BasePlayerView.togglePlay()，旧口径不置 feed VM 的 manualPausedKey；hostPauseInternal forcePause 无条件 setLifecyclePaused(true) 毒化恢复意图，回前台 hostResume/ensurePlaybackActive 无条件 resume、音频焦点 GAIN 凭 pausedForLoss 恢复，手动停被冲掉。修：BasePlayerView 加 @Volatile userManualPause，只 togglePlay 置/清（播->停置位、停->播清位），pause() 本体不置（生命周期/焦点丢失也走 pause，不能误记手动），startPlay() 新内容清位；读位三门——hostPauseInternal 记恢复意图加 !userManualPause、hostResume 恢复播放前早退（清标记/重建渲染照常）、ensurePlaybackActive 早退、焦点 GAIN 加 !isUserManualPause（AudioFocusTarget 加带默认实现的方法，测试假实现不受影响）；onAbandon 补清 pausedForLoss/lastFocusChange（pause() 每次 abandon，残留会让下次 GAIN 冲手动停、重复 GAIN 被 shouldDispatch 吞）。manualPausedKey（feed 按剧身份）保留并存。59 ownerControl 在 togglePlay 调用方外层，不受影响。mediaSession 暂停置/播放清未做：PlaybackEngine 两函数是下游 59 的整块锚点（49 先于 59 跑，改形即 59 锚点未命中构建红），该半边须在 59 侧同批做。 ===
+python3 - <<'PYEOF49V98'
+import pathlib, sys
+BASE = "app/src/main/java/com/github/avbox/osc/player/BasePlayerView.kt"
+FOCUS = "app/src/main/java/com/github/avbox/osc/player/host/PlayerAudioFocus.kt"
+CONTAINER = "app/src/main/java/com/github/avbox/osc/ui/player/PlayContainer.kt"
+texts = {}
+def load(k):
+    if k not in texts:
+        p = pathlib.Path(k)
+        if not p.is_file():
+            print("[49v98] FAIL missing " + k, file=sys.stderr); sys.exit(1)
+        texts[k] = p.read_text(encoding="utf-8")
+    return texts[k]
+def patch(k, marker, pairs):
+    t = load(k)
+    if marker in t:
+        return
+    for old, new in pairs:
+        if t.count(old) != 1:
+            print("[49v98] FAIL anchor count=" + str(t.count(old)) + " in " + k + ": " + old[:60], file=sys.stderr)
+            sys.exit(1)
+        t = t.replace(old, new, 1)
+    texts[k] = t
+
+patch(BASE, "[49v98] userManualPause", [
+    ("""    @Volatile
+    protected var contentGeneration = 0""",
+     """    @Volatile
+    protected var contentGeneration = 0
+
+    // [49v98] userManualPause 手动暂停意图：只 togglePlay 置/清，pause() 本体不置
+    // （生命周期 hostPause/焦点丢失也走 pause，不能误记手动）；startPlay() 新内容清位。
+    // 读位三门在 PlayContainer.hostPauseInternal/hostResume/ensurePlaybackActive 与
+    // 音频焦点 GAIN。feed VM 的 manualPausedKey（按剧身份）保留并存，互不替代。
+    @Volatile
+    var userManualPause = false
+        private set
+
+    fun isUserManualPause(): Boolean = userManualPause"""),
+    ("""        override fun isPlaybackMuted(): Boolean = false""",
+     """        override fun isPlaybackMuted(): Boolean = false
+
+        // [49v98] 焦点 GAIN 恢复前查手动暂停，手动停的不被焦点回来冲掉。
+        override fun isUserManualPause(): Boolean = userManualPause"""),
+    ("""            dispatchPlayState(PlayState.START_ABORT)
+            return false
+        }
+        if (enableAudioFocus) {""",
+     """            dispatchPlayState(PlayState.START_ABORT)
+            return false
+        }
+        // [49v98] startPlay 新内容清手动暂停位：换集/换源/新起播不继承旧手动停。
+        userManualPause = false
+        if (enableAudioFocus) {"""),
+    ("""    open fun togglePlay() {
+        if (isPlaying) pause() else start()
+    }""",
+     """    open fun togglePlay() {
+        // [49v98] 手动暂停唯一置/清点：播->停置位，停->播清位。overlay 暂停/双击
+        // 都直达这里；59 ownerControl 在调用方外层广播，不受影响。
+        if (isPlaying) {
+            userManualPause = true
+            pause()
+        } else {
+            userManualPause = false
+            start()
+        }
+    }"""),
+])
+
+patch(FOCUS, "[49v98] focus gain respects manual pause", [
+    ("""    fun isPlaybackMuted(): Boolean""",
+     """    fun isPlaybackMuted(): Boolean
+
+    // [49v98] focus gain respects manual pause 手动暂停时焦点 GAIN 不自动恢复；
+    // 带默认实现，存量假实现（单测 Recorder）不被迫改。
+    fun isUserManualPause(): Boolean = false"""),
+    ("""                if ((startRequested || pausedForLoss) && !target.isPlaybackPlaying()) {""",
+     """                if ((startRequested || pausedForLoss) && !target.isPlaybackPlaying() &&
+                    !target.isUserManualPause()
+                ) {"""),
+    ("""    fun onAbandon() {
+        focusGranted = false
+        startRequested = false
+    }""",
+     """    fun onAbandon() {
+        focusGranted = false
+        startRequested = false
+        // [49v98] pause() 每次 abandon：不清 pausedForLoss，下次 GAIN 凭残留冲掉
+        // 手动暂停；不清 lastFocusChange，重复 GAIN 被 shouldDispatch 吞掉不恢复。
+        pausedForLoss = false
+        lastFocusChange = 0
+    }"""),
+])
+
+patch(CONTAINER, "[49v98] host gates respect manual pause", [
+    ("""        engine?.consumeServiceLostKeep(ownsEngineContent())
+        val view = kernelView
+        if (view != null && resumeFromLifecycle) {""",
+     """        engine?.consumeServiceLostKeep(ownsEngineContent())
+        // [49v98] host gates respect manual pause 手动暂停回前台不自动恢复；
+        // 只早退恢复播放，上面清 lifecyclePaused/hostSuspended、重建渲染照常，
+        // 否则 surface 已销毁时用户再点播放有声无画。
+        if (kernelView?.userManualPause == true) return
+        val view = kernelView
+        if (view != null && resumeFromLifecycle) {"""),
+    ("""                playerController.setLifecyclePaused(
+                    forcePause || view.isPlaying || view.playState == PlayState.PREPARING ||
+                        view.playState == PlayState.BUFFERING
+                )""",
+     """                // [49v98] 手动暂停不记恢复意图：旧口径 forcePause 无条件记 true，
+                // 回前台 hostResume 据此冲掉手动停（毒化）。
+                playerController.setLifecyclePaused(
+                    !view.userManualPause &&
+                        (forcePause || view.isPlaying || view.playState == PlayState.PREPARING ||
+                            view.playState == PlayState.BUFFERING)
+                )"""),
+    ("""    fun ensurePlaybackActive() {
+        clearCastAbort()
+        val view = kernelView ?: return
+        if (view.isPlaying) return""",
+     """    fun ensurePlaybackActive() {
+        clearCastAbort()
+        val view = kernelView ?: return
+        // [49v98] 手动暂停时回页/回前台的自动续播早退；用户点播放走 togglePlay 清位。
+        if (view.userManualPause) return
+        if (view.isPlaying) return"""),
+])
+
+for k, marker in [(BASE, "[49v98] userManualPause"),
+                  (FOCUS, "[49v98] focus gain respects manual pause"),
+                  (CONTAINER, "[49v98] host gates respect manual pause")]:
+    if marker not in texts[k]:
+        print("[49v98] FAIL marker missing in " + k, file=sys.stderr); sys.exit(1)
+for k, t in texts.items():
+    if t.count("{") != t.count("}"):
+        print("[49v98] FAIL brace balance " + k, file=sys.stderr); sys.exit(1)
+    pathlib.Path(k).write_text(t, encoding="utf-8")
+print("[49v98] applied")
+PYEOF49V98
