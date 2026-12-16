@@ -2288,7 +2288,7 @@ python3 - "$MEDIA_SOURCES" <<'PYEOF'
 import sys
 path = sys.argv[1]
 s = open(path, encoding='utf-8').read()
-tokens = ['[63v7]', 'progressiveMediaSource', 'PROGRESSIVE_EXTENSIONS', 'isProgressiveFormat', 'DEFAULT_USER_AGENT', 'playerCookieJar']
+tokens = ['[63v7]', 'progressiveMediaSource', 'PROGRESSIVE_EXTENSIONS', 'isProgressiveFormat', 'playerCookieJar'] # [63v11] 默认 UA 已回退，守卫不再要求 DEFAULT_USER_AGENT
 if '[63v7]' in s:
     missing = [t for t in tokens if t not in s]
     if missing:
@@ -3810,3 +3810,175 @@ if s is not None:
 PYEOF
 
 info "63v10 done"
+
+# --- [63v11] CCTV 直播回归修复（用户 2026-12-16 报以前秒放现在
+# 15KB/s 放不出；对照主体原版/FongMi：播放不设默认 UA、无
+# CookieJar 式改写、直播清单不改写。63v7 自加的四处偏离官方
+# 口径回退，保留 proxy 替换/自定义头/bom 单 GET/倒计时）---
+# ①默认浏览器 UA 回退：主体/FongMi 播放无显式 UA 时发 okhttp UA，
+#   v7 改 Chrome120 后 CCTV 类 CDN 限速；显式 UA 仍原样发送。
+# ②全头透传泄漏 NanoHTTPD 合成头 remote-addr/http-client-ip 等
+#   给上游 CDN，加入 denylist 不转发。
+# ③主清单 query token 继承相对分片回退（主体不改、FongMi 不
+#   改写清单；签名分片被加 query 会毁签名）。
+# ④格式判定恢复主体宽口径：全串含 .m3u8/type=m3u8 判 HLS，
+#   channelFormat=ts 不再否决 .m3u8 URL（v7 收窄误判 Progressive）。
+# ⑤直播窗口 seek 恢复加上限 3 次，超限放行 ERROR 换源，
+#   防 v9 无限循环重拉 manifest。
+STREAM_PROXY="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/net/StreamProxy.kt"
+MEDIA_SOURCES="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/player/engine/MediaSources.kt"
+PLAYER_ENGINE="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/player/engine/PlayerEngine.kt"
+for f in "$STREAM_PROXY" "$MEDIA_SOURCES" "$PLAYER_ENGINE"; do
+  [ -f "$f" ] || die "缺文件：$f"
+done
+
+python3 - "$MEDIA_SOURCES" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v11]', 'isHlsUri(fileName)) return C.TYPE_HLS']
+if '[63v11]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: MediaSources 已有 [63v11] 但缺 %r，部分应用态' % missing, file=sys.stderr); sys.exit(1)
+    print('[63v11] MediaSources 已应用，跳过'); sys.exit(0)
+def rep(old, new):
+    global s
+    if s.count(old) != 1:
+        print('[63] ERROR: MediaSources 锚点出现 %d 次，应为 1：%r' % (s.count(old), old[:80]), file=sys.stderr); sys.exit(1)
+    s = s.replace(old, new)
+# ①默认 UA 回退主体/FongMi 口径：无显式 UA 不设，OkHttp 发默认 UA
+rep('        httpFactory.setUserAgent(userAgent?.takeIf { it.isNotBlank() } ?: HttpClients.DEFAULT_USER_AGENT)\n',
+    '        // [63v11] 无显式 UA 不设默认浏览器 UA（主体/FongMi 同口径，CCTV 类 CDN 对 Chrome UA 限速）\n        userAgent?.takeIf { it.isNotBlank() }?.let { httpFactory.setUserAgent(it) }\n')
+# ④强 HLS 信号先于 Progressive Format 否决
+rep('''            // [63v7] 源站显式声明 Progressive 格式时不再按 URL 猜 HLS/DASH
+            if (isProgressiveFormat(headers)) return C.TYPE_OTHER
+''',
+    '''            // [63v11] 强 HLS 信号先行：channelFormat=ts 不否决 .m3u8 URL（主体宽口径）
+            if (isHlsUri(fileName)) return C.TYPE_HLS
+            // [63v7] 源站显式声明 Progressive 格式时不再按 URL 猜 HLS/DASH
+            if (isProgressiveFormat(headers)) return C.TYPE_OTHER
+''')
+# ④isHlsUri 恢复宽口径：type/format=m3u8、全串含 .m3u8、/live/ 非 Progressive 扩展名
+rep('''            if (PROGRESSIVE_EXTENSIONS.any { path.endsWith(it) }) return false
+            if (path.endsWith(".m3u8") || path.endsWith(".m3u") || path.endsWith("/live.php")) return true
+            val type = extractQueryParam(uri, "type")?.lowercase(Locale.ROOT)
+            val format = extractQueryParam(uri, "format")?.lowercase(Locale.ROOT)
+            if (type == "hls" || format == "hls") return true
+            extractQueryParam(uri, "url")?.let { if (isHlsUri(it)) return true }
+            val lastSegment = path.substringAfterLast('/')
+            return path.contains("/live/") && !lastSegment.contains('.')
+''',
+    '''            val type = extractQueryParam(uri, "type")?.lowercase(Locale.ROOT)
+            val format = extractQueryParam(uri, "format")?.lowercase(Locale.ROOT)
+            if (type == "hls" || type == "m3u8" || format == "hls" || format == "m3u8") return true // [63v11]
+            if (uri.lowercase(Locale.ROOT).contains(".m3u8")) return true // [63v11] 主体全串口径
+            if (PROGRESSIVE_EXTENSIONS.any { path.endsWith(it) }) return false
+            if (path.endsWith(".m3u") || path.endsWith("/live.php")) return true
+            extractQueryParam(uri, "url")?.let { if (isHlsUri(it)) return true }
+            return path.contains("/live/") // [63v11] /live/*.php 等跳转口判 HLS，flv/ts 已在上方否决
+''')
+missing = [t for t in tokens if t not in s]
+if missing:
+    print('[63] ERROR: MediaSources 后验缺 %r' % missing, file=sys.stderr); sys.exit(1)
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+print('[63v11] MediaSources 已应用')
+PYEOF
+
+python3 - "$STREAM_PROXY" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v11]', '"remote-addr"', '"http-client-ip"']
+if '[63v11]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: StreamProxy 已有 [63v11] 但缺 %r，部分应用态' % missing, file=sys.stderr); sys.exit(1)
+    print('[63v11] StreamProxy 已应用，跳过'); sys.exit(0)
+def rep(old, new):
+    global s
+    if s.count(old) != 1:
+        print('[63] ERROR: StreamProxy 锚点出现 %d 次，应为 1：%r' % (s.count(old), old[:80]), file=sys.stderr); sys.exit(1)
+    s = s.replace(old, new)
+# ②NanoHTTPD 合成头/转发头不泄漏上游
+rep('    private val HOP_HEADERS = setOf("host", "connection", "content-length", "transfer-encoding", "accept-encoding", "te", "trailer", "upgrade", "proxy-authorization", "proxy-connection", "keep-alive")\n',
+    '    private val HOP_HEADERS = setOf("host", "connection", "content-length", "transfer-encoding", "accept-encoding", "te", "trailer", "upgrade", "proxy-authorization", "proxy-connection", "keep-alive", "remote-addr", "http-client-ip", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "forwarded") // [63v11] NanoHTTPD 合成头不泄漏上游 CDN\n')
+# ①代理链默认 UA 同回退
+rep('''        if (!headers.containsKey("user-agent")) {
+            builder.header("User-Agent", HttpClients.DEFAULT_USER_AGENT)
+        }
+''',
+    '''        // [63v11] 无显式 UA 不补浏览器 UA（主体/FongMi 口径，防 CDN 限速）
+''')
+# ③主清单 query 不继承相对分片（主体/FongMi 不改）
+rep('''            var target = resolved.toString()
+            // [63v7] 主清单 query token 带到无 query 的相对分片/子清单；
+            // 绝对地址是源站写死的完整地址，不乱加
+            if (!absolute && resolved.rawQuery == null && !baseUri.rawQuery.isNullOrEmpty()) {
+                target += "?" + baseUri.rawQuery
+            }
+''',
+    '''            val target = resolved.toString() // [63v11] 主清单 query 不继承分片，防毁签名（主体口径）
+''')
+missing = [t for t in tokens if t not in s]
+if missing:
+    print('[63] ERROR: StreamProxy 后验缺 %r' % missing, file=sys.stderr); sys.exit(1)
+if 'DEFAULT_USER_AGENT' in s:
+    print('[63] ERROR: StreamProxy 仍残留 DEFAULT_USER_AGENT', file=sys.stderr); sys.exit(1)
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+print('[63v11] StreamProxy 已应用')
+PYEOF
+
+python3 - "$PLAYER_ENGINE" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v11]', 'behindLiveWindowRetries']
+if '[63v11]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: PlayerEngine 已有 [63v11] 但缺 %r，部分应用态' % missing, file=sys.stderr); sys.exit(1)
+    print('[63v11] PlayerEngine 已应用，跳过'); sys.exit(0)
+def rep(old, new):
+    global s
+    if s.count(old) != 1:
+        print('[63] ERROR: PlayerEngine 锚点出现 %d 次，应为 1：%r' % (s.count(old), old[:80]), file=sys.stderr); sys.exit(1)
+    s = s.replace(old, new)
+rep('    private var retriedAsDash = false // [63v9]\n',
+    '    private var retriedAsDash = false // [63v9]\n    private var behindLiveWindowRetries = 0 // [63v11] 窗口恢复上限，防无限重拉\n')
+rep('''        retriedAsDash = false // [63v9]
+''',
+    '''        retriedAsDash = false // [63v9]
+        behindLiveWindowRetries = 0 // [63v11]
+''')
+rep('''        // [63v9] 直播窗口落后：seek 到直播默认位恢复，不报错换线
+        if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+            val exo = internalPlayer
+            if (exo != null) {
+                AppLog.i("echo-Exo behind live window, seek to default")
+                exo.seekToDefaultPosition()
+                exo.prepare()
+                return
+            }
+        }
+''',
+    '''        // [63v9][63v11] 直播窗口落后：seek 恢复最多 3 次，超限放行 ERROR 换源
+        if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+            val exo = internalPlayer
+            if (exo != null && behindLiveWindowRetries < 3) {
+                behindLiveWindowRetries++
+                AppLog.i("echo-Exo behind live window, seek to default")
+                exo.seekToDefaultPosition()
+                exo.prepare()
+                return
+            }
+        }
+''')
+missing = [t for t in tokens if t not in s]
+if missing:
+    print('[63] ERROR: PlayerEngine 后验缺 %r' % missing, file=sys.stderr); sys.exit(1)
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+print('[63v11] PlayerEngine 已应用')
+PYEOF
+
+info "63v11 done"
