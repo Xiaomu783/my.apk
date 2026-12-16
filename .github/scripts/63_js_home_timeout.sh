@@ -3279,3 +3279,534 @@ print('[63] spider.py [63v9] self.local 缓存完成')
 PYEOF
 
 info "[63v9] P1/P2 网络层残留完成"
+
+# --- [63v10] 超时链 P0+P1 一批全修（用户 2026-12-16 定）---
+# 审计报告 timeout_chain_audit：外层必须 > 宿主 ≥ 串行前置+单请求×重试。
+# 数值口径：spider 宿主下限 30 秒（jar 同，显式大值保留；搜索多源封顶
+# 30 秒覆盖显式大值）；搜索外层 40 秒；Http 重试总预算 38 秒（单尝试
+# callTimeout 18 秒、最多 2 次）；type4 extend 前置封顶 10 秒；播放解析
+# 外层 type3 35 秒起/type4 45 秒；起播切线 35 秒；详情 fallback 宿主
+# 6 秒、外层 8 秒；直播列表整调用 30-55 秒；JS 单请求默认恢复 10 秒、
+# py 默认 10 秒、插件下载 15 秒。脚本显式 timeout 大于宿主时底层僵尸
+# 请求为结构残留（无 deadline 传播），不在本批。
+V10_BASE="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc"
+SEARCH_LOADER="${V10_BASE}/sourcedata/SearchLoader.kt"
+SEARCH_VM="${V10_BASE}/ui/SearchViewModel.kt"
+DETAIL_VM="${V10_BASE}/ui/DetailViewModel.kt"
+HTTP_KT="${V10_BASE}/util/net/Http.kt"
+HTTP_POLICY="${V10_BASE}/util/net/HttpPolicy.kt"
+SOURCE_HELPER="${V10_BASE}/sourcedata/SourceHelper.kt"
+PLAY_LOADER="${V10_BASE}/sourcedata/PlayLoader.kt"
+PLAY_TIMEOUTS="${V10_BASE}/player/PlaybackTimeouts.kt"
+PLAY_CONTROLLER="${V10_BASE}/player/PlaybackController.kt"
+LIVE_PROXY_LOADER="${V10_BASE}/ui/LiveProxyLoader.kt"
+JS_CONNECT="${AVBOX_DIR}/app/src/main/java/com/github/catvod/crawler/js/Connect.kt"
+PY_BRIDGE="${AVBOX_DIR}/app/src/python/java/com/undcover/freedom/pyramid/PyNetBridge.kt"
+for f in "$SEARCH_LOADER" "$SEARCH_VM" "$DETAIL_VM" "$HTTP_KT" "$HTTP_POLICY" "$SOURCE_HELPER" "$PLAY_LOADER" "$PLAY_TIMEOUTS" "$PLAY_CONTROLLER" "$LIVE_PROXY_LOADER" "$JS_CONNECT" "$PY_BRIDGE" "$SORT_LOADER" "$LIST_LOADER" "$DETAIL_LOADER" "$PY_SPIDER" "$PY_APP"; do
+    [ -f "$f" ] || die "缺文件：$f"
+done
+
+python3 - "$SEARCH_LOADER" "$SEARCH_VM" "$DETAIL_VM" <<'PYEOF'
+import sys
+def load(path, tokens):
+    s = open(path, encoding='utf-8').read()
+    if '[63v10]' in s:
+        missing = [t for t in tokens if t not in s]
+        if missing:
+            print('[63] ERROR: %s 已有 [63v10] 但缺 %r，部分应用态' % (path, missing), file=sys.stderr); sys.exit(1)
+        print('[63v10] %s 已应用，跳过' % path); return None
+    return s
+def rep(s, old, new, path):
+    if s.count(old) != 1:
+        print('[63] ERROR: %s 锚点出现 %d 次，应为 1: %r' % (path, s.count(old), old[:90]), file=sys.stderr); sys.exit(1)
+    return s.replace(old, new)
+def save(path, s, tokens):
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: %s 后验缺 %r' % (path, missing), file=sys.stderr); sys.exit(1)
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+    print('[63v10] %s 已应用' % path)
+
+# SearchLoader：spider 宿主封顶 30 秒，api/type4 整调用封顶 30 秒
+path = sys.argv[1]
+tokens = ['[63v10]', '30_000L, "echo--getSearch--"', 'withTimeoutOrNull(30_000L)']
+s = load(path, tokens)
+if s is not None:
+    s = rep(s, 'import com.github.avbox.osc.bean.SourceBean\n',
+            'import com.github.avbox.osc.bean.SourceBean\nimport com.github.avbox.osc.util.BoundedCall\n', path)
+    s = rep(s, 'import kotlinx.coroutines.withContext\n',
+            'import kotlinx.coroutines.withContext\nimport kotlinx.coroutines.withTimeoutOrNull\n', path)
+    s = rep(s, 'import java.util.concurrent.ConcurrentHashMap\n',
+            'import java.util.concurrent.Callable\nimport java.util.concurrent.ConcurrentHashMap\n', path)
+    s = rep(s, """            val search = withContext(Dispatchers.IO) {
+                val spider = ApiConfig.get().getCSP(sourceBean)
+                SpiderReaper.track(spider) { spider.searchContent(wd, false) }
+            }""",
+            """            // [63v10] 搜索宿主封顶 30 秒（多源并行，显式大 timeout 同样封顶，
+            // 与 FongMi 搜索 30 秒同口径）；外层 40 秒承接
+            val search = withContext(Dispatchers.IO) {
+                BoundedCall.call(Callable<String> {
+                    val spider = ApiConfig.get().getCSP(sourceBean)
+                    SpiderReaper.track(spider) { spider.searchContent(wd, false) }
+                }, 30_000L, "echo--getSearch--" + sourceBean.key)
+            }""", path)
+    s = rep(s, """            val body = SourceHelper.siteGet(sourceBean) {
+                params("wd", wd)
+                if (type == 1) {
+                    params("ac", "detail")
+                }
+            }""",
+            """            // [63v10] api 搜索整调用封顶 30 秒，不让重试叠乘罩不住外层
+            val body = withTimeoutOrNull(30_000L) {
+                SourceHelper.siteGet(sourceBean) {
+                    params("wd", wd)
+                    if (type == 1) {
+                        params("ac", "detail")
+                    }
+                }
+            } ?: run {
+                resultParser.postEmptySearchResult(result, sourceBean.key, searchToken)
+                return
+            }""", path)
+    s = rep(s, """        val (extend, queryWd) = withContext(Dispatchers.IO) {
+            var queryWd = wd
+            try {
+                queryWd = URLEncoder.encode(queryWd, "UTF-8")
+            } catch (e: UnsupportedEncodingException) {
+                AppLog.e("SourceViewModel", e)
+            }
+            SourceHelper.fixUrlDirect(extendCache, gson, sourceBean.ext) to queryWd
+        }
+
+        try {
+            val body = SourceHelper.siteGet(sourceBean) {
+                params("wd", queryWd)
+                params("ac", "detail")
+                params("quick", "false")
+                if (extend != null && extend.isNotEmpty()) {
+                    params("extend", extend)
+                }
+            }""",
+            """        try {
+            // [63v10] type4 串行前置+siteGet 整调用封顶 30 秒；extend 拉取
+            // 改有界 getFixUrl 10 秒（原 fixUrlDirect 无封顶）
+            val body = withTimeoutOrNull(30_000L) {
+                val (extend, queryWd) = withContext(Dispatchers.IO) {
+                    var queryWd = wd
+                    try {
+                        queryWd = URLEncoder.encode(queryWd, "UTF-8")
+                    } catch (e: UnsupportedEncodingException) {
+                        AppLog.e("SourceViewModel", e)
+                    }
+                    SourceHelper.getFixUrl(extendCache, gson, sourceBean.ext, 10L) to queryWd
+                }
+                SourceHelper.siteGet(sourceBean) {
+                    params("wd", queryWd)
+                    params("ac", "detail")
+                    params("quick", "false")
+                    if (extend != null && extend.isNotEmpty()) {
+                        params("extend", extend)
+                    }
+                }
+            } ?: run {
+                resultParser.postEmptySearchResult(result, sourceBean.key, searchToken)
+                return
+            }""", path)
+    save(path, s, tokens)
+
+# SearchViewModel：外层 30->40 秒
+path = sys.argv[2]
+tokens = ['[63v10]', 'SEARCH_TIMEOUT_MS = 40_000L']
+s = load(path, tokens)
+if s is not None:
+    s = rep(s, 'private const val SEARCH_TIMEOUT_MS = 30_000L',
+            'private const val SEARCH_TIMEOUT_MS = 40_000L // [63v10] 宿主封顶 30 秒+回帖缓冲，原 30 秒与宿主相等误掐', path)
+    save(path, s, tokens)
+
+# DetailViewModel：换源搜索外层 40 秒、fallback 外层 8 秒、fallback 不重试
+path = sys.argv[3]
+tokens = ['[63v10]', 'DETAIL_FALLBACK_DETAIL_TIMEOUT_MS = 8000L', 'SOURCE_SEARCH_TIMEOUT_MS = 40_000L']
+s = load(path, tokens)
+if s is not None:
+    s = rep(s, 'private const val DETAIL_FALLBACK_DETAIL_TIMEOUT_MS = 6000L',
+            'private const val DETAIL_FALLBACK_DETAIL_TIMEOUT_MS = 8000L // [63v10] 宿主探活 6 秒+缓冲，原与宿主相等竞态', path)
+    s = rep(s, 'private const val SOURCE_SEARCH_TIMEOUT_MS = 30_000L',
+            'private const val SOURCE_SEARCH_TIMEOUT_MS = 40_000L // [63v10] 搜索宿主封顶 30 秒+缓冲', path)
+    s = rep(s, """            if (fallbackLoadingCandidate) {
+                if (retryDetailOnce("empty-candidate")) return
+                fallbackLoadingCandidate = false""",
+            """            if (fallbackLoadingCandidate) {
+                // [63v10] fallback 候选空结果不再重试：重试走非 fallback
+                // 30 秒宿主而外层计时不重置，必在重试中途被砍
+                fallbackLoadingCandidate = false""", path)
+    save(path, s, tokens)
+PYEOF
+
+python3 - "$HTTP_POLICY" "$HTTP_KT" "$SOURCE_HELPER" <<'PYEOF'
+import sys
+def load(path, tokens):
+    s = open(path, encoding='utf-8').read()
+    if '[63v10]' in s:
+        missing = [t for t in tokens if t not in s]
+        if missing:
+            print('[63] ERROR: %s 已有 [63v10] 但缺 %r，部分应用态' % (path, missing), file=sys.stderr); sys.exit(1)
+        print('[63v10] %s 已应用，跳过' % path); return None
+    return s
+def rep(s, old, new, path):
+    if s.count(old) != 1:
+        print('[63] ERROR: %s 锚点出现 %d 次，应为 1: %r' % (path, s.count(old), old[:90]), file=sys.stderr); sys.exit(1)
+    return s.replace(old, new)
+def save(path, s, tokens):
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: %s 后验缺 %r' % (path, missing), file=sys.stderr); sys.exit(1)
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+    print('[63v10] %s 已应用' % path)
+
+path = sys.argv[1]
+tokens = ['[63v10]', 'MAX_RETRY = 1', 'ATTEMPT_CALL_TIMEOUT_MS', 'TOTAL_TIMEOUT_MS']
+s = load(path, tokens)
+if s is not None:
+    s = rep(s, 'import java.net.SocketTimeoutException\n',
+            'import java.io.InterruptedIOException\nimport java.net.SocketTimeoutException\n', path)
+    s = rep(s, '    const val MAX_RETRY = 3\n',
+            '    // [63v10] 重试总预算：单尝试 callTimeout 18 秒、最多 2 次、总截止\n'
+            '    // 38 秒 < 首页看门狗 40 秒；原 4 次×30 秒叠乘罩不住任何外层\n'
+            '    const val MAX_RETRY = 1\n'
+            '    const val ATTEMPT_CALL_TIMEOUT_MS = 18_000L\n'
+            '    const val TOTAL_TIMEOUT_MS = 38_000L\n'
+            '    const val ONCE_CALL_TIMEOUT_MS = 30_000L\n', path)
+    s = rep(s, '        return retryCount < MAX_RETRY && e is SocketTimeoutException\n',
+            '        return retryCount < MAX_RETRY && (e is SocketTimeoutException ||\n'
+            '            (e is InterruptedIOException && e.message?.contains("timeout") == true)) // [63v10] callTimeout 超时也算可重试\n', path)
+    save(path, s, tokens)
+
+path = sys.argv[2]
+tokens = ['[63v10]', 'HttpPolicy.TOTAL_TIMEOUT_MS', 'HttpPolicy.ATTEMPT_CALL_TIMEOUT_MS', 'HttpPolicy.ONCE_CALL_TIMEOUT_MS']
+s = load(path, tokens)
+if s is not None:
+    s = rep(s, 'import kotlinx.coroutines.withContext\n',
+            'import kotlinx.coroutines.TimeoutCancellationException\nimport kotlinx.coroutines.withContext\nimport kotlinx.coroutines.withTimeout\n', path)
+    s = rep(s, 'import java.io.IOException\n',
+            'import java.io.IOException\nimport java.io.InterruptedIOException\n', path)
+    s = rep(s, '        } catch (e: SocketTimeoutException) {\n            if (!HttpPolicy.shouldRetry(retryCount, e)) throw e',
+            '        } catch (e: InterruptedIOException) { // [63v10] 含 SocketTimeout 与 callTimeout\n            if (!HttpPolicy.shouldRetry(retryCount, e)) throw e', path)
+    s = rep(s, 'import okhttp3.Response\n',
+            'import okhttp3.Response\n\nimport java.util.concurrent.TimeUnit\n', path)
+    s = rep(s, """        return withContext(Dispatchers.IO) {
+            val response = if (retry) awaitResponse(request, client, 0) else execute(request, client)
+            response.use {
+                if (HttpPolicy.shouldFail(it.code)) throw HttpException(it.code)
+                read(it)
+            }
+        }""",
+            """        return withContext(Dispatchers.IO) {
+            // [63v10] 重试路径总截止 38 秒、单尝试 callTimeout 18 秒；
+            // once 路径 callTimeout 30 秒封顶细流。超时转 SocketTimeout
+            // 让调用方按失败处理，不冒充协程取消
+            val boundedClient = client.newBuilder()
+                .callTimeout(
+                    if (retry) HttpPolicy.ATTEMPT_CALL_TIMEOUT_MS else HttpPolicy.ONCE_CALL_TIMEOUT_MS,
+                    TimeUnit.MILLISECONDS,
+                )
+                .build()
+            try {
+                val response = if (retry) {
+                    withTimeout(HttpPolicy.TOTAL_TIMEOUT_MS) { awaitResponse(request, boundedClient, 0) }
+                } else {
+                    execute(request, boundedClient)
+                }
+                response.use {
+                    if (HttpPolicy.shouldFail(it.code)) throw HttpException(it.code)
+                    read(it)
+                }
+            } catch (e: TimeoutCancellationException) {
+                throw SocketTimeoutException("http total timeout")
+            }
+        }""", path)
+    save(path, s, tokens)
+
+path = sys.argv[3]
+tokens = ['[63v10]', 'retry: Boolean = true', 'Http.once']
+s = load(path, tokens)
+if s is not None:
+    s = rep(s, """    suspend fun siteGet(sourceBean: SourceBean, init: HttpRequest.() -> Unit = {}): String {
+        return Http.get(requireNotNull(sourceBean.api) { "source api missing" }) {""",
+            """    // [63v10] retry=false 走 Http.once 单发（播放解析用，防重试叠乘）
+    suspend fun siteGet(sourceBean: SourceBean, retry: Boolean = true, init: HttpRequest.() -> Unit = {}): String {
+        val api = requireNotNull(sourceBean.api) { "source api missing" }
+        val requestInit: HttpRequest.() -> Unit = {""", path)
+    # 闭合 requestInit 并分支调用：原 lambda 尾部 init() + } + }
+    s = rep(s, """            init()
+        }
+    }
+
+    @JvmStatic
+    fun isDoubanSource""",
+            """            init()
+        }
+        return if (retry) Http.get(api, requestInit) else Http.once(api, requestInit)
+    }
+
+    @JvmStatic
+    fun isDoubanSource""", path)
+    save(path, s, tokens)
+PYEOF
+
+python3 - "$PLAY_LOADER" "$PLAY_TIMEOUTS" "$PLAY_CONTROLLER" <<'PYEOF'
+import sys
+def load(path, tokens):
+    s = open(path, encoding='utf-8').read()
+    if '[63v10]' in s:
+        missing = [t for t in tokens if t not in s]
+        if missing:
+            print('[63] ERROR: %s 已有 [63v10] 但缺 %r，部分应用态' % (path, missing), file=sys.stderr); sys.exit(1)
+        print('[63v10] %s 已应用，跳过' % path); return None
+    return s
+def rep(s, old, new, path):
+    if s.count(old) != 1:
+        print('[63] ERROR: %s 锚点出现 %d 次，应为 1: %r' % (path, s.count(old), old[:90]), file=sys.stderr); sys.exit(1)
+    return s.replace(old, new)
+def save(path, s, tokens):
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: %s 后验缺 %r' % (path, missing), file=sys.stderr); sys.exit(1)
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+    print('[63v10] %s 已应用' % path)
+
+path = sys.argv[1]
+tokens = ['[63v10]', 'maxOf(sourceBean.playTimeoutSeconds(), 30) * 1000L', 'minOf(sourceBean.playTimeoutSeconds(), 10)', 'siteGet(sourceBean, retry = false)']
+s = load(path, tokens)
+if s is not None:
+    s = rep(s, '}, sourceBean.playTimeoutSeconds() * 1000L, "echo--getPlay--" + sourceBean.key)',
+            '}, maxOf(sourceBean.playTimeoutSeconds(), 30) * 1000L, "echo--getPlay--" + sourceBean.key) // [63v10] 播放解析宿主下限 30 秒', path)
+    s = rep(s, 'val extend = SourceHelper.getFixUrl(extendCache, gson, sourceBean.ext, sourceBean.playTimeoutSeconds().toLong())',
+            'val extend = SourceHelper.getFixUrl(extendCache, gson, sourceBean.ext, minOf(sourceBean.playTimeoutSeconds(), 10).toLong()) // [63v10] extend 前置封顶 10 秒', path)
+    s = rep(s, '                SourceHelper.siteGet(sourceBean) {\n                    params("play", requestUrl)',
+            '                SourceHelper.siteGet(sourceBean, retry = false) { // [63v10] 单发 30 秒封顶，串行总账 10+30 < 外层 45\n                    params("play", requestUrl)', path)
+    save(path, s, tokens)
+
+path = sys.argv[2]
+tokens = ['[63v10]', 'SWITCH_LINE_PLAY_TIMEOUT_MS: Long = 35 * 1000L', 'RESOLVE_SPIDER_TIMEOUT_MS', 'RESOLVE_TYPE4_TIMEOUT_MS']
+s = load(path, tokens)
+if s is not None:
+    s = rep(s, '        val SWITCH_LINE_PLAY_TIMEOUT_MS: Long = 20 * 1000L\n',
+            '        val SWITCH_LINE_PLAY_TIMEOUT_MS: Long = 35 * 1000L // [63v10] > 播放单请求 30 秒，原 20 秒先判切线\n', path)
+    s = rep(s, '        val RESOLVE_PLAY_URL_TIMEOUT_MS: Long = 15 * 1000L\n',
+            '        val RESOLVE_PLAY_URL_TIMEOUT_MS: Long = 15 * 1000L\n\n'
+            '        // [63v10] 解析外层分档：spider 宿主 30 秒起、type4 串行 10+30\n'
+            '        @JvmField\n'
+            '        val RESOLVE_SPIDER_TIMEOUT_MS: Long = 35 * 1000L\n\n'
+            '        @JvmField\n'
+            '        val RESOLVE_TYPE4_TIMEOUT_MS: Long = 45 * 1000L\n', path)
+    save(path, s, tokens)
+
+path = sys.argv[3]
+tokens = ['[63v10]', 'RESOLVE_TYPE4_TIMEOUT_MS', 'RESOLVE_SPIDER_TIMEOUT_MS']
+s = load(path, tokens)
+if s is not None:
+    s = rep(s, """    private fun resolvePlayUrlTimeoutMs(): Long {
+        val bean = sourceBean() ?: return PlaybackTimeouts.RESOLVE_PLAY_URL_TIMEOUT_MS
+        return Math.max(PlaybackTimeouts.RESOLVE_PLAY_URL_TIMEOUT_MS, (bean.playTimeoutSeconds() + 1L) * 1000L)
+    }""",
+            """    private fun resolvePlayUrlTimeoutMs(): Long {
+        val bean = sourceBean() ?: return PlaybackTimeouts.RESOLVE_PLAY_URL_TIMEOUT_MS
+        // [63v10] 外层按 type 分档且恒大于宿主：spider 宿主 max(30,显式)、
+        // type4 串行 extend 10 + 单发 30、api 同步拼装保持 15 秒
+        return when (bean.type) {
+            3 -> Math.max(
+                PlaybackTimeouts.RESOLVE_SPIDER_TIMEOUT_MS,
+                (Math.max(bean.playTimeoutSeconds(), 30) + 5L) * 1000L,
+            )
+            4 -> PlaybackTimeouts.RESOLVE_TYPE4_TIMEOUT_MS
+            else -> PlaybackTimeouts.RESOLVE_PLAY_URL_TIMEOUT_MS
+        }
+    }""", path)
+    save(path, s, tokens)
+PYEOF
+
+python3 - "$LIVE_PROXY_LOADER" "$JS_CONNECT" "$PY_BRIDGE" <<'PYEOF'
+import sys
+def load(path, tokens):
+    s = open(path, encoding='utf-8').read()
+    if '[63v10]' in s:
+        missing = [t for t in tokens if t not in s]
+        if missing:
+            print('[63] ERROR: %s 已有 [63v10] 但缺 %r，部分应用态' % (path, missing), file=sys.stderr); sys.exit(1)
+        print('[63v10] %s 已应用，跳过' % path); return None
+    return s
+def rep(s, old, new, path):
+    if s.count(old) != 1:
+        print('[63] ERROR: %s 锚点出现 %d 次，应为 1: %r' % (path, s.count(old), old[:90]), file=sys.stderr); sys.exit(1)
+    return s.replace(old, new)
+def save(path, s, tokens):
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: %s 后验缺 %r' % (path, missing), file=sys.stderr); sys.exit(1)
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+    print('[63v10] %s 已应用' % path)
+
+path = sys.argv[1]
+tokens = ['[63v10]', 'withTimeoutOrNull(ApiConfig.get().liveConnectTimeoutSeconds * 1000L)']
+s = load(path, tokens)
+if s is not None:
+    s = rep(s, 'import kotlinx.coroutines.withContext\n',
+            'import kotlinx.coroutines.withContext\nimport kotlinx.coroutines.withTimeoutOrNull\n', path)
+    s = rep(s, '                    val body = Http.get(realUrl)\n',
+            '                    // [63v10] txt/jar 直播列表整调用封顶，与 py/js 同档 30-55 秒\n'
+            '                    val body = withTimeoutOrNull(ApiConfig.get().liveConnectTimeoutSeconds * 1000L) { Http.get(realUrl) }\n'
+            '                    if (body == null) {\n'
+            '                        AppLog.e("echo-live-load-fail url=$realUrl err=list-timeout")\n'
+            '                        handler.post { host.onEmpty() }\n'
+            '                        return@launch\n'
+            '                    }\n', path)
+    save(path, s, tokens)
+
+for path in sys.argv[2:]:
+    tokens = ['[63v10]', 'base.readTimeoutMillis']
+    s = load(path, tokens)
+    if s is not None:
+        s = rep(s, 'if (timeout == HttpClients.DEFAULT_MILLISECONDS && callTimeout <= 0) return base',
+                'if (timeout == base.readTimeoutMillis.toLong() && callTimeout <= 0) return base // [63v10] 与 base 实际值比，原哨兵把默认 10 秒放大成爬虫 30 秒', path) \
+            if 'callTimeout <=' in s and 'callTimeoutMs' not in s.split('return base')[0][-200:] else s
+        if '[63v10]' not in s:
+            s = rep(s, 'if (timeout == HttpClients.DEFAULT_MILLISECONDS && callTimeoutMs <= 0) return base',
+                    'if (timeout == base.readTimeoutMillis.toLong() && callTimeoutMs <= 0) return base // [63v10] 与 base 实际值比，原哨兵把显式 10 秒放大成爬虫 30 秒', path)
+            s = rep(s, '        if (timeout != HttpClients.DEFAULT_MILLISECONDS) {',
+                    '        if (timeout != base.readTimeoutMillis.toLong()) { // [63v10]', path)
+        else:
+            s = rep(s, '            if (timeout != HttpClients.DEFAULT_MILLISECONDS) {',
+                    '            if (timeout != base.readTimeoutMillis.toLong()) { // [63v10]', path)
+        save(path, s, tokens)
+PYEOF
+
+python3 - "$SORT_LOADER" "$LIST_LOADER" "$DETAIL_LOADER" <<'PYEOF'
+import sys
+def load(path, tokens):
+    s = open(path, encoding='utf-8').read()
+    if '[63v10]' in s:
+        missing = [t for t in tokens if t not in s]
+        if missing:
+            print('[63] ERROR: %s 已有 [63v10] 但缺 %r，部分应用态' % (path, missing), file=sys.stderr); sys.exit(1)
+        print('[63v10] %s 已应用，跳过' % path); return None
+    return s
+def rep(s, old, new, path):
+    if s.count(old) != 1:
+        print('[63] ERROR: %s 锚点出现 %d 次，应为 1: %r' % (path, s.count(old), old[:90]), file=sys.stderr); sys.exit(1)
+    return s.replace(old, new)
+def save(path, s, tokens):
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: %s 后验缺 %r' % (path, missing), file=sys.stderr); sys.exit(1)
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+    print('[63v10] %s 已应用' % path)
+
+# jar 下限 30 秒：else 分支同抬（保留 v1/v8 守卫 token 与结构）
+for path in sys.argv[1:]:
+    tokens = ['[63v10]']
+    s = load(path, tokens)
+    if s is None:
+        continue
+    s = rep(s, """        } else {
+            sourceBean.playTimeoutSeconds()
+        }""",
+            """        } else {
+            maxOf(sourceBean.playTimeoutSeconds(), 30) // [63v10] jar 同下限 30 秒，单请求已 30 秒
+        }""", path)
+    if 'DetailLoader' in path:
+        s = rep(s, 'import kotlinx.coroutines.withContext\n',
+                'import kotlinx.coroutines.withContext\nimport kotlinx.coroutines.withTimeoutOrNull\n', path)
+        s = rep(s, """            if (fallback) {
+                SourceHelper.getFixUrl(extendCache, gson, sourceBean.ext, 6L)
+            } else {
+                SourceHelper.getFixUrl(extendCache, gson, sourceBean.ext, sourceBean.playTimeoutSeconds().toLong())
+            }""",
+                """            if (fallback) {
+                SourceHelper.getFixUrl(extendCache, gson, sourceBean.ext, 3L) // [63v10] fallback 串行总账封顶 6 秒
+            } else {
+                SourceHelper.getFixUrl(extendCache, gson, sourceBean.ext, minOf(sourceBean.playTimeoutSeconds(), 10).toLong()) // [63v10] extend 前置封顶 10 秒
+            }""", path)
+        s = rep(s, """        try {
+            val body = SourceHelper.siteGet(sourceBean) {
+                params("ac", if (type == 0) "videolist" else "detail")
+                params("ids", id)
+                if (extend != null && extend.isNotEmpty()) {
+                    params("extend", extend)
+                }
+            }""",
+                """        try {
+            // [63v10] fallback api 串行总账 6 秒（extend 3 + siteGet 3），
+            // 外层 8 秒承接；非 fallback 走 Http 总预算 38 秒
+            val siteBody: suspend () -> String = {
+                SourceHelper.siteGet(sourceBean) {
+                    params("ac", if (type == 0) "videolist" else "detail")
+                    params("ids", id)
+                    if (extend != null && extend.isNotEmpty()) {
+                        params("extend", extend)
+                    }
+                }
+            }
+            val body = if (fallback) {
+                withTimeoutOrNull(3_000L) { siteBody() } ?: ""
+            } else {
+                siteBody()
+            }""", path)
+    else:
+        s = rep(s, 'SourceHelper.getFixUrl(extendCache, gson, sourceBean.ext, sourceBean.playTimeoutSeconds().toLong())',
+                'SourceHelper.getFixUrl(extendCache, gson, sourceBean.ext, minOf(sourceBean.playTimeoutSeconds(), 10).toLong()) // [63v10] extend 前置封顶 10 秒', path)
+    save(path, s, tokens)
+PYEOF
+
+python3 - "$PY_SPIDER" "$PY_APP" <<'PYEOF'
+import sys
+def load(path, tokens):
+    s = open(path, encoding='utf-8').read()
+    if '[63v10]' in s:
+        missing = [t for t in tokens if t not in s]
+        if missing:
+            print('[63] ERROR: %s 已有 [63v10] 但缺 %r，部分应用态' % (path, missing), file=sys.stderr); sys.exit(1)
+        print('[63v10] %s 已应用，跳过' % path); return None
+    return s
+def rep(s, old, new, path):
+    if s.count(old) != 1:
+        print('[63] ERROR: %s 锚点出现 %d 次，应为 1: %r' % (path, s.count(old), old[:90]), file=sys.stderr); sys.exit(1)
+    return s.replace(old, new)
+def save(path, s, tokens):
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: %s 后验缺 %r' % (path, missing), file=sys.stderr); sys.exit(1)
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+    print('[63v10] %s 已应用' % path)
+
+path = sys.argv[1]
+tokens = ['[63v10]', "options.get('timeout') or 10000"]
+s = load(path, tokens)
+if s is not None:
+    # py 单请求默认 15->10 秒：整调用 30 秒够三跳（原两跳吃满）
+    for old, new in [
+        ('    def fetch(self, url, headers=None, cookies=None, params=None, timeout=15, verify=True, stream=False,',
+         '    def fetch(self, url, headers=None, cookies=None, params=None, timeout=10, verify=True, stream=False,  # [63v10] 默认 10 秒'),
+        ('    def post(self, url, data=None, headers=None, cookies=None, params=None, json=None, timeout=15, verify=True, stream=False, allow_redirects=True):',
+         '    def post(self, url, data=None, headers=None, cookies=None, params=None, json=None, timeout=10, verify=True, stream=False, allow_redirects=True):  # [63v10]'),
+        ("timeout_ms = options.get('callTimeout') or options.get('timeout') or 15000",
+         "timeout_ms = options.get('callTimeout') or options.get('timeout') or 10000  # [63v10]"),
+        ("'timeoutMs': int(options.get('timeout') or 15000),",
+         "'timeoutMs': int(options.get('timeout') or 10000),  # [63v10]"),
+        ('def _spider_fetch3(self, url, headers=None, cookies=None, params=None, timeout=15,',
+         'def _spider_fetch3(self, url, headers=None, cookies=None, params=None, timeout=10,  # [63v10]'),
+        ('                  json=None, timeout=15, verify=True, stream=False, allow_redirects=True):',
+         '                  json=None, timeout=10, verify=True, stream=False, allow_redirects=True):  # [63v10]'),
+    ]:
+        s = rep(s, old, new, path)
+    save(path, s, tokens)
+
+path = sys.argv[2]
+tokens = ['[63v10]', 'PLUGIN_DOWNLOAD_TIMEOUT = 15']
+s = load(path, tokens)
+if s is not None:
+    s = rep(s, 'PLUGIN_DOWNLOAD_TIMEOUT = 20',
+            'PLUGIN_DOWNLOAD_TIMEOUT = 15  # [63v10] 首次 init 内下载+一跳请求 < 整调用 30 秒', path)
+    save(path, s, tokens)
+PYEOF
+
+info "63v10 done"
