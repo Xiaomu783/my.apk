@@ -66,6 +66,11 @@
 # 深色线仍贴边满宽。改深浅统一：流光开左右16缩进细线（主题模式+我的页/
 # 二级页拼合行），深色拼合行同关高光/柔影/渐变防满宽叠线盖缩进；色不变
 # （浅 outlineVariant0.4/深485062），关流光原样。
+# [62v38] 闪退修复：v36 mochiGlass refraction默认开无条件lens()，顶卡三板块
+# GenericShape不在backdrop Lens.kt白名单（只认RoundedRectangularShape/
+# AbsoluteRoundedCornerShape/CornerBasedShape，其余抛UnsupportedOperationException）。
+# mochiGlass单源lens加形状门控，白名单外跳过折射；InnerShadow不跟形状门控
+# （只跟refraction，顶卡保内阴影、拼合行仍关），模糊/高光/柔影不变。
 # 沿原斜线与横线留 8dp 真间隙透页底，不再是一整块卡上画切割线。
 # [62v23] 构建红修复：v22 一起看卡 replace_all 替换串带行尾注释，原行逗号落进注释
 # （border = mochiCardBorder() // [62v22] 卡玻璃描边,）致 modifier 参数无分隔符，7 处同型红；
@@ -5350,6 +5355,8 @@ for p, old, new, label in PAIRS:
     t = p.read_text(encoding="utf-8")
     if new in t:
         print("[62v36]", label, "already"); continue
+    if label in ("glass lens effect", "glass inner shadow") and "[62v38]" in t: # [62v38] lens形状门控终形，二跑认终形
+        print("[62v36]", label, "already (v38)"); continue
     n = t.count(old)
     if n != 1:
         print(f"[62v36] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
@@ -5361,7 +5368,8 @@ checks = [
     ("InnerShadow import唯一", sg.count("import com.kyant.backdrop.shadow.InnerShadow") == 1),
     ("refraction参数默认开", "refraction: Boolean = true, // [62v36]" in sg),
     ("折射量跟滑杆取半", "LiquidGlassState.config.distortionDp.coerceIn(0f, 40f) * 0.5f" in sg),
-    ("lens安卓13门控", "if (refraction && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)" in sg),
+    ("lens安卓13门控", "if (refraction && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)" in sg
+     or "if (refraction && lensShapeSupported && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)" in sg), # [62v38] 白名单形状门控终形
     ("lens色散跟开关", "lens(refractionPx, refractionPx, chromaticAberration = LiquidGlassState.config.dispersion)" in sg),
     ("内阴影拼合行关", "InnerShadow(radius = 14.dp, alpha = if (refraction) 0.45f else 0f)" in sg),
     ("只单卡折射", "refraction = position == SettingsCardPosition.SINGLE, // [62v36]" in sg),
@@ -5460,12 +5468,92 @@ print("[62v37] all checks ok")
 PY62V37
 echo "[62v37] done"
 
+
+# === 62 v38 (2026-12-16 闪退修复：lens形状白名单门控) ===
+# 真因：62v36 mochiGlass refraction默认开、无条件lens()；我的页顶卡三板块
+# SettingsAppInfoCard GenericShape（leftPlateShape/namePlateShape/
+# statsPlateShape）不在backdrop Lens.kt白名单——cornerRadii只认
+# RoundedRectangularShape/AbsoluteRoundedCornerShape/CornerBasedShape，
+# 其余null走throwUnsupportedSDFException抛UnsupportedOperationException闪退。
+# 全树调用方：顶卡3xGenericShape（闪退源）；MochiSurface/SettingsCard默认
+# RoundedCornerShape（CornerBasedShape子类，白名单内保留折射）；弹窗
+# BottomSheet sheetShape=Continuous*（白名单内保留、白名单外安全跳过不崩）；
+# SettingsCard shape可被调用方覆盖，单源门控一并兜住。
+# 修：mochiGlass单源lens加lensShapeSupported三类白名单门控；InnerShadow
+# 与形状门控解耦（alpha只跟refraction：顶卡默认开保内阴影，拼合行传false
+# 仍关防叠线）；blur/高光/柔影/色散/滑杆口径不变，关流光原样。
+python3 - <<'PY62V38'
+import pathlib, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+SG = BASE / "ui/components/SettingsGroup.kt"
+CARD = BASE / "ui/page/SettingsAppInfoCard.kt"
+for p in (SG, CARD):
+    if not p.is_file():
+        print("[62v38] missing", p); sys.exit(1)
+PAIRS = [
+    (SG, """import com.kyant.backdrop.shadow.InnerShadow // [62v36] 内阴影厚度感同底栏胶囊
+""",
+     """import com.kyant.backdrop.shadow.InnerShadow // [62v36] 内阴影厚度感同底栏胶囊
+import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape // [62v38] lens白名单同Lens.kt
+import androidx.compose.foundation.shape.CornerBasedShape // [62v38] lens白名单同Lens.kt
+import com.kyant.shapes.RoundedRectangularShape // [62v38] lens白名单同Lens.kt
+""", "glass lens shape imports"),
+    (SG, """            if (refraction && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) { // [62v36] 安卓13+边缘折射同顶栏
+""",
+     """            // [62v38] lens只认白名单形状，GenericShape顶卡跳过防UnsupportedOperationException闪退
+            val lensShapeSupported = shape is CornerBasedShape || shape is AbsoluteRoundedCornerShape || shape is RoundedRectangularShape // [62v38]
+            if (refraction && lensShapeSupported && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) { // [62v36][62v38] 安卓13+白名单形状边缘折射
+""", "glass lens shape gate"),
+    (SG, """        innerShadow = { // [62v36] 内阴影厚度感，拼合行关防行间叠线
+            InnerShadow(radius = 14.dp, alpha = if (refraction) 0.45f else 0f) // [62v36]
+""",
+     """        innerShadow = { // [62v36][62v38] 内阴影不跟lens形状门控，顶卡保内阴影；拼合行关防叠线
+            InnerShadow(radius = 14.dp, alpha = if (refraction) 0.45f else 0f) // [62v36][62v38] 只跟refraction不跟形状
+""", "glass inner shadow decouple"),
+]
+for p, old, new, label in PAIRS:
+    t = p.read_text(encoding="utf-8")
+    if t.count(new) == 1:
+        print("[62v38]", label, "already"); continue
+    n = t.count(old)
+    if n != 1:
+        print(f"[62v38] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
+    p.write_text(t.replace(old, new, 1), encoding="utf-8")
+    print("[62v38]", label, "ok")
+sg = SG.read_text(encoding="utf-8"); card = CARD.read_text(encoding="utf-8")
+checks = [
+    ("白名单import各唯一", sg.count("import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape") == 1
+     and sg.count("import androidx.compose.foundation.shape.CornerBasedShape") == 1
+     and sg.count("import com.kyant.shapes.RoundedRectangularShape") == 1),
+    ("lens三类白名单门控", "val lensShapeSupported = shape is CornerBasedShape || shape is AbsoluteRoundedCornerShape || shape is RoundedRectangularShape" in sg
+     and "if (refraction && lensShapeSupported && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)" in sg),
+    ("无条件lens清零", "if (refraction && Build.VERSION.SDK_INT" not in sg
+     and sg.count("lens(refractionPx") == 1),
+    ("内阴影解耦保留", "InnerShadow(radius = 14.dp, alpha = if (refraction) 0.45f else 0f)" in sg
+     and "alpha = if (refraction && lensShapeSupported)" not in sg),
+    ("顶卡GenericShape原样走单源", card.count("GenericShape { size, _ ->") == 3
+     and card.count("Modifier.mochiGlass(") == 3),
+    ("圆角卡保留折射资格", "val shape = RoundedCornerShape(mochiRadiusDp.dp)" in sg
+     and "refraction: Boolean = true, // [62v36]" in sg
+     and "refraction = position == SettingsCardPosition.SINGLE" in sg),
+    ("模糊色散保留", "blur(blurPx)" in sg
+     and "lens(refractionPx, refractionPx, chromaticAberration = LiquidGlassState.config.dispersion)" in sg),
+]
+failed = [n for n, ok in checks if not ok]
+for n, ok in checks:
+    print("[62v38] check", n, "ok" if ok else "FAIL")
+if failed:
+    print("[62v38] FAILED", failed); sys.exit(1)
+print("[62v38] all checks ok")
+PY62V38
+echo "[62v38] done"
+
 # === 62 v25 全覆盖断言：任一关键文件缺包裹/函数即大声失败，禁静默缺页 ===
 python3 - <<'PY62V25CHECK'
 import pathlib, re, sys
 BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
 EXPECT = {
-    'ui/components/SettingsGroup.kt': ['fun MochiGlowBackdrop(', 'fun Modifier.mochiGlass(', 'fun MochiSurface(', 'fun mochiDialogContainerColor(', 'fun mochiMenuContainerColor(', 'fun settingsCardColor()', 'val LocalMochiBackdrop', 'blur(blurPx)', 'mochiBlurDp', '[62v30] 分割线满宽', '[62v34] 浅色细线', '[62v35]', 'seamlessStack', '[62v36]', '[62v37]', 'lens(refractionPx', 'InnerShadow(radius = 14.dp', 'refraction = position == SettingsCardPosition.SINGLE', '(color ?: settingsCardColor()).copy('],
+    'ui/components/SettingsGroup.kt': ['fun MochiGlowBackdrop(', 'fun Modifier.mochiGlass(', 'fun MochiSurface(', 'fun mochiDialogContainerColor(', 'fun mochiMenuContainerColor(', 'fun settingsCardColor()', 'val LocalMochiBackdrop', 'blur(blurPx)', 'mochiBlurDp', '[62v30] 分割线满宽', '[62v34] 浅色细线', '[62v35]', 'seamlessStack', '[62v36]', '[62v37]', '[62v38]', 'lensShapeSupported', 'lens(refractionPx', 'InnerShadow(radius = 14.dp', 'refraction = position == SettingsCardPosition.SINGLE', '(color ?: settingsCardColor()).copy('],
     'ui/components/BottomSheet.kt': ['val mochi = LiquidGlassState.iosStyleEnabled', '.mochiGlass(', '[62v22]'],
     'ui/components/OptionMenu.kt': ['mochiMenuContainerColor()', 'mochiCardContainerColor(MaterialTheme.colorScheme.surfaceBright, offAlpha = 1f)'],
     'ui/page/SettingsPage.kt': ['MochiGlowBackdrop {', 'wechat = true', 'AppInfoHeaderCard('],
