@@ -61,6 +61,11 @@
 # InnerShadow 内阴影厚度感；SettingsCard 只 SINGLE 单卡开，拼合行
 # FIRST/MIDDLE/LAST 关（防行间叠线+每行折射层掉帧）。按压效果已有
 # （设置行/头像/统计默认涟漪+顶栏底栏 InteractiveHighlight）不重复加。
+# [62v37] 用户实机指主题模式深色分割线没变：v34/v35 按旧口径深色保留
+# 满宽（主题模式深色专门 0dp 满宽485062、拼合行深色不 seamless），截图
+# 深色线仍贴边满宽。改深浅统一：流光开左右16缩进细线（主题模式+我的页/
+# 二级页拼合行），深色拼合行同关高光/柔影/渐变防满宽叠线盖缩进；色不变
+# （浅 outlineVariant0.4/深485062），关流光原样。
 # 沿原斜线与横线留 8dp 真间隙透页底，不再是一整块卡上画切割线。
 # [62v23] 构建红修复：v22 一起看卡 replace_all 替换串带行尾注释，原行逗号落进注释
 # （border = mochiCardBorder() // [62v22] 卡玻璃描边,）致 modifier 参数无分隔符，7 处同型红；
@@ -4718,7 +4723,9 @@ g_checks = [
      and (("start = if (mochi && wechat) 58.dp else if (mochi) 16.dp else 52.dp" in g
            and "end = if (mochi) 16.dp else 0.dp" in g)
           or "start = if (mochi) 0.dp else 52.dp" in g
-          or "start = if (mochi && mochiLight) 16.dp else if (mochi) 0.dp else 52.dp" in g)), # [62v30] 满宽/[62v34] 浅细线终形同样认
+          or "start = if (mochi && mochiLight) 16.dp else if (mochi) 0.dp else 52.dp" in g
+          or ("start = if (mochi) 16.dp else 52.dp" in g
+              and "end = if (mochi) 16.dp else 0.dp" in g))), # [62v37] 深浅缩进终形同样认
     ("关流光分割线原样", "MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)" in g),
 ]
 g_failed = [n for n, ok in g_checks if not ok]
@@ -4754,7 +4761,8 @@ new = """                    modifier = Modifier.padding( // [62v18] 分割线�
                     ),
 """
 if "[62v34] 浅色细线" in g: # [62v34] 浅细线深满宽终形，二跑认终形
-    if "start = if (mochi && mochiLight) 16.dp else if (mochi) 0.dp else 52.dp" not in g or old in g:
+    if ("start = if (mochi && mochiLight) 16.dp else if (mochi) 0.dp else 52.dp" not in g
+        and "start = if (mochi) 16.dp else 52.dp" not in g) or old in g: # [62v37] 深浅缩进终形
         print("[62v30] v34 partial state"); sys.exit(1)
     print("[62v30] already applied (v34)")
 elif "[62v30] 分割线满宽" in g:
@@ -4772,8 +4780,9 @@ g = SG.read_text(encoding="utf-8")
 checks = [
     ("满宽终形唯一", (g.count(new) == 1 or "[62v34] 浅色细线" in g) and old not in g), # [62v34]
     ("流光开两边补齐", ("start = if (mochi) 0.dp else 52.dp" in g and "end = 0.dp" in g)
-     or "start = if (mochi && mochiLight) 16.dp else if (mochi) 0.dp else 52.dp" in g), # [62v34] 深满宽浅缩进
-    ("缩进旧形清零", "if (mochi && wechat) 58.dp" not in g and "end = if (mochi) 16.dp" not in g),
+     or "start = if (mochi && mochiLight) 16.dp else if (mochi) 0.dp else 52.dp" in g
+     or "start = if (mochi) 16.dp else 52.dp" in g), # [62v37] 深浅缩进
+    ("缩进旧形清零", "if (mochi && wechat) 58.dp" not in g and "end = if (mochi) 16.dp,\n" not in g), # [62v37] end带else终形不误报
     ("色厚保留", "thickness = 1.dp" in g and ("Color(0xFFCDD4E4)" in g or "[62v34] 浅色细线" in g) and "Color(0xFF485062)" in g), # [62v34]
     ("关流光原样", "else 52.dp" in g
      and "MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)" in g),
@@ -5131,6 +5140,8 @@ for p, old, new, label in PAIRS:
     t = p.read_text(encoding="utf-8")
     if t.count(new) == 1:
         print("[62v34]", label, "already"); continue
+    if label in ("settings divider light thin", "theme mode divider dark") and "[62v37]" in t: # [62v37] 深浅缩进终形，二跑认终形
+        print("[62v34]", label, "already (v37)"); continue
     n = t.count(old)
     if n != 1:
         print(f"[62v34] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
@@ -5138,17 +5149,20 @@ for p, old, new, label in PAIRS:
     print("[62v34]", label, "ok")
 sg = SG.read_text(encoding="utf-8"); th = TH.read_text(encoding="utf-8")
 checks = [
-    ("浅色细线单源", "start = if (mochi && mochiLight) 16.dp else if (mochi) 0.dp else 52.dp" in sg
-     and "end = if (mochi && mochiLight) 16.dp else 0.dp" in sg
+    ("浅色细线单源", (("start = if (mochi && mochiLight) 16.dp else if (mochi) 0.dp else 52.dp" in sg
+     and "end = if (mochi && mochiLight) 16.dp else 0.dp" in sg)
+     or ("start = if (mochi) 16.dp else 52.dp" in sg # [62v37] 深浅缩进终形
+     and "end = if (mochi) 16.dp else 0.dp" in sg))
      and "if (mochiLight) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f) else Color(0xFF485062)" in sg
      and "Color(0xFFCDD4E4)" not in sg),
-    ("深色不变满宽", "else if (mochi) 0.dp else 52.dp" in sg and "Color(0xFF485062)" in sg
+    ("深色不变满宽", ("else if (mochi) 0.dp else 52.dp" in sg or "[62v37]" in sg) and "Color(0xFF485062)" in sg # [62v37] 深色改缩进
      and "thickness = 1.dp" in sg),
     ("关流光原样", "else 52.dp" in sg
      and "MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)" in sg),
     ("主题模式深同我的页", "val mochiDarkDivider = LiquidGlassState.iosStyleEnabled && !mochiIsLight()" in th
      and "if (mochiDarkDivider) Color(0xFF485062)" in th
-     and "horizontal = if (mochiDarkDivider) 0.dp else 16.dp" in th
+     and ("horizontal = if (mochiDarkDivider) 0.dp else 16.dp" in th
+          or "horizontal = 16.dp" in th) # [62v37] 深浅都缩进
      and "import com.github.avbox.osc.ui.components.mochiIsLight" in th),
     ("主题模式浅细线保留", "else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)" in th),
 ]
@@ -5222,6 +5236,8 @@ for p, old, new, label in PAIRS:
         print("[62v35]", label, "already"); continue
     if label in ("glass seamless param", "card seamless call") and "[62v36]" in t: # [62v36] 折射参数/调用终形，二跑认终形
         print("[62v35]", label, "already (v36)"); continue
+    if label == "card seamless val" and "[62v37]" in t: # [62v37] 深浅拼合无缝终形，二跑认终形
+        print("[62v35]", label, "already (v37)"); continue
     n = t.count(old)
     if n != 1:
         print(f"[62v35] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
@@ -5233,13 +5249,16 @@ checks = [
     ("无缝参数唯一", sg.count("seamless: Boolean = false") == 1),
     ("高光可关", "Highlight.Default.copy(alpha = if (seamless) 0f else 1f)" in sg),
     ("柔影可关", "alpha = if (seamless) 0f else 1f) }, // [62v17][62v27][62v35]" in sg),
-    ("拼合判定浅色非单卡", "val seamlessStack = mochiLight && position != SettingsCardPosition.SINGLE" in sg),
+    ("拼合判定浅色非单卡", "val seamlessStack = mochiLight && position != SettingsCardPosition.SINGLE" in sg
+     or "val seamlessStack = position != SettingsCardPosition.SINGLE" in sg), # [62v37] 深浅拼合都无缝
     ("渐变不重启", "highlightAlpha = if (seamlessStack) 0f else 0.16f" in sg),
-    ("细线保留", "start = if (mochi && mochiLight) 16.dp else if (mochi) 0.dp else 52.dp" in sg
+    ("细线保留", ("start = if (mochi && mochiLight) 16.dp else if (mochi) 0.dp else 52.dp" in sg
+     or "start = if (mochi) 16.dp else 52.dp" in sg) # [62v37] 深浅缩进
      and "outlineVariant.copy(alpha = 0.4f) else Color(0xFF485062)" in sg),
     ("主题模式单卡细线", "SettingsCard(SettingsCardPosition.SINGLE)" in th
      and "mochiDarkDivider" in th
-     and "Modifier.padding(horizontal = if (mochiDarkDivider) 0.dp else 16.dp)" in th),
+     and ("Modifier.padding(horizontal = if (mochiDarkDivider) 0.dp else 16.dp)" in th
+          or "Modifier.padding(horizontal = 16.dp)" in th)), # [62v37] 深浅都缩进
     ("旧满宽高光清零", "highlight = { Highlight.Default }," not in sg),
 ]
 failed = [n for n, ok in checks if not ok]
@@ -5346,7 +5365,8 @@ checks = [
     ("lens色散跟开关", "lens(refractionPx, refractionPx, chromaticAberration = LiquidGlassState.config.dispersion)" in sg),
     ("内阴影拼合行关", "InnerShadow(radius = 14.dp, alpha = if (refraction) 0.45f else 0f)" in sg),
     ("只单卡折射", "refraction = position == SettingsCardPosition.SINGLE, // [62v36]" in sg),
-    ("v35无缝保留", "val seamlessStack = mochiLight && position != SettingsCardPosition.SINGLE" in sg
+    ("v35无缝保留", ("val seamlessStack = mochiLight && position != SettingsCardPosition.SINGLE" in sg
+     or "val seamlessStack = position != SettingsCardPosition.SINGLE" in sg) # [62v37] 深浅拼合都无缝
      and "Highlight.Default.copy(alpha = if (seamless) 0f else 1f)" in sg),
     ("按压涟漪保留不重复", ".clickable(enabled = enabled, onClick = onClick)" in sg
      and "InteractiveHighlight" not in sg),
@@ -5361,17 +5381,96 @@ print("[62v36] all checks ok")
 PY62V36
 echo "[62v36] done"
 
+
+# === 62 v37 (2026-12-16 用户实机指主题模式深色分割线没变) ===
+# 真因：v34/v35 按旧口径深色保留满宽——SettingsCard 深色 start/end 0dp、
+# 主题模式深色专门 mochiDarkDivider 0dp 满宽485062、拼合行 seamless 只浅色。
+# 截图（深色+流光）主题模式/动态取色行间线贴边满宽，与浅色缩进细线不一致。
+# 修深浅统一：流光开左右16缩进（SettingsCard 单源+主题模式），深色拼合行
+# 同 seamless 关高光/柔影/渐变防满宽叠线盖缩进（v35 教训深色同理）；色不变
+# 浅 outlineVariant0.4/深485062，厚度1dp，关流光左52/主题原细线原样。
+python3 - <<'PY62V37'
+import pathlib, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+SG = BASE / "ui/components/SettingsGroup.kt"
+TH = BASE / "ui/page/ThemeSettingsPage.kt"
+for p in (SG, TH):
+    if not p.is_file():
+        print("[62v37] missing", p); sys.exit(1)
+PAIRS = [
+    (SG, """                    modifier = Modifier.padding( // [62v18] 分割线恢复照图 [62v30] 分割线满宽 [62v34] 浅色细线
+                        // [62v34] 流光浅色用主题模式细线左右16缩进，我的页+全二级页；深色满宽不变；关时52缩进原样
+                        start = if (mochi && mochiLight) 16.dp else if (mochi) 0.dp else 52.dp, // [62v34] 浅细线缩进深满宽
+                        end = if (mochi && mochiLight) 16.dp else 0.dp, // [62v34] 浅细线右缩进
+                    ),
+""",
+     """                    modifier = Modifier.padding( // [62v18] 分割线恢复照图 [62v30] 分割线满宽 [62v34] 浅色细线 [62v37] 深色同缩进
+                        // [62v34][62v37] 流光深浅都左右16缩进细线，我的页+全二级页；关时52缩进原样
+                        start = if (mochi) 16.dp else 52.dp, // [62v34][62v37] 深浅细线缩进
+                        end = if (mochi) 16.dp else 0.dp, // [62v34][62v37] 深浅细线右缩进
+                    ),
+""", "settings divider dark indent"),
+    (SG, """        // [62v35] 浅色拼合行无缝：每行独立玻璃的高光/柔影/渐变重启叠满宽线，
+        // 关掉后行间只剩v34左右16缩进细线；单卡/深色不变
+        val seamlessStack = mochiLight && position != SettingsCardPosition.SINGLE // [62v35]
+""",
+     """        // [62v35][62v37] 深浅拼合行无缝：每行独立玻璃的高光/柔影/渐变重启叠满宽线，
+        // 关掉后行间只剩左右16缩进细线；单卡不变
+        val seamlessStack = position != SettingsCardPosition.SINGLE // [62v35][62v37] 深浅拼合都无缝
+""", "card seamless dark"),
+    (TH, """                                    modifier = Modifier.padding(horizontal = if (mochiDarkDivider) 0.dp else 16.dp), // [62v34] 深满宽浅缩进
+""",
+     """                                    modifier = Modifier.padding(horizontal = 16.dp), // [62v34][62v37] 深浅都缩进细线
+""", "theme mode divider dark indent"),
+]
+for p, old, new, label in PAIRS:
+    t = p.read_text(encoding="utf-8")
+    if t.count(new) == 1:
+        print("[62v37]", label, "already"); continue
+    n = t.count(old)
+    if n != 1:
+        print(f"[62v37] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
+    p.write_text(t.replace(old, new, 1), encoding="utf-8")
+    print("[62v37]", label, "ok")
+sg = SG.read_text(encoding="utf-8"); th = TH.read_text(encoding="utf-8")
+checks = [
+    ("拼合深浅缩进", "start = if (mochi) 16.dp else 52.dp" in sg
+     and "end = if (mochi) 16.dp else 0.dp" in sg
+     and "mochi && mochiLight) 16.dp" not in sg),
+    ("主题模式深浅缩进", "Modifier.padding(horizontal = 16.dp)" in th
+     and "horizontal = if (mochiDarkDivider) 0.dp" not in th),
+    ("深色拼合无缝", "val seamlessStack = position != SettingsCardPosition.SINGLE" in sg
+     and "val seamlessStack = mochiLight" not in sg
+     and "highlightAlpha = if (seamlessStack) 0f else 0.16f" in sg),
+    ("色厚不变", "if (mochiLight) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f) else Color(0xFF485062)" in sg
+     and "if (mochiDarkDivider) Color(0xFF485062)" in th
+     and "thickness = 1.dp" in sg and "thickness = 1.dp" in th),
+    ("关流光原样", "else 52.dp" in sg
+     and "MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)" in sg
+     and "else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)" in th),
+    ("单卡折射保留", "refraction = position == SettingsCardPosition.SINGLE" in sg
+     and "lens(refractionPx" in sg),
+]
+failed = [n for n, ok in checks if not ok]
+for n, ok in checks:
+    print("[62v37] check", n, "ok" if ok else "FAIL")
+if failed:
+    print("[62v37] FAILED", failed); sys.exit(1)
+print("[62v37] all checks ok")
+PY62V37
+echo "[62v37] done"
+
 # === 62 v25 全覆盖断言：任一关键文件缺包裹/函数即大声失败，禁静默缺页 ===
 python3 - <<'PY62V25CHECK'
 import pathlib, re, sys
 BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
 EXPECT = {
-    'ui/components/SettingsGroup.kt': ['fun MochiGlowBackdrop(', 'fun Modifier.mochiGlass(', 'fun MochiSurface(', 'fun mochiDialogContainerColor(', 'fun mochiMenuContainerColor(', 'fun settingsCardColor()', 'val LocalMochiBackdrop', 'blur(blurPx)', 'mochiBlurDp', '[62v30] 分割线满宽', '[62v34] 浅色细线', '[62v35]', 'seamlessStack', '[62v36]', 'lens(refractionPx', 'InnerShadow(radius = 14.dp', 'refraction = position == SettingsCardPosition.SINGLE', '(color ?: settingsCardColor()).copy('],
+    'ui/components/SettingsGroup.kt': ['fun MochiGlowBackdrop(', 'fun Modifier.mochiGlass(', 'fun MochiSurface(', 'fun mochiDialogContainerColor(', 'fun mochiMenuContainerColor(', 'fun settingsCardColor()', 'val LocalMochiBackdrop', 'blur(blurPx)', 'mochiBlurDp', '[62v30] 分割线满宽', '[62v34] 浅色细线', '[62v35]', 'seamlessStack', '[62v36]', '[62v37]', 'lens(refractionPx', 'InnerShadow(radius = 14.dp', 'refraction = position == SettingsCardPosition.SINGLE', '(color ?: settingsCardColor()).copy('],
     'ui/components/BottomSheet.kt': ['val mochi = LiquidGlassState.iosStyleEnabled', '.mochiGlass(', '[62v22]'],
     'ui/components/OptionMenu.kt': ['mochiMenuContainerColor()', 'mochiCardContainerColor(MaterialTheme.colorScheme.surfaceBright, offAlpha = 1f)'],
     'ui/page/SettingsPage.kt': ['MochiGlowBackdrop {', 'wechat = true', 'AppInfoHeaderCard('],
     'ui/page/SettingsAppInfoCard.kt': ['leftPlateShape', 'harbox_avatar_custom', '[62v24]', '[62v29]', '[62v31]', '[62v32]', '[62v33]', 'importCustomAvatar', 'BoxWithConstraints', 'mochiDialogContainerColor()', 'avatarStart', 'cardHeight'],
-    'ui/page/ThemeSettingsPage.kt': ['LiquidGlassState.iosStyleEnabled', 'MochiGlowBackdrop {', '首页、详情、设置页与弹窗毛玻璃彩色柔光', 'title = "流光玻璃"', 'LiquidGlassState.iosStyleEnabled = false', '[62v34]'],
+    'ui/page/ThemeSettingsPage.kt': ['LiquidGlassState.iosStyleEnabled', 'MochiGlowBackdrop {', '首页、详情、设置页与弹窗毛玻璃彩色柔光', 'title = "流光玻璃"', 'LiquidGlassState.iosStyleEnabled = false', '[62v34]', '[62v37]'],
     'ui/page/PlaySettingsPage.kt': ['import com.github.avbox.osc.ui.components.MochiGlowBackdrop', 'MochiGlowBackdrop {'],
     'ui/page/PreferenceSettingsPage.kt': ['import com.github.avbox.osc.ui.components.MochiGlowBackdrop', 'MochiGlowBackdrop {'],
     'ui/page/ConfigManagePage.kt': ['MochiGlowBackdrop', 'MochiSurface', '[62v22]'],
