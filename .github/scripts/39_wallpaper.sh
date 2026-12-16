@@ -1072,7 +1072,7 @@ if '[39intersect]' not in a:
 else:
     print('SKIP [39intersect] 已应用')
 
-# ============ 9) 播放页三键改用 FeedbackIconButton + 切歌锁（用户 2026-10-25 确认，PlayerControls 属 35 基线故放 39） ============
+# ============ 9) 播放页三键改用 FeedbackIconButton + 切歌锁（用户 2026-10-25 确认，PlayerControls 属 35 基线故放 39；2026-12-16 锚点/产物同步 [35tok] accentText，防批4对比度回退） ============
 PC = BASE + 'ui/PlayerControls.kt'
 c = load(PC)
 if '[39fb]' not in c:
@@ -1100,10 +1100,10 @@ if '[39fb]' not in c:
             contentAlignment = Alignment.Center
         ) {
             if (isLoading) {
-                CircularProgressIndicator(color = musicColors().card, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                CircularProgressIndicator(color = musicColors().accentText, modifier = Modifier.size(22.dp), strokeWidth = 2.dp) // [35tok] 压 accent 用 accentText
             } else {
-                if (isPlaying) PlayerPauseIcon(tint = Color.White, modifier = Modifier.size(30.dp)) // [34v55]
-                else PlayerPlayIcon(tint = Color.White, modifier = Modifier.size(30.dp)) // [34v55]
+                if (isPlaying) PlayerPauseIcon(tint = musicColors().accentText, modifier = Modifier.size(30.dp)) // [34v55][35tok] 白图标压 accent 深 2.22/浅 2.73，改 accentText
+                else PlayerPlayIcon(tint = musicColors().accentText, modifier = Modifier.size(30.dp)) // [34v55][35tok]
             }
         }''',
         '''        FeedbackIconButton( // [39fb]
@@ -1113,10 +1113,10 @@ if '[39fb]' not in c:
             containerColor = musicColors().accent, // [34v12]
         ) {
             if (isLoading || isChangingTrack) {
-                CircularProgressIndicator(color = musicColors().card, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                CircularProgressIndicator(color = musicColors().accentText, modifier = Modifier.size(22.dp), strokeWidth = 2.dp) // [35tok] 压 accent 用 accentText
             } else {
-                if (isPlaying) PlayerPauseIcon(tint = Color.White, modifier = Modifier.size(30.dp)) // [34v55]
-                else PlayerPlayIcon(tint = Color.White, modifier = Modifier.size(30.dp)) // [34v55]
+                if (isPlaying) PlayerPauseIcon(tint = musicColors().accentText, modifier = Modifier.size(30.dp)) // [34v55][35tok] 白图标压 accent 深 2.22/浅 2.73，改 accentText
+                else PlayerPlayIcon(tint = musicColors().accentText, modifier = Modifier.size(30.dp)) // [34v55][35tok]
             }
         }''', '39fb 播放暂停')
     c = rep(c, '''        IconButton(
