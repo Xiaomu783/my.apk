@@ -4024,3 +4024,50 @@ print('[63v12] siteGet 全树位置传参扫描清零')
 PYEOF
 
 info "63v12 done"
+
+# === 63 v13 (2026-12-16 优化A止血批：配置缓存过期不再阻塞启动) ===
+# 过期(>12h)缓存原被排除在现成SWR之外：启动同步等网络拉配置(63v9后
+# 爬虫超时30秒量级)，离线也要付完超时才回落旧缓存。改过期缓存也先进
+# Ready，现成4秒后台刷新(scheduleConfigRefresh/refreshIfChanged/失败回滚/
+# 播放页挂载deferred)自动收敛，与<12h路径同口径。手动重试/切源
+# forceFresh仍强制拉新，本地/file源不变。TTL常量无其他消费者一并删。
+python3 - <<'PY63V13'
+import pathlib, sys
+P = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/api/AppBootstrap.kt")
+if not P.is_file():
+    print("[63v13] missing", P); sys.exit(1)
+PAIRS = [
+    ("    private const val CONFIG_CACHE_TTL_MS = 12 * 60 * 60 * 1000L\n", "",
+     "drop ttl const"),
+    ("""        return cache.exists() &&
+            System.currentTimeMillis() - cache.lastModified() < CONFIG_CACHE_TTL_MS""",
+     """        return cache.exists() // [63v13] 过期缓存也先进，后台刷新收敛，不再同步等网络""",
+     "expired cache swr"),
+]
+for old, new, label in PAIRS:
+    t = P.read_text(encoding="utf-8")
+    if label == "expired cache swr" and new in t:
+        print("[63v13]", label, "already"); continue
+    if label == "drop ttl const" and old not in t and "[63v13]" in t:
+        print("[63v13]", label, "already"); continue
+    n = t.count(old)
+    if n != 1:
+        print(f"[63v13] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
+    P.write_text(t.replace(old, new, 1), encoding="utf-8")
+    print("[63v13]", label, "ok")
+t = P.read_text(encoding="utf-8")
+checks = [
+    ("ttl清零", "CONFIG_CACHE_TTL_MS" not in t),
+    ("过期缓存先进", t.count("return cache.exists() // [63v13]") == 1),
+    ("后台刷新保留", "scheduleConfigRefresh" in t and "applyRefreshedConfig" in t),
+    ("forceFresh保留", "loadConfig(!forceFresh && useCachedConfig())" in t),
+]
+failed = [n for n, ok in checks if not ok]
+for n, ok in checks:
+    print("[63v13] check", n, "ok" if ok else "FAIL")
+if failed:
+    print("[63v13] FAILED", failed); sys.exit(1)
+print("[63v13] all checks ok")
+PY63V13
+
+info "63v13 done"

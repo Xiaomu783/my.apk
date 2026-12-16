@@ -5543,6 +5543,8 @@ for p, old, new, label in PAIRS:
         print("[62v38]", label, "already (v39)"); continue
     if label == "glass inner shadow decouple" and "[62v42]" in t: # [62v42] 内阴影量走规格终形，二跑认终形
         print("[62v38]", label, "already (v42)"); continue
+    if label in ("glass lens shape imports", "glass lens shape gate") and "[62v44]" in t: # [62v44] 判定提升终形，二跑认终形
+        print("[62v38]", label, "already (v44)"); continue
     n = t.count(old)
     if n != 1:
         print(f"[62v38] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
@@ -5555,7 +5557,8 @@ checks = [
      and (sg.count("import com.kyant.shapes.RoundedRectangularShape") == 1
           or ("[62v39]" in sg and "import com.kyant.shapes" not in sg))), # [62v39] shapes引不到改类名反射
     ("lens三类白名单门控", ("val lensShapeSupported = shape is CornerBasedShape || shape is AbsoluteRoundedCornerShape || shape is RoundedRectangularShape" in sg
-          or ('"com.kyant.shapes.RoundedRectangularShape"' in sg and "[62v39]" in sg))
+          or ('"com.kyant.shapes.RoundedRectangularShape"' in sg and "[62v39]" in sg)
+          or "val lensShapeSupported = remember(shape.javaClass)" in sg) # [62v44] 判定提升组合层按类缓存终形
      and "if (refraction && lensShapeSupported && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)" in sg),
     ("无条件lens清零", "if (refraction && Build.VERSION.SDK_INT" not in sg
      and sg.count("lens(refractionPx") == 1),
@@ -5627,7 +5630,8 @@ checks = [
     ("shapes import清零", "import com.kyant.shapes" not in sg),
     ("foundation两import保留各唯一", sg.count("import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape") == 1
      and sg.count("import androidx.compose.foundation.shape.CornerBasedShape") == 1),
-    ("类名反射三类门控", "val lensShapeSupported = shape is CornerBasedShape || shape is AbsoluteRoundedCornerShape || run {" in sg
+    ("类名反射三类门控", ("val lensShapeSupported = shape is CornerBasedShape || shape is AbsoluteRoundedCornerShape || run {" in sg
+          or "val lensShapeSupported = remember(shape.javaClass)" in sg) # [62v44] 判定提升组合层按类缓存终形
      and sg.count('"com.kyant.shapes.RoundedRectangularShape"') == 1
      and "queue.addAll(cls.interfaces.asList())" in sg
      and "if (refraction && lensShapeSupported && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)" in sg),
@@ -6294,12 +6298,136 @@ print("[62v43] all checks ok")
 PY62V43
 echo "[62v43] done"
 
+# === 62 v44 (2026-12-16 优化A止血批：分区key防重复崩/反射判定按类缓存/Hero渐变常量化/深浅断言) ===
+# ①首页分区 key 裸 id：源站空/重复 id 或撞固定 key(hero/cats/rec/sort_error)即
+#   LazyColumn Key already used 崩首页；改 itemsIndexed 前缀+index+id，零视觉变化。
+# ②mochiGlass lens 白名单反射 BFS 原在 effects 内，effects 重应用时重跑；
+#   提升到组合层 remember(shape.javaClass) 按类缓存（顶卡 GenericShape 实例
+#   每重组新建、类稳定），判定语义逐值不变，GenericShape 仍跳过防闪退。
+# ③玻璃深浅判定两处(GlassTopBar/FloatingNavBar)55v7 已改跟 App 主题，
+#   本块只读断言防回归，不再改（按基线锚点再打会 count0 构建红）。
+# ④DetailHero drawWithContent 每 draw map/toTypedArray 分配颜色 stops；
+#   提升顶层常量（原表达式保留逐值一致），draw 内零 stops 分配。
+python3 - <<'PY62V44'
+import pathlib, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+HOME = BASE / "ui/page/HomePage.kt"
+SG = BASE / "ui/components/SettingsGroup.kt"
+HERO = BASE / "ui/DetailHero.kt"
+GTB = BASE / "ui/components/GlassTopBar.kt"
+NAV = BASE / "ui/navbar/FloatingNavBar.kt"
+for p in (HOME, SG, HERO, GTB, NAV):
+    if not p.is_file():
+        print("[62v44] missing", p); sys.exit(1)
+PAIRS = [
+    (HOME, "                items(partitions, key = { it.sort.id.orEmpty() }) { p ->",
+     "                itemsIndexed(partitions, key = { index, p -> \"partition_${index}_${p.sort.id.orEmpty()}\" }) { _, p -> // [62v44] key带index防空/重复id崩首页",
+     "home partition key"),
+    (SG, """    val distortionPx = with(density) { (LiquidGlassState.config.distortionDp.coerceIn(0f, 40f) * 0.5f).dp.toPx() } // [62v36]
+    return this.drawBackdrop(""",
+     """    val distortionPx = with(density) { (LiquidGlassState.config.distortionDp.coerceIn(0f, 40f) * 0.5f).dp.toPx() } // [62v36]
+    // [62v44] lens白名单判定按形状类缓存：类不变接口集不变，BFS只跑一次；GenericShape顶卡仍跳过
+    val lensShapeSupported = remember(shape.javaClass) { // [62v44]
+        shape is CornerBasedShape || shape is AbsoluteRoundedCornerShape || run { // [62v38][62v39] shapes是backdrop implementation依赖引不到，类名反射认第三类白名单
+            val queue = ArrayDeque<Class<*>>()
+            queue.add(shape.javaClass)
+            var found = false
+            while (queue.isNotEmpty() && !found) {
+                val cls = queue.removeFirst()
+                if (cls.name == "com.kyant.shapes.RoundedRectangularShape") found = true else queue.addAll(cls.interfaces.asList())
+            }
+            found
+        }
+    }
+    return this.drawBackdrop(""",
+     "lens gate remember"),
+    (SG, """            // [62v38] lens只认白名单形状，GenericShape顶卡跳过防UnsupportedOperationException闪退
+            val lensShapeSupported = shape is CornerBasedShape || shape is AbsoluteRoundedCornerShape || run { // [62v38][62v39] shapes是backdrop implementation依赖引不到，类名反射认第三类白名单
+                val queue = ArrayDeque<Class<*>>()
+                queue.add(shape.javaClass)
+                var found = false
+                while (queue.isNotEmpty() && !found) {
+                    val cls = queue.removeFirst()
+                    if (cls.name == "com.kyant.shapes.RoundedRectangularShape") found = true else queue.addAll(cls.interfaces.asList())
+                }
+                found
+            }
+""",
+     """            // [62v38] lens只认白名单形状，GenericShape顶卡跳过防UnsupportedOperationException闪退；判定见组合层缓存 [62v44]
+""",
+     "lens gate effects dedup"),
+    (HERO, """private val DetailHeroFadeStops = arrayOf(
+    0.75f to 0.05f,
+    0.84f to 0.40f,
+    0.90f to 0.72f,
+    0.96f to 0.92f,
+    1f to 1f,
+)
+""",
+     """private val DetailHeroFadeStops = arrayOf(
+    0.75f to 0.05f,
+    0.84f to 0.40f,
+    0.90f to 0.72f,
+    0.96f to 0.92f,
+    1f to 1f,
+)
+
+// [62v44] 颜色stops类加载时算一次，draw内不再map/toTypedArray分配；原表达式逐值不变
+private val DetailHeroFadeColorStops = DetailHeroFadeStops
+    .map { (position, alpha) -> position to Color.White.copy(alpha = 1f - alpha) }
+    .toTypedArray()
+""",
+     "hero fade stops const"),
+    (HERO, """                            brush = Brush.verticalGradient(
+                                *DetailHeroFadeStops
+                                    .map { (position, alpha) -> position to Color.White.copy(alpha = 1f - alpha) }
+                                    .toTypedArray(),
+                            ),""",
+     """                            brush = Brush.verticalGradient(*DetailHeroFadeColorStops), // [62v44] stops常量化""",
+     "hero fade draw const"),
+]
+for p, old, new, label in PAIRS:
+    t = p.read_text(encoding="utf-8")
+    if new in t:
+        print("[62v44]", label, "already"); continue
+    n = t.count(old)
+    if n != 1:
+        print(f"[62v44] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
+    p.write_text(t.replace(old, new, 1), encoding="utf-8")
+    print("[62v44]", label, "ok")
+home = HOME.read_text(encoding="utf-8"); sg = SG.read_text(encoding="utf-8")
+hero = HERO.read_text(encoding="utf-8"); gtb = GTB.read_text(encoding="utf-8"); nav = NAV.read_text(encoding="utf-8")
+checks = [
+    ("分区key带index唯一", home.count('itemsIndexed(partitions, key = { index, p -> "partition_${index}_${p.sort.id.orEmpty()}" })') == 1
+     and "items(partitions, key = { it.sort.id.orEmpty() })" not in home),
+    ("lens判定组合层缓存唯一", sg.count("val lensShapeSupported = remember(shape.javaClass)") == 1
+     and sg.count('\"com.kyant.shapes.RoundedRectangularShape\"') == 1
+     and sg.count("queue.addAll(cls.interfaces.asList())") == 1),
+    ("effects内判定清零", "val lensShapeSupported = shape is CornerBasedShape" not in sg
+     and "if (refraction && lensShapeSupported && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)" in sg
+     and sg.count("lens(refractionPx") == 1),
+    ("深浅判定跟App主题两处", "!AppThemeState.isDark(isSystemInDarkTheme())" in gtb
+     and "!AppThemeState.isDark(isSystemInDarkTheme())" in nav
+     and "= !isSystemInDarkTheme()" not in gtb and "= !isSystemInDarkTheme()" not in nav),
+    ("hero stops常量唯一", hero.count("private val DetailHeroFadeColorStops") == 1
+     and hero.count("Brush.verticalGradient(*DetailHeroFadeColorStops)") == 1
+     and hero.count(".toTypedArray()") == 1),
+]
+failed = [n for n, ok in checks if not ok]
+for n, ok in checks:
+    print("[62v44] check", n, "ok" if ok else "FAIL")
+if failed:
+    print("[62v44] FAILED", failed); sys.exit(1)
+print("[62v44] all checks ok")
+PY62V44
+echo "[62v44] done"
+
 # === 62 v25 全覆盖断言：任一关键文件缺包裹/函数即大声失败，禁静默缺页 ===
 python3 - <<'PY62V25CHECK'
 import pathlib, re, sys
 BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
 EXPECT = {
-    'ui/components/SettingsGroup.kt': ['[62v42]', 'MochiGlassSpec', 'MochiBlueDark', 'mochiTranslucencyScale', 'fun MochiGlowBackdrop(', 'fun Modifier.mochiGlass(', 'fun MochiSurface(', 'fun mochiDialogContainerColor(', 'fun mochiMenuContainerColor(', 'fun settingsCardColor()', 'val LocalMochiBackdrop', 'blur(blurPx)', 'mochiBlurDp', '[62v30] 分割线满宽', '[62v34] 浅色细线', '[62v35]', 'seamlessStack', '[62v36]', '[62v37]', '[62v38]', '[62v39]', '[62v40]', '[62v43]', 'lensShapeSupported', 'lens(refractionPx', 'InnerShadow(radius = 14.dp', 'refraction = position == SettingsCardPosition.SINGLE', '(color ?: settingsCardColor()).copy('],
+    'ui/components/SettingsGroup.kt': ['[62v42]', 'MochiGlassSpec', 'MochiBlueDark', 'mochiTranslucencyScale', 'fun MochiGlowBackdrop(', 'fun Modifier.mochiGlass(', 'fun MochiSurface(', 'fun mochiDialogContainerColor(', 'fun mochiMenuContainerColor(', 'fun settingsCardColor()', 'val LocalMochiBackdrop', 'blur(blurPx)', 'mochiBlurDp', '[62v30] 分割线满宽', '[62v34] 浅色细线', '[62v35]', 'seamlessStack', '[62v36]', '[62v37]', '[62v38]', '[62v39]', '[62v40]', '[62v43]', '[62v44]', 'lensShapeSupported', 'lens(refractionPx', 'InnerShadow(radius = 14.dp', 'refraction = position == SettingsCardPosition.SINGLE', '(color ?: settingsCardColor()).copy('],
     'ui/components/BottomSheet.kt': ['val mochi = LiquidGlassState.iosStyleEnabled', '.mochiGlass(', '[62v22]', '[62v43]'],
     'ui/components/OptionMenu.kt': ['mochiMenuContainerColor()', 'mochiCardContainerColor(settingsCardColor(), offAlpha = 1f)', '[62v43]'],
     'ui/page/SettingsPage.kt': ['MochiGlowBackdrop {', 'wechat = true', 'AppInfoHeaderCard('],
@@ -6313,7 +6441,8 @@ EXPECT = {
     'ui/WatchRoomUi.kt': ['MochiGlowBackdrop', 'mochiCardBorder(),', '[62v23]'],
     'ui/theme/LiquidGlassState.kt': ['iosStyleEnabled', 'LIQUID_GLASS_IOS_STYLE'],
     'util/KVKeys.kt': ['LIQUID_GLASS_IOS_STYLE'],
-    'ui/page/HomePage.kt': ['首页流光玻璃', 'mochiBorderColor(mochiIsLight())', '[62v43]'],
+    'ui/page/HomePage.kt': ['首页流光玻璃', 'mochiBorderColor(mochiIsLight())', '[62v43]', '[62v44]'],
+    'ui/DetailHero.kt': ['DetailHeroFadeColorStops', '[62v44]'],
     'ui/DetailSections.kt': ['mochiCardAlpha(mochiIsLight())', 'LiquidGlassState.iosStyleEnabled', '[62v43]'],
 }
 FORBID = {
