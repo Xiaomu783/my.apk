@@ -12988,3 +12988,144 @@ else:
     print("OK 32 v171 探活放行重定向完成")
 PYEOF171
 echo "=== 32 v171 完成 ==="
+# === 32 v172: 状态色 Token 化（批4，UI 写死审计 P1-4；原批4 v165 因与远端现行 v165-v171 撞号改号 v172，路径改 avbox 现行 ui/）===
+# MusicColors 新增 error/warning/success：深盘沿用现行亮色（ErrorRed/FFA000/00B894，深色零视觉变化），
+# 浅盘加深至对比 >=4.46（error C62828 / warning 9A6200 / success 00796B，对浅 bg/card/cardSecondary 实算）；
+# onPrimary 深浅统一 TextOnAccent（白字压 BrandGreen 2.22 -> 深墨绿 7.69）；scheme error 改走 Token，
+# onError 深盘改 TextOnAccent（白字压 FF6961 仅 2.82）、浅盘保留白字（压 C62828 为 5.62）；
+# 浅盘 accentText 白 -> 暖黑 2B2118（白字压珊瑚粉 accent 2.73 -> 5.77，选中 chip/开关/播放钮同受益）；
+# LxSourceSettings/LxHistoryActivity 状态写死色全改 Token。
+python3 << 'PYEOF172'
+import os
+
+def find_root():
+    while not os.path.exists("avbox/app/src/main/java/com/github/avbox/osc/ui/MusicHomeActivity.kt") and os.getcwd() != "/":
+        os.chdir("..")
+    assert os.path.exists("avbox/app/src/main/java/com/github/avbox/osc/ui/MusicHomeActivity.kt"), "find_root 失败"
+
+def rep(src, old, new, name):
+    assert src.count(old) == 1, "v172 锚点 %s: %d" % (name, src.count(old))
+    return src.replace(old, new, 1)
+
+find_root()
+
+# ---------- 1) LxMusicTheme.kt：error/warning/success Token + onPrimary 统一 ----------
+T = "avbox/app/src/main/java/com/github/avbox/osc/ui/LxMusicTheme.kt"
+t = open(T, encoding="utf-8").read()
+if "[32v172]" in t:
+    print("跳过主题部分（32 v172 已应用）")
+else:
+    assert "val error: Color" not in t, "v172 error Token 已存在？"
+    t = rep(t,
+        "    val dialogButtonBg: Color,  // [32v154] 弹窗按钮背景\n)",
+        "    val dialogButtonBg: Color,  // [32v154] 弹窗按钮背景\n"
+        "    val error: Color,           // [32v172] 错误/失败状态色\n"
+        "    val warning: Color,         // [32v172] 警告/检测中状态色\n"
+        "    val success: Color,         // [32v172] 成功状态色\n)",
+        "data-class")
+    t = rep(t,
+        "    dialogButtonBg = TextOnAccent,  // [32v154] 深墨绿弹窗按钮\n)",
+        "    dialogButtonBg = TextOnAccent,  // [32v154] 深墨绿弹窗按钮\n"
+        "    error = ErrorRed,               // [32v172] 深盘沿用 FF6961（压 card 6.03）\n"
+        "    warning = Color(0xFFFFA000),    // [32v172] 深盘沿用（压 card 8.33）\n"
+        "    success = Color(0xFF00B894),    // [32v172] 深盘沿用（压 card 6.71）\n)",
+        "dark-palette")
+    t = rep(t,
+        "    dialogButtonBg = Color(0xFF8E2A3E),  // [32v154] 深玫红弹窗按钮（珊瑚粉系深色调，白字可读）\n)",
+        "    dialogButtonBg = Color(0xFF8E2A3E),  // [32v154] 深玫红弹窗按钮（珊瑚粉系深色调，白字可读）\n"
+        "    error = Color(0xFFC62828),          // [32v172] 浅盘加深（压 bg/card/cardSecondary 5.23/5.62/4.92）\n"
+        "    warning = Color(0xFF9A6200),        // [32v172] 浅盘加深（4.74/5.10/4.46）\n"
+        "    success = Color(0xFF00796B),        // [32v172] 浅盘加深（4.94/5.32/4.66）\n)",
+        "light-palette")
+    # 浅盘 accentText：白字压珊瑚粉 2.73 -> 暖黑 5.77
+    t = rep(t,
+        "    accentText = Color.White,\n    divider = Color(0xFFEDE5D8),",
+        "    accentText = Color(0xFF2B2118),  // [32v172] 暖黑压珊瑚粉 accent（5.77），原白字仅 2.73\n    divider = Color(0xFFEDE5D8),",
+        "light-accentText")
+    # onPrimary 统一：浅盘白字压 BrandGreen 2.22 -> TextOnAccent 7.69（与深盘一致）
+    t = rep(t,
+        "            primary = BrandGreen,\n            onPrimary = Color.White,",
+        "            primary = BrandGreen,\n            onPrimary = TextOnAccent,  // [32v172] 深浅统一深墨绿字",
+        "light-onPrimary")
+    # scheme error 走 Token（深浅两处）；onError 深盘改深字、浅盘留白字
+    assert t.count("            error = ErrorRed,\n            onError = Color.White") == 2, "v172 scheme error 锚点数"
+    t = rep(t,
+        "            error = ErrorRed,\n            onError = Color.White\n        )\n    } else {",
+        "            error = musicColors.error,  // [32v172]\n            onError = TextOnAccent  // [32v172] 白字压 FF6961 仅 2.82\n        )\n    } else {",
+        "dark-scheme-error")
+    t = rep(t,
+        "            error = ErrorRed,\n            onError = Color.White\n        )\n    }\n    CompositionLocalProvider",
+        "            error = musicColors.error,  // [32v172] 浅盘 C62828，白字压之 5.62\n            onError = Color.White\n        )\n    }\n    CompositionLocalProvider",
+        "light-scheme-error")
+    assert t.count("val error: Color") == 1 and t.count("val warning: Color") == 1 and t.count("val success: Color") == 1, "v172 Token 字段计数"
+    assert t.count("error = musicColors.error") == 2, "v172 scheme error 引用计数"
+    assert "onPrimary = Color.White" not in t, "v172 浅盘 onPrimary 白字残留"
+    assert t.count("onPrimary = TextOnAccent") == 2, "v172 onPrimary 统一计数"
+    assert "accentText = Color.White" not in t, "v172 浅盘 accentText 白字残留"
+    assert "fun musicColors()" in t, "v172 musicColors 丢失？"
+    assert "dialogButtonBg" in t, "v172 误动 v154 Token？"
+    open(T, "w", encoding="utf-8").write(t)
+    print("OK 32 v172 状态色 Token + onPrimary 统一完成")
+
+# ---------- 2) LxSourceSettings.kt：状态写死色改 Token ----------
+M = "avbox/app/src/main/java/com/github/avbox/osc/ui/LxSourceSettings.kt"
+s = open(M, encoding="utf-8").read()
+if "[32v172]" in s:
+    print("跳过源管理部分（32 v172 已应用）")
+else:
+    s = rep(s,
+        '                                color = Color(0xFFFFA000)\n                            )\n                        }\n                        verifyResult.success -> {',
+        '                                color = musicColors().warning // [32v172]\n                            )\n                        }\n                        verifyResult.success -> {',
+        "card-verifying")
+    s = rep(s,
+        '                                text = "✅ 验证通过",\n                                style = MaterialTheme.typography.labelSmall,\n                                color = musicColors().accent',
+        '                                text = "✅ 验证通过",\n                                style = MaterialTheme.typography.labelSmall,\n                                color = musicColors().success // [32v172] 原 accent 浅盘为珊瑚粉不读作成功',
+        "card-success")
+    s = rep(s,
+        '                                color = Color(0xFFF44336)\n                            )',
+        '                                color = musicColors().error // [32v172]\n                            )',
+        "card-fail")
+    s = rep(s,
+        "                                                    color = Color(0xFFFFA000),",
+        "                                                    color = musicColors().warning, // [32v172]",
+        "dialog-spinner")
+    s = rep(s,
+        '                                                Text("检测中", color = Color(0xFFFFA000), fontSize = 13.sp)',
+        '                                                Text("检测中", color = musicColors().warning, fontSize = 13.sp) // [32v172]',
+        "dialog-testing")
+    s = rep(s,
+        '                                            Text("成功", color = Color(0xFF00B894), fontWeight = FontWeight.Bold, fontSize = 13.sp)',
+        '                                            Text("成功", color = musicColors().success, fontWeight = FontWeight.Bold, fontSize = 13.sp) // [32v172]',
+        "dialog-ok")
+    # v160 标记保留（守卫唯一性教训）：双标记
+    s = rep(s,
+        '                                            Text("${r.ms}ms", color = Color(0xFF00B894).copy(alpha = 0.6f), fontSize = 11.sp) // [32v160]',
+        '                                            Text("${r.ms}ms", color = musicColors().success.copy(alpha = 0.8f), fontSize = 11.sp) // [32v160][32v172] alpha 0.6->0.8 补浅盘加深后的对比',
+        "dialog-ms")
+    s = rep(s,
+        '                                            Text("失败", color = Color(0xFFFF7675), fontWeight = FontWeight.Bold, fontSize = 13.sp)',
+        '                                            Text("失败", color = musicColors().error, fontWeight = FontWeight.Bold, fontSize = 13.sp) // [32v172]',
+        "dialog-fail")
+    for dead in ["0xFFFFA000", "0xFF00B894", "0xFFFF7675"]:
+        assert dead not in s, "v172 写死色残留 %s" % dead
+    # 0xFFF44336 仅剩文件头自有 darkColorScheme 定义一处（源头盘，合法）
+    assert s.count("0xFFF44336") == 1, "v172 F44336 残留计数: %d" % s.count("0xFFF44336")
+    assert "probeSongsByPlatform()" in s and "testPlatformProbe(" in s, "v172 误动探针逻辑？"
+    open(M, "w", encoding="utf-8").write(s)
+    print("OK 32 v172 源管理状态色 Token 化完成")
+
+# ---------- 3) LxHistoryActivity.kt：清空红改 error Token ----------
+H = "avbox/app/src/main/java/com/github/avbox/osc/ui/LxHistoryActivity.kt"
+h = open(H, encoding="utf-8").read()
+if "[32v172]" in h:
+    print("跳过历史部分（32 v172 已应用）")
+else:
+    h = rep(h,
+        '            }) { Text("清空", color = Color(0xFFFF6B6B)) } },',
+        '            }) { Text("清空", color = musicColors().error) } }, // [32v172]',
+        "history-clear")
+    assert "0xFFFF6B6B" not in h, "v172 历史清空红残留"
+    open(H, "w", encoding="utf-8").write(h)
+    print("OK 32 v172 历史清空色 Token 化完成")
+PYEOF172
+echo "=== 32 v172 完成 ==="
