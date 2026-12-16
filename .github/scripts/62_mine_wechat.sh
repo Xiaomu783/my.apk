@@ -6667,19 +6667,241 @@ print("[62v45] all checks ok")
 PY62V45
 echo "[62v45] done"
 
+set -e
+# === 62 v46 (2026-12-16 优化C结构批·子任务3：拼合组单层化) ===
+# 核实（真实 CI 态 overlay 全链核对）：我的页 3 拼合组共 11 段（配置 4+多设备 3+默认页 4，
+#   多设备组 title="多设备" 为 57 注入），另有关于组 title=null 内含单张 SINGLE（非拼合、不开）；
+#   每段 SettingsCard 各起一层 mochiGlass/drawBackdrop 真模糊；顶卡三板块另 3 层，合计 15 层。
+#   二级页同病：播放 13 段/3 组、偏好 15 段/3 组、主题拼合 9 段/2 组。
+# 改法（opt-in，不动默认）：SettingsGroup 新增 singleLayer 参数（默认 false），
+#   开且流光玻璃开时整组只起一层 mochiGlass（圆角24/卡色alpha/白描边同单卡规格，
+#   refraction=false 同拼合段原口径、不加 lens/内阴影），组内拼合段
+#   （FIRST/MIDDLE/LAST 且未显式传 color/shape）不再各自起层，只留内容+分割线；
+#   分割线口径不变（浅色左右16缩进细线、深色满宽、线色 token）。
+#   浅色 seamless 同 v35（高光/柔影/渐变关，逐值同旧）；深色高光/柔影/对角渐变
+#   由每段重启改为整组一次（行间不再叠高光/影线，渐变按组高连续）——视觉差明说，
+#   待装机深浅两色对照。关流光 singleLayer 不生效，逐行走原 Surface，原样恢复。
+# 不开的组（防误改）：我的页关于组单张 SINGLE（title=null 同形行，禁整批替换误开）、
+#   主题颜色组 4 张 SINGLE 官方分卡（中间 Spacer 间隔）、
+#   主题模式组单张 SINGLE（无收益）、sheet 内动态组（BottomSheet 选项/
+#   ConfigManage 仓库列表/Home 源 sheet，浮层无柔光 backdrop 走降级、段数动态）、
+#   组外 SINGLE 卡（主题预览/ConfigSync/追剧卡）全部原样。
+# 层数：我的页列表 12→4（拼合 11→3+关于 SINGLE 1 不动，+顶卡 3 不动，合计 15→7）；播放 13→3、偏好 15→3、
+#   主题拼合 9→2。模糊总面积不变，省的是每段一遍 RenderEffect/图层合成与
+#   高光/影/渐变重启，体感收益待装机帧率对照，不夸大。
+python3 - <<'PY62V46'
+import pathlib, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+SG = BASE / "ui/components/SettingsGroup.kt"
+MINE = BASE / "ui/page/SettingsPage.kt"
+THEME = BASE / "ui/page/ThemeSettingsPage.kt"
+PLAY = BASE / "ui/page/PlaySettingsPage.kt"
+PREF = BASE / "ui/page/PreferenceSettingsPage.kt"
+for p in (SG, MINE, THEME, PLAY, PREF):
+    if not p.is_file():
+        print("[62v46] missing", p); sys.exit(1)
+
+PAIRS = [
+    # ---- ① 组单层标记（CompositionLocal，默认关） ----
+    (SG, "val LocalMochiBackdrop = compositionLocalOf<LayerBackdrop?> { null }",
+     "val LocalMochiBackdrop = compositionLocalOf<LayerBackdrop?> { null }\n"
+     "\n"
+     "// [62v46] 拼合组单层化标记：组容器已起整层玻璃时，组内拼合段不再各自起层\n"
+     "val LocalMochiGroupGlass = compositionLocalOf { false } // [62v46]",
+     "group glass local"),
+    # ---- ② SettingsCard：组单层内拼合段跳过自有玻璃层 ----
+    (SG, "    if (mochi) { // [62v16] 真模糊玻璃卡：采样柔光层 blur",
+     "    if (mochi && LocalMochiGroupGlass.current && // [62v46] 组单层内拼合段不另起模糊/描边/渐变\n"
+     "        position != SettingsCardPosition.SINGLE && color == null && shape == null // [62v46] 显式传色/形仍自有层，防丢色\n"
+     "    ) {\n"
+     "        Box(modifier = modifier.fillMaxWidth()) { // [62v46] 只留内容+分割线（cardContent 内），外框/玻璃归组容器\n"
+     "            cardContent()\n"
+     "        }\n"
+     "    } else if (mochi) { // [62v16] 真模糊玻璃卡：采样柔光层 blur",
+     "card group-glass skip"),
+    # ---- ③ SettingsGroup：singleLayer 参数 + 整组一层玻璃 ----
+    (SG, """fun SettingsGroup(
+    title: String?,
+    modifier: Modifier = Modifier,
+    wechat: Boolean = false, // [62v1]
+    content: @Composable ColumnScope.() -> Unit,
+) {""",
+     """fun SettingsGroup(
+    title: String?,
+    modifier: Modifier = Modifier,
+    wechat: Boolean = false, // [62v1]
+    singleLayer: Boolean = false, // [62v46] 拼合组单层化 opt-in：默认关，sheet/分卡组原样
+    content: @Composable ColumnScope.() -> Unit,
+) {""",
+     "group singleLayer param"),
+    (SG, """        if (!wechat) title?.let { // [62v1]
+            Text(
+                text = it,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp, bottom = 6.dp), // [62v7] 分组标题收小
+            )
+        }
+        content()
+    }
+}""",
+     """        if (!wechat) title?.let { // [62v1]
+            Text(
+                text = it,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp, bottom = 6.dp), // [62v7] 分组标题收小
+            )
+        }
+        if (singleLayer && LiquidGlassState.iosStyleEnabled) { // [62v46] 整组一层玻璃；关流光走下方原样
+            val mochiLight = mochiIsLight() // [62v46] 深浅单源
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .mochiGlass(
+                        MochiShape, // [62v46] 圆角24单源同单卡
+                        settingsCardColor().copy(alpha = mochiCardAlpha(mochiLight)), // [62v46] 卡色/alpha单源同拼合段
+                        highlightAlpha = if (mochiLight) 0f else 0.16f, // [62v46] 浅色同v35无缝关渐变、深色整组一次
+                        seamless = mochiLight, // [62v46] 浅色关高光/柔影防叠线，深色外框一次
+                        refraction = false, // [62v46] 同拼合段原口径：不加lens/内阴影
+                    )
+                    .border(MochiBorderWidth, mochiBorderColor(mochiLight), MochiShape), // [62v46] 外框一次，同逐段mochiBorder拼合终形
+            ) {
+                Box(modifier = Modifier.clip(MochiShape)) { // [62v46] 涟漪裁组圆角，柔影在外层不裁
+                    CompositionLocalProvider(LocalMochiGroupGlass provides true) { // [62v46]
+                        Column(verticalArrangement = Arrangement.spacedBy(0.dp)) { // [62v46] 组内拼合无间隙同原
+                            content()
+                        }
+                    }
+                }
+            }
+        } else {
+            content()
+        }
+    }
+}""",
+     "group single glass layer"),
+    # ---- ④ 二级页拼合组 opt-in（主题只开动态/效果两拼合组，分卡组不动） ----
+    (THEME, "SettingsGroup(title = stringResource(R.string.theme_dynamic_color)) {",
+     "SettingsGroup(title = stringResource(R.string.theme_dynamic_color), singleLayer = true) { // [62v46] 拼合组单层",
+     "theme dynamic group"),
+    (THEME, "SettingsGroup(title = stringResource(R.string.theme_app_effects)) {",
+     "SettingsGroup(title = stringResource(R.string.theme_app_effects), singleLayer = true) { // [62v46] 拼合组单层",
+     "theme effects group"),
+    (PLAY, "SettingsGroup(title = stringResource(R.string.settings_group_play_picture)) {",
+     "SettingsGroup(title = stringResource(R.string.settings_group_play_picture), singleLayer = true) { // [62v46] 拼合组单层",
+     "play picture group"),
+    (PLAY, "SettingsGroup(title = stringResource(R.string.settings_group_play_behavior)) {",
+     "SettingsGroup(title = stringResource(R.string.settings_group_play_behavior), singleLayer = true) { // [62v46] 拼合组单层",
+     "play behavior group"),
+    (PLAY, "SettingsGroup(title = stringResource(R.string.settings_group_preload_cache)) {",
+     "SettingsGroup(title = stringResource(R.string.settings_group_preload_cache), singleLayer = true) { // [62v46] 拼合组单层",
+     "play preload group"),
+    (PREF, "SettingsGroup(title = stringResource(R.string.settings_group_language_layout)) {",
+     "SettingsGroup(title = stringResource(R.string.settings_group_language_layout), singleLayer = true) { // [62v46] 拼合组单层",
+     "pref language group"),
+    (PREF, "SettingsGroup(title = stringResource(R.string.settings_group_privacy)) {",
+     "SettingsGroup(title = stringResource(R.string.settings_group_privacy), singleLayer = true) { // [62v46] 拼合组单层",
+     "pref privacy group"),
+    (PREF, "SettingsGroup(title = stringResource(R.string.settings_group_play_search)) {",
+     "SettingsGroup(title = stringResource(R.string.settings_group_play_search), singleLayer = true) { // [62v46] 拼合组单层",
+     "pref search group"),
+]
+for path, old, new, label in PAIRS:
+    t = path.read_text(encoding="utf-8")
+    if new in t:
+        print("[62v46]", label, "already"); continue
+    n = t.count(old)
+    if n != 1:
+        print(f"[62v46] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
+    path.write_text(t.replace(old, new, 1), encoding="utf-8")
+    print("[62v46]", label, "ok")
+
+# ---- ⑤ 我的页 3 拼合组：两形带上下文唯一锚点（禁整批替换，防误开关于 SINGLE 组） ----
+# 形一 title=null 两组靠首段内容区分（配置管理 / 默认页）；形二 title="多设备"（57 注入）。
+# 关于组同为 title=null 但内含单张 SINGLE，不在锚点内，⑥断言锁其未开。
+MINE_PAIRS = [
+    ("            SettingsGroup(wechat = true, title = null) {\n"
+     "                SettingsCard(SettingsCardPosition.FIRST, wechat = true) {\n"
+     "                    SettingsRow(wechat = true,\n"
+     "                        title = stringResource(R.string.settings_config_manage),",
+     "            SettingsGroup(wechat = true, title = null, singleLayer = true) { // [62v46] 拼合组单层\n"
+     "                SettingsCard(SettingsCardPosition.FIRST, wechat = true) {\n"
+     "                    SettingsRow(wechat = true,\n"
+     "                        title = stringResource(R.string.settings_config_manage),",
+     "mine config group"),
+    ("            SettingsGroup(wechat = true, title = \"多设备\") {\n"
+     "                SettingsCard(SettingsCardPosition.FIRST, wechat = true) {\n"
+     "                    SettingsRow(wechat = true,\n"
+     "                        title = \"接收配置\",",
+     "            SettingsGroup(wechat = true, title = \"多设备\", singleLayer = true) { // [62v46] 拼合组单层\n"
+     "                SettingsCard(SettingsCardPosition.FIRST, wechat = true) {\n"
+     "                    SettingsRow(wechat = true,\n"
+     "                        title = \"接收配置\",",
+     "mine multi-device group"),
+    ("            SettingsGroup(wechat = true, title = null) {\n"
+     "                SettingsCard(SettingsCardPosition.FIRST, wechat = true) {\n"
+     "                    val uiConfig = UiSettingsState.config\n"
+     "                    SettingsOptionMenuRow(wechat = true,\n"
+     "                        title = stringResource(R.string.settings_default_page),",
+     "            SettingsGroup(wechat = true, title = null, singleLayer = true) { // [62v46] 拼合组单层\n"
+     "                SettingsCard(SettingsCardPosition.FIRST, wechat = true) {\n"
+     "                    val uiConfig = UiSettingsState.config\n"
+     "                    SettingsOptionMenuRow(wechat = true,\n"
+     "                        title = stringResource(R.string.settings_default_page),",
+     "mine default-page group"),
+]
+for old, new, label in MINE_PAIRS:
+    t = MINE.read_text(encoding="utf-8")
+    if new in t:
+        print("[62v46]", label, "already"); continue
+    n = t.count(old)
+    if n != 1:
+        print(f"[62v46] {label} anchor count {n} != 1"); sys.exit(1)
+    MINE.write_text(t.replace(old, new, 1), encoding="utf-8")
+    print("[62v46]", label, "ok")
+
+# ---- ⑥ 只读断言：不开的组/SINGLE/分割线口径/lens 门控未动 ----
+CHECKS = [
+    (SG, "refraction = position == SettingsCardPosition.SINGLE", 1, "单卡折射口径未动"),
+    (SG, "start = if (mochi && mochiLight) 16.dp else if (mochi) 0.dp else 52.dp", 1, "分割线浅缩进深满宽未动"),
+    (SG, "val seamlessStack = mochiLight && position != SettingsCardPosition.SINGLE", 1, "v35无缝口径未动"),
+    (SG, "singleLayer: Boolean = false", 1, "默认关"),
+    (SG, "LocalMochiGroupGlass provides true", 1, "组标记只一处提供"),
+    (THEME, "SettingsGroup(title = stringResource(R.string.theme_color)) {", 1, "主题颜色分卡组未开单层"),
+    (THEME, "SettingsGroup(title = stringResource(R.string.theme_mode)) {", 1, "主题模式单卡组未开单层"),
+    (MINE, "singleLayer = true", 3, "我的页三拼合组已开"),
+    (MINE, "SettingsGroup(wechat = true, title = null) {", 1, "关于SINGLE组未开单层"),
+    (THEME, "singleLayer = true", 2, "主题两拼合组已开"),
+    (PLAY, "singleLayer = true", 3, "播放三组已开"),
+    (PREF, "singleLayer = true", 3, "偏好三组已开"),
+]
+failed = []
+for path, token, want, label in CHECKS:
+    got = path.read_text(encoding="utf-8").count(token)
+    ok = got == want
+    print("[62v46] check", label, got, "ok" if ok else f"FAIL want {want}")
+    if not ok:
+        failed.append(label)
+if failed:
+    print("[62v46] FAILED", failed); sys.exit(1)
+print("[62v46] all checks ok")
+PY62V46
+echo "[62v46] done"
+
 # === 62 v25 全覆盖断言：任一关键文件缺包裹/函数即大声失败，禁静默缺页 ===
 python3 - <<'PY62V25CHECK'
 import pathlib, re, sys
 BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
 EXPECT = {
-    'ui/components/SettingsGroup.kt': ['[62v42]', 'MochiGlassSpec', 'MochiBlueDark', 'mochiTranslucencyScale', 'fun MochiGlowBackdrop(', 'fun Modifier.mochiGlass(', 'fun MochiSurface(', 'fun mochiDialogContainerColor(', 'fun mochiMenuContainerColor(', 'fun settingsCardColor()', 'val LocalMochiBackdrop', 'blur(blurPx)', 'mochiBlurDp', '[62v30] 分割线满宽', '[62v34] 浅色细线', '[62v35]', 'seamlessStack', '[62v36]', '[62v37]', '[62v38]', '[62v39]', '[62v40]', '[62v43]', '[62v44]', 'lensShapeSupported', 'lens(refractionPx', 'InnerShadow(radius = 14.dp', 'refraction = position == SettingsCardPosition.SINGLE', '(color ?: settingsCardColor()).copy('],
+    'ui/components/SettingsGroup.kt': ['[62v42]', 'MochiGlassSpec', 'MochiBlueDark', 'mochiTranslucencyScale', 'fun MochiGlowBackdrop(', 'fun Modifier.mochiGlass(', 'fun MochiSurface(', 'fun mochiDialogContainerColor(', 'fun mochiMenuContainerColor(', 'fun settingsCardColor()', 'val LocalMochiBackdrop', 'blur(blurPx)', 'mochiBlurDp', '[62v30] 分割线满宽', '[62v34] 浅色细线', '[62v35]', 'seamlessStack', '[62v36]', '[62v37]', '[62v38]', '[62v39]', '[62v40]', '[62v43]', '[62v44]', 'lensShapeSupported', 'lens(refractionPx', 'InnerShadow(radius = 14.dp', 'refraction = position == SettingsCardPosition.SINGLE', '(color ?: settingsCardColor()).copy(', '[62v46]', 'LocalMochiGroupGlass', 'singleLayer: Boolean = false'],
     'ui/components/BottomSheet.kt': ['val mochi = LiquidGlassState.iosStyleEnabled', '.mochiGlass(', '[62v22]', '[62v43]'],
     'ui/components/OptionMenu.kt': ['mochiMenuContainerColor()', 'mochiCardContainerColor(settingsCardColor(), offAlpha = 1f)', '[62v43]'],
-    'ui/page/SettingsPage.kt': ['MochiGlowBackdrop {', 'wechat = true', 'AppInfoHeaderCard('],
+    'ui/page/SettingsPage.kt': ['MochiGlowBackdrop {', 'wechat = true', 'AppInfoHeaderCard(', '[62v46]', 'title = "多设备", singleLayer = true'],
     'ui/page/SettingsAppInfoCard.kt': ['leftPlateShape', 'harbox_avatar_custom', '[62v24]', '[62v29]', '[62v31]', '[62v32]', '[62v33]', '[62v41]', '房内成员能看到你的头像缩略图', 'importCustomAvatar', 'BoxWithConstraints', 'AVBoxAlertDialog(', '[62v43]', 'avatarStart', 'cardHeight'],
-    'ui/page/ThemeSettingsPage.kt': ['LiquidGlassState.iosStyleEnabled', 'MochiGlowBackdrop {', '首页、详情、设置页与弹窗毛玻璃彩色柔光', 'title = "流光玻璃"', 'LiquidGlassState.iosStyleEnabled = false', '[62v34]', '[62v37]', '[62v40]'],
-    'ui/page/PlaySettingsPage.kt': ['import com.github.avbox.osc.ui.components.MochiGlowBackdrop', 'MochiGlowBackdrop {'],
-    'ui/page/PreferenceSettingsPage.kt': ['import com.github.avbox.osc.ui.components.MochiGlowBackdrop', 'MochiGlowBackdrop {'],
+    'ui/page/ThemeSettingsPage.kt': ['LiquidGlassState.iosStyleEnabled', 'MochiGlowBackdrop {', '首页、详情、设置页与弹窗毛玻璃彩色柔光', 'title = "流光玻璃"', 'LiquidGlassState.iosStyleEnabled = false', '[62v34]', '[62v37]', '[62v40]', '[62v46]'],
+    'ui/page/PlaySettingsPage.kt': ['import com.github.avbox.osc.ui.components.MochiGlowBackdrop', 'MochiGlowBackdrop {', '[62v46]'],
+    'ui/page/PreferenceSettingsPage.kt': ['import com.github.avbox.osc.ui.components.MochiGlowBackdrop', 'MochiGlowBackdrop {', '[62v46]'],
     'ui/page/ConfigManagePage.kt': ['MochiGlowBackdrop', 'MochiSurface', '[62v22]', '[62v43]', '[62v45]'],
     'ui/page/ConfigSyncPage.kt': ['MochiGlowBackdrop', '[62v22]'],
     'ui/page/WatchStatsPage.kt': ['MochiGlowBackdrop', 'mochiDialogContainerColor', '[62v22]', '[62v43]', 'AVBoxAlertDialog('],
