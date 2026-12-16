@@ -6422,6 +6422,251 @@ print("[62v44] all checks ok")
 PY62V44
 echo "[62v44] done"
 
+set -e
+# === 62 v45 (2026-12-16 优化B性能批·UI子集：collect生命周期/模糊图降采样/海报key) ===
+# 范围（先核后改，只做低风险机械子集；Pager降档/底栏结构/Coil单层缓存拆出，见报告）：
+# ①collectAsState→collectAsStateWithLifecycle：11文件59处，逐处核过全是StateFlow
+#   （含52 halfScreen、59 watchRoomState×3）；PlayerSurfaceHost的Flow+initial与
+#   57/59/61自有页、音乐区不在本块。默认min STARTED：前台行为不变，
+#   后台STOPPED不再重组，回前台取最新值；toast/playSignal是StateFlow状态非事件流，
+#   后台期间的变化回前台才消费（原写法后台即消费但不可见）。
+# ②全屏模糊背景降采样：PosterBackdrop(详情非flat/音乐播放页)+HomeHeroBackdrop
+#   原按全屏px解码再blur40dp；改按屏幕dp/3×密度解码（1080×2400→约360×800，
+#   位图约1/9），模糊半径/罩纱/调色板取色不变。普通海报Coil已按布局约束解码，不动。
+# ③DetailHero下一张预载原无size=原图全解码进内存缓存且与显示尺寸key不同必不命中；
+#   改64×64+禁内存缓存，只暖磁盘字节。
+# ④分区/搜索结果海报行补key（index_id_name，与HomeGrid/Partition现行口径一致，
+#   防同位复用串图；不承诺重排跟随）。其余无key列表多为无状态chip/行，index key
+#   与默认行为等价，不做。
+python3 - <<'PY62V45'
+import pathlib, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+POSTER_BG = BASE / "ui/components/PosterBackdrop.kt"
+VODPOSTER = BASE / "ui/components/VodPoster.kt"
+HOME_BG = BASE / "ui/components/HomeHeroBackdrop.kt"
+HERO = BASE / "ui/DetailHero.kt"
+HOME = BASE / "ui/page/HomePage.kt"
+SEARCH_LIST = BASE / "ui/SearchListScreens.kt"
+MAIN = BASE / "ui/page/MainScreen.kt"
+NAV = BASE / "ui/navbar/FloatingNavBar.kt"
+for p in (POSTER_BG, VODPOSTER, HOME_BG, HERO, HOME, SEARCH_LIST, MAIN, NAV):
+    if not p.is_file():
+        print("[62v45] missing", p); sys.exit(1)
+
+PAIRS = [
+    # ---- ② PosterBackdrop 降采样 ----
+    (POSTER_BG, """import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier""",
+     """import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier""",
+     "posterbg remember import"),
+    (POSTER_BG, """import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
+import coil3.Image
+import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter""",
+     """import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import coil3.Image
+import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest""",
+     "posterbg imports"),
+    (POSTER_BG, """    Box(modifier = modifier.fillMaxSize()) {
+        if (!pic.isNullOrEmpty()) {
+            AsyncImage(
+                model = pic,""",
+     """    // [62v45] 模糊背景只按屏幕1/3解码：blur40dp后细节全丢，全屏px解码纯浪费内存/CPU
+    val configuration = LocalConfiguration.current
+    val density = LocalDensity.current
+    val context = LocalPlatformContext.current
+    val backdropRequest = remember(pic, configuration.screenWidthDp, configuration.screenHeightDp, density) {
+        val widthPx = with(density) { (configuration.screenWidthDp / 3).dp.roundToPx() }.coerceAtLeast(1)
+        val heightPx = with(density) { (configuration.screenHeightDp / 3).dp.roundToPx() }.coerceAtLeast(1)
+        ImageRequest.Builder(context).data(pic).size(widthPx, heightPx).build()
+    }
+    Box(modifier = modifier.fillMaxSize()) {
+        if (!pic.isNullOrEmpty()) {
+            AsyncImage(
+                model = backdropRequest,""",
+     "posterbg downsample"),
+    # ---- ② VodPoster 可选解码上限（仅模糊背景调用方传） ----
+    (VODPOSTER, """    tmdbPath: String? = null,
+    onImage: ((Image) -> Unit)? = null,
+) {""",
+     """    tmdbPath: String? = null,
+    onImage: ((Image) -> Unit)? = null,
+    decodeBoundsPx: Pair<Int, Int>? = null, // [62v45] 模糊背景降采样上限；null=按布局约束解码（普通海报不变）
+) {""",
+     "vodposter param"),
+    (VODPOSTER, """    val request = remember(context, posterUrl, preferLarge) {
+        ImageRequest.Builder(context)
+            .data(posterUrl)
+            .apply {
+                if (preferLarge) crossfade(true) else transitionFactory(Transition.Factory.NONE)
+            }
+            .build()
+    }
+    val baseRequest = remember(context, pic) {
+        ImageRequest.Builder(context)
+            .data(pic)
+            .transitionFactory(Transition.Factory.NONE)
+            .build()
+    }""",
+     """    val request = remember(context, posterUrl, preferLarge, decodeBoundsPx) {
+        ImageRequest.Builder(context)
+            .data(posterUrl)
+            .apply {
+                decodeBoundsPx?.let { size(it.first, it.second) } // [62v45]
+                if (preferLarge) crossfade(true) else transitionFactory(Transition.Factory.NONE)
+            }
+            .build()
+    }
+    val baseRequest = remember(context, pic, decodeBoundsPx) {
+        ImageRequest.Builder(context)
+            .data(pic)
+            .apply { decodeBoundsPx?.let { size(it.first, it.second) } } // [62v45]
+            .transitionFactory(Transition.Factory.NONE)
+            .build()
+    }""",
+     "vodposter request size"),
+    # ---- ② HomeHeroBackdrop 传 1/3 上限 ----
+    (HOME_BG, """import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.dp""",
+     """import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp""",
+     "homebg density import"),
+    (HOME_BG, """    val screenHeightDp = LocalConfiguration.current.screenHeightDp""",
+     """    val configuration = LocalConfiguration.current
+    val screenHeightDp = configuration.screenHeightDp
+    val density = LocalDensity.current
+    // [62v45] 首页模糊背景同PosterBackdrop口径：屏幕1/3解码，blur40dp效果不变
+    val decodeBoundsPx = remember(configuration.screenWidthDp, configuration.screenHeightDp, density) {
+        with(density) { (configuration.screenWidthDp / 3).dp.roundToPx() }.coerceAtLeast(1) to
+            with(density) { (configuration.screenHeightDp / 3).dp.roundToPx() }.coerceAtLeast(1)
+    }""",
+     "homebg bounds"),
+    (HOME_BG, """                VodPoster(
+                    name = null,
+                    pic = target,
+                    size = PosterSize.LARGE,""",
+     """                VodPoster(
+                    name = null,
+                    pic = target,
+                    size = PosterSize.LARGE,
+                    decodeBoundsPx = decodeBoundsPx, // [62v45]""",
+     "homebg pass bounds"),
+    # ---- ③ DetailHero 预载只暖磁盘 ----
+    (HERO, "import coil3.request.ImageRequest\n",
+     "import coil3.request.CachePolicy // [62v45]\nimport coil3.request.ImageRequest\n",
+     "hero cachepolicy import"),
+    (HERO, """            val request = ImageRequest.Builder(context).data(urls[(index + 1) % urls.size]).build()""",
+     """            // [62v45] 预载只暖磁盘字节：原无size按原图全解码进内存缓存，且与显示尺寸key不同必不命中
+            val request = ImageRequest.Builder(context).data(urls[(index + 1) % urls.size])
+                .size(64, 64).memoryCachePolicy(CachePolicy.DISABLED).build()""",
+     "hero preload disk only"),
+    # ---- ④ 海报行补 key ----
+    (HOME, """                itemsIndexed(videos) { index, video ->""",
+     """                itemsIndexed(videos, key = { index, video -> "${index}_${video.id}_${video.name}" }) { index, video -> // [62v45] 与HomeGrid同口径防同位串图""",
+     "home videos key"),
+    (SEARCH_LIST, """                    itemsIndexed(result.videos) { _, video ->""",
+     """                    itemsIndexed(result.videos, key = { index, video -> "${index}_${video.id}_${video.name}" }) { _, video -> // [62v45] 与HomeGrid同口径防同位串图""",
+     "search videos key"),
+]
+for p, old, new, label in PAIRS:
+    t = p.read_text(encoding="utf-8")
+    if new in t:
+        print("[62v45]", label, "already"); continue
+    n = t.count(old)
+    if n != 1:
+        print(f"[62v45] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
+    p.write_text(t.replace(old, new, 1), encoding="utf-8")
+    print("[62v45]", label, "ok")
+
+# ---- ① collectAsState → collectAsStateWithLifecycle（计数断言，CI态） ----
+COLLECT = {
+    "ui/DetailContent.kt": 5,        # 基线4 + 59v27 watchRoomState
+    "ui/DetailEpisodes.kt": 6,
+    "ui/DetailHero.kt": 8,           # 基线7 + 59v1 watchRoomState
+    "ui/DetailScreen.kt": 8,         # 基线6 + 52v1 halfScreen + 59v1 watchRoomState
+    "ui/DetailSections.kt": 2,
+    "ui/DetailTmdbSections.kt": 4,
+    "ui/PartitionListActivity.kt": 3,
+    "ui/SearchScreen.kt": 8,
+    "ui/page/ConfigManagePage.kt": 13,
+    "ui/page/MainScreen.kt": 1,
+    "ui/player/CastSheet.kt": 1,
+}
+RUNTIME_IMPORT = "import androidx.compose.runtime.collectAsState\n"
+LIFECYCLE_IMPORT = "import androidx.lifecycle.compose.collectAsStateWithLifecycle"
+for rel, want in COLLECT.items():
+    p = BASE / rel
+    if not p.is_file():
+        print("[62v45] missing", p); sys.exit(1)
+    t = p.read_text(encoding="utf-8")
+    plain = t.count(".collectAsState()")
+    if plain == 0 and "[62v45]" in t and t.count(".collectAsStateWithLifecycle()") >= want:
+        print("[62v45] collect", rel, "already"); continue
+    if plain != want:
+        print(f"[62v45] collect {rel} count {plain} != {want}（CI态漂移，先核再改）"); sys.exit(1)
+    if t.count(RUNTIME_IMPORT) != 1:
+        print(f"[62v45] collect {rel} runtime import count {t.count(RUNTIME_IMPORT)} != 1"); sys.exit(1)
+    if LIFECYCLE_IMPORT in t:
+        # 已有生命周期import（如MainScreen）：删runtime import，标记打在调用行
+        t = t.replace(RUNTIME_IMPORT, "", 1)
+        t = t.replace(".collectAsState()", ".collectAsStateWithLifecycle() // [62v45]", 1)
+    else:
+        t = t.replace(RUNTIME_IMPORT, LIFECYCLE_IMPORT + " // [62v45]\n", 1)
+    t = t.replace(".collectAsState()", ".collectAsStateWithLifecycle()")
+    p.write_text(t, encoding="utf-8")
+    print("[62v45] collect", rel, want, "ok")
+
+# ---- 自检 ----
+def read(p):
+    return p.read_text(encoding="utf-8")
+poster_bg, vodposter, home_bg = read(POSTER_BG), read(VODPOSTER), read(HOME_BG)
+hero, home, search_list = read(HERO), read(HOME), read(SEARCH_LIST)
+main, nav = read(MAIN), read(NAV)
+checks = [
+    ("posterbg降采样唯一", poster_bg.count("model = backdropRequest") == 1
+     and poster_bg.count("configuration.screenWidthDp / 3") == 1
+     and "model = pic" not in poster_bg
+     and "blur(BackdropBlurRadius)" in poster_bg),
+    ("vodposter上限参数", vodposter.count("decodeBoundsPx: Pair<Int, Int>? = null") == 1
+     and vodposter.count("size(it.first, it.second)") == 2),
+    ("homebg传上限", home_bg.count("decodeBoundsPx = decodeBoundsPx") == 1
+     and "blur(HomeHeroBackdropBlurRadius)" in home_bg),
+    ("hero预载只暖磁盘", hero.count(".size(64, 64).memoryCachePolicy(CachePolicy.DISABLED)") == 1
+     and hero.count("import coil3.request.CachePolicy") == 1),
+    ("海报key两处", home.count('itemsIndexed(videos, key = { index, video -> "${index}_${video.id}_${video.name}" })') == 1
+     and search_list.count('itemsIndexed(result.videos, key = { index, video -> "${index}_${video.id}_${video.name}" })') == 1),
+    ("collect清零59处", all(
+        read(BASE / rel).count(".collectAsState()") == 0
+        and read(BASE / rel).count(".collectAsStateWithLifecycle()") >= want
+        and "import androidx.compose.runtime.collectAsState\n" not in read(BASE / rel)
+        for rel, want in COLLECT.items())),
+    # 拆出项防误改：Pager档位与底栏门控本块不动（关玻璃本就不组合FloatingNavBar）
+    ("pager未动", "beyondViewportPageCount = 3" in main),
+    ("底栏关玻璃短路在位", "val liquidGlassEnabled = liquidGlassConfig.navbarEnabled &&" in main
+     and "val surfaceNavVisible = !liquidGlassEnabled" in main
+     and nav.count("drawBackdrop(") == 3),
+]
+failed = [n for n, ok in checks if not ok]
+for n, ok in checks:
+    print("[62v45] check", n, "ok" if ok else "FAIL")
+if failed:
+    print("[62v45] FAILED", failed); sys.exit(1)
+print("[62v45] all checks ok")
+PY62V45
+echo "[62v45] done"
+
 # === 62 v25 全覆盖断言：任一关键文件缺包裹/函数即大声失败，禁静默缺页 ===
 python3 - <<'PY62V25CHECK'
 import pathlib, re, sys
@@ -6435,15 +6680,15 @@ EXPECT = {
     'ui/page/ThemeSettingsPage.kt': ['LiquidGlassState.iosStyleEnabled', 'MochiGlowBackdrop {', '首页、详情、设置页与弹窗毛玻璃彩色柔光', 'title = "流光玻璃"', 'LiquidGlassState.iosStyleEnabled = false', '[62v34]', '[62v37]', '[62v40]'],
     'ui/page/PlaySettingsPage.kt': ['import com.github.avbox.osc.ui.components.MochiGlowBackdrop', 'MochiGlowBackdrop {'],
     'ui/page/PreferenceSettingsPage.kt': ['import com.github.avbox.osc.ui.components.MochiGlowBackdrop', 'MochiGlowBackdrop {'],
-    'ui/page/ConfigManagePage.kt': ['MochiGlowBackdrop', 'MochiSurface', '[62v22]', '[62v43]'],
+    'ui/page/ConfigManagePage.kt': ['MochiGlowBackdrop', 'MochiSurface', '[62v22]', '[62v43]', '[62v45]'],
     'ui/page/ConfigSyncPage.kt': ['MochiGlowBackdrop', '[62v22]'],
     'ui/page/WatchStatsPage.kt': ['MochiGlowBackdrop', 'mochiDialogContainerColor', '[62v22]', '[62v43]', 'AVBoxAlertDialog('],
     'ui/WatchRoomUi.kt': ['MochiGlowBackdrop', 'mochiCardBorder(),', '[62v23]'],
     'ui/theme/LiquidGlassState.kt': ['iosStyleEnabled', 'LIQUID_GLASS_IOS_STYLE'],
     'util/KVKeys.kt': ['LIQUID_GLASS_IOS_STYLE'],
-    'ui/page/HomePage.kt': ['首页流光玻璃', 'mochiBorderColor(mochiIsLight())', '[62v43]', '[62v44]'],
-    'ui/DetailHero.kt': ['DetailHeroFadeColorStops', '[62v44]'],
-    'ui/DetailSections.kt': ['mochiCardAlpha(mochiIsLight())', 'LiquidGlassState.iosStyleEnabled', '[62v43]'],
+    'ui/page/HomePage.kt': ['首页流光玻璃', 'mochiBorderColor(mochiIsLight())', '[62v43]', '[62v44]', '[62v45]'],
+    'ui/DetailHero.kt': ['DetailHeroFadeColorStops', '[62v44]', '[62v45]'],
+    'ui/DetailSections.kt': ['mochiCardAlpha(mochiIsLight())', 'LiquidGlassState.iosStyleEnabled', '[62v43]', '[62v45]'],
 }
 FORBID = {
     "ui/components/SettingsGroup.kt": ["coerceAtLeast(16f)", "fun shapeFor", "Color(0xFF5A96FF)", "Color(0xFFCDD4E4)", "Color(0xFF485062)"], # [62v34][62v40] 实色分割线残留即失败

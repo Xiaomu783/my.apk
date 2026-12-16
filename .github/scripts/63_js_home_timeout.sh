@@ -4071,3 +4071,216 @@ print("[63v13] all checks ok")
 PY63V13
 
 info "63v13 done"
+# --- [63v14] B性能批播放/并发：只加实测日志，不改数值（2026-12-16）---
+# 核实结论（详见 REPORT_play.md）：起播 bufferForPlayback 走 media3 默认
+# （现行文档 1000ms，已低于审计建议 1-1.5s）、min/max=50s×bufferTimes
+# （默认3，用户滑杆1-10）且 prioritizeTimeOverSizeThresholds 默认 false，
+# 自动字节目标（钳制约13-200MB）本就封顶，审计"无字节上限"不成立；
+# 搜索32是用户滑杆默认值（16-64）、分区2与同spider实例并发无线程安全
+# 证据、spider缓存三Loader均无上限但受当前订阅源数界定且切配置清空、
+# 播放缓存默认关且key=完整URI(含签名query)+全部头。以上数值/上限/规范化
+# 全部无真机数据不凭感觉改，本块只加五处日志供装机对照实验定数值：
+# ①loadControl真实值（含media3常量实值）②播放缓存命中字节/忽略原因
+# ③搜索单源耗时（按py/js/jar/api分型）④搜索排队等待 ⑤分区排队+单分区耗时。
+# 不碰：超时链、63v9重缓冲2500、CCTV回退、并发数值、缓存key、开关默认。
+V14_BASE="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc"
+V14_PLAYER_ENGINE="${V14_BASE}/player/engine/PlayerEngine.kt"
+V14_MEDIA_SOURCES="${V14_BASE}/player/engine/MediaSources.kt"
+V14_SEARCH_LOADER="${V14_BASE}/sourcedata/SearchLoader.kt"
+V14_LIST_LOADER="${V14_BASE}/sourcedata/ListLoader.kt"
+V14_SEARCH_VM="${V14_BASE}/ui/SearchViewModel.kt"
+V14_HOME_VM="${V14_BASE}/ui/page/HomeViewModel.kt"
+for f in "$V14_PLAYER_ENGINE" "$V14_MEDIA_SOURCES" "$V14_SEARCH_LOADER" "$V14_LIST_LOADER" "$V14_SEARCH_VM" "$V14_HOME_VM"; do
+    [ -f "$f" ] || die "缺文件：$f"
+done
+
+python3 - "$V14_PLAYER_ENGINE" "$V14_MEDIA_SOURCES" "$V14_SEARCH_LOADER" "$V14_LIST_LOADER" "$V14_SEARCH_VM" "$V14_HOME_VM" <<'PY63V14'
+import sys
+
+def apply(path, pairs, checks):
+    s = open(path, encoding='utf-8').read()
+    for old, new, label in pairs:
+        if new in s:
+            print('[63v14]', path.rsplit('/', 1)[-1], label, 'already')
+            continue
+        if '[63v14]' in s:
+            # wrapper 签名与旧锚点同形（Search/ListLoader），只认标记会重复注入
+            print('[63v14] ERROR: %s 已有 [63v14] 但 %s 形态不对，部分应用态，拒绝重跑'
+                  % (path, label), file=sys.stderr)
+            sys.exit(1)
+        n = s.count(old)
+        if n != 1:
+            print('[63v14] ERROR: %s %s 锚点出现 %d 次，应为 1: %r'
+                  % (path, label, n, old[:90]), file=sys.stderr)
+            sys.exit(1)
+        s = s.replace(old, new, 1)
+        print('[63v14]', path.rsplit('/', 1)[-1], label, 'ok')
+    failed = [name for name, ok in checks(s) if not ok]
+    for name, ok in checks(s):
+        print('[63v14] check', path.rsplit('/', 1)[-1], name, 'ok' if ok else 'FAIL')
+    if failed:
+        print('[63v14] FAILED', path, failed, file=sys.stderr)
+        sys.exit(1)
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+
+# ① PlayerEngine：loadControl 真实值日志（原日志名 low-memory 无对应分支，误导）
+apply(sys.argv[1], [(
+    '        AppLog.i("echo-exo-low-memory-load-control")\n',
+    '        // [63v14] 缓冲真实值日志：常量实值以装机日志为准，数值本批不改\n'
+    '        AppLog.i(\n'
+    '            "echo-exo-load-control: times=" + bufferTimes +\n'
+    '                " minMs=" + DefaultLoadControl.DEFAULT_MIN_BUFFER_MS * bufferTimes +\n'
+    '                " maxMs=" + DefaultLoadControl.DEFAULT_MAX_BUFFER_MS * bufferTimes +\n'
+    '                " forPlaybackMs=" + DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS +\n'
+    '                " afterRebufferMs=2500"\n'
+    '        )\n',
+    'load-control log',
+)], lambda s: [
+    ('旧误导日志清零', 'echo-exo-low-memory-load-control' not in s),
+    ('min/max公式不变', s.count('* bufferTimes,') == 2),
+    ('起播走默认不变', 'DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,' in s),
+    ('63v9重缓冲2500不变', '2500, // [63v9]' in s),
+    ('未加字节上限', 'setTargetBufferBytes' not in s and 'setPlayerTargetBufferBytes' not in s),
+])
+
+# ② MediaSources：播放缓存命中日志（不记 URL/头，key 规范化等命中数据）
+apply(sys.argv[2], [(
+    '            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)\n'
+    '        if (!useDefaultCacheKey) {\n',
+    '            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)\n'
+    '        // [63v14] 播放缓存命中日志：累计命中字节+忽略原因，不记URL/头；\n'
+    '        // key含签名query与全部头，命中率实测前不剥query、不改key构成\n'
+    '        val cacheHitBytes = java.util.concurrent.atomic.AtomicLong(0)\n'
+    '        val cacheHitLogged = java.util.concurrent.atomic.AtomicLong(0)\n'
+    '        val cacheIgnoredLogged = java.util.concurrent.atomic.AtomicBoolean(false)\n'
+    '        factory.setEventListener(object : CacheDataSource.EventListener {\n'
+    '            override fun onCacheIgnored(reason: Int) {\n'
+    '                if (cacheIgnoredLogged.compareAndSet(false, true)) {\n'
+    '                    AppLog.i("echo-play-cache-ignored: reason=" + reason +\n'
+    '                        " defaultKey=" + useDefaultCacheKey)\n'
+    '                }\n'
+    '            }\n'
+    '\n'
+    '            override fun onCachedBytesRead(cacheSizeBytes: Long, cachedBytesRead: Long) {\n'
+    '                val total = cacheHitBytes.addAndGet(cachedBytesRead)\n'
+    '                val logged = cacheHitLogged.get()\n'
+    '                if ((logged == 0L || total - logged >= 4L * 1024 * 1024) &&\n'
+    '                    cacheHitLogged.compareAndSet(logged, total)\n'
+    '                ) {\n'
+    '                    AppLog.i("echo-play-cache-hit: hitMB=" + total / (1024 * 1024) +\n'
+    '                        " cacheMB=" + cacheSizeBytes / (1024 * 1024) +\n'
+    '                        " defaultKey=" + useDefaultCacheKey)\n'
+    '                }\n'
+    '            }\n'
+    '        })\n'
+    '        if (!useDefaultCacheKey) {\n',
+    'cache hit log',
+)], lambda s: [
+    ('命中监听在位', s.count('echo-play-cache-hit') == 1),
+    ('key构成不变', 'factory.setCacheKeyFactory { dataSpec -> dataSpec.uri.toString() + keySuffix }' in s),
+    ('忽略缓存标志不变', 'CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR' in s),
+])
+
+# ③ SearchLoader：单源搜索耗时分型日志（py/js/jar/api，定 py 并发上限用）
+apply(sys.argv[3], [(
+    '    private suspend fun getSearch(sourceKey: String?, wd: String?, searchToken: String?, result: SourceChannel<AbsXml?>) {\n',
+    '    // [63v14] 单源搜索耗时日志：分型统计供定py并发上限，数值本批不改\n'
+    '    private suspend fun getSearch(sourceKey: String?, wd: String?, searchToken: String?, result: SourceChannel<AbsXml?>) {\n'
+    '        val startedAt = System.currentTimeMillis()\n'
+    '        try {\n'
+    '            getSearchTimed(sourceKey, wd, searchToken, result)\n'
+    '        } finally {\n'
+    '            val bean = ApiConfig.get().getSource(sourceKey)\n'
+    '            val api = bean?.api.orEmpty()\n'
+    '            val kind = when {\n'
+    '                api.contains(".py") -> "py"\n'
+    '                api.endsWith(".js") || api.contains(".js?") -> "js"\n'
+    '                bean?.type == 3 -> "jar"\n'
+    '                else -> "api" + (bean?.type ?: -1)\n'
+    '            }\n'
+    '            AppLog.i("echo-search-dt: key=" + sourceKey + " kind=" + kind +\n'
+    '                " dt=" + (System.currentTimeMillis() - startedAt) + "ms")\n'
+    '        }\n'
+    '    }\n'
+    '\n'
+    '    private suspend fun getSearchTimed(sourceKey: String?, wd: String?, searchToken: String?, result: SourceChannel<AbsXml?>) {\n',
+    'search dt log',
+)], lambda s: [
+    ('耗时日志在位', s.count('echo-search-dt') == 1),
+    ('63v10宿主封顶不变', '30_000L, "echo--getSearch--"' in s),
+    ('分流不变', 'searchFromSpider(sourceBean, wd, result, searchToken)' in s),
+])
+
+# ④ ListLoader：单分区耗时分型日志（定分区并发用，与⑤排队等待配对看）
+apply(sys.argv[4], [(
+    '    suspend fun getList(sourceKey: String?, sortData: MovieSort.SortData?, page: Int) {\n',
+    '    // [63v14] 单分区耗时日志：与分区排队等待配对，定并发数值用\n'
+    '    suspend fun getList(sourceKey: String?, sortData: MovieSort.SortData?, page: Int) {\n'
+    '        val startedAt = System.currentTimeMillis()\n'
+    '        try {\n'
+    '            getListTimed(sourceKey, sortData, page)\n'
+    '        } finally {\n'
+    '            val bean = ApiConfig.get().getSource(sourceKey)\n'
+    '            val api = bean?.api.orEmpty()\n'
+    '            val kind = when {\n'
+    '                api.contains(".py") -> "py"\n'
+    '                api.endsWith(".js") || api.contains(".js?") -> "js"\n'
+    '                bean?.type == 3 -> "jar"\n'
+    '                else -> "api" + (bean?.type ?: -1)\n'
+    '            }\n'
+    '            AppLog.i("echo--list-dt: sort=" + sortData?.id + " pg=" + page +\n'
+    '                " kind=" + kind + " dt=" + (System.currentTimeMillis() - startedAt) + "ms")\n'
+    '        }\n'
+    '    }\n'
+    '\n'
+    '    private suspend fun getListTimed(sourceKey: String?, sortData: MovieSort.SortData?, page: Int) {\n',
+    'list dt log',
+)], lambda s: [
+    ('耗时日志在位', s.count('echo--list-dt') == 1),
+    ('分流不变', 'listFromSpider(sourceBean, sortData, page)' in s),
+])
+
+# ⑤ SearchViewModel：搜索排队等待日志（只记 >=1s，并发数值不改）
+apply(sys.argv[5], [(
+    '                    async {\n'
+    '                        semaphore.withPermit {\n'
+    '                            if (myToken != token) return@async\n',
+    '                    async {\n'
+    '                        val queuedAt = System.currentTimeMillis() // [63v14] 排队等待实测\n'
+    '                        semaphore.withPermit {\n'
+    '                            val waitMs = System.currentTimeMillis() - queuedAt\n'
+    '                            if (waitMs >= 1000) {\n'
+    '                                AppLog.i("echo-search-wait: key=" + bean.key + " waitMs=" + waitMs)\n'
+    '                            }\n'
+    '                            if (myToken != token) return@async\n',
+    'search wait log',
+)], lambda s: [
+    ('等待日志在位', s.count('echo-search-wait') == 1),
+    ('并发取用户设置不变', 'Semaphore(semaphorePermits)' in s and 'searchThreads' in s),
+    ('63v10外层40秒不变', 'SEARCH_TIMEOUT_MS = 40_000L' in s),
+])
+
+# ⑥ HomeViewModel：分区排队等待日志（只记 >=1s，并发2不改）
+apply(sys.argv[6], [(
+    '        val loader = loaders.getOrPut(current.sort.id.orEmpty()) { PartitionLoader(sourceKey, current.sort) }\n'
+    '        scope.launch {\n'
+    '            loadSemaphore.withPermit {\n',
+    '        val loader = loaders.getOrPut(current.sort.id.orEmpty()) { PartitionLoader(sourceKey, current.sort) }\n'
+    '        val queuedAt = System.currentTimeMillis() // [63v14] 分区排队等待实测\n'
+    '        scope.launch {\n'
+    '            loadSemaphore.withPermit {\n'
+    '                val waitMs = System.currentTimeMillis() - queuedAt\n'
+    '                if (waitMs >= 1000) {\n'
+    '                    AppLog.i("echo--partition-wait: sort=" + current.sort.id + " waitMs=" + waitMs)\n'
+    '                }\n',
+    'partition wait log',
+)], lambda s: [
+    ('等待日志在位', s.count('echo--partition-wait') == 1),
+    ('分区并发2不变', 'private val loadSemaphore = Semaphore(2)' in s),
+    ('63v8看门狗40秒不变', 'delay(40_000)' in s),
+])
+
+print('[63v14] all checks ok')
+PY63V14
+
+info "63v14 done"
