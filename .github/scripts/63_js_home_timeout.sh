@@ -2605,3 +2605,677 @@ open(path, 'w', encoding='utf-8', newline='\n').write(s)
 PYEOF
 
 info "done"
+
+# --- [63v9] P1/P2 网络层残留一起修（缓存/代理长度/HLS 降码率不动）---
+# 用户 2026-12-16 定 P1P2 一起：封面 client 单例+代理/SSL/UA、Cookie
+# 种子串话/轮换、敏感头扩集+模式+cookie 同站、日志脱敏、爬虫三超时
+# 对齐 FongMi 30 秒（py 脚本默认 10 秒不动）、直播窗口落后恢复、重缓冲
+# 5->2.5 秒、格式回落保进度/暂停+DASH 嵌套代理判定、手动切台清
+# attempts、py 插件条件下载保缓存、self.local 进程内缓存。
+# 明说不动：播放缓存口径、proxy chunked 无长度、HLS 降码率（FongMi
+# 同样不降/无长度）；HTTP 错误重新解析刷 token 无解析器落点未做。
+VOD_IMAGES="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/util/VodImages.kt"
+HTTP_CLIENTS="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/net/HttpClients.kt"
+STREAM_PROXY="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/net/StreamProxy.kt"
+REMOTE_SERVER="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/server/RemoteServer.kt"
+PLAYER_ENGINE="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/player/engine/PlayerEngine.kt"
+MEDIA_SOURCES="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/player/engine/MediaSources.kt"
+LIVE_ACTIVITY="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/ui/LivePlayActivity.kt"
+for f in "$VOD_IMAGES" "$HTTP_CLIENTS" "$STREAM_PROXY" "$REMOTE_SERVER" "$PLAYER_ENGINE" "$MEDIA_SOURCES" "$LIVE_ACTIVITY" "$PY_APP" "$PY_SPIDER"; do
+  [ -f "$f" ] || die "缺文件：$f"
+done
+
+python3 - "$VOD_IMAGES" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v9]', 'picClientInstance', 'proxySelectorProvider', 'sslProvider']
+if '[63v9]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: VodImages 已有 [63v9] 但缺 %r，部分应用态' % missing, file=sys.stderr); sys.exit(1)
+    print('[63] VodImages [63v9] 已应用，跳过'); sys.exit(0)
+def rep(old, new):
+    global s
+    if s.count(old) != 1:
+        print('[63] ERROR: VodImages 锚点出现 %d 次，应为 1：%r' % (s.count(old), old[:80]), file=sys.stderr); sys.exit(1)
+    s = s.replace(old, new)
+rep('import okhttp3.OkHttpClient\n',
+    'import okhttp3.OkHttpClient\nimport okhttp3.Authenticator\nimport java.net.ProxySelector\n')
+rep('''    @Volatile
+    @JvmStatic
+    var dnsProvider: (() -> Dns?)? = null
+''',
+    '''    @Volatile
+    @JvmStatic
+    var dnsProvider: (() -> Dns?)? = null
+
+    // [63v9] 封面走代理规则/SSL 与爬虫同口径（HttpClients 注入，
+    // 避免 util->net 反向依赖初始化环）
+    @Volatile
+    @JvmStatic
+    var proxySelectorProvider: (() -> ProxySelector?)? = null
+
+    @Volatile
+    @JvmStatic
+    var proxyAuthenticatorProvider: (() -> Authenticator?)? = null
+
+    @Volatile
+    @JvmStatic
+    var sslProvider: ((OkHttpClient.Builder) -> Unit)? = null
+
+    @Volatile
+    private var picClientInstance: OkHttpClient? = null
+''')
+rep('''    private fun picClient(): OkHttpClient = OkHttpClient.Builder()
+        .apply { dnsProvider?.invoke()?.let { dns(it) } }
+        .cache(picCache()?.let { Cache(it, PIC_HTTP_CACHE_MB * 1024L * 1024L) })
+        .addInterceptor(picHeaderInterceptor)
+        .addNetworkInterceptor(picForceCacheInterceptor)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .build()
+''',
+    '''    // [63v9] 单例复用连接池：原每图新建 client 反复 TLS 握手，
+    // 且不走代理规则/自签证书、无默认 UA。缓存口径不变。
+    private fun picClient(): OkHttpClient {
+        picClientInstance?.let { return it }
+        synchronized(this) {
+            picClientInstance?.let { return it }
+            val client = OkHttpClient.Builder()
+                .apply {
+                    dnsProvider?.invoke()?.let { dns(it) }
+                    proxySelectorProvider?.invoke()?.let { proxySelector(it) }
+                    proxyAuthenticatorProvider?.invoke()?.let { proxyAuthenticator(it) }
+                    try { sslProvider?.invoke(this) } catch (ignored: Throwable) {}
+                }
+                .cache(picCache()?.let { Cache(it, PIC_HTTP_CACHE_MB * 1024L * 1024L) })
+                .addInterceptor(picHeaderInterceptor)
+                .addInterceptor(picUaInterceptor)
+                .addNetworkInterceptor(picForceCacheInterceptor)
+                .connectTimeout(30, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .build()
+            picClientInstance = client
+            return client
+        }
+    }
+
+    // [63v9] 无 UA 时补浏览器 UA（与 HttpClients.DEFAULT_USER_AGENT 同串）
+    private val picUaInterceptor = Interceptor { chain ->
+        val request = chain.request()
+        if (request.header("User-Agent") != null) {
+            chain.proceed(request)
+        } else {
+            chain.proceed(request.newBuilder()
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
+                .build())
+        }
+    }
+''')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+print('[63] VodImages [63v9] 封面单例完成')
+PYEOF
+
+python3 - "$HTTP_CLIENTS" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v9]', 'CRAWLER_TIMEOUT_MILLISECONDS', 'lastSeeded', 'VodImages.sslProvider']
+if '[63v9]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: HttpClients 已有 [63v9] 但缺 %r，部分应用态' % missing, file=sys.stderr); sys.exit(1)
+    print('[63] HttpClients [63v9] 已应用，跳过'); sys.exit(0)
+def rep(old, new):
+    global s
+    if s.count(old) != 1:
+        print('[63] ERROR: HttpClients 锚点出现 %d 次，应为 1：%r' % (s.count(old), old[:80]), file=sys.stderr); sys.exit(1)
+    s = s.replace(old, new)
+rep('    const val DEFAULT_MILLISECONDS = 10000L\n',
+    '''    const val DEFAULT_MILLISECONDS = 10000L
+
+    // [63v9] 爬虫 client 三超时对齐 FongMi 30 秒；DEFAULT 仍 10 秒
+    // 作 py 脚本单请求默认（FongMi 同口径），不一起抬。
+    const val CRAWLER_TIMEOUT_MILLISECONDS = 30000L
+''')
+rep('''            builder.readTimeout(DEFAULT_MILLISECONDS, TimeUnit.MILLISECONDS)
+            builder.writeTimeout(DEFAULT_MILLISECONDS, TimeUnit.MILLISECONDS)
+            builder.connectTimeout(DEFAULT_MILLISECONDS, TimeUnit.MILLISECONDS)
+''',
+    '''            builder.readTimeout(CRAWLER_TIMEOUT_MILLISECONDS, TimeUnit.MILLISECONDS) // [63v9]
+            builder.writeTimeout(CRAWLER_TIMEOUT_MILLISECONDS, TimeUnit.MILLISECONDS)
+            builder.connectTimeout(CRAWLER_TIMEOUT_MILLISECONDS, TimeUnit.MILLISECONDS)
+''')
+rep('        VodImages.dnsProvider = { defaultClient?.dns }\n',
+    '''        VodImages.dnsProvider = { defaultClient?.dns }
+        VodImages.proxySelectorProvider = { proxySelector() } // [63v9]
+        VodImages.proxyAuthenticatorProvider = { proxyAuthenticator() }
+        VodImages.sslProvider = { builder -> setOkHttpSsl(builder) }
+''')
+# Cookie 种子：变了才种 + 回环拒种/不载入
+rep('''    private class PlayerCookieJar : CookieJar {
+        private val lock = Any()
+        private val cookies = LinkedHashMap<String, Cookie>()
+''',
+    '''    private class PlayerCookieJar : CookieJar {
+        private val lock = Any()
+        private val cookies = LinkedHashMap<String, Cookie>()
+        // [63v9] 已种显式值指纹：相同显式值不重种，防每分片旧值
+        // 盖回服务端轮换的新 cookie；显式值变（切台）才重种。
+        private val lastSeeded = HashMap<String, String>()
+''')
+rep('''        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+            if (cookies.isEmpty()) return
+''',
+    '''        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+            if (cookies.isEmpty()) return
+            if (url.host == "127.0.0.1" || url.host == "localhost" || url.host == "::1") return // [63v9] 回环不入 jar
+''')
+rep('''        override fun loadForRequest(url: HttpUrl): List<Cookie> {
+            synchronized(lock) {
+''',
+    '''        override fun loadForRequest(url: HttpUrl): List<Cookie> {
+            if (url.host == "127.0.0.1" || url.host == "localhost" || url.host == "::1") return emptyList() // [63v9] 防串话回声
+            synchronized(lock) {
+''')
+old_seed = '''        fun seed(url: HttpUrl, cookieHeader: String) {
+            val parsed = cookieHeader.split(';').mapNotNull { pair ->
+                val name = pair.substringBefore('=').trim()
+                val value = pair.substringAfter('=', "").trim()
+                if (name.isEmpty()) null else try {
+                    Cookie.Builder().name(name).value(value)
+                        .hostOnlyDomain(url.host).path("/").build()
+                } catch (e: IllegalArgumentException) {
+                    null
+                }
+            }
+            if (parsed.isNotEmpty()) saveFromResponse(url, parsed)
+        }
+'''
+new_seed = '''        fun seed(url: HttpUrl, cookieHeader: String) {
+            if (url.host == "127.0.0.1" || url.host == "localhost" || url.host == "::1") return // [63v9] 代理场景由上游 host 种
+            val parsed = ArrayList<Cookie>()
+            synchronized(lock) {
+                for (pair in cookieHeader.split(';')) {
+                    val name = pair.substringBefore('=').trim()
+                    val value = pair.substringAfter('=', "").trim()
+                    if (name.isEmpty()) continue
+                    val seedKey = url.host + "|" + name
+                    if (lastSeeded[seedKey] == value) continue // [63v9] 变了才种
+                    try {
+                        parsed.add(Cookie.Builder().name(name).value(value)
+                            .hostOnlyDomain(url.host).path("/").build())
+                        lastSeeded[seedKey] = value
+                    } catch (e: IllegalArgumentException) {
+                    }
+                }
+            }
+            if (parsed.isNotEmpty()) saveFromResponse(url, parsed)
+        }
+'''
+rep(old_seed, new_seed)
+rep('''    @JvmStatic
+    fun seedPlayerCookies(url: HttpUrl, cookieHeader: String?) {
+        if (cookieHeader.isNullOrBlank()) return
+''',
+    '''    @JvmStatic
+    fun seedPlayerCookies(url: HttpUrl, cookieHeader: String?) {
+        if (cookieHeader.isNullOrBlank()) return
+        if (url.host == "127.0.0.1" || url.host == "localhost" || url.host == "::1") return // [63v9]
+''')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+print('[63] HttpClients [63v9] 爬虫超时/Cookie/封面注入完成')
+PYEOF
+
+python3 - "$STREAM_PROXY" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v9]', 'isSensitiveHeader', 'sameSite']
+if '[63v9]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: StreamProxy 已有 [63v9] 但缺 %r，部分应用态' % missing, file=sys.stderr); sys.exit(1)
+    print('[63] StreamProxy [63v9] 已应用，跳过'); sys.exit(0)
+def rep(old, new):
+    global s
+    if s.count(old) != 1:
+        print('[63] ERROR: StreamProxy 锚点出现 %d 次，应为 1：%r' % (s.count(old), old[:80]), file=sys.stderr); sys.exit(1)
+    s = s.replace(old, new)
+rep('''                        if (setCookie.isNotEmpty() && effectiveParams["cookie"].isNullOrEmpty() && effectiveParams["Cookie"].isNullOrEmpty()) {
+                            effectiveParams["cookie"] = setCookie
+                        }
+''',
+    '''                        // [63v9] Set-Cookie 同名覆盖合并：轮换值进传播
+                        // query，跨 host 分片也能拿到新值（原仅无 cookie 时并入）
+                        if (setCookie.isNotEmpty()) {
+                            val merged = LinkedHashMap<String, String>()
+                            fun mergeCookies(raw: String?) {
+                                raw?.split(';')?.forEach { pair ->
+                                    val n = pair.substringBefore('=').trim()
+                                    if (n.isNotEmpty() && pair.contains('=')) merged[n] = pair.trim()
+                                }
+                            }
+                            mergeCookies(effectiveParams["cookie"] ?: effectiveParams["Cookie"])
+                            mergeCookies(setCookie)
+                            effectiveParams["cookie"] = merged.values.joinToString("; ")
+                        }
+''')
+rep('    private val SENSITIVE_HEADERS = setOf("authorization", "token", "x-token", "x-api-key", "api-key", "x-auth-token")\n',
+    '''    // [63v9] 敏感头扩集+模式兜底：原只认 6 名，cookie/x-session/
+    // sign 等跨 host 照传。含敏感词的无害头跨 host 被丢，安全侧取舍。
+    private val SENSITIVE_HEADERS = setOf(
+        "cookie", "authorization", "token", "x-token", "auth-token", "x-auth-token",
+        "access-token", "x-access-token", "refresh-token", "id-token",
+        "x-api-key", "api-key", "apikey", "x-apikey", "secret", "x-secret",
+        "client-secret", "signature", "x-signature", "sign", "x-sign",
+        "session", "x-session", "session-id", "x-session-id",
+        "x-csrf-token", "x-xsrf-token", "csrf-token", "credential",
+        "password", "x-password", "private-key", "bearer", "jwt", "ticket",
+    )
+    private val SENSITIVE_WORDS = listOf(
+        "token", "secret", "signature", "auth", "session", "credential",
+        "password", "passwd", "apikey", "api-key", "private-key",
+        "csrf", "xsrf", "jwt", "bearer", "cookie",
+    )
+
+    private fun isSensitiveHeader(lower: String): Boolean =
+        lower in SENSITIVE_HEADERS || SENSITIVE_WORDS.any { it in lower }
+
+    // [63v9] cookie 同站传播（清单 host 种、CDN 子域分片要带）；
+    // 末两段域近似，co.uk 类二级后缀可能误判，明说。
+    private fun sameSite(baseHost: String?, targetHost: String?): Boolean {
+        if (baseHost.isNullOrEmpty() || targetHost.isNullOrEmpty()) return false
+        val a = baseHost.lowercase(); val b = targetHost.lowercase()
+        if (a == b) return true
+        fun registrable(host: String): String {
+            val parts = host.split('.')
+            return if (parts.size <= 2) host else parts.takeLast(2).joinToString(".")
+        }
+        return registrable(a) == registrable(b)
+    }
+''')
+rep('''            val sameHost = baseUri.host != null && baseUri.host.equals(resolved.host, ignoreCase = true)
+            return LocalAddress.get() + "proxy?go=live&type=" + type + headerQuery(params, sameHost) +
+''',
+    '''            val sameHost = baseUri.host != null && baseUri.host.equals(resolved.host, ignoreCase = true)
+            return LocalAddress.get() + "proxy?go=live&type=" + type + headerQuery(params, sameHost, sameSite(baseUri.host, resolved.host)) + // [63v9]
+''')
+rep('return LocalAddress.get() + "proxy?go=live&type=" + type + headerQuery(params, sameHost = false) + "&url=" + URLEncoder.encode(url, "UTF-8")',
+    'return LocalAddress.get() + "proxy?go=live&type=" + type + headerQuery(params, sameHost = false, sameSite = false) + "&url=" + URLEncoder.encode(url, "UTF-8") // [63v9]')
+rep('''    private fun headerQuery(params: Map<String, String>?, sameHost: Boolean): String {
+        val sb = StringBuilder()
+        for ((lower, nameValue) in collectHeaders(params, propagate = true)) {
+            if (lower in SENSITIVE_HEADERS && !sameHost) continue
+''',
+    '''    private fun headerQuery(params: Map<String, String>?, sameHost: Boolean, sameSite: Boolean): String { // [63v9]
+        val sb = StringBuilder()
+        for ((lower, nameValue) in collectHeaders(params, propagate = true)) {
+            if (isSensitiveHeader(lower) && !sameHost && !(lower == "cookie" && sameSite)) continue
+''')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+print('[63] StreamProxy [63v9] 敏感头/Set-Cookie 完成')
+PYEOF
+
+python3 - "$REMOTE_SERVER" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v9]', 'params.keys']
+if '[63v9]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: RemoteServer 已有 [63v9] 但缺 %r，部分应用态' % missing, file=sys.stderr); sys.exit(1)
+    print('[63] RemoteServer [63v9] 已应用，跳过'); sys.exit(0)
+def rep(old, new, count=1):
+    global s
+    if s.count(old) != count:
+        print('[63] ERROR: RemoteServer 锚点出现 %d 次，应为 %d：%r' % (s.count(old), count, old[:80]), file=sys.stderr); sys.exit(1)
+    s = s.replace(old, new)
+rep('url.orEmpty().takeLast(80)', 'url.orEmpty().substringBefore(\'?\').takeLast(80)', count=2) # [63v9] 日志脱敏
+rep('''        val params = HashMap<String, String>(session.headers)
+        params.putAll(session.parms)
+''',
+    '''        val params = HashMap<String, String>(session.headers)
+        params.putAll(session.parms)
+        // [63v9] go=live 入站 Cookie/Authorization 是 jar 回声，权威值
+        // 只认 query；query 没带时剔除，断上一台 cookie 串话环
+        if (params.containsKey("go")) {
+            if (!session.parms.containsKey("cookie") && !session.parms.containsKey("Cookie")) {
+                params.remove("cookie"); params.remove("Cookie")
+            }
+            if (!session.parms.containsKey("authorization") && !session.parms.containsKey("Authorization")) {
+                params.remove("authorization"); params.remove("Authorization")
+            }
+        }
+''')
+rep('AppLog.i("echo-proxy-danmu params: " + params.toString())',
+    'AppLog.i("echo-proxy-danmu params: " + params.keys.toString()) // [63v9] 只打 key 集')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+print('[63] RemoteServer [63v9] 断串话/脱敏完成')
+PYEOF
+
+python3 - "$MEDIA_SOURCES" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v9]', 'dashMediaSource', 'isDashUri']
+if '[63v9]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: MediaSources 已有 [63v9] 但缺 %r，部分应用态' % missing, file=sys.stderr); sys.exit(1)
+    print('[63] MediaSources [63v9] 已应用，跳过'); sys.exit(0)
+def rep(old, new):
+    global s
+    if s.count(old) != 1:
+        print('[63] ERROR: MediaSources 锚点出现 %d 次，应为 1：%r' % (s.count(old), old[:80]), file=sys.stderr); sys.exit(1)
+    s = s.replace(old, new)
+rep('''    fun progressiveMediaSource(uri: String, headers: Map<String, String>?): MediaSource =
+        getMediaSource(uri, headers, false, false, C.TYPE_OTHER)
+''',
+    '''    fun progressiveMediaSource(uri: String, headers: Map<String, String>?): MediaSource =
+        getMediaSource(uri, headers, false, false, C.TYPE_OTHER)
+
+    // [63v9] DASH 回落入口：嵌套代理 .mpd 判错时换 DASH 重试
+    fun dashMediaSource(uri: String, headers: Map<String, String>?): MediaSource =
+        getMediaSource(uri, headers, false, false, C.TYPE_DASH)
+''')
+rep('''            return when {
+                path.endsWith(".mpd") || type == "mpd" || type == "dash" ||
+                    format == "mpd" || format == "dash" -> C.TYPE_DASH
+''',
+    '''            return when {
+                path.endsWith(".mpd") || type == "mpd" || type == "dash" ||
+                    format == "mpd" || format == "dash" || isDashUri(fileName) -> C.TYPE_DASH // [63v9]
+''')
+rep('''        fun isHlsUri(uri: String): Boolean {
+''',
+    '''        // [63v9] 嵌套代理 url 参数递归判 DASH（与 isHlsUri 同口径）
+        fun isDashUri(uri: String): Boolean {
+            val path = Uri.parse(uri).path?.lowercase(Locale.ROOT) ?: return false
+            if (path.endsWith(".mpd")) return true
+            val type = extractQueryParam(uri, "type")?.lowercase(Locale.ROOT)
+            val format = extractQueryParam(uri, "format")?.lowercase(Locale.ROOT)
+            if (type == "mpd" || type == "dash" || format == "mpd" || format == "dash") return true
+            extractQueryParam(uri, "url")?.let { if (isDashUri(it)) return true }
+            return false
+        }
+
+        @JvmStatic
+        fun isHlsUri(uri: String): Boolean {
+''')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+print('[63] MediaSources [63v9] DASH 判定完成')
+PYEOF
+
+python3 - "$PLAYER_ENGINE" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+tokens = ['[63v9]', 'ERROR_CODE_BEHIND_LIVE_WINDOW', 'retriedAsDash', '2500']
+if '[63v9]' in s:
+    missing = [t for t in tokens if t not in s]
+    if missing:
+        print('[63] ERROR: PlayerEngine 已有 [63v9] 但缺 %r，部分应用态' % missing, file=sys.stderr); sys.exit(1)
+    print('[63] PlayerEngine [63v9] 已应用，跳过'); sys.exit(0)
+def rep(old, new, count=1):
+    global s
+    if s.count(old) != count:
+        print('[63] ERROR: PlayerEngine 锚点出现 %d 次，应为 %d：%r' % (s.count(old), count, old[:80]), file=sys.stderr); sys.exit(1)
+    s = s.replace(old, new)
+rep('    private var retriedAsProgressive = false // [63v7] 与 retriedAsHls 对称，防双向乒乓\n',
+    '    private var retriedAsProgressive = false // [63v7] 与 retriedAsHls 对称，防双向乒乓\n    private var retriedAsDash = false // [63v9]\n')
+rep('        retriedAsProgressive = false // [63v7]\n',
+    '        retriedAsProgressive = false // [63v7]\n        retriedAsDash = false // [63v9]\n')
+rep('                DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,\n',
+    '                2500, // [63v9] 重缓冲恢复 5 秒->2.5 秒，弱网少等一半\n')
+# 日志脱敏：query 含 cookie/传播头明文
+rep('AppLog.i("echo-setDataSource:$path")',
+    'AppLog.i("echo-setDataSource:" + path.substringBefore(\'?\')) // [63v9] 脱敏')
+rep('AppLog.e("Tvbox-runtime", "echo-Exo player error: $currentPlayPath", error)',
+    'AppLog.e("Tvbox-runtime", "echo-Exo player error: " + currentPlayPath?.substringBefore(\'?\'), error) // [63v9]')
+rep('AppLog.i("echo-iso-bdav-retry:$path")',
+    'AppLog.i("echo-iso-bdav-retry:" + path.substringBefore(\'?\')) // [63v9]')
+rep('AppLog.i("echo-Exo retry as Progressive: $path")',
+    'AppLog.i("echo-Exo retry as Progressive: " + path.substringBefore(\'?\')) // [63v9]')
+rep('AppLog.i("echo-Exo retry as HLS: $path")',
+    'AppLog.i("echo-Exo retry as HLS: " + path.substringBefore(\'?\')) // [63v9]')
+# 直播窗口落后恢复（FongMi 同口径：seek 默认位 + prepare，不换线）
+rep('''        if (retryAsBdav(error)) {
+            return
+        }
+''',
+    '''        // [63v9] 直播窗口落后：seek 到直播默认位恢复，不报错换线
+        if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+            val exo = internalPlayer
+            if (exo != null) {
+                AppLog.i("echo-Exo behind live window, seek to default")
+                exo.seekToDefaultPosition()
+                exo.prepare()
+                return
+            }
+        }
+        if (retryAsBdav(error)) {
+            return
+        }
+''')
+# 格式回落保进度/暂停 + DASH
+rep('''            initialType == C.TYPE_OTHER && !retriedAsHls -> {
+                retriedAsHls = true
+                AppLog.i("echo-Exo retry as HLS: " + path.substringBefore('?')) // [63v9]
+                mediaSources.hlsMediaSource(path, copyHeaders(currentHeaders))
+            }
+''',
+    '''            initialType == C.TYPE_DASH && !retriedAsProgressive -> { // [63v9]
+                retriedAsProgressive = true
+                AppLog.i("echo-Exo retry as Progressive: " + path.substringBefore('?'))
+                mediaSources.progressiveMediaSource(path, copyHeaders(currentHeaders))
+            }
+            initialType == C.TYPE_OTHER && !retriedAsDash && MediaSources.isDashUri(path) -> { // [63v9]
+                retriedAsDash = true
+                AppLog.i("echo-Exo retry as DASH: " + path.substringBefore('?'))
+                mediaSources.dashMediaSource(path, copyHeaders(currentHeaders))
+            }
+            initialType == C.TYPE_OTHER && !retriedAsHls -> {
+                retriedAsHls = true
+                AppLog.i("echo-Exo retry as HLS: " + path.substringBefore('?')) // [63v9]
+                mediaSources.hlsMediaSource(path, copyHeaders(currentHeaders))
+            }
+''')
+rep('''        mediaSource = alternate
+        retryAsHlsListener?.invoke()
+        exo.setMediaSource(alternate, startPositionMs)
+        startPositionApplied = true
+        exo.prepare()
+        exo.playWhenReady = true
+        return true
+''',
+    '''        mediaSource = alternate
+        retryAsHlsListener?.invoke()
+        // [63v9] 保当前进度与暂停态：原回落跳回片头且强制播放
+        val resumeMs = if (exo.currentPosition > 0) exo.currentPosition else startPositionMs
+        val keepPlaying = exo.playWhenReady
+        exo.setMediaSource(alternate, resumeMs)
+        startPositionApplied = true
+        exo.prepare()
+        exo.playWhenReady = keepPlaying
+        return true
+''')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+print('[63] PlayerEngine [63v9] 窗口恢复/重缓冲/回落/脱敏完成')
+PYEOF
+
+python3 - "$LIVE_ACTIVITY" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[63v9]' in s:
+    print('[63] LivePlayActivity [63v9] 已应用，跳过'); sys.exit(0)
+old = '''        if (!changeSource) {
+            vm.setPlayingGroupIndex(channelGroupIndex)
+'''
+new = '''        if (!changeSource) {
+            vm.resetSourceSwitchAttempts() // [63v9] 手动切台清 attempts，防首到期直接跳台
+            vm.setPlayingGroupIndex(channelGroupIndex)
+'''
+if s.count(old) != 1:
+    print('[63] ERROR: LivePlayActivity 锚点出现 %d 次，应为 1' % s.count(old), file=sys.stderr); sys.exit(1)
+s = s.replace(old, new)
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+print('[63] LivePlayActivity [63v9] attempts 清零完成')
+PYEOF
+
+python3 - "$PY_APP" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[63v9]' in s:
+    print('[63] app.py [63v9] 已应用，跳过'); sys.exit(0)
+def rep(old, new):
+    global s
+    if s.count(old) != 1:
+        print('[63] ERROR: app.py 锚点出现 %d 次，应为 1：%r' % (s.count(old), old[:80]), file=sys.stderr); sys.exit(1)
+    s = s.replace(old, new)
+rep('''def redirectResponse(tUrl, maxRedirects=5):
+  # BugReview P3:重定向跟随加次数上限,防循环重定向触发 RecursionError
+  rsp = requests.get(tUrl, allow_redirects=False, verify=False, timeout=PLUGIN_DOWNLOAD_TIMEOUT)
+  if 'Location' in rsp.headers and maxRedirects > 0:
+    return redirectResponse(rsp.headers['Location'], maxRedirects - 1)
+  else:
+    return rsp
+
+def downloadFile(name,url):
+    try:
+        rsp = redirectResponse(url)
+        with open(name,'wb') as f:
+            f.write(rsp.content)
+        print(url)
+    except:
+        print(name + ' =======================================> error')
+        print(url)
+''',
+    '''def redirectResponse(tUrl, maxRedirects=5, headers=None):
+  # BugReview P3:重定向跟随加次数上限,防循环重定向触发 RecursionError
+  rsp = requests.get(tUrl, allow_redirects=False, verify=False, timeout=PLUGIN_DOWNLOAD_TIMEOUT, headers=headers or {})
+  if 'Location' in rsp.headers and maxRedirects > 0:
+    return redirectResponse(rsp.headers['Location'], maxRedirects - 1, headers)
+  else:
+    return rsp
+
+def downloadFile(name,url):
+    # [63v9] 条件下载+保缓存：带 ETag/Last-Modified，304 不重下；
+    # 失败/非200/空内容不覆盖旧缓存（原无条件下载且错误页也写盘）
+    metaName = name + '.meta.json'
+    headers = {}
+    try:
+        with open(metaName, 'r') as f:
+            meta = json.load(f)
+        if meta.get('etag'):
+            headers['If-None-Match'] = meta['etag']
+        if meta.get('lastModified'):
+            headers['If-Modified-Since'] = meta['lastModified']
+    except Exception:
+        pass
+    try:
+        rsp = redirectResponse(url, headers=headers)
+        if rsp.status_code == 304 and os.path.exists(name):
+            return
+        if rsp.status_code != 200 or not rsp.content:
+            print(name + ' =======================================> keep cache, status ' + str(rsp.status_code))
+            return
+        tmpName = name + '.tmp'
+        with open(tmpName,'wb') as f:
+            f.write(rsp.content)
+        os.replace(tmpName, name)
+        try:
+            with open(metaName, 'w') as f:
+                json.dump({'etag': rsp.headers.get('ETag'), 'lastModified': rsp.headers.get('Last-Modified')}, f)
+        except Exception:
+            pass
+        print(url)
+    except Exception:
+        print(name + ' =======================================> error, keep cache')
+        print(url)
+''')
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+print('[63] app.py [63v9] 插件条件下载完成')
+PYEOF
+
+python3 - "$PY_SPIDER" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+if '[63v9] self.local' in s:
+    print('[63] spider.py [63v9] 已应用，跳过'); sys.exit(0)
+old = '''class _Local:
+    """self.local：按站点隔离的小型 JSON 存储，落现有 /cache KV。"""
+
+    def __init__(self, spider):
+        self._spider = spider
+
+    def _key(self, key):
+        site = getattr(self._spider, 'siteKey', None) or type(self._spider).__name__
+        return 'local_%s_%s' % (site, key)
+
+    def get(self, key):
+        value = self._spider.getCache(self._key(key))
+        if isinstance(value, dict) and 'v' in value:
+            return value['v']
+        return None
+
+    def set(self, key, value):
+        self._spider.setCache(self._key(key), {'v': value})
+
+    def delete(self, key):
+        self._spider.delCache(self._key(key))
+'''
+new = '''class _Local:
+    """self.local：按站点隔离的小型 JSON 存储，落现有 /cache KV。
+
+    [63v9] self.local 进程内缓存：鉴权频繁读写原每回走 loopback
+    HTTP，60 秒 TTL 读穿缓存，set/delete 同步更新，过期回 KV。
+    """
+
+    _mem = {}
+    _mem_lock = _threading.Lock()
+
+    def __init__(self, spider):
+        self._spider = spider
+
+    def _key(self, key):
+        site = getattr(self._spider, 'siteKey', None) or type(self._spider).__name__
+        return 'local_%s_%s' % (site, key)
+
+    def get(self, key):
+        k = self._key(key)
+        with _Local._mem_lock:
+            hit = _Local._mem.get(k)
+            if hit is not None and time.time() - hit[0] < 60:
+                return hit[1]
+        value = self._spider.getCache(k)
+        result = value['v'] if isinstance(value, dict) and 'v' in value else None
+        with _Local._mem_lock:
+            _Local._mem[k] = (time.time(), result)
+        return result
+
+    def set(self, key, value):
+        k = self._key(key)
+        self._spider.setCache(k, {'v': value})
+        with _Local._mem_lock:
+            _Local._mem[k] = (time.time(), value)
+
+    def delete(self, key):
+        k = self._key(key)
+        self._spider.delCache(k)
+        with _Local._mem_lock:
+            _Local._mem.pop(k, None)
+'''
+if s.count(old) != 1:
+    print('[63] ERROR: spider.py _Local 锚点出现 %d 次，应为 1' % s.count(old), file=sys.stderr); sys.exit(1)
+s = s.replace(old, new)
+open(path, 'w', encoding='utf-8', newline='\n').write(s)
+print('[63] spider.py [63v9] self.local 缓存完成')
+PYEOF
+
+info "[63v9] P1/P2 网络层残留完成"
