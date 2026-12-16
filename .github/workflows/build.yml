@@ -8,14 +8,32 @@ name: Build APK
         default: 'g1.0.0'
 permissions:
   contents: write
+concurrency:
+  group: build-apk
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
     steps:
       - name: Checkout 本仓库
         uses: actions/checkout@v4
-      - name: 克隆源码（从自己的 Fork）
-        run: git clone --depth 1 https://github.com/Xiaomu783/AVBox.git avbox
+      - name: 克隆源码（从自己的 Fork，钉死 commit）
+        env:
+          AVBOX_SHA: a6da734ed2b14e9eb290e90bd5d7bddf29f23c58
+        run: |
+          set -e
+          git init avbox
+          git -C avbox remote add origin https://github.com/Xiaomu783/AVBox.git
+          git -C avbox fetch --depth 1 origin "$AVBOX_SHA"
+          git -C avbox checkout --detach FETCH_HEAD
+          ACTUAL_SHA="$(git -C avbox rev-parse HEAD)"
+          echo "AVBox 期望 HEAD: $AVBOX_SHA"
+          echo "AVBox 实际 HEAD: $ACTUAL_SHA"
+          if [ "$ACTUAL_SHA" != "$AVBOX_SHA" ]; then
+            echo "::error::AVBox HEAD 不等，期望 $AVBOX_SHA，实际 $ACTUAL_SHA，停止构建"
+            exit 1
+          fi
       - name: 设置版本号
         run: bash .github/scripts/00_version.sh "${{ inputs.version }}"
       - name: 应用清风品牌修改
@@ -132,11 +150,20 @@ jobs:
         run: bash .github/scripts/62_mine_wechat.sh
       - name: 63 JS源首页超时
         run: bash .github/scripts/63_js_home_timeout.sh
+      - name: 缓存 Gradle 依赖
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('avbox/gradle/libs.versions.toml', 'avbox/gradle/wrapper/gradle-wrapper.properties', '.github/scripts/*.sh') }}
+          restore-keys: |
+            gradle-
       - name: 设置 JDK
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
       - name: 安装 Python 3.10
         uses: actions/setup-python@v5
         with:
@@ -144,17 +171,38 @@ jobs:
       - name: 安装 SDK 组件
         run: |
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null
-          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
-      - name: 构建
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools"
+            - name: 构建
         run: |
           cd avbox
           chmod +x gradlew
-                    ./gradlew assembleDebug --stacktrace
+          set -o pipefail
+          ./gradlew assembleDebug --stacktrace 2>&1 | tee ../build.log
       - name: 编译错误摘要
         if: failure()
         run: |
+          if [ ! -f build.log ]; then
+            echo "构建未开始（前置步骤失败），无 build.log"
+            exit 0
+          fi
+          grep -E "^e: |^error:|What went wrong" -A 3 build.log | head -80 || echo "未找到错误行"
+          echo "----- build.log 尾部 50 行 -----"
+          tail -n 50 build.log      - name: 构建
+        run: |
           cd avbox
-          ./gradlew assembleDebug 2>&1 | grep "^e: " | head -30 || echo "未找到 e: 错误行"
+          chmod +x gradlew
+          set -o pipefail
+          ./gradlew assembleDebug --stacktrace 2>&1 | tee ../build.log
+      - name: 编译错误摘要
+        if: failure()
+        run: |
+          if [ ! -f build.log ]; then
+            echo "构建未开始（前置步骤失败），无 build.log"
+            exit 0
+          fi
+          grep -E "^e: |^error:|What went wrong" -A 3 build.log | head -80 || echo "未找到错误行"
+          echo "----- build.log 尾部 50 行 -----"
+          tail -n 50 build.log
       - name: 重命名 APK
         if: success()
         run: |
