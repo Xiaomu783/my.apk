@@ -55,6 +55,12 @@
 # 渐变重启在行间叠出满宽线，细线缩进被盖。改：浅色拼合行（FIRST/MIDDLE/
 # LAST）关高光/柔影/渐变（seamless），行间只剩左右16缩进细线；单卡（含主题
 # 模式本身）/深色/关流光全不变，深色主题模式满宽同我的页保留。
+# [62v36] 流光玻璃加边缘折射+内阴影（用户定加上）：mochiGlass 单源加
+# refraction 参数默认开，顶卡三板块/MochiSurface 单卡/弹窗自动得 lens
+# 折射（安卓13+，量跟扭曲滑杆取半、色散跟现有开关，同顶栏口径）+
+# InnerShadow 内阴影厚度感；SettingsCard 只 SINGLE 单卡开，拼合行
+# FIRST/MIDDLE/LAST 关（防行间叠线+每行折射层掉帧）。按压效果已有
+# （设置行/头像/统计默认涟漪+顶栏底栏 InteractiveHighlight）不重复加。
 # 沿原斜线与横线留 8dp 真间隙透页底，不再是一整块卡上画切割线。
 # [62v23] 构建红修复：v22 一起看卡 replace_all 替换串带行尾注释，原行逗号落进注释
 # （border = mochiCardBorder() // [62v22] 卡玻璃描边,）致 modifier 参数无分隔符，7 处同型红；
@@ -5214,6 +5220,8 @@ for p, old, new, label in PAIRS:
     t = p.read_text(encoding="utf-8")
     if new in t:
         print("[62v35]", label, "already"); continue
+    if label in ("glass seamless param", "card seamless call") and "[62v36]" in t: # [62v36] 折射参数/调用终形，二跑认终形
+        print("[62v35]", label, "already (v36)"); continue
     n = t.count(old)
     if n != 1:
         print(f"[62v35] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
@@ -5243,12 +5251,122 @@ print("[62v35] all checks ok")
 PY62V35
 echo "[62v35] done"
 
+# === 62 v36 (2026-12-16 用户定流光玻璃加上折射内阴影) ===
+# 现实现只有 blur+饱和+高光+柔影=毛玻璃，缺顶栏/底栏已有的 lens 边缘
+# 折射+色散与 InnerShadow 内阴影。修：mochiGlass 单源加 refraction
+# 参数默认开——顶卡三板块（SettingsAppInfoCard 三处 mochiGlass）/
+# MochiSurface 单卡/弹窗 SheetSurface 自动得折射+内阴影；SettingsCard
+# 只 SINGLE 传开，拼合行 FIRST/MIDDLE/LAST 关，防 v35 行间叠线重演+
+# 每行一个折射层掉帧。lens 口径照主体 GlassTopBar：安卓13+才有
+# （TIRAMISU 门控，12 以下保持现样降级不假装）、折射量跟液态玻璃扭曲
+# 滑杆 distortionDp 取半（默认30->15dp 卡面不夸张，滑杆0即关）、不超
+# 卡短边半、色散 chromaticAberration 跟现有 dispersion 开关。内阴影
+# 照底栏胶囊 InnerShadow，半径14dp alpha0.45，拼合行 alpha0。
+# 按压效果核实已有不重复加：设置行 clickable/combinedClickable 默认
+# 涟漪、顶卡头像/统计 clickable 涟漪、顶栏底栏 InteractiveHighlight。
+# 弹窗在浮层采样不到柔光时仍走半透明降级（backdrop null），折射只在
+# 真采样处生效，不宣称弹窗必有折射。关流光全原样。
+python3 - <<'PY62V36'
+import pathlib, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+SG = BASE / "ui/components/SettingsGroup.kt"
+if not SG.is_file():
+    print("[62v36] missing", SG); sys.exit(1)
+PAIRS = [
+    (SG, """import com.kyant.backdrop.shadow.Shadow // [62v16]
+""",
+     """import com.kyant.backdrop.shadow.Shadow // [62v16]
+import com.kyant.backdrop.effects.lens // [62v36] 边缘折射同顶栏/底栏
+import com.kyant.backdrop.shadow.InnerShadow // [62v36] 内阴影厚度感同底栏胶囊
+""", "glass lens imports"),
+    (SG, """    seamless: Boolean = false, // [62v35] 浅色拼合行关高光/柔影防行间满宽叠线
+): Modifier { // [62v16] 真模糊
+""",
+     """    seamless: Boolean = false, // [62v35] 浅色拼合行关高光/柔影防行间满宽叠线
+    refraction: Boolean = true, // [62v36] 顶卡/单卡/弹窗折射+内阴影，拼合行传false
+): Modifier { // [62v16] 真模糊
+""", "glass refraction param"),
+    (SG, """        mochiBlurDp.dp.toPx()
+    }
+    return this.drawBackdrop(
+""",
+     """        mochiBlurDp.dp.toPx()
+    }
+    // [62v36] 折射量跟扭曲滑杆取半，默认30->15dp，滑杆0即关折射
+    val distortionPx = with(density) { (LiquidGlassState.config.distortionDp.coerceIn(0f, 40f) * 0.5f).dp.toPx() } // [62v36]
+    return this.drawBackdrop(
+""", "glass distortion px"),
+    (SG, """            colorControls(brightness = 0.06f, contrast = 1f, saturation = 1.45f) // [62v17] 照图提亮增饱和
+            blur(blurPx)
+        },
+""",
+     """            colorControls(brightness = 0.06f, contrast = 1f, saturation = 1.45f) // [62v17] 照图提亮增饱和
+            blur(blurPx)
+            if (refraction && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) { // [62v36] 安卓13+边缘折射同顶栏
+                val refractionPx = minOf(distortionPx, size.minDimension / 2f) // [62v36] 不超卡短边半
+                lens(refractionPx, refractionPx, chromaticAberration = LiquidGlassState.config.dispersion) // [62v36] 色散跟现有开关
+            }
+        },
+""", "glass lens effect"),
+    (SG, """        shadow = { Shadow(radius = 14.dp, color = shadowColor, alpha = if (seamless) 0f else 1f) }, // [62v17][62v27][62v35] 拼合行关柔影叠线
+        onDrawSurface = {
+""",
+     """        shadow = { Shadow(radius = 14.dp, color = shadowColor, alpha = if (seamless) 0f else 1f) }, // [62v17][62v27][62v35] 拼合行关柔影叠线
+        innerShadow = { // [62v36] 内阴影厚度感，拼合行关防行间叠线
+            InnerShadow(radius = 14.dp, alpha = if (refraction) 0.45f else 0f) // [62v36]
+        },
+        onDrawSurface = {
+""", "glass inner shadow"),
+    (SG, """                    seamless = seamlessStack, // [62v35] 高光/柔影关，行间只剩缩进细线
+                )
+                .mochiBorder( // [62v18] 只画外框，行间分割线不被白线盖
+""",
+     """                    seamless = seamlessStack, // [62v35] 高光/柔影关，行间只剩缩进细线
+                    refraction = position == SettingsCardPosition.SINGLE, // [62v36] 只单卡折射拼合行不加
+                )
+                .mochiBorder( // [62v18] 只画外框，行间分割线不被白线盖
+""", "card refraction call"),
+]
+for p, old, new, label in PAIRS:
+    t = p.read_text(encoding="utf-8")
+    if new in t:
+        print("[62v36]", label, "already"); continue
+    n = t.count(old)
+    if n != 1:
+        print(f"[62v36] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
+    p.write_text(t.replace(old, new, 1), encoding="utf-8")
+    print("[62v36]", label, "ok")
+sg = SG.read_text(encoding="utf-8")
+checks = [
+    ("lens import唯一", sg.count("import com.kyant.backdrop.effects.lens") == 1),
+    ("InnerShadow import唯一", sg.count("import com.kyant.backdrop.shadow.InnerShadow") == 1),
+    ("refraction参数默认开", "refraction: Boolean = true, // [62v36]" in sg),
+    ("折射量跟滑杆取半", "LiquidGlassState.config.distortionDp.coerceIn(0f, 40f) * 0.5f" in sg),
+    ("lens安卓13门控", "if (refraction && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)" in sg),
+    ("lens色散跟开关", "lens(refractionPx, refractionPx, chromaticAberration = LiquidGlassState.config.dispersion)" in sg),
+    ("内阴影拼合行关", "InnerShadow(radius = 14.dp, alpha = if (refraction) 0.45f else 0f)" in sg),
+    ("只单卡折射", "refraction = position == SettingsCardPosition.SINGLE, // [62v36]" in sg),
+    ("v35无缝保留", "val seamlessStack = mochiLight && position != SettingsCardPosition.SINGLE" in sg
+     and "Highlight.Default.copy(alpha = if (seamless) 0f else 1f)" in sg),
+    ("按压涟漪保留不重复", ".clickable(enabled = enabled, onClick = onClick)" in sg
+     and "InteractiveHighlight" not in sg),
+    ("真模糊保留", "blur(blurPx)" in sg and "saturation = 1.45f" in sg),
+]
+failed = [n for n, ok in checks if not ok]
+for n, ok in checks:
+    print("[62v36] check", n, "ok" if ok else "FAIL")
+if failed:
+    print("[62v36] FAILED", failed); sys.exit(1)
+print("[62v36] all checks ok")
+PY62V36
+echo "[62v36] done"
+
 # === 62 v25 全覆盖断言：任一关键文件缺包裹/函数即大声失败，禁静默缺页 ===
 python3 - <<'PY62V25CHECK'
 import pathlib, re, sys
 BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
 EXPECT = {
-    'ui/components/SettingsGroup.kt': ['fun MochiGlowBackdrop(', 'fun Modifier.mochiGlass(', 'fun MochiSurface(', 'fun mochiDialogContainerColor(', 'fun mochiMenuContainerColor(', 'fun settingsCardColor()', 'val LocalMochiBackdrop', 'blur(blurPx)', 'mochiBlurDp', '[62v30] 分割线满宽', '[62v34] 浅色细线', '[62v35]', 'seamlessStack', '(color ?: settingsCardColor()).copy('],
+    'ui/components/SettingsGroup.kt': ['fun MochiGlowBackdrop(', 'fun Modifier.mochiGlass(', 'fun MochiSurface(', 'fun mochiDialogContainerColor(', 'fun mochiMenuContainerColor(', 'fun settingsCardColor()', 'val LocalMochiBackdrop', 'blur(blurPx)', 'mochiBlurDp', '[62v30] 分割线满宽', '[62v34] 浅色细线', '[62v35]', 'seamlessStack', '[62v36]', 'lens(refractionPx', 'InnerShadow(radius = 14.dp', 'refraction = position == SettingsCardPosition.SINGLE', '(color ?: settingsCardColor()).copy('],
     'ui/components/BottomSheet.kt': ['val mochi = LiquidGlassState.iosStyleEnabled', '.mochiGlass(', '[62v22]'],
     'ui/components/OptionMenu.kt': ['mochiMenuContainerColor()', 'mochiCardContainerColor(MaterialTheme.colorScheme.surfaceBright, offAlpha = 1f)'],
     'ui/page/SettingsPage.kt': ['MochiGlowBackdrop {', 'wechat = true', 'AppInfoHeaderCard('],
