@@ -71,6 +71,11 @@
 # AbsoluteRoundedCornerShape/CornerBasedShape，其余抛UnsupportedOperationException）。
 # mochiGlass单源lens加形状门控，白名单外跳过折射；InnerShadow不跟形状门控
 # （只跟refraction，顶卡保内阴影、拼合行仍关），模糊/高光/柔影不变。
+# [62v39] 构建红修复：com.kyant.shapes是backdrop的implementation依赖，
+# app层引不到（SettingsGroup.kt:101/274 Unresolved reference shapes/
+# RoundedRectangularShape，CI实证）。删该import，第三类白名单改类名
+# 反射判定（接口图遍历认com.kyant.shapes.RoundedRectangularShape），
+# 不引包、折射资格不丢；CornerBased/Absolute两类foundation import保留。
 # 沿原斜线与横线留 8dp 真间隙透页底，不再是一整块卡上画切割线。
 # [62v23] 构建红修复：v22 一起看卡 replace_all 替换串带行尾注释，原行逗号落进注释
 # （border = mochiCardBorder() // [62v22] 卡玻璃描边,）致 modifier 参数无分隔符，7 处同型红；
@@ -5515,6 +5520,8 @@ for p, old, new, label in PAIRS:
     t = p.read_text(encoding="utf-8")
     if t.count(new) == 1:
         print("[62v38]", label, "already"); continue
+    if label in ("glass lens shape imports", "glass lens shape gate") and "[62v39]" in t: # [62v39] 类名反射终形，二跑认终形
+        print("[62v38]", label, "already (v39)"); continue
     n = t.count(old)
     if n != 1:
         print(f"[62v38] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
@@ -5524,8 +5531,10 @@ sg = SG.read_text(encoding="utf-8"); card = CARD.read_text(encoding="utf-8")
 checks = [
     ("白名单import各唯一", sg.count("import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape") == 1
      and sg.count("import androidx.compose.foundation.shape.CornerBasedShape") == 1
-     and sg.count("import com.kyant.shapes.RoundedRectangularShape") == 1),
-    ("lens三类白名单门控", "val lensShapeSupported = shape is CornerBasedShape || shape is AbsoluteRoundedCornerShape || shape is RoundedRectangularShape" in sg
+     and (sg.count("import com.kyant.shapes.RoundedRectangularShape") == 1
+          or ("[62v39]" in sg and "import com.kyant.shapes" not in sg))), # [62v39] shapes引不到改类名反射
+    ("lens三类白名单门控", ("val lensShapeSupported = shape is CornerBasedShape || shape is AbsoluteRoundedCornerShape || shape is RoundedRectangularShape" in sg
+          or ('"com.kyant.shapes.RoundedRectangularShape"' in sg and "[62v39]" in sg))
      and "if (refraction && lensShapeSupported && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)" in sg),
     ("无条件lens清零", "if (refraction && Build.VERSION.SDK_INT" not in sg
      and sg.count("lens(refractionPx") == 1),
@@ -5548,12 +5557,79 @@ print("[62v38] all checks ok")
 PY62V38
 echo "[62v38] done"
 
+
+# === 62 v39 (2026-12-16 构建红修复：shapes引不到改类名反射) ===
+# 真因：62v38新增import com.kyant.shapes.RoundedRectangularShape，CI红
+# SettingsGroup.kt:101:18 Unresolved reference 'shapes'、274:115
+# Unresolved reference 'RoundedRectangularShape'——com.kyant.shapes是
+# backdrop的implementation依赖，不传递到app层（v38报告已明说此风险）。
+# 修：删该import；第三类白名单改类名反射判定，自身类名或接口图任一名为
+# com.kyant.shapes.RoundedRectangularShape即认（类/接口两种形态都覆盖，子类未重声明接口时漏认只降级无折射不崩，
+# Continuous*弹窗形状折射资格不丢）；CornerBasedShape/
+# AbsoluteRoundedCornerShape是foundation公开类，import保留；
+# GenericShape顶卡仍跳过lens防闪退，InnerShadow/模糊/高光不变。
+python3 - <<'PY62V39'
+import pathlib, sys
+BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+SG = BASE / "ui/components/SettingsGroup.kt"
+if not SG.is_file():
+    print("[62v39] missing", SG); sys.exit(1)
+PAIRS = [
+    (SG, """import com.kyant.shapes.RoundedRectangularShape // [62v38] lens白名单同Lens.kt
+""",
+     """""", "drop shapes import"),
+    (SG, """            val lensShapeSupported = shape is CornerBasedShape || shape is AbsoluteRoundedCornerShape || shape is RoundedRectangularShape // [62v38]
+""",
+     """            val lensShapeSupported = shape is CornerBasedShape || shape is AbsoluteRoundedCornerShape || run { // [62v38][62v39] shapes是backdrop implementation依赖引不到，类名反射认第三类白名单
+                val queue = ArrayDeque<Class<*>>()
+                queue.add(shape.javaClass)
+                var found = false
+                while (queue.isNotEmpty() && !found) {
+                    val cls = queue.removeFirst()
+                    if (cls.name == "com.kyant.shapes.RoundedRectangularShape") found = true else queue.addAll(cls.interfaces.asList())
+                }
+                found
+            }
+""", "lens gate classname"),
+]
+for p, old, new, label in PAIRS:
+    t = p.read_text(encoding="utf-8")
+    if "[62v39]" in t and old not in t:
+        print("[62v39]", label, "already"); continue
+    n = t.count(old)
+    if n != 1:
+        print(f"[62v39] {label} anchor count {n} != 1: {old[:70]!r}"); sys.exit(1)
+    p.write_text(t.replace(old, new, 1), encoding="utf-8")
+    print("[62v39]", label, "ok")
+sg = SG.read_text(encoding="utf-8")
+checks = [
+    ("shapes import清零", "import com.kyant.shapes" not in sg),
+    ("foundation两import保留各唯一", sg.count("import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape") == 1
+     and sg.count("import androidx.compose.foundation.shape.CornerBasedShape") == 1),
+    ("类名反射三类门控", "val lensShapeSupported = shape is CornerBasedShape || shape is AbsoluteRoundedCornerShape || run {" in sg
+     and sg.count('"com.kyant.shapes.RoundedRectangularShape"') == 1
+     and "queue.addAll(cls.interfaces.asList())" in sg
+     and "if (refraction && lensShapeSupported && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)" in sg),
+    ("裸RoundedRectangularShape清零", "shape is RoundedRectangularShape" not in sg),
+    ("内阴影解耦保留", "InnerShadow(radius = 14.dp, alpha = if (refraction) 0.45f else 0f)" in sg),
+    ("模糊色散保留", "blur(blurPx)" in sg
+     and "lens(refractionPx, refractionPx, chromaticAberration = LiquidGlassState.config.dispersion)" in sg),
+]
+failed = [n for n, ok in checks if not ok]
+for n, ok in checks:
+    print("[62v39] check", n, "ok" if ok else "FAIL")
+if failed:
+    print("[62v39] FAILED", failed); sys.exit(1)
+print("[62v39] all checks ok")
+PY62V39
+echo "[62v39] done"
+
 # === 62 v25 全覆盖断言：任一关键文件缺包裹/函数即大声失败，禁静默缺页 ===
 python3 - <<'PY62V25CHECK'
 import pathlib, re, sys
 BASE = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
 EXPECT = {
-    'ui/components/SettingsGroup.kt': ['fun MochiGlowBackdrop(', 'fun Modifier.mochiGlass(', 'fun MochiSurface(', 'fun mochiDialogContainerColor(', 'fun mochiMenuContainerColor(', 'fun settingsCardColor()', 'val LocalMochiBackdrop', 'blur(blurPx)', 'mochiBlurDp', '[62v30] 分割线满宽', '[62v34] 浅色细线', '[62v35]', 'seamlessStack', '[62v36]', '[62v37]', '[62v38]', 'lensShapeSupported', 'lens(refractionPx', 'InnerShadow(radius = 14.dp', 'refraction = position == SettingsCardPosition.SINGLE', '(color ?: settingsCardColor()).copy('],
+    'ui/components/SettingsGroup.kt': ['fun MochiGlowBackdrop(', 'fun Modifier.mochiGlass(', 'fun MochiSurface(', 'fun mochiDialogContainerColor(', 'fun mochiMenuContainerColor(', 'fun settingsCardColor()', 'val LocalMochiBackdrop', 'blur(blurPx)', 'mochiBlurDp', '[62v30] 分割线满宽', '[62v34] 浅色细线', '[62v35]', 'seamlessStack', '[62v36]', '[62v37]', '[62v38]', '[62v39]', 'lensShapeSupported', 'lens(refractionPx', 'InnerShadow(radius = 14.dp', 'refraction = position == SettingsCardPosition.SINGLE', '(color ?: settingsCardColor()).copy('],
     'ui/components/BottomSheet.kt': ['val mochi = LiquidGlassState.iosStyleEnabled', '.mochiGlass(', '[62v22]'],
     'ui/components/OptionMenu.kt': ['mochiMenuContainerColor()', 'mochiCardContainerColor(MaterialTheme.colorScheme.surfaceBright, offAlpha = 1f)'],
     'ui/page/SettingsPage.kt': ['MochiGlowBackdrop {', 'wechat = true', 'AppInfoHeaderCard('],
