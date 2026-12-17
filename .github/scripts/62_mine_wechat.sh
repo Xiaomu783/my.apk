@@ -6941,3 +6941,35 @@ if failed:
 print("[62v25] 全覆盖断言 ok")
 PY62V25CHECK
 echo "[62v25] coverage check done"
+
+# === 62v47 合并批:mochiDialogAlpha下限0.55->0.88近实底 ===
+python3 - <<'PYEOF72B'
+import os, sys
+PAIRS72B = {'avbox/app/src/main/java/com/github/avbox/osc/ui/components/SettingsGroup.kt': [('// [62v27] 深色弹窗 alpha 0.78->0.88 保对比；[62v42] 同乘透明度 scale，\n// 下限 0.55 保副文本可读（纯黑同深色 0.88 基准）\nfun mochiDialogAlpha(light: Boolean): Float =\n    ((if (light) 0.82f else 0.88f) * mochiTranslucencyScale()).coerceIn(0.55f, 1f)', '// [62v27] 深色弹窗 alpha 0.78->0.88 保对比；[62v42] 同乘透明度 scale，\n// [62v47] 下限 0.55->0.88 近实底:压视频/半屏弹窗不再透脏,代价全App弹窗/sheet/菜单玻璃感减弱、通透度滑杆对弹窗低于0.88段失效\nfun mochiDialogAlpha(light: Boolean): Float =\n    ((if (light) 0.82f else 0.88f) * mochiTranslucencyScale()).coerceIn(0.88f, 1f) // [62v47]')]}
+TOKENS72B = {'avbox/app/src/main/java/com/github/avbox/osc/ui/components/SettingsGroup.kt': ['[62v47]', 'coerceIn(0.88f, 1f)']}
+def die72b(m):
+    print("[62v47] ERROR " + m, file=sys.stderr); sys.exit(1)
+for path72b, pairs72b in PAIRS72B.items():
+    if not os.path.isfile(path72b):
+        die72b("missing " + path72b)
+    t72b = open(path72b, encoding="utf-8").read()
+    if "[62v47]" in t72b:
+        for tok72b in TOKENS72B[path72b]:
+            if tok72b not in t72b:
+                die72b("已有标记但缺 " + tok72b + " in " + path72b)
+        print("[62v47] 已应用，跳过 " + path72b)
+        continue
+    for old72b, new72b in pairs72b:
+        if t72b.count(old72b) != 1:
+            die72b("锚点计数不符 期望 1 实际 %d in %s: %r" % (t72b.count(old72b), path72b, old72b[:80]))
+        t72b = t72b.replace(old72b, new72b, 1)
+    for tok72b in TOKENS72B[path72b]:
+        if tok72b not in t72b:
+            die72b("补丁后缺 " + tok72b + " in " + path72b)
+    if t72b.count("{") != t72b.count("}"):
+        die72b("括号不平衡 " + path72b)
+    with open(path72b, "w", encoding="utf-8", newline="\n") as f72b:
+        f72b.write(t72b)
+    print("[62v47] patched " + path72b)
+print("[62v47] OK")
+PYEOF72B
