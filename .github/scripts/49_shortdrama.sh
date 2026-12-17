@@ -40075,3 +40075,96 @@ PATH.write_text(t, encoding="utf-8", newline="\n")
 print("[49v100] patched "+str(PATH))
 print("[49v100] OK")
 PYEOF49V100
+# === 49 v101 黑屏有声修（2026-12-17 切页回来黑/下滑连环黑）：attach后重建表面+揭黑盖 ===
+python3 - <<'PYEOF49V101'
+import pathlib, sys
+PATH = pathlib.Path("app/src/main/java/com/github/avbox/osc/ui/player/PlayContainer.kt")
+def die(m):
+    print("[49v101] ERROR "+m, file=sys.stderr); sys.exit(1)
+if not PATH.is_file(): die("缺文件 "+str(PATH))
+t = PATH.read_text(encoding="utf-8")
+if "[49v101]" in t:
+    for tok in ["surfaceDetached101", "recoverSurface101", "onAttachedToWindow", "echo-p101 force kernel pause"]:
+        if tok not in t: die("已有[49v101]但缺 "+tok)
+    print("[49v101] 已应用，跳过"); sys.exit(0)
+pairs = [
+("""    private var ownedPlaybackKey: String? = null""",
+ """    private var ownedPlaybackKey: String? = null
+    // [49v101] 容器曾离开窗口（切底栏 feed 退出组合/退后台）：表面已销毁，
+    // 回来 attach 后必须重建渲染视图，不能只 resume 音频。
+    private var surfaceDetached101: Boolean = false"""),
+("""    fun ensurePlaybackActive() {
+        clearCastAbort()
+        val view = kernelView ?: return""",
+ """    // [49v101] 表面失效恢复：重建渲染视图（新 Surface/Texture 并重绑内核），
+    // 已在播且非纯音频则揭黑盖。只在 attach 回窗口/黑盖未揭时调用，不常态重建。
+    private fun recoverSurface101(reason: String) {
+        val view = kernelView ?: return
+        if (view.mediaPlayer == null) return
+        if (engine?.attachedPage() !== this) return
+        if (!ownsEngineContent()) return
+        if (::scheduler.isInitialized && scheduler.isConfirmedAudioOnly()) return
+        val cfg = if (::scheduler.isInitialized) scheduler.playerCfg() else null
+        view.rebuildRenderView(cfg?.optInt("pr", 1) ?: 1)
+        if (view.isPlaying) view.showVideoFrame()
+        AppLog.i("echo-p101 recover surface reason=" + reason + " playing=" + view.isPlaying)
+    }
+
+    override fun onDetachedFromWindow() {
+        surfaceDetached101 = true
+        super.onDetachedFromWindow()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (surfaceDetached101) {
+            surfaceDetached101 = false
+            // [49v101] attach 后下一帧再重建：此刻新表面才有机会 created，
+            // 同步重建（旧 clearHostSuspended 路径）发生在组合挂载之前。
+            post { recoverSurface101("attach") }
+        }
+    }
+
+    fun ensurePlaybackActive() {
+        clearCastAbort()
+        val view = kernelView ?: return
+        // [49v101] 已在播但黑盖未揭（切页回来有声无画）：先恢复表面再返回，
+        // 不再因 isPlaying 直接早退把黑屏锁死。
+        if (view.isPlaying && view.isVideoFrameCleared()) recoverSurface101("ensureActive")"""),
+("""            if (alignInstanceConfigOnTakeover()) return
+            val view = kernelView
+            if (view != null && !view.isPlaying) view.start()""",
+ """            if (alignInstanceConfigOnTakeover()) return
+            val view = kernelView
+            // [49v101] 同内容接管/下滑切回：黑盖未揭先恢复表面，不只 start 音频。
+            if (view != null && view.isVideoFrameCleared()) recoverSurface101("takeover")
+            if (view != null && !view.isPlaying) view.start()"""),
+("""                )
+            }
+            view.pause()
+        }
+    }""",
+ """                )
+            }
+            view.pause()
+            // [49v101] 加载期漏音补强：view.pause() 经 BasePlayerView/ExoPlayer.pause
+            // 的 isPlaying 门，PREPARING/IDLE 间隙（playWhenReady=true 未出声）暂停
+            // 是 no-op，prepared 后自动出声带到剧库。forcePause 直达内核 pause
+            // 置 playWhenReady=false，迟到 prepared 不再自动播；详情页 hostPause 不走此路。
+            if (forcePause) {
+                view.mediaPlayer?.pause()
+                AppLog.i("echo-p101 force kernel pause state=" + view.playState)
+            }
+        }
+    }"""),
+]
+for old, new in pairs:
+    if t.count(old) != 1:
+        die("锚点计数不符 期望1实际%d: %r" % (t.count(old), old[:70]))
+    t = t.replace(old, new, 1)
+if "[49v101]" not in t: die("补丁后缺 [49v101]")
+if t.count("{") != t.count("}"): die("括号不平衡")
+PATH.write_text(t, encoding="utf-8", newline="\n")
+print("[49v101] patched "+str(PATH))
+print("[49v101] OK")
+PYEOF49V101
