@@ -6,6 +6,12 @@ name: Build APK
         description: '版本号'
         required: true
         default: 'g1.0.0'
+        build_type:
+        description: '构建类型（release 仅手动试发）'
+        required: true
+        type: choice
+        options: [debug, release]
+        default: debug
 permissions:
   contents: write
 concurrency:
@@ -173,11 +179,18 @@ jobs:
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null
           $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools"
       - name: 构建
+        env:
+          BUILD_TYPE: ${{ inputs.build_type || 'debug' }}
         run: |
           cd avbox
           chmod +x gradlew
           set -o pipefail
-          ./gradlew assembleDebug --stacktrace 2>&1 | tee ../build.log
+          echo "BUILD_TYPE=$BUILD_TYPE"
+          if [ "$BUILD_TYPE" = "release" ]; then
+            ./gradlew assembleRelease --stacktrace 2>&1 | tee ../build.log
+          else
+            ./gradlew assembleDebug --stacktrace 2>&1 | tee ../build.log
+          fi
       - name: 编译错误摘要
         if: failure()
         run: |
@@ -189,15 +202,69 @@ jobs:
           echo "----- build.log 尾部 50 行 -----"
           tail -n 50 build.log
       - name: 重命名 APK
-        if: success()
+        if: success() && (inputs.build_type || 'debug') != 'release'
         run: |
           cd avbox
           APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -1)
           cp "$APK" "../harbox_${{ inputs.version }}.apk"
       - name: 发布到 Releases
-        if: success()
+        if: success() && (inputs.build_type || 'debug') != 'release'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.version }}
           name: HarBox ${{ inputs.version }}
           files: harbox_${{ inputs.version }}.apk
+
+      - name: 准备 release 试发包
+        if: success() && inputs.build_type == 'release'
+        env:
+          VERSION_INPUT: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${GITHUB_SHA::7}"
+          ASSET="trial-release-${GITHUB_RUN_NUMBER}-${SHORT_SHA}.apk"
+          APK="$(find avbox/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -type f | head -n 1)"
+          if [ -z "$APK" ] || [ ! -s "$APK" ]; then
+            echo "::error::release APK 不存在或为空，停止"
+            exit 1
+          fi
+          cp "$APK" "$ASSET"
+          test -s "$ASSET"
+          if ! grep -q 'minifyReleaseWithR8' build.log; then
+            echo "::error::build.log 里没有 minifyReleaseWithR8，R8 没跑，停止"
+            exit 1
+          fi
+          MAPPING="avbox/app/build/outputs/mapping/release/mapping.txt"
+          if [ ! -s "$MAPPING" ]; then
+            echo "::error::mapping.txt 不存在或为空，停止"
+            exit 1
+          fi
+          VERSION_CODE="$(grep -oP 'versionCode = \K[0-9]+' avbox/app/build.gradle.kts | head -n 1 || true)"
+          if [ -z "$VERSION_CODE" ]; then
+            echo "::error::读不到 versionCode，停止，不填假值"
+            exit 1
+          fi
+          {
+            echo "run_number=${GITHUB_RUN_NUMBER}"
+            echo "commit=${GITHUB_SHA}"
+            echo "short_commit=${SHORT_SHA}"
+            echo "version_input=${VERSION_INPUT}"
+            echo "version_code=${VERSION_CODE}"
+            echo "asset=${ASSET}"
+            echo "build_type=release"
+            echo "built_at_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } > metadata.txt
+          echo "release 试发包已准备：$ASSET"
+          ls -lh "$ASSET" "$MAPPING" metadata.txt
+          cat metadata.txt
+      - name: 上传 release 试发 artifact
+        if: success() && inputs.build_type == 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: trial-release-${{ github.run_number }}
+          path: |
+            trial-release-*.apk
+            avbox/app/build/outputs/mapping/release/mapping.txt
+            metadata.txt
+          if-no-files-found: error
+          retention-days: 90
