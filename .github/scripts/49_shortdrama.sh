@@ -40168,3 +40168,124 @@ PATH.write_text(t, encoding="utf-8", newline="\n")
 print("[49v101] patched "+str(PATH))
 print("[49v101] OK")
 PYEOF49V101
+# === 49 v102 加载期切剧库漏音真修（2026-12-17 实机第2项未过）：v101 第4锚点 view.mediaPlayer?.pause() 调的仍是 KernelPlayer.pause()，ExoPlayer.pause() 带 if(!current.isPlaying) return false 门（PREPARING 态 stateMachine 也不在 playback state，第一道门就 return），等于没绕过；prepared 后 playWhenReady=true 自动出声。v102 新增 forcePause 直达 PlayerEngine.pause() 置 playWhenReady=false（不看 isPlaying/状态），PREPARING/已播态同步状态机 PAUSED 使 hostResume/ensurePlaybackActive 能 resume；IDLE 只置 playWhenReady=false（prepare 前异步间隙迟到 prepare 也暂停起播，回页 play/replay 路径 setOptions 恢复 true）；COMPLETED/ERROR 不改状态机不掩盖终态。BasePlayerView.forcePause102 补 abandon 音频焦点（旧 pause 门 return 时焦点也不 abandon）。PlayContainer forcePause 路径改调 forcePause102 并打 echo-p102 日志（state/kernel 在否），详情 hostPause/手动暂停口径不动。 ===
+python3 - <<'PYEOF49V102'
+import pathlib, sys
+FILES = {
+ "kernel": pathlib.Path("app/src/main/java/com/github/avbox/osc/player/core/KernelPlayer.kt"),
+ "exo": pathlib.Path("app/src/main/java/com/github/avbox/osc/player/ExoPlayer.kt"),
+ "base": pathlib.Path("app/src/main/java/com/github/avbox/osc/player/BasePlayerView.kt"),
+ "container": pathlib.Path("app/src/main/java/com/github/avbox/osc/ui/player/PlayContainer.kt"),
+}
+def die(m):
+    print("[49v102] ERROR "+m, file=sys.stderr); sys.exit(1)
+texts = {}
+for k, p in FILES.items():
+    if not p.is_file(): die("缺文件 "+str(p))
+    texts[k] = p.read_text(encoding="utf-8")
+if "[49v102]" in texts["container"]:
+    for k, tok in [("kernel","forcePause"),("exo","override fun forcePause"),("base","forcePause102"),("container","echo-p102")]:
+        if tok not in texts[k]: die("已有[49v102]但 "+k+" 缺 "+tok)
+    print("[49v102] 已应用，跳过"); sys.exit(0)
+pairs = [
+("kernel",
+"""    abstract fun pause(): Boolean""",
+"""    abstract fun pause(): Boolean
+
+    // [49v102] 强制暂停：不看 isPlaying/状态门，直达内核置 playWhenReady=false。
+    // 加载期（PREPARING/prepare 前）pause() 是 no-op，prepared 后会自动出声；
+    // 离开 feed 页必须用这个。默认回落 pause()，Exo 内核覆写真绕门。
+    open fun forcePause(): Boolean = pause()"""),
+("exo",
+"""    override fun pause(): Boolean {
+        val current = engine ?: return false
+        if (!stateMachine.currentState.isInPlaybackState) return false
+        if (!current.isPlaying) return false
+        current.pause()
+        stateMachine.onPauseRequested()
+        return true
+    }""",
+"""    override fun pause(): Boolean {
+        val current = engine ?: return false
+        if (!stateMachine.currentState.isInPlaybackState) return false
+        if (!current.isPlaying) return false
+        current.pause()
+        stateMachine.onPauseRequested()
+        return true
+    }
+
+    // [49v102] 绕 isPlaying/状态门直达 PlayerEngine.pause()（playWhenReady=false）：
+    // PREPARING/BUFFERING 未出声时 pause() 两道门都 return，prepared 后自动出声
+    // 漏到剧库（v101 mediaPlayer.pause() 调的还是这个带门的 pause，等于没修）。
+    // PREPARING/已播态同步状态机 PAUSED，回页 hostResume/ensurePlaybackActive
+    // 才能 resume；IDLE（prepare 前异步间隙）只置 playWhenReady=false，迟到
+    // prepare 暂停起播；COMPLETED/ERROR 不动状态机，不掩盖终态。
+    override fun forcePause(): Boolean {
+        val current = engine ?: return false
+        current.pause()
+        val state = stateMachine.currentState
+        if (state == PlayState.PREPARING || state.isInPlaybackState) {
+            stateMachine.onPauseRequested()
+        }
+        return true
+    }"""),
+("base",
+"""    open fun pause() {
+        if (kernelPlayer?.pause() != true) return
+        reportPlayState()
+        if (!isMute()) {
+            audioFocusHelper?.abandonFocus()
+        }
+        playerFrame.keepScreenOn = false
+    }""",
+"""    open fun pause() {
+        if (kernelPlayer?.pause() != true) return
+        reportPlayState()
+        if (!isMute()) {
+            audioFocusHelper?.abandonFocus()
+        }
+        playerFrame.keepScreenOn = false
+    }
+
+    // [49v102] 离开 feed 强制停声：kernel forcePause 绕加载期暂停门，
+    // 并补 abandon 音频焦点（旧 pause() 门 return 时焦点也不 abandon）。
+    // 不置 userManualPause，手动暂停口径不变；回页恢复走既有 hostResume。
+    open fun forcePause102() {
+        kernelPlayer?.forcePause()
+        reportPlayState()
+        if (!isMute()) {
+            audioFocusHelper?.abandonFocus()
+        }
+        playerFrame.keepScreenOn = false
+    }"""),
+("container",
+"""            scheduler.updateAttemptState { it.copy(feedLeaveSuspended = true) }
+            scheduler.cancelFeedParseOnLeave()
+        }""",
+"""            scheduler.updateAttemptState { it.copy(feedLeaveSuspended = true) }
+            scheduler.cancelFeedParseOnLeave()
+            // [49v102] 加载期漏音真修：view.pause()/mediaPlayer.pause() 都带
+            // isPlaying 门，PREPARING/prepare 前暂停是 no-op，prepared 后
+            // playWhenReady=true 自动出声带到剧库。forcePause102 直达内核
+            // 置 playWhenReady=false 并 abandon 焦点；previewExiting 交接不压。
+            if (!previewExiting) {
+                AppLog.i(
+                    "echo-p102 hostPause force state=" + (kernelView?.playState)
+                        + " kernel=" + (kernelView?.mediaPlayer != null)
+                )
+                kernelView?.forcePause102()
+                AppLog.i("echo-p102 after force state=" + (kernelView?.playState))
+            }
+        }"""),
+]
+for k, old, new in pairs:
+    if texts[k].count(old) != 1:
+        die("锚点计数不符 期望1实际%d %s: %r" % (texts[k].count(old), k, old[:70]))
+    texts[k] = texts[k].replace(old, new, 1)
+for k, p in FILES.items():
+    if "[49v102]" not in texts[k]: die("补丁后缺 [49v102] "+k)
+    if texts[k].count("{") != texts[k].count("}"): die("括号不平衡 "+k)
+    p.write_text(texts[k], encoding="utf-8", newline="\n")
+    print("[49v102] patched "+str(p))
+print("[49v102] OK")
+PYEOF49V102
