@@ -40034,3 +40034,44 @@ else:
     print("[49v99] patched " + PATH49)
 print("[49v99] OK")
 PYEOF49V99
+# === 49 v100 假完本单字匹配修（2026-12-17 第3批3a）：否定词优先+精确词表，认不出共N集；只追加小块不整拆 ===
+python3 - <<'PYEOF49V100'
+import pathlib, sys
+PATH = pathlib.Path("app/src/main/java/com/github/avbox/osc/ui/page/DramaFeedPage.kt")
+def die(m):
+    print("[49v100] ERROR "+m, file=sys.stderr); sys.exit(1)
+if not PATH.is_file(): die("缺文件 "+str(PATH))
+t = PATH.read_text(encoding="utf-8")
+if "[49v100]" in t:
+    for tok in ["未完结", "drama_status_total"]:
+        if tok not in t: die("已有[49v100]但缺 "+tok)
+    print("[49v100] 已应用，跳过")
+    sys.exit(0)
+old = """    val s = vod.state.orEmpty().trim()
+    return when {
+        s.contains("完") -> stringResource(R.string.drama_status_completed, total)
+        s.contains("连") || s.contains("更") -> stringResource(R.string.drama_status_updating, total)
+        // [49v32] 假完本修正：状态认不出只写共 N 集，有真实状态才写完本/更新至。
+        else -> stringResource(R.string.drama_status_total, total)
+    }"""
+new = """    val s = vod.state.orEmpty().trim()
+    // [49v100] 否定词优先+精确词表：未完结不能被单字「完」误判完本，
+    // 含完/连/更字的人名剧名不误判；认不出只写共 N 集（49v32 口径保留）。
+    val updatingWords = listOf("未完结", "未完", "连载中", "更新中", "更新至", "连载", "更新")
+    val completedWords = listOf("已完结", "完结", "已完本", "完本", "全集完", "全集", "大结局")
+    return when {
+        updatingWords.any { s.contains(it) } ->
+            stringResource(R.string.drama_status_updating, total)
+        completedWords.any { s.contains(it) } ->
+            stringResource(R.string.drama_status_completed, total)
+        else -> stringResource(R.string.drama_status_total, total)
+    }"""
+if t.count(old) != 1:
+    die("dramaStatusText 锚点计数不符 期望1实际%d" % t.count(old))
+t = t.replace(old, new, 1)
+if "[49v100]" not in t: die("补丁后缺 [49v100]")
+if t.count("{") != t.count("}"): die("括号不平衡")
+PATH.write_text(t, encoding="utf-8", newline="\n")
+print("[49v100] patched "+str(PATH))
+print("[49v100] OK")
+PYEOF49V100

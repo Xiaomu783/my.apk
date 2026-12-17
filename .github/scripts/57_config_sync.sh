@@ -5573,3 +5573,453 @@ print("[57v21] 补丁完成")
 PYEOF57V21
 grep -q "57v21" avbox/app/src/main/java/com/github/avbox/osc/ui/ConfigSyncActivity.kt || grep -q "com.github.mytv.music.data.lx.LxSources" avbox/app/src/main/java/com/github/avbox/osc/ui/ConfigSyncActivity.kt
 echo "[57v21] 完成"
+# === 57 v22 配置同步数据真实性（2026-12-17 第3批3a）：逐项回传成功/跳过/失败+原因，
+# 全成且落盘回读校验过才100%同步成功；部分成功停95%明说；lxUrl异步导入终态回填，不再无条件100/Toast假成功 ===
+python3 - <<'PYEOF57V22'
+import pathlib, sys
+ROOT = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+FILES = {
+ "sync": ROOT/"util/ConfigSync.kt",
+ "page": ROOT/"ui/page/ConfigSyncPage.kt",
+ "act": ROOT/"ui/ConfigSyncActivity.kt",
+}
+def die(m):
+    print("[57v22] ERROR "+m, file=sys.stderr); sys.exit(1)
+texts={}
+for k,p in FILES.items():
+    if not p.is_file(): die("缺文件 "+str(p))
+    texts[k]=p.read_text(encoding="utf-8")
+if "[57v22]" in texts["sync"]:
+    for tok in ["finishReceive22","finishCustomLxUrl22","部分成功"]:
+        if tok not in texts["sync"]: die("已有[57v22]但缺 "+tok)
+    if "[57v22]" not in texts["page"] or "[57v22]" not in texts["act"]:
+        die("已有[57v22]但 page/act 未齐")
+    print("[57v22] 已应用，跳过")
+    sys.exit(0)
+
+def rep(key, old, new, label):
+    c=texts[key].count(old)
+    if c!=1: die(f"锚点计数不符 {label} 期望1实际{c}")
+    texts[key]=texts[key].replace(old,new,1)
+
+# Applied 带逐项汇总与是否终态
+rep("sync",
+ '    class Applied(val apiUrl: String?, val liveApiUrl: String?, val lxUrl: String?) // [57v3]',
+ '    class Applied(val apiUrl: String?, val liveApiUrl: String?, val lxUrl: String?, val summary: String = "", val complete: Boolean = true) // [57v3][57v22] summary=逐项结果 complete=false 表示 lxUrl 还在异步导入',
+ "Applied")
+
+rep("sync",
+ """    fun resetReceiveProgress() { // [57v16]
+        _peerScanned.value = false // [57v17] 回到未扫码静态状态""",
+ """    fun resetReceiveProgress() { // [57v16]
+        pendingItemResults22 = emptyList() // [57v22]
+        _peerScanned.value = false // [57v17] 回到未扫码静态状态""",
+ "reset")
+
+rep("sync",
+ """    private fun succeedReceive() { // [57v16]
+        _receiveProgress.value = ReceiveProgress(100, "同步成功", true, true)
+    }""",
+ """    // [57v22] 逐项结果暂存：lxUrl 异步导入回来再合并终态
+    private var pendingItemResults22: List<String> = emptyList()
+
+    // [57v22] 全成才 100% 同步成功；有跳过/失败停 95%，部分成功/同步失败明说逐项原因
+    private fun finishReceive22(results: List<String>): String {
+        val bad = results.filter { it.contains("跳过") || it.contains("失败") }
+        val okCount = results.size - bad.size
+        val text = when {
+            bad.isEmpty() -> "同步成功"
+            okCount > 0 -> "部分成功：" + results.joinToString("；")
+            else -> "同步失败：" + results.joinToString("；")
+        }
+        _receiveProgress.value = ReceiveProgress(
+            if (bad.isEmpty()) 100 else 95, text, true, bad.isEmpty(),
+        )
+        return text
+    }
+
+    /** [57v22] lxUrl 异步下载导入终态回填（ConfigSyncActivity 调用）。 */
+    fun finishCustomLxUrl22(success: Boolean, reason: String = "") {
+        val item = if (success) {
+            "myMusic源链接成功"
+        } else {
+            "myMusic源链接失败：" + reason.ifEmpty { "下载或导入失败" }
+        }
+        val results = pendingItemResults22 + item
+        pendingItemResults22 = emptyList()
+        finishReceive22(results)
+    }""",
+ "succeedReceive")
+
+# applyPending 整函数重写：逐项 try、回读校验、lxUrl 不提前报成功
+old_apply = texts["sync"][texts["sync"].index("    fun applyPending(context: Context): Applied? {"):texts["sync"].index("    // [57v3] 自定义链接校验")]
+new_apply = """    fun applyPending(context: Context): Applied? { // [57v22] 逐项回传
+        val pending = _pending.value ?: return null
+        val payload = pending.payload
+        reportReceiveProgress(95, "正在应用配置…") // [57v16]
+        if (!validate(payload)) {
+            _pending.value = null
+            failReceive("同步失败：配置校验不过") // [57v16]
+            return null
+        }
+        val results = ArrayList<String>()
+        var apiUrl: String? = null
+        var liveApiUrl: String? = null
+        fun item(name: String, block: () -> String?) {
+            try {
+                val problem = block()
+                results.add(if (problem == null) name + "成功" else name + problem)
+            } catch (e: Throwable) {
+                AppLog.e("config-sync apply " + name + " failed: " + e.message)
+                results.add(name + "失败：" + (e.message ?: "写入失败"))
+            }
+        }
+        fun applyUrl(name: String, key: String, listKey: String, value: String): String? {
+            ensureInSubscribeList(listKey, value)
+            KV.put(key, value)
+            if (KV.get(key, "") != value) return "失败：落盘回读不一致"
+            if (value.isNotEmpty()) {
+                val list: ArrayList<String> = KV.get(listKey, ArrayList<String>())
+                if (list.none { it.substringAfter('\\t', it) == value }) {
+                    return "失败：订阅列表回读无此项"
+                }
+            }
+            return null
+        }
+        if (payload.has("apiUrl")) {
+            val value = payload.optString("apiUrl", "")
+            item("点播订阅") {
+                val problem = applyUrl("点播订阅", KVKeys.API_URL, KVKeys.SUBSCRIBE_LIST, value)
+                if (problem == null) apiUrl = value
+                problem
+            }
+        }
+        if (payload.has("liveApiUrl")) {
+            val value = payload.optString("liveApiUrl", "")
+            item("直播订阅") {
+                val problem = applyUrl(
+                    "直播订阅", KVKeys.LIVE_API_URL, KVKeys.LIVE_SUBSCRIBE_LIST, value,
+                )
+                if (problem == null) liveApiUrl = value
+                problem
+            }
+        }
+        if (payload.has("lxSources")) {
+            item("myMusic自定义源") {
+                applyLxSources(context, payload.optJSONObject("lxSources"))
+            }
+        }
+        // [57v3] 自定义链接确认后切换为该订阅（优先于勾选的当前订阅）
+        if (payload.has("customApiUrl")) {
+            val value = payload.optString("customApiUrl", "")
+            item("自定义点播链接") {
+                val problem = applyUrl("自定义点播链接", KVKeys.API_URL, KVKeys.SUBSCRIBE_LIST, value)
+                if (problem == null) apiUrl = value
+                problem
+            }
+        }
+        if (payload.has("customLiveApiUrl")) {
+            val value = payload.optString("customLiveApiUrl", "")
+            item("自定义直播链接") {
+                val problem = applyUrl(
+                    "自定义直播链接", KVKeys.LIVE_API_URL, KVKeys.LIVE_SUBSCRIBE_LIST, value,
+                )
+                if (problem == null) liveApiUrl = value
+                problem
+            }
+        }
+        if (payload.has("customLxScript")) {
+            item("myMusic脚本") {
+                applyCustomLxScript(
+                    context,
+                    payload.optString("customLxScriptName", "").ifEmpty { "自定义脚本" },
+                    payload.optString("customLxScript", ""),
+                )
+            }
+        }
+        val lxUrl = payload.optString("customLxUrl", "").ifEmpty { null }
+        _pending.value = null
+        if (lxUrl != null) {
+            // [57v22] 源链接还要联网下载导入，终态未定，不报 100%
+            pendingItemResults22 = results.toList()
+            reportReceiveProgress(95, "正在下载导入 myMusic 源链接…")
+            val done = if (results.isEmpty()) "" else results.joinToString("；") + "；"
+            return Applied(apiUrl, liveApiUrl, lxUrl, done + "myMusic源链接导入中…", false)
+        }
+        val summary = finishReceive22(results)
+        return Applied(apiUrl, liveApiUrl, null, summary, true)
+    }
+
+"""
+texts["sync"]=texts["sync"].replace(old_apply,new_apply,1)
+
+# applyCustomLxScript 返回跳过/失败原因 + 回读
+rep("sync",
+ "    private fun applyCustomLxScript(context: Context, name: String, script: String) {\n        if (script.isBlank() || script.length > MAX_SCRIPT_CHARS) return",
+ "    private fun applyCustomLxScript(context: Context, name: String, script: String): String? { // [57v22] null=成功\n        if (script.isBlank() || script.length > MAX_SCRIPT_CHARS) return \"失败：脚本为空或超过大小上限\"",
+ "customScript签名")
+rep("sync",
+ """        val existing = try {
+            if (metadataFile.isFile) JSONArray(metadataFile.readText(Charsets.UTF_8))
+            else JSONArray()
+        } catch (e: Throwable) {
+            JSONArray()
+        }""",
+ """        val existing = try {
+            if (metadataFile.isFile) JSONArray(metadataFile.readText(Charsets.UTF_8))
+            else JSONArray()
+        } catch (e: Throwable) {
+            return "失败：本机 sources.json 损坏，未覆盖" // [57v22]
+        }""",
+ "customScript元数据损坏")
+rep("sync",
+ """            if (merged.length() >= MAX_LX_SCRIPTS) {
+                AppLog.e("config-sync custom lx script skipped: full")
+                return
+            }""",
+ """            if (merged.length() >= MAX_LX_SCRIPTS) {
+                AppLog.e("config-sync custom lx script skipped: full")
+                return "跳过：已满 " + MAX_LX_SCRIPTS + " 个脚本，先删一个再同步" // [57v22]
+            }""",
+ "customScript满额")
+rep("sync",
+ """            } ?: return
+            writeFileAtomic(File(dir, "$id-$hash.js"), script)
+        }
+        writeFileAtomic(metadataFile, merged.toString())
+    }""",
+ """            } ?: return "失败：同脚本元数据缺 id" // [57v22]
+            writeFileAtomic(File(dir, "$id-$hash.js"), script)
+        }
+        writeFileAtomic(metadataFile, merged.toString())
+        // [57v22] 落盘回读：元数据含此 hash 且脚本文件内容一致才算成功
+        val back = JSONArray(metadataFile.readText(Charsets.UTF_8))
+        val backId = (0 until back.length()).firstNotNullOfOrNull {
+            back.optJSONObject(it)
+                ?.takeIf { entry -> entry.optString("scriptHash", "") == hash }
+                ?.optString("id", "")?.ifEmpty { null }
+        } ?: return "失败：落盘回读无此脚本"
+        val scriptFile = File(dir, "$backId-$hash.js")
+        if (!scriptFile.isFile || scriptFile.readText(Charsets.UTF_8) != script) {
+            return "失败：脚本文件回读不一致"
+        }
+        return null
+    }""",
+ "customScript回读")
+
+# applyLxSources 返回原因：无效脚本名/合并超上限跳过、缺脚本失败、回读校验
+rep("sync",
+ """    private fun applyLxSources(context: Context, lx: JSONObject?) {
+        if (lx == null) return""",
+ """    private fun applyLxSources(context: Context, lx: JSONObject?): String? { // [57v22] null=成功
+        if (lx == null) return "失败：自定义源数据为空\"""",
+ "lxSources签名")
+rep("sync",
+ """        val keep = HashSet<String>()
+        val names = scripts.keys()
+        while (names.hasNext()) {
+            val name = names.next()
+            if (!scriptNameRegex.matches(name)) continue
+            keep.add(name)
+            writeFileAtomic(File(dir, name), scripts.optString(name, ""))
+        }""",
+ """        val keep = HashSet<String>()
+        var skippedNames = 0 // [57v22]
+        val names = scripts.keys()
+        while (names.hasNext()) {
+            val name = names.next()
+            if (!scriptNameRegex.matches(name)) {
+                skippedNames++
+                continue
+            }
+            keep.add(name)
+            writeFileAtomic(File(dir, name), scripts.optString(name, ""))
+        }""",
+ "lxSources无效名")
+rep("sync",
+ """            writeFileAtomic(File(dir, "sources.json"), lx.optString("metadata", "[]"))
+            val deleted = lx.optString("deleted", "")
+            val deletedFile = File(dir, "deleted.json")
+            if (deleted.isEmpty()) {
+                deletedFile.delete()
+            } else {
+                writeFileAtomic(deletedFile, deleted)
+            }
+            return
+        }""",
+ """            writeFileAtomic(File(dir, "sources.json"), lx.optString("metadata", "[]"))
+            val deleted = lx.optString("deleted", "")
+            val deletedFile = File(dir, "deleted.json")
+            if (deleted.isEmpty()) {
+                deletedFile.delete()
+            } else {
+                writeFileAtomic(deletedFile, deleted)
+            }
+            val problem = verifyLxSources22(dir, lx.optString("metadata", "[]"), scripts)
+            if (problem != null) return problem
+            return if (skippedNames > 0) {
+                "跳过：" + skippedNames + " 个脚本文件名不合法"
+            } else {
+                null
+            }
+        }""",
+ "lxSources覆盖回读")
+rep("sync",
+ """        val incoming = try {
+            JSONArray(lx.optString("metadata", "[]"))
+        } catch (e: Throwable) {
+            JSONArray()
+        }""",
+ """        val incoming = try {
+            JSONArray(lx.optString("metadata", "[]"))
+        } catch (e: Throwable) {
+            return "失败：对方自定义源元数据损坏" // [57v22]
+        }""",
+ "lxSources元数据损坏")
+rep("sync",
+ """        val existing = try {
+            if (existingFile.isFile) JSONArray(existingFile.readText(Charsets.UTF_8))
+            else JSONArray()
+        } catch (e: Throwable) {
+            JSONArray()
+        }
+        for (i in 0 until existing.length()) {
+            val item = existing.optJSONObject(i) ?: continue
+            if (item.optString("id", "") !in incomingIds) merged.put(item)
+        }
+        for (i in 0 until incoming.length()) {
+            incoming.optJSONObject(i)?.let { merged.put(it) }
+        }
+        writeFileAtomic(existingFile, merged.toString())
+    }""",
+ """        val existing = try {
+            if (existingFile.isFile) JSONArray(existingFile.readText(Charsets.UTF_8))
+            else JSONArray()
+        } catch (e: Throwable) {
+            return "失败：本机 sources.json 损坏，未覆盖" // [57v22]
+        }
+        for (i in 0 until existing.length()) {
+            val item = existing.optJSONObject(i) ?: continue
+            if (item.optString("id", "") !in incomingIds) merged.put(item)
+        }
+        var skippedFull = 0 // [57v22] 合并超 12 个的跳过并明说
+        val accepted = JSONArray()
+        for (i in 0 until incoming.length()) {
+            val entry = incoming.optJSONObject(i) ?: continue
+            if (merged.length() >= MAX_LX_SCRIPTS) {
+                skippedFull++
+            } else {
+                merged.put(entry)
+                accepted.put(entry)
+            }
+        }
+        writeFileAtomic(existingFile, merged.toString())
+        val problem = verifyLxSources22(dir, accepted.toString(), scripts)
+        if (problem != null) return problem
+        val skips = ArrayList<String>()
+        if (skippedFull > 0) skips.add(skippedFull.toString() + " 个源因已满 " + MAX_LX_SCRIPTS + " 个")
+        if (skippedNames > 0) skips.add(skippedNames.toString() + " 个脚本文件名不合法")
+        return if (skips.isEmpty()) null else "跳过：" + skips.joinToString("、")
+    }
+
+    // [57v22] 回读 sources.json：目标 id 都在、对应脚本文件在且与包内一致
+    private fun verifyLxSources22(dir: File, metadata: String, scripts: JSONObject): String? {
+        val target = try {
+            JSONArray(metadata)
+        } catch (e: Throwable) {
+            return "失败：自定义源元数据损坏"
+        }
+        val back = try {
+            JSONArray(File(dir, "sources.json").readText(Charsets.UTF_8))
+        } catch (e: Throwable) {
+            return "失败：落盘回读 sources.json 失败"
+        }
+        val backIds = (0 until back.length()).mapNotNull {
+            back.optJSONObject(it)?.optString("id", "")?.ifEmpty { null }
+        }.toSet()
+        for (i in 0 until target.length()) {
+            val entry = target.optJSONObject(i) ?: continue
+            val id = entry.optString("id", "")
+            if (id.isEmpty() || id !in backIds) return "失败：落盘回读缺源 " + id
+            val hash = entry.optString("scriptHash", "")
+            if (hash.isNotEmpty()) {
+                val file = File(dir, "$id-$hash.js")
+                if (!file.isFile) return "失败：缺脚本文件 " + file.name
+                if (scripts.has(file.name) &&
+                    file.readText(Charsets.UTF_8) != scripts.optString(file.name, "")
+                ) {
+                    return "失败：脚本文件回读不一致 " + file.name
+                }
+            }
+        }
+        return null
+    }""",
+ "lxSources合并回读")
+
+# writeFileAtomic 落盘回读
+rep("sync",
+ """    private fun writeFileAtomic(file: File, text: String) {
+        val tmp = File(file.parentFile, file.name + ".tmp57")
+        tmp.writeText(text, Charsets.UTF_8)
+        if (!tmp.renameTo(file)) {
+            file.writeText(text, Charsets.UTF_8)
+            tmp.delete()
+        }
+    }""",
+ """    private fun writeFileAtomic(file: File, text: String) {
+        val tmp = File(file.parentFile, file.name + ".tmp57")
+        tmp.writeText(text, Charsets.UTF_8)
+        if (!tmp.renameTo(file)) {
+            file.writeText(text, Charsets.UTF_8)
+            tmp.delete()
+        }
+        // [57v22] 落盘回读不一致直接抛，逐项结果记失败，不假成功
+        if (!file.isFile || file.readText(Charsets.UTF_8) != text) {
+            throw IllegalStateException("落盘回读不一致：" + file.name)
+        }
+    }""",
+ "writeFileAtomic回读")
+
+# 页面 Toast/status 用逐项汇总
+rep("page",
+ """                        status = "已同步完成"
+                        Toast.makeText(context, "配置已同步", Toast.LENGTH_LONG).show()""",
+ """                        status = applied.summary // [57v22] 逐项结果，不无条件报完成
+                        Toast.makeText(context, applied.summary, Toast.LENGTH_LONG).show()""",
+ "page汇总")
+
+# Activity lxUrl 异步终态回填
+rep("act",
+ "import com.github.mytv.music.data.lx.LxSources // [57v3][57v21]",
+ "import com.github.avbox.osc.util.ConfigSync // [57v22]\nimport com.github.mytv.music.data.lx.LxSources // [57v3][57v21]",
+ "act import")
+rep("act",
+ """                                CoroutineScope(Dispatchers.IO).launch {
+                                    runCatching {
+                                        LxSources.attach(applicationContext)
+                                        LxSources.importOnline(lxUrl)
+                                    }
+                                }""",
+ """                                CoroutineScope(Dispatchers.IO).launch {
+                                    // [57v22] 导入终态回填进度：断网/下载失败不报 100%
+                                    runCatching {
+                                        LxSources.attach(applicationContext)
+                                        LxSources.importOnline(lxUrl)
+                                    }.onSuccess {
+                                        ConfigSync.finishCustomLxUrl22(true)
+                                    }.onFailure { error ->
+                                        ConfigSync.finishCustomLxUrl22(
+                                            false, error.message ?: "下载或导入失败",
+                                        )
+                                    }
+                                }""",
+ "act终态")
+
+for k,p in FILES.items():
+    t=texts[k]
+    if "[57v22]" not in t: die(k+" 缺 [57v22]")
+    if t.count("{")!=t.count("}"): die(k+" 括号不平衡")
+    p.write_text(t,encoding="utf-8",newline="\n")
+    print("[57v22] patched "+str(p))
+print("[57v22] OK")
+PYEOF57V22
