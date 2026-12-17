@@ -6973,3 +6973,30 @@ for path72b, pairs72b in PAIRS72B.items():
     print("[62v47] patched " + path72b)
 print("[62v47] OK")
 PYEOF72B
+
+# === 62v48 热修:弹窗实底 alpha=1f(0.88仍透12%无模糊鬼影,单机验未过) ===
+python3 - <<'PYEOF62V48'
+import os, sys
+PATH48 = 'avbox/app/src/main/java/com/github/avbox/osc/ui/components/SettingsGroup.kt'
+OLD48 = "// [62v47] 下限 0.55->0.88 近实底:压视频/半屏弹窗不再透脏,代价全App弹窗/sheet/菜单玻璃感减弱、通透度滑杆对弹窗低于0.88段失效\nfun mochiDialogAlpha(light: Boolean): Float =\n    ((if (light) 0.82f else 0.88f) * mochiTranslucencyScale()).coerceIn(0.88f, 1f) // [62v47]"
+NEW48 = "// [62v48] 弹窗实底:0.88仍透12%且浮层无模糊,背后文字鬼影可见(单机验未过);\n// alpha恒1f,卡片玻璃/柔光不动,代价弹窗/sheet/菜单无玻璃感、通透度滑杆对弹窗失效\nfun mochiDialogAlpha(light: Boolean): Float = 1f // [62v48]"
+def die48(m):
+    print("[62v48] ERROR " + m, file=sys.stderr); sys.exit(1)
+if not os.path.isfile(PATH48):
+    die48("missing " + PATH48)
+t48 = open(PATH48, encoding="utf-8").read()
+if "[62v48]" in t48:
+    if "fun mochiDialogAlpha(light: Boolean): Float = 1f" not in t48:
+        die48("已有标记但缺实底函数")
+    print("[62v48] 已应用，跳过 " + PATH48)
+else:
+    if t48.count(OLD48) != 1:
+        die48("锚点计数不符 期望 1 实际 %d" % t48.count(OLD48))
+    t48 = t48.replace(OLD48, NEW48, 1)
+    if t48.count("{") != t48.count("}"):
+        die48("括号不平衡")
+    with open(PATH48, "w", encoding="utf-8", newline="\n") as f48:
+        f48.write(t48)
+    print("[62v48] patched " + PATH48)
+print("[62v48] OK")
+PYEOF62V48
