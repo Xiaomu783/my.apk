@@ -193,3 +193,38 @@ grep -F -q '[07v4]' avbox/app/proguard-rules.pro || { echo "07v4: proguard 补�
 grep -F -q -- '-keep class com.github.mytv.music.** { *; }' avbox/app/proguard-rules.pro || { echo "07v4: github 包 keep 未落盘" >&2; exit 1; }
 grep -F -q -- '-keep class com.mytv.mymusic.** { *; }' avbox/app/proguard-rules.pro || { echo "07v4: mymusic 包 keep 未落盘" >&2; exit 1; }
 echo "[07v4] myMusic 双包名保守扩围完成（debug 产物不受影响）"
+
+# === [07v5] SuperLyricApi 隐藏 API dontwarn（release 试发，P0-1）===
+# release 首跑 #151 红在 minifyReleaseWithR8：Missing class
+# android.os.ServiceManager（com.hchen.superlyricapi 引用）。该类是系统隐藏
+# API，运行时由系统/SuperLyric 模块提供；上游 myMusic proguard 原有
+# -dontwarn android.os.ServiceManager，48 植入时漏带（07v3 只带了
+# go/musicbridge/serialization 三组）。补回原规则逐字一致，不加
+# -ignorewarnings 全局放行。debug 产物零变化。
+[ -f avbox/app/proguard-rules.pro ] || { echo "07v5: 找不到 avbox/app/proguard-rules.pro" >&2; exit 1; }
+python3 - <<'PYEOF07V5'
+pp = 'avbox/app/proguard-rules.pro'
+t = open(pp, encoding='utf-8').read()
+assert t.count('[07v4]') == 1, '07v5: [07v4] 标记数 != 1（07v4 未先行或重复，先核再改本块）'
+for must in ('-keep class com.github.mytv.music.** { *; }',
+             '-keep class com.mytv.mymusic.** { *; }'):
+    assert t.count(must) == 1, '07v5: 07v4 双包名规则缺失或重复：' + must
+if '[07v5]' in t:
+    assert t.count('[07v5]') == 1, '07v5: 已有标记但重复'
+    assert t.count('-dontwarn android.os.ServiceManager') == 1, '07v5: 已有标记但规则缺失或重复'
+    print('[07v5] ServiceManager dontwarn 已存在，跳过')
+else:
+    addition = (
+        '\n'
+        '# [07v5] SuperLyricApi 隐藏 API（上游 myMusic proguard 原有，48 植入漏带）\n'
+        '-dontwarn android.os.ServiceManager\n'
+    )
+    if not t.endswith('\n'):
+        t += '\n'
+    t += addition
+    open(pp, 'w', encoding='utf-8').write(t)
+    print('[07v5] ServiceManager dontwarn 已追加')
+PYEOF07V5
+grep -F -q '[07v5]' avbox/app/proguard-rules.pro || { echo "07v5: proguard 补丁未落盘" >&2; exit 1; }
+grep -F -q -- '-dontwarn android.os.ServiceManager' avbox/app/proguard-rules.pro || { echo "07v5: ServiceManager dontwarn 未落盘" >&2; exit 1; }
+echo "[07v5] SuperLyricApi 隐藏 API dontwarn 完成（debug 产物不受影响）"
