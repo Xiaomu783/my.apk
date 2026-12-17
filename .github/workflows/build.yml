@@ -5,7 +5,7 @@ name: Build APK
       version:
         description: '版本号'
         required: true
-      default: 'g1.0.0'
+        default: 'g1.0.0'
       build_type:
         description: '构建类型（release 仅手动试发）'
         required: true
