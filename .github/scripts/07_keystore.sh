@@ -156,3 +156,40 @@ grep -F -q '[07v3]' avbox/app/build.gradle.kts || { echo "07v3: build.gradle.kts
 grep -F -q '[07v3]' avbox/app/proguard-rules.pro || { echo "07v3: proguard 补丁未落盘" >&2; exit 1; }
 grep -F -q 'isMinifyEnabled = true' avbox/app/build.gradle.kts || { echo "07v3: release minify 未开启" >&2; exit 1; }
 echo "[07v3] release 同固定签名 + proguard 补 keep 完成（debug 产物不受影响）"
+
+# === [07v4] myMusic 双包名保守扩围（release 试发，P0-1）===
+# 07v3 的 serialization/枚举 keep 只覆盖 com.github.mytv.music.**，植入后
+# com.mytv.mymusic.**（musicbridge 除外）未覆盖；试发期保守整包 keep 双包名，
+# 防 debug->release 覆盖升级序列化/枚举/Room 读空或闪退。代价：myMusic 部分
+# R8 改名/裁剪收益放弃，试发矩阵全过后可另批收窄。debug 产物零变化。
+[ -f avbox/app/proguard-rules.pro ] || { echo "07v4: 找不到 avbox/app/proguard-rules.pro" >&2; exit 1; }
+python3 - <<'PYEOF07V4'
+pp = 'avbox/app/proguard-rules.pro'
+t = open(pp, encoding='utf-8').read()
+assert t.count('[07v3]') == 1, '07v4: [07v3] 标记数 != 1（07v3 未先行或重复，先核再改本块）'
+for must in ('-keepclassmembers class com.github.mytv.music.** {',
+             '-keepclasseswithmembers class com.github.mytv.music.** {',
+             '-keepclassmembers enum com.github.mytv.music.** { <fields>; }'):
+    assert t.count(must) == 1, '07v4: 07v3 mytv 规则缺失或重复：' + must
+if '[07v4]' in t:
+    assert t.count('[07v4]') == 1, '07v4: 已有标记但重复'
+    print('[07v4] 双包名 keep 已存在，跳过')
+else:
+    addition = (
+        '\n'
+        '# [07v4] myMusic 双包名保守扩围（release 试发，P0-1）\n'
+        '-keep class com.github.mytv.music.** { *; }\n'
+        '-keep class com.mytv.mymusic.** { *; }\n'
+        '-dontwarn com.github.mytv.music.**\n'
+        '-dontwarn com.mytv.mymusic.**\n'
+    )
+    if not t.endswith('\n'):
+        t += '\n'
+    t += addition
+    open(pp, 'w', encoding='utf-8').write(t)
+    print('[07v4] 双包名 keep 已追加')
+PYEOF07V4
+grep -F -q '[07v4]' avbox/app/proguard-rules.pro || { echo "07v4: proguard 补丁未落盘" >&2; exit 1; }
+grep -F -q -- '-keep class com.github.mytv.music.** { *; }' avbox/app/proguard-rules.pro || { echo "07v4: github 包 keep 未落盘" >&2; exit 1; }
+grep -F -q -- '-keep class com.mytv.mymusic.** { *; }' avbox/app/proguard-rules.pro || { echo "07v4: mymusic 包 keep 未落盘" >&2; exit 1; }
+echo "[07v4] myMusic 双包名保守扩围完成（debug 产物不受影响）"
