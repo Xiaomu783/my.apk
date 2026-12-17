@@ -40002,3 +40002,35 @@ for k, t in texts.items():
     pathlib.Path(k).write_text(t, encoding="utf-8")
 print("[49v98] applied")
 PYEOF49V98
+
+# === 49 v99 mediaSession甲(49侧)：BasePlayerView 加公开 setUserManualPause(Boolean) 一法，供 59v70 通知/车机暂停置位、主动播放清位；togglePlay/startPlay 原置清点与三门不变 ===
+python3 - <<'PYEOF49V99'
+import os, sys
+PAIRS49 = [('    fun isUserManualPause(): Boolean = userManualPause\n', '    fun isUserManualPause(): Boolean = userManualPause\n\n    // [49v99] setUserManualPause 公开 setter：59 mediaSession 暂停置位/主动播放清位用；\n    // togglePlay/startPlay 原置清点不变，pause() 本体仍不置（生命周期/焦点不误记手动）。\n    fun setUserManualPause(value: Boolean) {\n        userManualPause = value\n    }\n')]
+TOKENS49 = ['[49v99]', 'fun setUserManualPause(value: Boolean)']
+PATH49 = "app/src/main/java/com/github/avbox/osc/player/BasePlayerView.kt"
+def die49(m):
+    print("[49v99] ERROR " + m, file=sys.stderr); sys.exit(1)
+if not os.path.isfile(PATH49):
+    die49("missing " + PATH49)
+t49 = open(PATH49, encoding="utf-8").read()
+if "[49v99]" in t49:
+    for tok49 in TOKENS49:
+        if tok49 not in t49:
+            die49("已有 [49v99] 但缺 " + tok49)
+    print("[49v99] 已应用，跳过 " + PATH49)
+else:
+    for old49, new49 in PAIRS49:
+        if t49.count(old49) != 1:
+            die49("锚点计数不符 期望 1 实际 %d: %r" % (t49.count(old49), old49[:80]))
+        t49 = t49.replace(old49, new49, 1)
+    for tok49 in TOKENS49:
+        if tok49 not in t49:
+            die49("补丁后缺 " + tok49)
+    if t49.count("{") != t49.count("}"):
+        die49("括号不平衡 " + PATH49)
+    with open(PATH49, "w", encoding="utf-8", newline="\n") as f49:
+        f49.write(t49)
+    print("[49v99] patched " + PATH49)
+print("[49v99] OK")
+PYEOF49V99
