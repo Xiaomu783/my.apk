@@ -7644,3 +7644,38 @@ else:
     print("[62v52] patched " + HOME52)
 print("[62v52] OK")
 PY62V52
+
+# === 62 v53 流光玻璃覆盖面文案对齐实况（1B第3批3a，独立块）===
+# ThemeSettingsPage总开关副标题旧文只写首页/详情/设置页，未含第2批已覆盖的
+# 我的/搜索/分类/追剧/记录/直播/短剧非feed等面；只改这一行文案，逻辑/数值不动。
+# 旧标记[62v19][62v22][62v27][62v49]保留（该行标记唯一，防旧块重跑守卫失效）。
+python3 - <<'PY62V53'
+import pathlib, sys
+THEME53 = "avbox/app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt"
+def die53(m):
+    print("[62v53] ERROR " + m); sys.exit(1)
+p53 = pathlib.Path(THEME53)
+if not p53.is_file(): die53("missing " + THEME53)
+t53 = p53.read_text(encoding="utf-8")
+OLD53 = '                        subtitle = "首页、详情、设置页彩色柔光；顶栏底栏玻璃跟随总开关；弹窗为实底", // [62v19][62v22][62v27][62v49] 覆盖面明示'
+NEW53 = '                        subtitle = "我的、首页、详情、搜索、直播、短剧等页面柔光玻璃；顶栏底栏跟随总开关；弹窗为实底", // [62v19][62v22][62v27][62v49][62v53] 覆盖面明示'
+if NEW53 in t53:
+    if t53.count(NEW53) != 1: die53("已应用态 token 计数不符")
+    if OLD53 in t53: die53("部分应用态:新旧文案同存,不落盘")
+    print("[62v53] 已应用，跳过")
+elif "[62v53]" in t53:
+    die53("部分应用态:有标记无完整新行,不落盘")
+else:
+    if t53.count(OLD53) != 1:
+        die53("锚点计数不符 期望 1 实际 %d" % t53.count(OLD53))
+    x53 = t53.replace(OLD53, NEW53, 1)
+    if x53.count("{") != x53.count("}") or x53.count("(") != x53.count(")"):
+        die53("括号不平衡 " + THEME53)
+    if any(line53.lstrip().startswith("#") for line53 in x53.splitlines()):
+        die53("Kotlin产物出现#行 " + THEME53)
+    if x53.count(NEW53) != 1 or OLD53 in x53: die53("产物 token 计数不符")
+    with open(THEME53, "w", encoding="utf-8", newline="\n") as f53:
+        f53.write(x53)
+    print("[62v53] patched " + THEME53)
+print("[62v53] OK")
+PY62V53
