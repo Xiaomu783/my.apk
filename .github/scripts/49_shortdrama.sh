@@ -40289,3 +40289,127 @@ for k, p in FILES.items():
     print("[49v102] patched "+str(p))
 print("[49v102] OK")
 PYEOF49V102
+
+# === 49 v103 焦点丢失加载期带门修（2026-12-18 残余1，P1）：AudioFocusActions LOSS 分支旧门 isPlaybackPlaying()，加载期 PREPARING/BUFFERING 未出声 isPlaying=false 整段不执行，不置 pausedForLoss、不暂停，prepared 后 playWhenReady=true 迟到出声（来电/抢焦点）；就算执行，pausePlayback->pause() 带 ExoPlayer 双门（非播放态/!isPlaying return）同样压不住。v103：目标加 isPlaybackActiveOrLoading()（默认回落 isPlaybackPlaying，测试假实现不迫改），Base 按 playState 放宽到 PREPARING/PREPARED/PLAYING/BUFFERING/BUFFERED（PAUSED/IDLE/COMPLETED/ERROR 不进，手动暂停不被记成焦点暂停）；LOSS 命中置 pausedForLoss=true 并 pausePlayback 改走 forcePauseForFocus103 直达 kernel forcePause（49v102 同一绕门，playWhenReady=false+状态机 PAUSED），不 abandon 焦点（abandon 会 onAbandon 清 pausedForLoss，GAIN 永不恢复；TRANSIENT 本就该留监听等 GAIN），不置 userManualPause，DUCK 不动；PlayerKernelView 覆写同步停弹幕（旧 pause() 多态带 danmu pause，新直达路径补齐）。GAIN 既有门（pausedForLoss+!isPlaying+!manual）不变，焦点回来 start() 恢复。 ===
+python3 - <<'PYEOF49V103'
+import pathlib, sys
+FILES = {
+ "focus": pathlib.Path("app/src/main/java/com/github/avbox/osc/player/host/PlayerAudioFocus.kt"),
+ "base": pathlib.Path("app/src/main/java/com/github/avbox/osc/player/BasePlayerView.kt"),
+ "kernelview": pathlib.Path("app/src/main/java/com/github/avbox/osc/player/PlayerKernelView.kt"),
+}
+def die(m):
+    print("[49v103] ERROR "+m, file=sys.stderr); sys.exit(1)
+texts = {}
+for k, p in FILES.items():
+    if not p.is_file(): die("缺文件 "+str(p))
+    texts[k] = p.read_text(encoding="utf-8")
+if "[49v103]" in texts["focus"]:
+    for k, tok in [("focus","isPlaybackActiveOrLoading"),("base","forcePauseForFocus103"),("kernelview","forcePauseForFocus103")]:
+        if tok not in texts[k]: die("已有[49v103]但 "+k+" 缺 "+tok)
+    print("[49v103] 已应用，跳过"); sys.exit(0)
+pairs = [
+("focus",
+"""    fun isPlaybackPlaying(): Boolean
+""",
+"""    fun isPlaybackPlaying(): Boolean
+
+    // [49v103] 焦点丢失判定放宽到加载期：PREPARING/BUFFERING 未出声时
+    // isPlaybackPlaying()=false，旧门整段跳过，prepared 后迟到出声。
+    // 默认回落 isPlaybackPlaying，存量假实现（单测 Recorder）不被迫改。
+    fun isPlaybackActiveOrLoading(): Boolean = isPlaybackPlaying()
+"""),
+("focus",
+"""            AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                focusGranted = false
+                if (target.isPlaybackPlaying()) {
+                    pausedForLoss = true
+                    target.pausePlayback()
+                }
+            }""",
+"""            AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                focusGranted = false
+                // [49v103] 加载期也进：置 pausedForLoss 使 GAIN 能恢复；
+                // 手动暂停不记焦点暂停（GAIN 本有 manual 门，双保险）。
+                if (target.isPlaybackActiveOrLoading() && !target.isUserManualPause()) {
+                    pausedForLoss = true
+                    target.pausePlayback()
+                }
+            }"""),
+("base",
+"""        override fun isPlaybackPlaying(): Boolean = isPlaying
+""",
+"""        override fun isPlaybackPlaying(): Boolean = isPlaying
+
+        // [49v103] 播放中或加载中（将出声）都算焦点丢失要压的态；
+        // PAUSED/IDLE/COMPLETED/ERROR 不进，不把手动停/终态记成焦点暂停。
+        override fun isPlaybackActiveOrLoading(): Boolean =
+            when (kernelPlayer?.playState) {
+                PlayState.PREPARING, PlayState.PREPARED, PlayState.PLAYING,
+                PlayState.BUFFERING, PlayState.BUFFERED -> true
+                else -> false
+            }
+"""),
+("base",
+"""        override fun pausePlayback() {
+            pause()
+        }""",
+"""        override fun pausePlayback() {
+            // [49v103] 焦点丢失专用直达：pause() 带 isPlaying 门压不住加载期。
+            forcePauseForFocus103()
+        }"""),
+("base",
+"""    open fun forcePause102() {
+        kernelPlayer?.forcePause()
+        reportPlayState()
+        if (!isMute()) {
+            audioFocusHelper?.abandonFocus()
+        }
+        playerFrame.keepScreenOn = false
+    }""",
+"""    open fun forcePause102() {
+        kernelPlayer?.forcePause()
+        reportPlayState()
+        if (!isMute()) {
+            audioFocusHelper?.abandonFocus()
+        }
+        playerFrame.keepScreenOn = false
+    }
+
+    // [49v103] 焦点丢失强制停声：同 forcePause102 直达 kernel forcePause
+    // （playWhenReady=false+状态机 PAUSED，加载期 prepared 不迟到出声），
+    // 但不 abandon 焦点——abandon 会 onAbandon 清 pausedForLoss，GAIN 永不
+    // 恢复；TRANSIENT 须留监听等 GAIN。不置 userManualPause，手动口径不变。
+    open fun forcePauseForFocus103() {
+        kernelPlayer?.forcePause()
+        reportPlayState()
+        playerFrame.keepScreenOn = false
+    }"""),
+("kernelview",
+"""    override fun pause() {
+        super.pause()
+        if (haveDanmu()) danmuView?.pause()
+    }""",
+"""    override fun pause() {
+        super.pause()
+        if (haveDanmu()) danmuView?.pause()
+    }
+
+    // [49v103] 焦点丢失直达路径同步停弹幕（旧 pausePlayback 走 pause()
+    // 多态带 danmu pause，新直达绕过 pause() 须补齐）。
+    override fun forcePauseForFocus103() {
+        super.forcePauseForFocus103()
+        if (haveDanmu()) danmuView?.pause()
+    }"""),
+]
+for k, old, new in pairs:
+    if texts[k].count(old) != 1:
+        die("锚点计数不符 期望1实际%d %s: %r" % (texts[k].count(old), k, old[:70]))
+    texts[k] = texts[k].replace(old, new, 1)
+for k, p in FILES.items():
+    if "[49v103]" not in texts[k]: die("补丁后缺 [49v103] "+k)
+    if texts[k].count("{") != texts[k].count("}"): die("括号不平衡 "+k)
+    p.write_text(texts[k], encoding="utf-8", newline="\n")
+    print("[49v103] patched "+str(p))
+print("[49v103] OK")
+PYEOF49V103
