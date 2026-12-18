@@ -12794,3 +12794,53 @@ else:
     print("[59v78] patched " + PATH78)
     print("[59v78] OK")
 PYEOF78
+# === 59 v79 飞行模式/无网中文文案(创建密码校验后无网预检+加入/公开/可见性同路径+网络异常统一映射,裸英文/域名/URL不上屏;密码4-8位/整栏收起/退出三选不动) ===
+python3 - <<'PYEOF79'
+import os, sys
+PAIRS79 = [('import android.net.Uri // [59v45] 邀请链接编解码\n', 'import android.net.Uri // [59v45] 邀请链接编解码\nimport android.net.ConnectivityManager // [59v79] 无网预检\nimport android.net.NetworkCapabilities // [59v79] 无网预检\n'), ('import java.io.File // [59v68] 读 filesDir/harbox_avatar_custom.img\n', 'import java.io.File // [59v68] 读 filesDir/harbox_avatar_custom.img\nimport java.io.IOException // [59v79] 网络异常统一中文映射\nimport java.net.ConnectException // [59v79]\nimport java.net.SocketTimeoutException // [59v79]\nimport java.net.UnknownHostException // [59v79]\n'), ('            setError("房间密码须为 4–8 位纯数字（留空则无密码）")\n            return\n        }\n        val server = usableServer() ?: return\n', '            setError("房间密码须为 4–8 位纯数字（留空则无密码）")\n            return\n        }\n        if (!hasNetwork79(appContext)) { // [59v79] 密码校验后判无网:飞行模式不发请求不转圈,不裸显英文/域名\n            setError("当前无网络，请检查网络后重试")\n            return\n        }\n        val server = usableServer() ?: return\n'), ('        if (cleanNickname.isEmpty()) {\n            setError("请填写昵称")\n            return\n        }\n        usableServer() ?: return\n', '        if (cleanNickname.isEmpty()) {\n            setError("请填写昵称")\n            return\n        }\n        if (!hasNetwork79(appContext)) { // [59v79] 加入无网预检:不进 connecting 转圈,不裸显英文/域名;加入密码仍不设格式校验兼容旧房\n            setError("当前无网络，请检查网络后重试")\n            return\n        }\n        usableServer() ?: return\n'), ('        val generation = ++publicRoomsGeneration // [59v41] 只认最新一次\n        val server = usableServer() ?: run {\n', '        val generation = ++publicRoomsGeneration // [59v41] 只认最新一次\n        val ctx79 = AppContextHolder.context() // [59v79] 公开房无网预检:不发请求,回调关 loading 显中文\n        if (ctx79 != null && !hasNetwork79(ctx79)) {\n            onResult(emptyList(), "当前无网络，请检查网络后重试")\n            return\n        }\n        val server = usableServer() ?: run {\n'), ('        val capturedOwnerToken = ownerToken // [59v41]\n        val server = usableServer() ?: return\n', '        val capturedOwnerToken = ownerToken // [59v41]\n        if (!hasNetwork79(appContext)) { // [59v79] 可见性修改无网预检:不发请求,中文提示\n            setError("当前无网络，请检查网络后重试")\n            return\n        }\n        val server = usableServer() ?: return\n'), ('error = error.message ?: "创建房间失败")', 'error = networkError79(error, "创建房间失败")) // [59v79] 网络异常中文映射,裸英文/域名/URL 不上屏'), ('onResult(emptyList(), it.message ?: "公开房间加载失败")', 'onResult(emptyList(), networkError79(it, "公开房间加载失败")) // [59v79]'), ('error = error.message ?: "公开状态修改失败") }', 'error = networkError79(error, "公开状态修改失败")) } // [59v79]'), ('handleSocketClosed(appContext, t.message ?: "连接失败", generation, webSocket)', 'handleSocketClosed(appContext, networkError79(t, "连接失败"), generation, webSocket) // [59v79] socket 失败原因同样不带裸英文/域名'), ('    private fun errorMessage(json: JSONObject, fallback: String): String {\n', '    private fun hasNetwork79(context: Context): Boolean { // [59v79] 飞行模式/无网预检:无活动网络或无 INTERNET 能力即无网;取不到服务不拦,有网不可达靠 networkError79\n        val manager79 = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true\n        val network79 = manager79.activeNetwork ?: return false\n        val capabilities79 = manager79.getNetworkCapabilities(network79) ?: return false\n        return capabilities79.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)\n    }\n\n    private fun networkError79(error: Throwable, fallback: String): String { // [59v79] 网络异常统一中文;HTTP 错误仍走 errorMessage 嵌套解析,此处只兜裸英文/域名/URL 不上屏\n        var cause79: Throwable? = error\n        while (cause79 != null) {\n            when (cause79) {\n                is UnknownHostException, is ConnectException -> return "当前无网络，请检查网络后重试"\n                is SocketTimeoutException -> return "网络连接超时，请检查网络后重试"\n                is IOException -> return "网络连接失败，请检查网络后重试"\n            }\n            cause79 = cause79.cause\n        }\n        val message79 = error.message.orEmpty()\n        if (message79.isEmpty() || message79.contains("Unable to resolve host") ||\n            message79.contains("http://") || message79.contains("https://") ||\n            message79.contains(".pages.dev") || message79.none { it in \'\\u4e00\'..\'\\u9fff\' }\n        ) return fallback\n        return message79\n    }\n\n    private fun errorMessage(json: JSONObject, fallback: String): String {\n')]
+PATH79 = 'avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt'
+TOKENS79 = ['[59v79]', 'hasNetwork79', 'networkError79', '当前无网络，请检查网络后重试']
+ABSENT79 = ['error.message ?: "创建房间失败")', 'it.message ?: "公开房间加载失败"', 'error.message ?: "公开状态修改失败") }', 't.message ?: "连接失败"']
+
+def die79(m):
+    print("[59v79] ERROR " + m, file=sys.stderr); sys.exit(1)
+if not os.path.isfile(PATH79):
+    die79("missing " + PATH79)
+t79 = open(PATH79, encoding="utf-8").read()
+if "[59v79]" in t79:
+    for tok79 in TOKENS79:
+        if tok79 not in t79:
+            die79("部分应用态:已有标记但缺 " + tok79 + ",不落盘")
+    for tok79 in ABSENT79:
+        if tok79 in t79:
+            die79("部分应用态:已有标记但残留 " + tok79 + ",不落盘")
+    print("[59v79] 已应用，跳过")
+else:
+    out79 = t79
+    for old79, new79 in PAIRS79:
+        if out79.count(old79) != 1:
+            die79("锚点计数不符 期望 1 实际 %d: %r" % (out79.count(old79), old79[:80]))
+        out79 = out79.replace(old79, new79, 1)
+    for tok79 in TOKENS79:
+        if tok79 not in out79:
+            die79("补丁后缺 " + tok79)
+    for tok79 in ABSENT79:
+        if tok79 in out79:
+            die79("补丁后残留 " + tok79)
+    if out79.count("当前无网络，请检查网络后重试") != 5:
+        die79("无网文案应 5 处(创建/加入/公开/可见性/映射),实际 %d" % out79.count("当前无网络，请检查网络后重试"))
+    for a79, b79 in [("{", "}"), ("(", ")"), ("[", "]")]:
+        if out79.count(a79) != out79.count(b79):
+            die79("括号不平衡 " + a79 + b79)
+    if any(line79.lstrip().startswith("#") for line79 in out79.splitlines()):
+        die79("产物含 # 行")
+    for line79 in out79.splitlines():
+        if "[59v79]" in line79 and "//" in line79:
+            comment79 = line79.split("//", 1)[1].replace("[59v79]", "")
+            if ")" in comment79 or "}" in comment79 or "]" in comment79:
+                die79("行尾注释吞闭合符号: " + line79.strip()[:80])
+    with open(PATH79, "w", encoding="utf-8", newline="\n") as f79:
+        f79.write(out79)
+    print("[59v79] patched " + PATH79)
+    print("[59v79] OK")
+PYEOF79
