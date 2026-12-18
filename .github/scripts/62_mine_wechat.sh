@@ -7112,3 +7112,392 @@ else:
         print("[62v49] patched " + path49)
 print("[62v49] OK")
 PY62V49
+
+# === 62v50 UI 1B第2批2a 列表假玻璃+柔光淡一档+滑杆禁用联动 ===
+# 单源mochiListAlpha(浅0.72/深0.62/纯黑0.55 x translucency,钳0.45..0.97);
+# 假玻璃=半透明token+1dp描边+顶高光,无drawBackdrop/lens/真模糊/item采样,无写死hex;
+# 关流光回base alpha=1无描边高光逐值原样;柔光peakScale=0.55/recordBackdrop=false只跳录制;
+# 海报卡opt-in listGlass=false默认,仅搜索/分类网格传true只加描边+高光(质感弱于行卡);
+# 滑杆组关流光整组禁用,通透度副标题明示栏体/弹窗实底不受影响;D批数值不动。
+python3 - <<'PY62V50'
+import os, sys
+BASE50 = 'avbox/app/src/main/java/com/github/avbox/osc'
+SG50 = BASE50 + '/ui/components/SettingsGroup.kt'
+TH50 = BASE50 + '/ui/page/ThemeSettingsPage.kt'
+PAIRS50 = {
+ SG50: [
+  ("import androidx.compose.ui.draw.drawBehind // [62v18] 玻璃外框描边\n",
+   "import androidx.compose.ui.draw.drawBehind // [62v18] 玻璃外框描边\n"
+   "import androidx.compose.ui.draw.drawWithContent // [62v50] 列表假玻璃顶高光纯绘制不采样\n"),
+  ("fun mochiDialogAlpha(light: Boolean): Float = 1f // [62v48]\n",
+   "fun mochiDialogAlpha(light: Boolean): Float = 1f // [62v48]\n"
+   "\n"
+   "// [62v50] 列表假玻璃单源:基数比设置卡实一档(列表下是海报/长文本防透穿),\n"
+   "// 同乘通透度scale,钳0.45..0.97保正文对比;无真模糊/lens/采样,长列表零逐行开销\n"
+   "fun mochiListAlpha(light: Boolean): Float {\n"
+   "    val pureBlack = !light && AppThemeState.config.pureBlack\n"
+   "    val base = when {\n"
+   "        light -> 0.72f // [62v50] 浅\n"
+   "        pureBlack -> 0.55f // [62v50] 纯黑\n"
+   "        else -> 0.62f // [62v50] 深\n"
+   "    }\n"
+   "    return (base * mochiTranslucencyScale()).coerceIn(0.45f, 0.97f) // [62v50]\n"
+   "}\n"
+   "\n"
+   "// [62v50] 列表行容器色:关流光回base原样(alpha=1逐值),开流光半透明跟通透度\n"
+   "@Composable\n"
+   "fun mochiListContainerColor(base: Color): Color =\n"
+   "    if (LiquidGlassState.iosStyleEnabled) {\n"
+   "        base.copy(alpha = mochiListAlpha(mochiIsLight())) // [62v50] 单源\n"
+   "    } else {\n"
+   "        base\n"
+   "    }\n"
+   "\n"
+   "// [62v50] 列表行描边:关流光null原样无描边,开流光1dp白描边复用规格alpha\n"
+   "@Composable\n"
+   "fun mochiListBorder(): BorderStroke? =\n"
+   "    if (LiquidGlassState.iosStyleEnabled) {\n"
+   "        BorderStroke(MochiBorderWidth, mochiBorderColor(mochiIsLight())) // [62v50] 单源\n"
+   "    } else {\n"
+   "        null\n"
+   "    }\n"
+   "\n"
+   "// [62v50] 列表假玻璃Modifier:半透明底+描边+顶高光线(纯绘制),关流光只剩clip+原色\n"
+   "@Composable\n"
+   "fun Modifier.mochiListGlass(shape: Shape, base: Color): Modifier {\n"
+   "    if (!LiquidGlassState.iosStyleEnabled) {\n"
+   "        return this.clip(shape).background(base) // [62v50] 关流光逐值原样\n"
+   "    }\n"
+   "    val light = mochiIsLight()\n"
+   "    val highlight = Color.White.copy(\n"
+   "        alpha = mochiGlassSpec(light, !light && AppThemeState.config.pureBlack).highlightAlpha,\n"
+   "    )\n"
+   "    return this\n"
+   "        .clip(shape)\n"
+   "        .background(base.copy(alpha = mochiListAlpha(light))) // [62v50] 单源\n"
+   "        .border(MochiBorderWidth, mochiBorderColor(light), shape) // [62v50] 单源\n"
+   "        .drawWithContent {\n"
+   "            drawContent()\n"
+   "            drawLine(\n"
+   "                color = highlight,\n"
+   "                start = Offset(0f, 1.dp.toPx() / 2f),\n"
+   "                end = Offset(size.width, 1.dp.toPx() / 2f),\n"
+   "                strokeWidth = 1.dp.toPx(),\n"
+   "            )\n"
+   "        }\n"
+   "}\n"
+   "\n"
+   "// [62v50] 海报卡假玻璃边:无卡底只加描边+顶高光(质感弱于行卡),关流光原样\n"
+   "@Composable\n"
+   "fun Modifier.mochiListEdge(shape: Shape): Modifier {\n"
+   "    if (!LiquidGlassState.iosStyleEnabled) {\n"
+   "        return this // [62v50] 关流光逐值原样\n"
+   "    }\n"
+   "    val light = mochiIsLight()\n"
+   "    val highlight = Color.White.copy(\n"
+   "        alpha = mochiGlassSpec(light, !light && AppThemeState.config.pureBlack).highlightAlpha,\n"
+   "    )\n"
+   "    return this\n"
+   "        .border(MochiBorderWidth, mochiBorderColor(light), shape) // [62v50] 单源\n"
+   "        .drawWithContent {\n"
+   "            drawContent()\n"
+   "            drawLine(\n"
+   "                color = highlight,\n"
+   "                start = Offset(0f, 1.dp.toPx() / 2f),\n"
+   "                end = Offset(size.width, 1.dp.toPx() / 2f),\n"
+   "                strokeWidth = 1.dp.toPx(),\n"
+   "            )\n"
+   "        }\n"
+   "}\n"),
+  ("fun MochiGlowBackdrop(content: @Composable () -> Unit) {\n",
+   "fun MochiGlowBackdrop(\n"
+   "    peakScale: Float = 1f, // [62v50] 列表页传0.55柔光淡一档,既有页默认不变\n"
+   "    recordBackdrop: Boolean = true, // [62v50] 列表item不采样传false跳录制省一层\n"
+   "    content: @Composable () -> Unit,\n"
+   ") {\n"),
+  ("    CompositionLocalProvider(LocalMochiBackdrop provides mochiBackdrop) {\n",
+   "    CompositionLocalProvider(\n"
+   "        LocalMochiBackdrop provides if (recordBackdrop) mochiBackdrop else null, // [62v50]\n"
+   "    ) {\n"),
+  ("                modifier = Modifier\n"
+   "                    .fillMaxSize()\n"
+   "                    .layerBackdrop(mochiBackdrop),\n",
+   "                modifier = Modifier\n"
+   "                    .fillMaxSize()\n"
+   "                    .then(if (recordBackdrop) Modifier.layerBackdrop(mochiBackdrop) else Modifier), // [62v50] 只跳录制不改渲染\n"),
+  ("    val mochiBackdrop = rememberLayerBackdrop()\n",
+   "    val mochiBackdrop = rememberLayerBackdrop()\n"
+   "    val pagePeakScale = peakScale // [62v50] 页档别名避内层团档同名,不改团调用终形\n"),
+  ("                    val peak = mochiGlassSpec(mochiLight, pureBlack).glowPeak * peakScale // [62v42] 峰值走规格三档\n",
+   "                    val peak = mochiGlassSpec(mochiLight, pureBlack).glowPeak * pagePeakScale * peakScale // [62v42][62v50] 规格x页档x团档\n")],
+ TH50: [
+  ("                    GlassSliderRow(\n"
+   "                        title = stringResource(R.string.theme_blur),\n",
+   "                    GlassSliderRow(\n"
+   "                        title = stringResource(R.string.theme_blur),\n"
+   "                        subtitle = if (LiquidGlassState.iosStyleEnabled) null else \"需先开启流光玻璃\", // [62v50]\n"
+   "                        enabled = LiquidGlassState.iosStyleEnabled, // [62v50] 关流光整组禁用\n"),
+  ("                    GlassSliderRow(\n"
+   "                        title = stringResource(R.string.theme_distortion),\n",
+   "                    GlassSliderRow(\n"
+   "                        title = stringResource(R.string.theme_distortion),\n"
+   "                        subtitle = if (LiquidGlassState.iosStyleEnabled) null else \"需先开启流光玻璃\", // [62v50]\n"
+   "                        enabled = LiquidGlassState.iosStyleEnabled, // [62v50] 关流光整组禁用\n"),
+  ("                    GlassSliderRow(\n"
+   "                        title = stringResource(R.string.theme_translucency),\n",
+   "                    GlassSliderRow(\n"
+   "                        title = stringResource(R.string.theme_translucency),\n"
+   "                        subtitle = \"作用于卡片与列表；顶栏底栏与弹窗为实底，不受影响\", // [62v50] 常显明示\n"
+   "                        enabled = LiquidGlassState.iosStyleEnabled, // [62v50] 关流光整组禁用\n"),
+  ("                    SettingsSwitchRow(\n"
+   "                        title = stringResource(R.string.theme_dispersion),\n"
+   "                        checked = glassConfig.dispersion,\n"
+   "                        onCheckedChange = { LiquidGlassState.dispersion = it },\n"
+   "                    )\n",
+   "                    SettingsSwitchRow(\n"
+   "                        title = stringResource(R.string.theme_dispersion),\n"
+   "                        subtitle = if (LiquidGlassState.iosStyleEnabled) null else \"需先开启流光玻璃\", // [62v50]\n"
+   "                        checked = glassConfig.dispersion,\n"
+   "                        onCheckedChange = { LiquidGlassState.dispersion = it },\n"
+   "                        enabled = LiquidGlassState.iosStyleEnabled, // [62v50] 关流光整组禁用\n"
+   "                    )\n"),
+  ("private fun GlassSliderRow(\n"
+   "    title: String,\n"
+   "    value: Float,\n",
+   "private fun GlassSliderRow(\n"
+   "    title: String,\n"
+   "    subtitle: String? = null, // [62v50] 逐行说明\n"
+   "    enabled: Boolean = true, // [62v50] 关流光禁用不做摆设\n"
+   "    value: Float,\n"),
+  ("                color = MaterialTheme.colorScheme.onSurface,\n"
+   "                modifier = Modifier.weight(1f),\n"
+   "            )\n"
+   "            Spacer(Modifier.width(16.dp))\n",
+   "                color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f), // [62v50] 禁用态\n"
+   "                modifier = Modifier.weight(1f),\n"
+   "            )\n"
+   "            Spacer(Modifier.width(16.dp))\n"),
+  ("        Spacer(Modifier.height(4.dp)) // [62v8] 滑杆间距收小\n"
+   "        Slider(\n"
+   "            value = value,\n",
+   "        if (subtitle != null) { // [62v50] 逐行副标题\n"
+   "            Text(\n"
+   "                text = subtitle,\n"
+   "                style = MaterialTheme.typography.bodySmall,\n"
+   "                color = MaterialTheme.colorScheme.onSurfaceVariant,\n"
+   "            )\n"
+   "        }\n"
+   "        Spacer(Modifier.height(4.dp)) // [62v8] 滑杆间距收小\n"
+   "        Slider(\n"
+   "            value = value,\n"
+   "            enabled = enabled, // [62v50] 关流光禁用\n")],
+ BASE50 + '/ui/SearchScreen.kt': [
+  ("import com.github.avbox.osc.ui.components.LoadStateBox\n",
+   "import com.github.avbox.osc.ui.components.LoadStateBox\n"
+   "import com.github.avbox.osc.ui.components.MochiGlowBackdrop // [62v50] 列表柔光淡一档\n"),
+  ("    ) { topPad, _ ->\n"
+   "        Box(\n",
+   "    ) { topPad, _ ->\n"
+   "        MochiGlowBackdrop(peakScale = 0.55f, recordBackdrop = false) { // [62v50] 搜索淡柔光不录制\n"
+   "        Box(\n"),
+  ("        }\n"
+   "    }\n"
+   "\n"
+   "    val menuContext = LocalContext.current\n",
+   "        }\n"
+   "        } // [62v50] MochiGlowBackdrop\n"
+   "    }\n"
+   "\n"
+   "    val menuContext = LocalContext.current\n")],
+ BASE50 + '/ui/SearchScreens.kt': [
+  ("import com.github.avbox.osc.ui.components.PressableCard\n",
+   "import com.github.avbox.osc.ui.components.PressableCard\n"
+   "import com.github.avbox.osc.ui.components.mochiListBorder // [62v50] 列表假玻璃单源\n"
+   "import com.github.avbox.osc.ui.components.mochiListContainerColor // [62v50] 列表假玻璃单源\n"
+   "import com.github.avbox.osc.ui.components.mochiListGlass // [62v50] 列表假玻璃单源\n"),
+  ("        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceBright,\n",
+   "        color = if (selected) MaterialTheme.colorScheme.primaryContainer else mochiListContainerColor(MaterialTheme.colorScheme.surfaceBright), // [62v50] 选中语义色不动\n"
+   "        border = if (selected) null else mochiListBorder(), // [62v50]\n"),
+  ("                .background(MaterialTheme.colorScheme.cardContainer),\n",
+   "                .mochiListGlass(RoundedCornerShape(16.dp), MaterialTheme.colorScheme.cardContainer), // [62v50] 结果行假玻璃\n")],
+ BASE50 + '/ui/SearchIdleScreens.kt': [
+  ("import com.github.avbox.osc.ui.components.SettingsIconBadge\n",
+   "import com.github.avbox.osc.ui.components.SettingsIconBadge\n"
+   "import com.github.avbox.osc.ui.components.mochiListGlass // [62v50] 列表假玻璃单源\n"),
+  ("                .padding(start = 12.dp, end = 12.dp, top = 32.dp, bottom = 12.dp)\n"
+   "                .clip(RoundedCornerShape(28.dp))\n"
+   "                .background(MaterialTheme.colorScheme.cardContainer)\n",
+   "                .padding(start = 12.dp, end = 12.dp, top = 32.dp, bottom = 12.dp)\n"
+   "                .mochiListGlass(RoundedCornerShape(28.dp), MaterialTheme.colorScheme.cardContainer) // [62v50] 历史卡假玻璃\n"),
+  ("                .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 12.dp)\n"
+   "                .clip(RoundedCornerShape(28.dp))\n"
+   "                .background(MaterialTheme.colorScheme.cardContainer)\n",
+   "                .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 12.dp)\n"
+   "                .mochiListGlass(RoundedCornerShape(28.dp), MaterialTheme.colorScheme.cardContainer) // [62v50] 热搜卡假玻璃\n")],
+ BASE50 + '/ui/SearchListScreens.kt': [
+  ("                            style = VodCardStyle.Stacked,\n",
+   "                            style = VodCardStyle.Stacked,\n"
+   "                            listGlass = true, // [62v50] 搜索网格海报卡描边高光\n")],
+ BASE50 + '/ui/PartitionListActivity.kt': [
+  ("import com.github.avbox.osc.ui.components.LoadStateBox\n",
+   "import com.github.avbox.osc.ui.components.LoadStateBox\n"
+   "import com.github.avbox.osc.ui.components.MochiGlowBackdrop // [62v50] 列表柔光淡一档\n"),
+  ("    ) { topPad, _ ->\n"
+   "        when {\n",
+   "    ) { topPad, _ ->\n"
+   "        MochiGlowBackdrop(peakScale = 0.55f, recordBackdrop = false) { // [62v50] 分类淡柔光不录制\n"
+   "        when {\n"),
+  ("        }\n"
+   "    }\n"
+   "\n"
+   "    val menuContext = LocalContext.current\n",
+   "        }\n"
+   "        } // [62v50] MochiGlowBackdrop\n"
+   "    }\n"
+   "\n"
+   "    val menuContext = LocalContext.current\n"),
+  ("                style = VodCardStyle.Stacked,\n",
+   "                style = VodCardStyle.Stacked,\n"
+   "                listGlass = true, // [62v50] 分类网格海报卡描边高光\n")],
+ BASE50 + '/ui/components/VodCard.kt': [
+  ("    modifier: Modifier = Modifier,\n"
+   "    style: VodCardStyle = VodCardStyle.Overlay,\n"
+   ") {\n",
+   "    modifier: Modifier = Modifier,\n"
+   "    style: VodCardStyle = VodCardStyle.Overlay,\n"
+   "    listGlass: Boolean = false, // [62v50] opt-in,首页/推荐/详情默认不动\n"
+   ") {\n"),
+  ("            PressableCard(\n"
+   "                onClick = onClick,\n"
+   "                onLongClick = onLongClick,\n"
+   "                shape = RoundedCornerShape(16.dp),\n"
+   "            ) {\n",
+   "            PressableCard(\n"
+   "                onClick = onClick,\n"
+   "                onLongClick = onLongClick,\n"
+   "                modifier = if (listGlass) Modifier.mochiListEdge(RoundedCornerShape(16.dp)) else Modifier, // [62v50]\n"
+   "                shape = RoundedCornerShape(16.dp),\n"
+   "            ) {\n"),
+  ("    PressableCard(\n"
+   "        onClick = onClick,\n"
+   "        onLongClick = onLongClick,\n"
+   "        modifier = modifier,\n"
+   "        shape = RoundedCornerShape(16.dp),\n"
+   "    ) {\n",
+   "    PressableCard(\n"
+   "        onClick = onClick,\n"
+   "        onLongClick = onLongClick,\n"
+   "        modifier = modifier.then(if (listGlass) Modifier.mochiListEdge(RoundedCornerShape(16.dp)) else Modifier), // [62v50]\n"
+   "        shape = RoundedCornerShape(16.dp),\n"
+   "    ) {\n")],
+ BASE50 + '/ui/page/FollowingPage.kt': [
+  ("import com.github.avbox.osc.ui.components.LoadStateBox\n",
+   "import com.github.avbox.osc.ui.components.LoadStateBox\n"
+   "import com.github.avbox.osc.ui.components.MochiGlowBackdrop // [62v50] 列表柔光淡一档\n"),
+  ("    ) { topPad, _ ->\n"
+   "        Column(modifier = Modifier.fillMaxSize()) {\n",
+   "    ) { topPad, _ ->\n"
+   "        MochiGlowBackdrop(peakScale = 0.55f, recordBackdrop = false) { // [62v50] 追剧淡柔光不录制\n"
+   "        Column(modifier = Modifier.fillMaxSize()) {\n"),
+  ("        }\n"
+   "    }\n"
+   "\n"
+   "    if (deleteDialog) {\n",
+   "        }\n"
+   "        } // [62v50] MochiGlowBackdrop\n"
+   "    }\n"
+   "\n"
+   "    if (deleteDialog) {\n")],
+ BASE50 + '/ui/page/FollowRow.kt': [
+  ("import com.github.avbox.osc.ui.components.VodPoster\n",
+   "import com.github.avbox.osc.ui.components.VodPoster\n"
+   "import com.github.avbox.osc.ui.components.mochiListBorder // [62v50] 列表假玻璃单源\n"
+   "import com.github.avbox.osc.ui.components.mochiListContainerColor // [62v50] 列表假玻璃单源\n"),
+  ("        shape = RoundedCornerShape(FollowCardCorner),\n"
+   "        color = MaterialTheme.colorScheme.cardContainer,\n",
+   "        shape = RoundedCornerShape(FollowCardCorner),\n"
+   "        color = mochiListContainerColor(MaterialTheme.colorScheme.cardContainer), // [62v50] 追剧行假玻璃\n"
+   "        border = mochiListBorder(), // [62v50]\n")],
+ BASE50 + '/ui/page/RecordsPage.kt': [
+  ("import com.github.avbox.osc.ui.components.CapsuleSegmentedButton\n",
+   "import com.github.avbox.osc.ui.components.CapsuleSegmentedButton\n"
+   "import com.github.avbox.osc.ui.components.MochiGlowBackdrop // [62v50] 列表柔光淡一档\n"),
+  ("    ) { topPad, _ ->\n"
+   "        Column(modifier = Modifier.fillMaxSize()) {\n",
+   "    ) { topPad, _ ->\n"
+   "        MochiGlowBackdrop(peakScale = 0.55f, recordBackdrop = false) { // [62v50] 记录淡柔光一处覆盖历史收藏\n"
+   "        Column(modifier = Modifier.fillMaxSize()) {\n"),
+  ("        }\n"
+   "    }\n"
+   "\n"
+   "    when (val current = dialog) {\n",
+   "        }\n"
+   "        } // [62v50] MochiGlowBackdrop\n"
+   "    }\n"
+   "\n"
+   "    when (val current = dialog) {\n")],
+ BASE50 + '/ui/page/HistoryRow.kt': [
+  ("import com.github.avbox.osc.ui.components.VodPoster\n",
+   "import com.github.avbox.osc.ui.components.VodPoster\n"
+   "import com.github.avbox.osc.ui.components.mochiListBorder // [62v50] 列表假玻璃单源\n"
+   "import com.github.avbox.osc.ui.components.mochiListContainerColor // [62v50] 列表假玻璃单源\n"),
+  ("        shape = RoundedCornerShape(HistoryCardCorner),\n"
+   "        color = MaterialTheme.colorScheme.cardContainer,\n",
+   "        shape = RoundedCornerShape(HistoryCardCorner),\n"
+   "        color = mochiListContainerColor(MaterialTheme.colorScheme.cardContainer), // [62v50] 历史行假玻璃\n"
+   "        border = mochiListBorder(), // [62v50]\n")],
+ BASE50 + '/ui/page/CollectPage.kt': [
+  ("import com.github.avbox.osc.ui.components.VodPoster\n",
+   "import com.github.avbox.osc.ui.components.VodPoster\n"
+   "import com.github.avbox.osc.ui.components.mochiListEdge // [62v50] 海报卡描边高光单源\n"),
+  ("                .clip(RoundedCornerShape(16.dp))\n"
+   "                .combinedClickable(onClick = onClick, onLongClick = onLongClick),\n",
+   "                .clip(RoundedCornerShape(16.dp))\n"
+   "                .mochiListEdge(RoundedCornerShape(16.dp)) // [62v50] 收藏海报卡描边高光\n"
+   "                .combinedClickable(onClick = onClick, onLongClick = onLongClick),\n")],
+}
+TOKENS50 = {
+ SG50: ['fun mochiListAlpha(light: Boolean)', 'fun mochiListContainerColor', 'fun Modifier.mochiListGlass', 'fun Modifier.mochiListEdge', 'peakScale: Float = 1f', 'recordBackdrop: Boolean = true'],
+ TH50: ['作用于卡片与列表；顶栏底栏与弹窗为实底，不受影响'],
+}
+def die50(m):
+    print("[62v50] ERROR " + m, file=sys.stderr); sys.exit(1)
+texts50 = {}
+for path50 in PAIRS50:
+    if not os.path.isfile(path50):
+        die50("missing " + path50)
+    texts50[path50] = open(path50, encoding="utf-8").read()
+marked50 = [p for p, x in texts50.items() if "[62v50]" in x]
+if marked50:
+    if len(marked50) != len(PAIRS50):
+        die50("部分应用态:仅 %d/%d 文件带标记,不落盘" % (len(marked50), len(PAIRS50)))
+    for path50, toks50 in TOKENS50.items():
+        for tok50 in toks50:
+            if texts50[path50].count(tok50) < 1:
+                die50("已有标记但缺 " + tok50 + " in " + path50)
+    if texts50[TH50].count('需先开启流光玻璃') != 5:
+        die50("需先开启说明应5处(顶底子开关2+滑杆组3)")
+    print("[62v50] 已应用，跳过")
+else:
+    out50 = {}
+    for path50, pairs50 in PAIRS50.items():
+        x50 = texts50[path50]
+        for old50, new50 in pairs50:
+            if x50.count(old50) != 1:
+                die50("锚点计数不符 期望 1 实际 %d in %s: %r" % (x50.count(old50), path50, old50[:80]))
+            x50 = x50.replace(old50, new50, 1)
+        if x50.count("{") != x50.count("}"):
+            die50("括号不平衡 " + path50)
+        if any(line50.lstrip().startswith("#") for line50 in x50.splitlines()):
+            die50("Kotlin产物出现#行 " + path50)
+        out50[path50] = x50
+    if out50[TH50].count('需先开启流光玻璃') != 5:
+        die50("需先开启说明应5处(顶底子开关2+滑杆组3)")
+    if out50[SG50].count('drawBackdrop') != texts50[SG50].count('drawBackdrop'):
+        die50("假玻璃不得新增drawBackdrop")
+    for path50, x50 in out50.items():
+        with open(path50, "w", encoding="utf-8", newline="\n") as f50:
+            f50.write(x50)
+        print("[62v50] patched " + path50)
+print("[62v50] OK")
+PY62V50
