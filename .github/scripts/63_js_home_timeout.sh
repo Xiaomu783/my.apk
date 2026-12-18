@@ -3329,7 +3329,7 @@ def save(path, s, tokens):
 
 # SearchLoader：spider 宿主封顶 30 秒，api/type4 整调用封顶 30 秒
 path = sys.argv[1]
-tokens = ['[63v10]', '30_000L, "echo--getSearch--"', 'withTimeoutOrNull(30_000L)']
+tokens = ['[63v10]', '"echo--getSearch--"', 'withTimeoutOrNull(30_000L)'] # [63v18] 宿主封顶30/15双形态认账，精确数值由v18块断言
 s = load(path, tokens)
 if s is not None:
     s = rep(s, 'import com.github.avbox.osc.bean.SourceBean\n',
@@ -4215,7 +4215,7 @@ apply(sys.argv[3], [(
     'search dt log',
 )], lambda s: [
     ('耗时日志在位', s.count('echo-search-dt') == 1),
-    ('63v10宿主封顶不变', '30_000L, "echo--getSearch--"' in s),
+    ('宿主封顶30或15唯一', ('30_000L, "echo--getSearch--"' in s) != ('15_000L, "echo--getSearch--"' in s)), # [63v18]
     ('分流不变', 'searchFromSpider(sourceBean, wd, result, searchToken)' in s),
 ])
 
@@ -5905,7 +5905,7 @@ apply(sys.argv[1], [
     ('排队门12唯一', s.count('Semaphore(12)') == 1 and s.count('searchGate.withPermit') == 1),
     ('标记计数', s.count('[63v17]') == 4),
     ('v16埋点保留', s.count('DiagLog.searchDt(kind,') == 1 and s.count('[63v16]') == 2),
-    ('宿主封顶30不变', '30_000L, "echo--getSearch--"' in s),
+    ('宿主封顶30或15唯一', ('30_000L, "echo--getSearch--"' in s) != ('15_000L, "echo--getSearch--"' in s)), # [63v18]
     ('分流不变', 'searchFromSpider(sourceBean, wd, result, searchToken)' in s
      and 'searchFromApi(sourceBean, wd, result, searchToken)' in s
      and 'searchFromExtendedApi(sourceBean, wd, result, searchToken)' in s),
@@ -5916,3 +5916,81 @@ print('[63v17] all checks ok')
 PY63V17
 
 info "63v17 done"
+
+# --- [63v18] E：搜索宿主封顶 30->15 秒（2026-12-18 用户接受代价后单独议）---
+# 复采实锤（394 次）：>15s 仅 20 次（5.1%）却占总门时长 1067 秒中 535 秒
+# （50%）；15-30s 成功 7 次（1.8%）、>=30s 超时 13 次（3.3%）、固定死源
+# 7/7 次 30s。砍到 15 秒推算省约 235 门·秒（535-20*15），代价 15-30s
+# 成功源判空（约 1.8%）。只改 spider(type3) BoundedCall 宿主封顶一处数值：
+# api/type4 整调用封顶 30 秒不动（无实测数据、不混改，明说残余）；门宽
+# 12/保留 4/池 16/SearchViewModel 32 放行不动；外层看门狗 40 秒不动
+# （40>15，排队尾部仍可超 40 明说）；详情/播放/列表/首页/直播超时不动。
+# 同走 SearchLoader 的详情换源寻找片源、短剧单源搜索同受 15 秒（预期，
+# 与 v17 同门同口径）。超时后 BoundedCall 返回 null 按既有路径判空，
+# 不新增判空；worker 孤儿占 BoundedCall 许可至真结束（既有口径），
+# 门许可在 BoundedCall 返回（<=15 秒）时释放。死源仍占 15 秒，
+# 不做黑名单/熔断（本批不做，明说）。
+V18_SEARCH="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/sourcedata/SearchLoader.kt"
+[ -f "$V18_SEARCH" ] || die "缺文件：$V18_SEARCH"
+
+python3 - "$V18_SEARCH" <<'PY63V18'
+import sys
+
+def apply(path, pairs, checks):
+    s = open(path, encoding='utf-8').read()
+    for old, new, label in pairs:
+        if new in s:
+            print('[63v18]', path.rsplit('/', 1)[-1], label, 'already')
+            continue
+        n = s.count(old)
+        if n != 1:
+            print('[63v18] ERROR: %s %s 锚点出现 %d 次，应为 1: %r'
+                  % (path, label, n, old[:90]), file=sys.stderr)
+            sys.exit(1)
+        s = s.replace(old, new, 1)
+        print('[63v18]', path.rsplit('/', 1)[-1], label, 'ok')
+    failed = []
+    for name, ok in checks(s):
+        print('[63v18] check', path.rsplit('/', 1)[-1], name, 'ok' if ok else 'FAIL')
+        if not ok:
+            failed.append(name)
+    if failed:
+        print('[63v18] FAILED', path, failed, file=sys.stderr)
+        sys.exit(1)
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+
+apply(sys.argv[1], [
+    (
+        '            // [63v10] 搜索宿主封顶 30 秒（多源并行，显式大 timeout 同样封顶，\n'
+        '            // 与 FongMi 搜索 30 秒同口径）；外层 40 秒承接\n'
+        '            val search = withContext(Dispatchers.IO) {\n'
+        '                BoundedCall.call(Callable<String> {\n'
+        '                    val spider = ApiConfig.get().getCSP(sourceBean)\n'
+        '                    SpiderReaper.track(spider) { spider.searchContent(wd, false) }\n'
+        '                }, 30_000L, "echo--getSearch--" + sourceBean.key)\n',
+        '            // [63v10][63v18] 搜索宿主封顶 15 秒（原 30 秒：复采 >15s 占半数门时长、\n'
+        '            // 15-30s 成功仅 1.8%，用户接受判空代价）；外层 40 秒承接不变\n'
+        '            val search = withContext(Dispatchers.IO) {\n'
+        '                BoundedCall.call(Callable<String> {\n'
+        '                    val spider = ApiConfig.get().getCSP(sourceBean)\n'
+        '                    SpiderReaper.track(spider) { spider.searchContent(wd, false) }\n'
+        '                }, 15_000L, "echo--getSearch--" + sourceBean.key)\n',
+        'search-host-15s',
+    ),
+], lambda s: [
+    ('宿主封顶15唯一', s.count('15_000L, "echo--getSearch--"') == 1),
+    ('宿主封顶30清零', '30_000L, "echo--getSearch--"' not in s),
+    ('标记计数', s.count('[63v18]') == 1),
+    ('api/type4封顶30不变', s.count('withTimeoutOrNull(30_000L)') == 2),
+    ('排队门12不变', s.count('Semaphore(12)') == 1 and s.count('searchGate.withPermit') == 1 and s.count('[63v17]') == 4),
+    ('v16埋点保留', s.count('DiagLog.searchDt(kind,') == 1 and s.count('[63v16]') == 2),
+    ('分流不变', 'searchFromSpider(sourceBean, wd, result, searchToken)' in s
+     and 'searchFromApi(sourceBean, wd, result, searchToken)' in s
+     and 'searchFromExtendedApi(sourceBean, wd, result, searchToken)' in s),
+    ('不新增判空', s.count('postEmptySearchResult') == 6),
+])
+
+print('[63v18] all checks ok')
+PY63V18
+
+info "63v18 done"
