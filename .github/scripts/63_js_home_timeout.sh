@@ -4103,6 +4103,11 @@ def apply(path, pairs, checks):
         if new in s:
             print('[63v14]', path.rsplit('/', 1)[-1], label, 'already')
             continue
+        if label == 'search dt log' and 'DiagLog.searchDt(kind,' in s and 'echo-search-dt' in s:
+            # [63v17] 双形态：v16 产物门外形与新鲜/二跑门内形都算已应用，
+            # v17 块随后统一成门内形；其它部分应用态仍走下面大声失败。
+            print('[63v14]', path.rsplit('/', 1)[-1], label, 'already')
+            continue
         if '[63v14]' in s:
             # wrapper 签名与旧锚点同形（Search/ListLoader），只认标记会重复注入
             print('[63v14] ERROR: %s 已有 [63v14] 但 %s 形态不对，部分应用态，拒绝重跑'
@@ -4186,21 +4191,23 @@ apply(sys.argv[3], [(
     '    private suspend fun getSearch(sourceKey: String?, wd: String?, searchToken: String?, result: SourceChannel<AbsXml?>) {\n',
     '    // [63v14] 单源搜索耗时日志：分型统计供定py并发上限，数值本批不改\n'
     '    private suspend fun getSearch(sourceKey: String?, wd: String?, searchToken: String?, result: SourceChannel<AbsXml?>) {\n'
-    '        val startedAt = System.currentTimeMillis()\n'
-    '        try {\n'
-    '            getSearchTimed(sourceKey, wd, searchToken, result)\n'
-    '        } finally {\n'
-    '            val bean = ApiConfig.get().getSource(sourceKey)\n'
-    '            val api = bean?.api.orEmpty()\n'
-    '            val kind = when {\n'
-    '                api.contains(".py") -> "py"\n'
-    '                api.endsWith(".js") || api.contains(".js?") -> "js"\n'
-    '                bean?.type == 3 -> "jar"\n'
-    '                else -> "api" + (bean?.type ?: -1)\n'
+    '        searchGate.withPermit { // [63v17] 全局搜索排队门12，满额挂起排队不判空\n'
+    '            val startedAt = System.currentTimeMillis()\n'
+    '            try {\n'
+    '                getSearchTimed(sourceKey, wd, searchToken, result)\n'
+    '            } finally {\n'
+    '                val bean = ApiConfig.get().getSource(sourceKey)\n'
+    '                val api = bean?.api.orEmpty()\n'
+    '                val kind = when {\n'
+    '                    api.contains(".py") -> "py"\n'
+    '                    api.endsWith(".js") || api.contains(".js?") -> "js"\n'
+    '                    bean?.type == 3 -> "jar"\n'
+    '                    else -> "api" + (bean?.type ?: -1)\n'
+    '                }\n'
+    '                AppLog.i("echo-search-dt: key=" + sourceKey + " kind=" + kind +\n'
+    '                    " dt=" + (System.currentTimeMillis() - startedAt) + "ms")\n'
+    '                DiagLog.searchDt(kind, System.currentTimeMillis() - startedAt, sourceKey) // [63v16] 匿名短哈希，不记源名/搜索词\n'
     '            }\n'
-    '            AppLog.i("echo-search-dt: key=" + sourceKey + " kind=" + kind +\n'
-    '                " dt=" + (System.currentTimeMillis() - startedAt) + "ms")\n'
-    '            DiagLog.searchDt(kind, System.currentTimeMillis() - startedAt, sourceKey) // [63v16] 匿名短哈希，不记源名/搜索词\n'
     '        }\n'
     '    }\n'
     '\n'
@@ -5534,6 +5541,10 @@ def apply(path, pairs, checks):
         if new in s:
             print('[63v16]', path.rsplit('/', 1)[-1], label, 'already')
             continue
+        if label == 'search-dt' and 'DiagLog.searchDt(kind,' in s:
+            # [63v17] 双形态同 v14：门外形（v16 产物）已应用，v17 统一缩进。
+            print('[63v16]', path.rsplit('/', 1)[-1], label, 'already')
+            continue
         n = s.count(old)
         if n != 1:
             print('[63v16] ERROR: %s %s 锚点出现 %d 次，应为 1: %r'
@@ -5653,9 +5664,9 @@ apply(sys.argv[3], [
         'import',
     ),
     (
-        '                " dt=" + (System.currentTimeMillis() - startedAt) + "ms")\n',
-        '                " dt=" + (System.currentTimeMillis() - startedAt) + "ms")\n'
-        '            DiagLog.searchDt(kind, System.currentTimeMillis() - startedAt, sourceKey) // [63v16] 匿名短哈希，不记源名/搜索词\n',
+        '                    " dt=" + (System.currentTimeMillis() - startedAt) + "ms")\n',
+        '                    " dt=" + (System.currentTimeMillis() - startedAt) + "ms")\n'
+        '                DiagLog.searchDt(kind, System.currentTimeMillis() - startedAt, sourceKey) // [63v16] 匿名短哈希，不记源名/搜索词\n',
         'search-dt',
     ),
 ], lambda s: [
@@ -5784,3 +5795,124 @@ print('[63v16] all checks ok')
 PY63V16
 
 info "63v16 done"
+
+# --- [63v17] 3b 方案A：全局搜索排队门 12 + 保留 4（2026-12-18 用户拍板，
+# B/C/D 不做、E 超时 30->15 暂缓等复采）---
+# 采样实锤：search rejected 77.8%、detail 25%（16 许可被搜索占满瞬间拒
+# 静默判空）。修法：SearchLoader companion 级跨轮次/跨实例共享协程
+# Semaphore(12) 包住整个单源搜索（主搜索/详情换源/短剧单源同门），满额
+# 挂起排队不判空、不 return null；BoundedCall MAX_WORKERS=16 不动，搜索
+# 最多占 12，留 4 给详情/播放/解析；SearchViewModel 32 放行不动（排队
+# 在门内吸收）。计时 startedAt 移到门内，searchDt 只记真执行不含排队，
+# 与 v16 采样口径可比。取消：新搜索 cancelSearch 取消 searchChain，排队
+# 中 acquire 真取消、不占许可不泄漏、旧排队不回魂；已在跑的阻塞 worker
+# 停不掉（既有口径），门许可持有到 BoundedCall 返回（<=30 秒）才释放，
+# 防新轮超发。判空路径变化：搜索被拒判空改为排队真执行；源真无结果/
+# 30 秒宿主超时判空不变。外层 40 秒只等回帖，排队超 40 秒的结果晚到仍
+# 回帖（同 token 显示、新 token 丢弃），running 可能先变 false，明说。
+V17_SEARCH="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/sourcedata/SearchLoader.kt"
+[ -f "$V17_SEARCH" ] || die "缺文件：$V17_SEARCH"
+
+python3 - "$V17_SEARCH" <<'PY63V17'
+import sys
+
+def apply(path, pairs, checks):
+    s = open(path, encoding='utf-8').read()
+    for old, new, label in pairs:
+        if new in s:
+            print('[63v17]', path.rsplit('/', 1)[-1], label, 'already')
+            continue
+        n = s.count(old)
+        if n != 1:
+            print('[63v17] ERROR: %s %s 锚点出现 %d 次，应为 1: %r'
+                  % (path, label, n, old[:90]), file=sys.stderr)
+            sys.exit(1)
+        s = s.replace(old, new, 1)
+        print('[63v17]', path.rsplit('/', 1)[-1], label, 'ok')
+    failed = []
+    for name, ok in checks(s):
+        print('[63v17] check', path.rsplit('/', 1)[-1], name, 'ok' if ok else 'FAIL')
+        if not ok:
+            failed.append(name)
+    if failed:
+        print('[63v17] FAILED', path, failed, file=sys.stderr)
+        sys.exit(1)
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+
+apply(sys.argv[1], [
+    (
+        'import kotlinx.coroutines.withTimeoutOrNull\n',
+        'import kotlinx.coroutines.withTimeoutOrNull\n'
+        'import kotlinx.coroutines.sync.Semaphore // [63v17] 全局搜索排队门\n'
+        'import kotlinx.coroutines.sync.withPermit // [63v17]\n',
+        'gate-imports',
+    ),
+    (
+        '    private val resultParser: SourceResultParser,\n'
+        ') {\n',
+        '    private val resultParser: SourceResultParser,\n'
+        ') {\n'
+        '\n'
+        '    companion object {\n'
+        '        // [63v17] 跨轮次/跨实例共享：主搜索、详情换源、短剧单源同门排队；\n'
+        '        // 上限 12，BoundedCall 16 许可留 4 给详情/播放/解析，详情不被挤。\n'
+        '        private val searchGate = Semaphore(12)\n'
+        '    }\n',
+        'gate-decl',
+    ),
+    (
+        '    private suspend fun getSearch(sourceKey: String?, wd: String?, searchToken: String?, result: SourceChannel<AbsXml?>) {\n'
+        '        val startedAt = System.currentTimeMillis()\n'
+        '        try {\n'
+        '            getSearchTimed(sourceKey, wd, searchToken, result)\n'
+        '        } finally {\n'
+        '            val bean = ApiConfig.get().getSource(sourceKey)\n'
+        '            val api = bean?.api.orEmpty()\n'
+        '            val kind = when {\n'
+        '                api.contains(".py") -> "py"\n'
+        '                api.endsWith(".js") || api.contains(".js?") -> "js"\n'
+        '                bean?.type == 3 -> "jar"\n'
+        '                else -> "api" + (bean?.type ?: -1)\n'
+        '            }\n'
+        '            AppLog.i("echo-search-dt: key=" + sourceKey + " kind=" + kind +\n'
+        '                " dt=" + (System.currentTimeMillis() - startedAt) + "ms")\n'
+        '            DiagLog.searchDt(kind, System.currentTimeMillis() - startedAt, sourceKey) // [63v16] 匿名短哈希，不记源名/搜索词\n'
+        '        }\n'
+        '    }\n',
+        '    private suspend fun getSearch(sourceKey: String?, wd: String?, searchToken: String?, result: SourceChannel<AbsXml?>) {\n'
+        '        searchGate.withPermit { // [63v17] 全局搜索排队门12，满额挂起排队不判空\n'
+        '            val startedAt = System.currentTimeMillis()\n'
+        '            try {\n'
+        '                getSearchTimed(sourceKey, wd, searchToken, result)\n'
+        '            } finally {\n'
+        '                val bean = ApiConfig.get().getSource(sourceKey)\n'
+        '                val api = bean?.api.orEmpty()\n'
+        '                val kind = when {\n'
+        '                    api.contains(".py") -> "py"\n'
+        '                    api.endsWith(".js") || api.contains(".js?") -> "js"\n'
+        '                    bean?.type == 3 -> "jar"\n'
+        '                    else -> "api" + (bean?.type ?: -1)\n'
+        '                }\n'
+        '                AppLog.i("echo-search-dt: key=" + sourceKey + " kind=" + kind +\n'
+        '                    " dt=" + (System.currentTimeMillis() - startedAt) + "ms")\n'
+        '                DiagLog.searchDt(kind, System.currentTimeMillis() - startedAt, sourceKey) // [63v16] 匿名短哈希，不记源名/搜索词\n'
+        '            }\n'
+        '        }\n'
+        '    }\n',
+        'gate-wrap',
+    ),
+], lambda s: [
+    ('排队门12唯一', s.count('Semaphore(12)') == 1 and s.count('searchGate.withPermit') == 1),
+    ('标记计数', s.count('[63v17]') == 4),
+    ('v16埋点保留', s.count('DiagLog.searchDt(kind,') == 1 and s.count('[63v16]') == 2),
+    ('宿主封顶30不变', '30_000L, "echo--getSearch--"' in s),
+    ('分流不变', 'searchFromSpider(sourceBean, wd, result, searchToken)' in s
+     and 'searchFromApi(sourceBean, wd, result, searchToken)' in s
+     and 'searchFromExtendedApi(sourceBean, wd, result, searchToken)' in s),
+    ('不新增判空', s.count('postEmptySearchResult') == 6),
+])
+
+print('[63v17] all checks ok')
+PY63V17
+
+info "63v17 done"
