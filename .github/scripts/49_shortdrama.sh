@@ -40720,3 +40720,148 @@ for k, p in FILES.items():
     print("[49v104] patched "+str(p))
 print("[49v104] OK")
 PYEOF49V104
+
+# === 49v105 UI 1B第2批2b-2 短剧非feed假玻璃(S2+甲顺序) ===
+# 历史页行卡照主体HistoryRow同口径:mochiListContainerColor(cardContainer)+mochiListBorder(),
+# 关流光回实色无描边逐值原样;历史+收藏与剧库两页scaffold内容Column外包淡柔光
+# (peakScale=0.55/recordBackdrop=false只跳录制,照RecordsPage先例,padding(top=topPad)留柔光内);
+# 剧库DramaCard海报Box clip后加mochiListEdge只描边高光,surfaceVariant底/角标/标题不动,
+# 关流光恒等原样。pill轨/批量栏/删除弹窗/搜索行/chips/骨架/稳定key/多选逻辑全不动;
+# DramaHomePage/DramaClassifyPage/源选择sheet/归类Dialog/feed全不动(sheet与Dialog恒实底,
+# 行下无柔光可透不加半透明面)。假玻璃无真模糊/lens/采样/写死hex。
+# 依赖口径:CI顺序49先于62,本块运行时SettingsGroup尚无mochiList单源(62v50块未跑),
+# 单源是编译期依赖,本块只加调用/import,禁止断言SettingsGroup含单源;存在性全链后验。
+python3 - <<'PY49V105'
+import os, sys
+# 49脚本尾cwd已在avbox内(v104块app/src相对路径同口径),勿加avbox/前缀
+BASE105 = 'app/src/main/java/com/github/avbox/osc'
+FILES105 = {
+ 'hist': BASE105 + '/ui/page/DramaHistoryPage.kt',
+ 'lib': BASE105 + '/ui/page/ShortDramaPage.kt',
+}
+PAIRS105 = {
+ 'hist': [
+  ("import com.github.avbox.osc.ui.theme.cardContainer\n",
+   "import com.github.avbox.osc.ui.theme.cardContainer\n"
+   "import com.github.avbox.osc.ui.components.MochiGlowBackdrop // [49v105] 历史收藏淡柔光单源\n"
+   "import com.github.avbox.osc.ui.components.mochiListBorder // [49v105] 列表假玻璃描边单源\n"
+   "import com.github.avbox.osc.ui.components.mochiListContainerColor // [49v105] 列表假玻璃单源\n"),
+  ("    ) { topPad, _ ->\n"
+   "        Column(\n"
+   "            modifier = Modifier\n"
+   "                .fillMaxSize()\n"
+   "                .padding(top = topPad),\n"
+   "        ) {\n",
+   "    ) { topPad, _ ->\n"
+   "        MochiGlowBackdrop(peakScale = 0.55f, recordBackdrop = false) { // [49v105] 历史收藏淡柔光只跳录制\n"
+   "        Column(\n"
+   "            modifier = Modifier\n"
+   "                .fillMaxSize()\n"
+   "                .padding(top = topPad),\n"
+   "        ) {\n"),
+  ("            }\n"
+   "        }\n"
+   "    }\n"
+   "\n"
+   "    // [49v23] 删除确认框",
+   "            }\n"
+   "        }\n"
+   "        } // [49v105] MochiGlowBackdrop\n"
+   "    }\n"
+   "\n"
+   "    // [49v23] 删除确认框"),
+  ("        shape = RoundedCornerShape(DramaHistoryCardCorner),\n"
+   "        color = MaterialTheme.colorScheme.cardContainer,\n"
+   "    ) {\n",
+   "        shape = RoundedCornerShape(DramaHistoryCardCorner),\n"
+   "        color = mochiListContainerColor(MaterialTheme.colorScheme.cardContainer), // [49v105] 历史行假玻璃\n"
+   "        border = mochiListBorder(), // [49v105]\n"
+   "    ) {\n"),
+ ],
+ 'lib': [
+  ("import com.github.avbox.osc.ui.components.SkeletonBox\n",
+   "import com.github.avbox.osc.ui.components.SkeletonBox\n"
+   "import com.github.avbox.osc.ui.components.MochiGlowBackdrop // [49v105] 剧库淡柔光单源\n"
+   "import com.github.avbox.osc.ui.components.mochiListEdge // [49v105] 海报卡描边高光单源\n"),
+  ("    ) { topPad, _ ->\n"
+   "        Column(\n"
+   "            modifier = Modifier\n"
+   "                .fillMaxSize()\n"
+   "                .padding(top = topPad),\n"
+   "        ) {\n",
+   "    ) { topPad, _ ->\n"
+   "        MochiGlowBackdrop(peakScale = 0.55f, recordBackdrop = false) { // [49v105] 剧库淡柔光只跳录制\n"
+   "        Column(\n"
+   "            modifier = Modifier\n"
+   "                .fillMaxSize()\n"
+   "                .padding(top = topPad),\n"
+   "        ) {\n"),
+  ("            }\n"
+   "        }\n"
+   "    }\n"
+   "\n"
+   "    // [49v2] 手动归类 Dialog",
+   "            }\n"
+   "        }\n"
+   "        } // [49v105] MochiGlowBackdrop\n"
+   "    }\n"
+   "\n"
+   "    // [49v2] 手动归类 Dialog"),
+  ("                .clip(RoundedCornerShape(16.dp))\n"
+   "                .background(MaterialTheme.colorScheme.surfaceVariant),\n",
+   "                .clip(RoundedCornerShape(16.dp))\n"
+   "                .mochiListEdge(RoundedCornerShape(16.dp)) // [49v105] 剧库海报卡描边高光\n"
+   "                .background(MaterialTheme.colorScheme.surfaceVariant),\n"),
+ ],
+}
+TOKENS105 = {
+ 'hist': ['MochiGlowBackdrop(peakScale = 0.55f, recordBackdrop = false)',
+          'mochiListContainerColor(MaterialTheme.colorScheme.cardContainer)',
+          'border = mochiListBorder()',
+          '} // [49v105] MochiGlowBackdrop'],
+ 'lib': ['MochiGlowBackdrop(peakScale = 0.55f, recordBackdrop = false)',
+         '.mochiListEdge(RoundedCornerShape(16.dp))',
+         '} // [49v105] MochiGlowBackdrop'],
+}
+def die105(m):
+    print("[49v105] ERROR " + m, file=sys.stderr); sys.exit(1)
+texts105 = {}
+for k105, p105 in FILES105.items():
+    if not os.path.isfile(p105):
+        die105("missing " + p105)
+    texts105[k105] = open(p105, encoding="utf-8").read()
+marked105 = [k105 for k105 in FILES105 if "[49v105]" in texts105[k105]]
+if marked105:
+    # 全有全无:任一文件带标记则两文件必须全带且token齐全,否则部分态不落盘
+    if len(marked105) != len(FILES105):
+        die105("部分应用态:仅 %s 带[49v105]标记,不落盘" % ",".join(marked105))
+    for k105 in FILES105:
+        for tok105 in TOKENS105[k105]:
+            if texts105[k105].count(tok105) != 1:
+                die105("部分应用态:%s 已有标记但 %r 计数 %d 应为 1,不落盘" % (k105, tok105, texts105[k105].count(tok105)))
+    print("[49v105] 已应用，跳过")
+else:
+    out105 = {}
+    for k105 in FILES105:
+        x105 = texts105[k105]
+        for old105, new105 in PAIRS105[k105]:
+            if x105.count(old105) != 1:
+                die105("锚点计数不符 期望 1 实际 %d in %s: %r" % (x105.count(old105), FILES105[k105], old105[:80]))
+            x105 = x105.replace(old105, new105, 1)
+        if x105.count("{") != x105.count("}"):
+            die105("括号不平衡 " + FILES105[k105])
+        if any(line105.lstrip().startswith("#") for line105 in x105.splitlines()):
+            die105("Kotlin产物出现#行 " + FILES105[k105])
+        for tok105 in TOKENS105[k105]:
+            if x105.count(tok105) != 1:
+                die105("产物 %r 计数 %d 应为 1 in %s" % (tok105, x105.count(tok105), FILES105[k105]))
+        if x105.count("drawBackdrop") != texts105[k105].count("drawBackdrop"):
+            die105("假玻璃不得新增drawBackdrop " + FILES105[k105])
+        out105[k105] = x105
+    # 先验后写:两文件全部校验过才落盘
+    for k105, p105 in FILES105.items():
+        with open(p105, "w", encoding="utf-8", newline="\n") as f105:
+            f105.write(out105[k105])
+        print("[49v105] patched " + p105)
+print("[49v105] OK")
+PY49V105
