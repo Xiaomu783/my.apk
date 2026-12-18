@@ -12618,3 +12618,47 @@ else:
         print("[59v74] patched " + path74)
 print("[59v74] OK")
 PYEOF74
+# === 59 v75 大厅顶栏上滑收起副标题(B方案:栏体pinned不动,外层滚动>48dp收/<16dp恢复回差,AnimatedVisibility高度+透明度200ms,标题单行,聊天内层滑不触发) ===
+python3 - <<'PYEOF75'
+import os, sys
+PAIRS75 = {'avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt': [('import androidx.compose.animation.core.FastOutSlowInEasing // [59v48] 彩蛋回弹\n', 'import androidx.compose.animation.AnimatedVisibility // [59v75] 大厅副标题高度+透明度收起动画\nimport androidx.compose.animation.expandVertically // [59v75]\nimport androidx.compose.animation.fadeIn // [59v75]\nimport androidx.compose.animation.fadeOut // [59v75]\nimport androidx.compose.animation.shrinkVertically // [59v75]\nimport androidx.compose.animation.core.FastOutSlowInEasing // [59v48] 彩蛋回弹\n'), ('import androidx.compose.runtime.collectAsState\n', 'import androidx.compose.runtime.collectAsState\nimport androidx.compose.runtime.derivedStateOf // [59v75] 大厅滚动阈值回差,只在布尔翻转时重组\n'), ('import androidx.compose.ui.platform.LocalContext\n', 'import androidx.compose.ui.platform.LocalContext\nimport androidx.compose.ui.platform.LocalDensity // [59v75] 滚动阈值 dp->px 换算\n'), ('    val lobbyScrollState = rememberScrollState() // [59v62] 大厅外层滚位提出去：键盘弹起时滚到底，胶囊输入贴键盘上方\n', '    val lobbyScrollState = rememberScrollState() // [59v62] 大厅外层滚位提出去：键盘弹起时滚到底，胶囊输入贴键盘上方\n    // [59v75] 大厅上滑收起副标题(B方案):外层滚动>48dp收起、回<16dp恢复(回差防抖),栏体pinned不动,聊天内层滑不触发\n    var lobbySubtitleCollapsed75 by remember { mutableStateOf(false) } // [59v75]\n    val lobbyDensity75 = LocalDensity.current // [59v75] scrollState.value 是 px,阈值按 dp 换算\n    val lobbyCollapsePx75 = with(lobbyDensity75) { 48.dp.roundToPx() } // [59v75] 收起阈值\n    val lobbyExpandPx75 = with(lobbyDensity75) { 16.dp.roundToPx() } // [59v75] 恢复阈值\n    val lobbyCollapseTarget75 by remember(lobbyScrollState, lobbyCollapsePx75, lobbyExpandPx75) { // [59v75] derivedStateOf 只在布尔翻转时触发重组,不随每 px 重组大厅\n        derivedStateOf {\n            val scrollPx75 = lobbyScrollState.value\n            when {\n                scrollPx75 > lobbyCollapsePx75 -> true\n                scrollPx75 < lobbyExpandPx75 -> false\n                else -> lobbySubtitleCollapsed75\n            }\n        }\n    }\n    LaunchedEffect(lobbyCollapseTarget75) { lobbySubtitleCollapsed75 = lobbyCollapseTarget75 } // [59v75] 回差记忆同步\n'), ('                Text(\n                    text = when { // [59v41] 状态文案真实，不假重连\n                        state.connected -> "已连接 · ${state.onlineCount}/${state.capacity} 人在线"\n                        state.connecting -> "正在重连 · ${state.onlineCount}/${state.capacity} 人在线"\n                        else -> "未连接 · ${state.onlineCount}/${state.capacity} 人在线"\n                    },\n                    style = MaterialTheme.typography.bodySmall,\n                    color = MaterialTheme.colorScheme.onSurfaceVariant,\n                )\n', '                AnimatedVisibility( // [59v75] 副标题高度+透明度约200ms动画收起,标题单行;文案仍 state 驱动,收起期变化恢复显最新\n                    visible = !lobbySubtitleCollapsed75,\n                    enter = expandVertically(animationSpec = tween(durationMillis = 200)) + fadeIn(animationSpec = tween(durationMillis = 200)),\n                    exit = shrinkVertically(animationSpec = tween(durationMillis = 200)) + fadeOut(animationSpec = tween(durationMillis = 200)),\n                ) {\n                    Text(\n                        text = when { // [59v41] 状态文案真实，不假重连\n                            state.connected -> "已连接 · ${state.onlineCount}/${state.capacity} 人在线"\n                            state.connecting -> "正在重连 · ${state.onlineCount}/${state.capacity} 人在线"\n                            else -> "未连接 · ${state.onlineCount}/${state.capacity} 人在线"\n                        },\n                        style = MaterialTheme.typography.bodySmall,\n                        color = MaterialTheme.colorScheme.onSurfaceVariant,\n                    )\n                }\n')]}
+TOKENS75 = {'avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt': ['[59v75]', 'lobbySubtitleCollapsed75', 'lobbyCollapsePx75', 'AnimatedVisibility', 'derivedStateOf']}
+def die75(m):
+    print("[59v75] ERROR " + m, file=sys.stderr); sys.exit(1)
+texts75 = {}
+for path75 in PAIRS75:
+    if not os.path.isfile(path75):
+        die75("missing " + path75)
+    texts75[path75] = open(path75, encoding="utf-8").read()
+marked75 = [p for p in PAIRS75 if "[59v75]" in texts75[p]]
+if marked75:
+    if len(marked75) != len(PAIRS75):
+        die75("部分应用态:仅 %d/%d 文件带标记,不落盘" % (len(marked75), len(PAIRS75)))
+    for path75 in PAIRS75:
+        for tok75 in TOKENS75[path75]:
+            if tok75 not in texts75[path75]:
+                die75("部分应用态:已有标记但缺 " + tok75 + " in " + path75 + ",不落盘")
+    print("[59v75] 已应用，跳过")
+else:
+    out75 = {}
+    for path75, pairs75 in PAIRS75.items():
+        t75 = texts75[path75]
+        for old75, new75 in pairs75:
+            if t75.count(old75) != 1:
+                die75("锚点计数不符 期望 1 实际 %d in %s: %r" % (t75.count(old75), path75, old75[:80]))
+            t75 = t75.replace(old75, new75, 1)
+        for tok75 in TOKENS75[path75]:
+            if tok75 not in t75:
+                die75("补丁后缺 " + tok75 + " in " + path75)
+        for a75, b75 in [("{", "}"), ("(", ")"), ("[", "]")]:
+            if t75.count(a75) != t75.count(b75):
+                die75("括号不平衡 " + a75 + b75 + " in " + path75)
+        if any(line75.lstrip().startswith("#") for line75 in t75.splitlines()):
+            die75("产物含 # 行 in " + path75)
+        out75[path75] = t75
+    for path75, t75 in out75.items():
+        with open(path75, "w", encoding="utf-8", newline="\n") as f75:
+            f75.write(t75)
+        print("[59v75] patched " + path75)
+print("[59v75] OK")
+PYEOF75
