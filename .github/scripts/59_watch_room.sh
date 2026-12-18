@@ -12750,3 +12750,47 @@ else:
         print("[59v77] patched " + path77)
     print("[59v77] OK")
 PYEOF77
+# === 59 v78 大厅顶栏整栏收起对齐列表页(停用59v75局部折叠+59v77视口硬裁剪,密码4-8位纯数字不动) ===
+python3 - <<'PYEOF78'
+import os, sys
+PAIRS78 = [('import androidx.compose.runtime.derivedStateOf // [59v75] 大厅滚动阈值回差,只在布尔翻转时重组\n', ''), ('import androidx.compose.animation.AnimatedVisibility // [59v75] 大厅副标题高度+透明度收起动画\nimport androidx.compose.animation.expandVertically // [59v75]\nimport androidx.compose.animation.fadeIn // [59v75]\nimport androidx.compose.animation.fadeOut // [59v75]\nimport androidx.compose.animation.shrinkVertically // [59v75]\n', ''), ('import androidx.compose.ui.platform.LocalDensity // [59v75] 滚动阈值 dp->px 换算\n', ''), ('    // [59v75] 大厅上滑收起副标题(B方案):外层滚动>48dp收起、回<16dp恢复(回差防抖),栏体pinned不动,聊天内层滑不触发\n    var lobbySubtitleCollapsed75 by remember { mutableStateOf(false) } // [59v75]\n    val lobbyDensity75 = LocalDensity.current // [59v75] scrollState.value 是 px,阈值按 dp 换算\n    val lobbyCollapsePx75 = with(lobbyDensity75) { 48.dp.roundToPx() } // [59v75] 收起阈值\n    val lobbyExpandPx75 = with(lobbyDensity75) { 16.dp.roundToPx() } // [59v75] 恢复阈值\n    val lobbyCollapseTarget75 by remember(lobbyScrollState, lobbyCollapsePx75, lobbyExpandPx75) { // [59v75] derivedStateOf 只在布尔翻转时触发重组,不随每 px 重组大厅\n        derivedStateOf {\n            val scrollPx75 = lobbyScrollState.value\n            when {\n                scrollPx75 > lobbyCollapsePx75 -> true\n                scrollPx75 < lobbyExpandPx75 -> false\n                else -> lobbySubtitleCollapsed75\n            }\n        }\n    }\n    LaunchedEffect(lobbyCollapseTarget75) { lobbySubtitleCollapsed75 = lobbyCollapseTarget75 } // [59v75] 回差记忆同步\n', '    // [59v78] 大厅整栏收起对齐记录/追剧/剧库:停用59v75局部副标题折叠,上滑返回+标题+副标题+已约/转圈整栏一起收走,下滑恢复\n'), ('    // [59v33] 与其他列表页同一套顶栏：AppTopBarScaffold + headlineSmall + 返回钮。\n    AppTopBarScaffold(\n        containerColor = Color.Transparent,\n        collapseEnabled = false,\n', '    // [59v33] 与其他列表页同一套顶栏：AppTopBarScaffold + headlineSmall + 返回钮。\n    AppTopBarScaffold(\n        containerColor = Color.Transparent,\n        collapseEnabled = true, // [59v78] 原生整栏 exitUntilCollapsed:上滑整栏收走,下滑/回顶恢复,同记录/追剧/剧库\n'), ('                AnimatedVisibility( // [59v75] 副标题高度+透明度约200ms动画收起,标题单行;文案仍 state 驱动,收起期变化恢复显最新\n                    visible = !lobbySubtitleCollapsed75,\n                    enter = expandVertically(animationSpec = tween(durationMillis = 200)) + fadeIn(animationSpec = tween(durationMillis = 200)),\n                    exit = shrinkVertically(animationSpec = tween(durationMillis = 200)) + fadeOut(animationSpec = tween(durationMillis = 200)),\n                ) {\n                    Text(\n                        text = when { // [59v41] 状态文案真实，不假重连\n                            state.connected -> "已连接 · ${state.onlineCount}/${state.capacity} 人在线"\n                            state.connecting -> "正在重连 · ${state.onlineCount}/${state.capacity} 人在线"\n                            else -> "未连接 · ${state.onlineCount}/${state.capacity} 人在线"\n                        },\n                        style = MaterialTheme.typography.bodySmall,\n                        color = MaterialTheme.colorScheme.onSurfaceVariant,\n                    )\n                }\n            }\n        },\n        navigationIcon = {\n            TopBarActionBox(R.drawable.ic_arrow_left, stringResource(R.string.common_back), onClick = onBack)\n        },\n        actions = {\n            // [59v54]', '                Text(\n                    text = when { // [59v41][59v78] 状态文案真实，不假重连;副标题随整栏一起收走,不再局部折叠\n                        state.connected -> "已连接 · ${state.onlineCount}/${state.capacity} 人在线"\n                        state.connecting -> "正在重连 · ${state.onlineCount}/${state.capacity} 人在线"\n                        else -> "未连接 · ${state.onlineCount}/${state.capacity} 人在线"\n                    },\n                    style = MaterialTheme.typography.bodySmall,\n                    color = MaterialTheme.colorScheme.onSurfaceVariant,\n                )\n            }\n        },\n        navigationIcon = {\n            TopBarActionBox(R.drawable.ic_arrow_left, stringResource(R.string.common_back), onClick = onBack)\n        },\n        actions = {\n            // [59v54]'), ('            .fillMaxSize()\n            .padding(top = topPad) // [59v77] 滚动视口下移到 pinned 顶栏下方裁剪:房间卡/开关永不滚进标题/返回/已约区防叠字,常驻钮可点不被遮\n            .verticalScroll(lobbyScrollState) // [59v58][59v62] 滚位提出去：键盘弹起 LaunchedEffect 滚到底，输入框不再被顶出屏\n            .imePadding()\n            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp), // [59v35][59v77] topPad 已移视口外,内距只留 4 给聊天让高\n', '            .fillMaxSize()\n            .verticalScroll(lobbyScrollState) // [59v58][59v62] 滚位提出去：键盘弹起 LaunchedEffect 滚到底，输入框不再被顶出屏\n            .imePadding()\n            .padding(start = 16.dp, end = 16.dp, top = topPad + 4.dp, bottom = 10.dp), // [59v35][59v78] topPad 回滚动内(同记录页):整栏收起时内容自然上移,不硬裁半截不留白\n')]
+PATH78 = 'avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt'
+TOKENS78 = ['[59v78]', 'collapseEnabled = true', 'top = topPad + 4.dp']
+ABSENT78 = ['lobbySubtitleCollapsed75', 'lobbyCollapseTarget75', 'padding(top = topPad)']
+def die78(m):
+    print("[59v78] ERROR " + m, file=sys.stderr); sys.exit(1)
+if not os.path.isfile(PATH78):
+    die78("missing " + PATH78)
+t78 = open(PATH78, encoding="utf-8").read()
+if "[59v78]" in t78:
+    for tok78 in TOKENS78:
+        if tok78 not in t78:
+            die78("部分应用态:已有标记但缺 " + tok78 + ",不落盘")
+    for tok78 in ABSENT78:
+        if tok78 in t78:
+            die78("部分应用态:已有标记但残留 " + tok78 + ",不落盘")
+    print("[59v78] 已应用，跳过")
+else:
+    out78 = t78
+    for old78, new78 in PAIRS78:
+        if out78.count(old78) != 1:
+            die78("锚点计数不符 期望 1 实际 %d: %r" % (out78.count(old78), old78[:80]))
+        out78 = out78.replace(old78, new78, 1)
+    for tok78 in TOKENS78:
+        if tok78 not in out78:
+            die78("补丁后缺 " + tok78)
+    for tok78 in ABSENT78:
+        if tok78 in out78:
+            die78("补丁后残留 " + tok78)
+    if out78.count("collapseEnabled = false") != 1:
+        die78("入口页 collapseEnabled=false 应保留 1 处,实际 %d" % out78.count("collapseEnabled = false"))
+    for a78, b78 in [("{", "}"), ("(", ")"), ("[", "]")]:
+        if out78.count(a78) != out78.count(b78):
+            die78("括号不平衡 " + a78 + b78)
+    if any(line78.lstrip().startswith("#") for line78 in out78.splitlines()):
+        die78("产物含 # 行")
+    with open(PATH78, "w", encoding="utf-8", newline="\n") as f78:
+        f78.write(out78)
+    print("[59v78] patched " + PATH78)
+    print("[59v78] OK")
+PYEOF78
