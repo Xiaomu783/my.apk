@@ -40548,7 +40548,7 @@ pairs = [
     // 隐藏 tab、已取消都不申请，不误掐后台音乐。pausedForLoss 时 helper 内拦。
     private fun requestFocusBeforePrepare104() {
         if (!enableAudioFocus || isMute()) return
-        # playerFrame 才挂在页面 slot 上，Base 本体未必挂窗口，判 playerFrame。
+        // playerFrame 才挂在页面 slot 上，Base 本体未必挂窗口，判 playerFrame。
         if (!playerFrame.isShown || playerFrame.windowVisibility != VISIBLE) return
         ensureAudioFocusHelper()
         audioFocusHelper?.requestFocus()
