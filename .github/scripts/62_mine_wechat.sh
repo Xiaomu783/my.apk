@@ -7501,3 +7501,91 @@ else:
         print("[62v50] patched " + path50)
 print("[62v50] OK")
 PY62V50
+
+
+# === 62v51 UI 1B第2批2b-1 直播列表假玻璃(方案B+L2) ===
+# 非全屏READY信息区+频道列表区包淡柔光(peakScale=0.55/recordBackdrop=false只跳录制);
+# 未选中频道行开流光半透明surfaceBright单源alpha跟通透度,无描边无高光(满宽无间距行
+# 描边成网格),关流光Color.Transparent逐值原样;选中行cardContainer实色+Bold primary不动
+# (同色相只差alpha+字重字色,辨识待装机验,不足另立项);播放区浮层/全屏/LOADING/EMPTY/
+# EPG与设置sheet/密码弹窗/稳定key/布局字号源名全不动;假玻璃无真模糊/lens/采样/写死hex。
+python3 - <<'PY62V51'
+import os, sys
+BASE51 = 'avbox/app/src/main/java/com/github/avbox/osc'
+LIVE51 = BASE51 + '/ui/LiveScreens.kt'
+PAIRS51 = [
+ ("import com.github.avbox.osc.ui.components.SettingsSwitchRow\n",
+  "import com.github.avbox.osc.ui.components.SettingsSwitchRow\n"
+  "import com.github.avbox.osc.ui.components.MochiGlowBackdrop // [62v51] 直播淡柔光单源\n"
+  "import com.github.avbox.osc.ui.components.mochiListContainerColor // [62v51] 列表假玻璃单源\n"),
+ ("import com.github.avbox.osc.ui.theme.cardContainer\n",
+  "import com.github.avbox.osc.ui.theme.cardContainer\n"
+  "import com.github.avbox.osc.ui.theme.LiquidGlassState // [62v51] 直播行流光门控\n"),
+ ("        if (!state.frame.isFullBox) {\n"
+  "            ChannelInfoSection(info = state.channelInfo, timeshift = state.timeshift, overlay = state.overlay)\n"
+  "            ChannelListSection(\n"
+  "                channelList = state.channelList,\n"
+  "                onToggleGroup = actions.list.onToggleGroup,\n"
+  "                onSelectChannel = actions.list.onSelectChannel,\n"
+  "                modifier = Modifier.weight(1f),\n"
+  "            )\n"
+  "        }\n",
+  "        if (!state.frame.isFullBox) {\n"
+  "            Box(modifier = Modifier.weight(1f)) { // [62v51] 直播信息+列表区承接weight\n"
+  "                MochiGlowBackdrop(peakScale = 0.55f, recordBackdrop = false) { // [62v51] 直播淡柔光只跳录制\n"
+  "                    Column(modifier = Modifier.fillMaxSize()) {\n"
+  "                        ChannelInfoSection(info = state.channelInfo, timeshift = state.timeshift, overlay = state.overlay)\n"
+  "                        ChannelListSection(\n"
+  "                            channelList = state.channelList,\n"
+  "                            onToggleGroup = actions.list.onToggleGroup,\n"
+  "                            onSelectChannel = actions.list.onSelectChannel,\n"
+  "                            modifier = Modifier.weight(1f),\n"
+  "                        )\n"
+  "                    }\n"
+  "                }\n"
+  "            }\n"
+  "        }\n"),
+ ("            .background(if (selected) MaterialTheme.colorScheme.cardContainer else Color.Transparent)\n",
+  "            .background( // [62v51] 直播行面:选中实色不动,未选中开流光半透明关流光透明原样\n"
+  "                when {\n"
+  "                    selected -> MaterialTheme.colorScheme.cardContainer\n"
+  "                    // [62v51] helper关流光回实色会毁透明原样,故显式门控勿简化\n"
+  "                    LiquidGlassState.iosStyleEnabled ->\n"
+  "                        mochiListContainerColor(MaterialTheme.colorScheme.surfaceBright) // [62v51] 单源alpha跟通透度\n"
+  "                    else -> Color.Transparent\n"
+  "                },\n"
+  "            )\n"),
+]
+TOKENS51 = ['MochiGlowBackdrop(peakScale = 0.55f, recordBackdrop = false)',
+            'mochiListContainerColor(MaterialTheme.colorScheme.surfaceBright)',
+            'LiquidGlassState.iosStyleEnabled']
+def die51(m):
+    print("[62v51] ERROR " + m, file=sys.stderr); sys.exit(1)
+if not os.path.isfile(LIVE51):
+    die51("missing " + LIVE51)
+text51 = open(LIVE51, encoding="utf-8").read()
+if "[62v51]" in text51:
+    for tok51 in TOKENS51:
+        if text51.count(tok51) != 1:
+            die51("部分应用态:已有标记但 %r 计数 %d 应为 1,不落盘" % (tok51, text51.count(tok51)))
+    print("[62v51] 已应用，跳过")
+else:
+    x51 = text51
+    for old51, new51 in PAIRS51:
+        if x51.count(old51) != 1:
+            die51("锚点计数不符 期望 1 实际 %d in %s: %r" % (x51.count(old51), LIVE51, old51[:80]))
+        x51 = x51.replace(old51, new51, 1)
+    if x51.count("{") != x51.count("}"):
+        die51("括号不平衡 " + LIVE51)
+    if any(line51.lstrip().startswith("#") for line51 in x51.splitlines()):
+        die51("Kotlin产物出现#行 " + LIVE51)
+    for tok51 in TOKENS51:
+        if x51.count(tok51) != 1:
+            die51("产物 %r 计数 %d 应为 1" % (tok51, x51.count(tok51)))
+    if x51.count("drawBackdrop") != text51.count("drawBackdrop"):
+        die51("假玻璃不得新增drawBackdrop")
+    with open(LIVE51, "w", encoding="utf-8", newline="\n") as f51:
+        f51.write(x51)
+    print("[62v51] patched " + LIVE51)
+print("[62v51] OK")
+PY62V51
