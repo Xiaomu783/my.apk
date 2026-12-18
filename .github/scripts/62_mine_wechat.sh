@@ -4132,7 +4132,8 @@ checks = [
     ("旧名iOS风标题清零", old not in t),
     ("开关在莫奈下", t.index("theme_monet") < t.index('"流光玻璃"')),
     ("副标题不变", 'subtitle = "设置页与弹窗毛玻璃彩色柔光"' in t
-     or 'subtitle = "首页、详情、设置页与弹窗毛玻璃彩色柔光"' in t), # [62v27] 二跑认新副标题
+     or 'subtitle = "首页、详情、设置页与弹窗毛玻璃彩色柔光"' in t
+     or 'subtitle = "首页、详情、设置页彩色柔光；顶栏底栏玻璃跟随总开关；弹窗为实底"' in t), # [62v27][62v49] 二跑认新副标题
     ("接线不变", "checked = LiquidGlassState.iosStyleEnabled" in t
      and "onCheckedChange = { LiquidGlassState.iosStyleEnabled = it }" in t),
 ]
@@ -4621,6 +4622,8 @@ for rel, old, new, label, expect in PAIRS:
     t = p.read_text(encoding="utf-8")
     if t.count(new) >= expect: # [62v27] import插入类new含old，认new即幂等
         print("[62v27]", label, "already"); continue
+    if label == "theme subtitle" and "[62v49]" in t: # [62v49] 副标题已终形，二跑认终形
+        print("[62v27]", label, "already (v49)"); continue
     if label == "divider theme" and "[62v29] 分割线照图" in t: # [62v29] 分割线已退回照图色终形，二跑认终形
         print("[62v27]", label, "already (v29)"); continue
     if label == "divider comment" and "[62v30] 分割线满宽" in t: # [62v30] 分割线已满宽终形，二跑认终形
@@ -4650,11 +4653,12 @@ checks = [
     ("单源常量", sg.count("val MochiBlue =") == 1 and "fun mochiCardAlpha" in sg # [62v42] MochiBlueDark同前缀，认带等号
      and "fun mochiDialogAlpha" in sg and sg.count("MochiBlue") >= 4), # [62v42] 图标改色表后直引减少
     ("shapeFor已删", "fun shapeFor" not in sg),
-    ("弹窗深色alpha", "if (light) 0.82f else 0.88f" in sg),
+    ("弹窗深色alpha", "if (light) 0.82f else 0.88f" in sg or "fun mochiDialogAlpha(light: Boolean): Float = 1f" in sg), # [62v49] 二跑认v48恒1f终形
     ("首页胶囊", "首页流光玻璃" in read("ui/page/HomePage.kt")),
     ("详情玻璃", "detailGlass" in read("ui/DetailSections.kt")
      and "mochiCardAlpha(mochiIsLight())" in read("ui/DetailSections.kt")),
-    ("副标题", "首页、详情、设置页与弹窗毛玻璃彩色柔光" in read("ui/page/ThemeSettingsPage.kt")),
+    ("副标题", "首页、详情、设置页与弹窗毛玻璃彩色柔光" in read("ui/page/ThemeSettingsPage.kt")
+     or "首页、详情、设置页彩色柔光；顶栏底栏玻璃跟随总开关；弹窗为实底" in read("ui/page/ThemeSettingsPage.kt")), # [62v49] 二跑认终形
     ("复位关流光", "全默认含关流光玻璃" in read("ui/page/ThemeSettingsPage.kt")),
     ("KV返回值", read("ui/theme/LiquidGlassState.kt").count("runCatching { KV.put") == 7),
     ("QR小屏", read("ui/page/ConfigSyncPage.kt").count("aspectRatio(1f)") == 2),
@@ -6654,7 +6658,8 @@ checks = [
         for rel, want in COLLECT.items())),
     # 拆出项防误改：Pager档位与底栏门控本块不动（关玻璃本就不组合FloatingNavBar）
     ("pager未动", "beyondViewportPageCount = 3" in main),
-    ("底栏关玻璃短路在位", "val liquidGlassEnabled = liquidGlassConfig.navbarEnabled &&" in main
+    ("底栏关玻璃短路在位", ("val liquidGlassEnabled = liquidGlassConfig.navbarEnabled &&" in main
+     or "val liquidGlassEnabled = LiquidGlassState.navbarEffectiveEnabled &&" in main) # [62v49] 二跑认总闸终形
      and "val surfaceNavVisible = !liquidGlassEnabled" in main
      and nav.count("drawBackdrop(") == 3),
 ]
@@ -6899,7 +6904,7 @@ EXPECT = {
     'ui/components/OptionMenu.kt': ['mochiMenuContainerColor()', 'mochiCardContainerColor(settingsCardColor(), offAlpha = 1f)', '[62v43]'],
     'ui/page/SettingsPage.kt': ['MochiGlowBackdrop {', 'wechat = true', 'AppInfoHeaderCard(', '[62v46]', 'title = "多设备", singleLayer = true'],
     'ui/page/SettingsAppInfoCard.kt': ['leftPlateShape', 'harbox_avatar_custom', '[62v24]', '[62v29]', '[62v31]', '[62v32]', '[62v33]', '[62v41]', '房内成员能看到你的头像缩略图', 'importCustomAvatar', 'BoxWithConstraints', 'AVBoxAlertDialog(', '[62v43]', 'avatarStart', 'cardHeight'],
-    'ui/page/ThemeSettingsPage.kt': ['LiquidGlassState.iosStyleEnabled', 'MochiGlowBackdrop {', '首页、详情、设置页与弹窗毛玻璃彩色柔光', 'title = "流光玻璃"', 'LiquidGlassState.iosStyleEnabled = false', '[62v34]', '[62v37]', '[62v40]', '[62v46]'],
+    'ui/page/ThemeSettingsPage.kt': ['LiquidGlassState.iosStyleEnabled', 'MochiGlowBackdrop {', '首页、详情、设置页', 'title = "流光玻璃"', 'LiquidGlassState.iosStyleEnabled = false', '[62v34]', '[62v37]', '[62v40]', '[62v46]'],
     'ui/page/PlaySettingsPage.kt': ['import com.github.avbox.osc.ui.components.MochiGlowBackdrop', 'MochiGlowBackdrop {', '[62v46]'],
     'ui/page/PreferenceSettingsPage.kt': ['import com.github.avbox.osc.ui.components.MochiGlowBackdrop', 'MochiGlowBackdrop {', '[62v46]'],
     'ui/page/ConfigManagePage.kt': ['MochiGlowBackdrop', 'MochiSurface', '[62v22]', '[62v43]', '[62v45]'],
@@ -7000,3 +7005,110 @@ else:
     print("[62v48] patched " + PATH48)
 print("[62v48] OK")
 PYEOF62V48
+
+# === 62v49 UI 1B第1批 方案A门控联动:流光总开关作顶/底玻璃总闸(AND原子开关) ===
+# 只改门控单源+文案,不改形态/alpha:栏体alpha恒0.85、通透度对栏体无效留第2批;
+# 关流光顶钮走实色fallback、底栏回ShortNavigationBar/NavigationRail实色(同原子开关关时逐值);
+# 开流光后顶/底子开关真实生效,关流光时子开关禁用+副标题明说需先开流光,不做摆设。
+# 详情/二级页圆返回钮/搜索框经GlassTopBar单源自动覆盖,不改Detail文件;弹窗62v48实底不动。
+python3 - <<'PY62V49'
+import os, sys
+BASE49 = 'avbox/app/src/main/java/com/github/avbox/osc'
+PAIRS49 = {
+ BASE49 + '/ui/theme/LiquidGlassState.kt': [(
+  "    fun restoreDefaults() { // [55v6] 重置含导航栏/控件两开关\n",
+  "    // [62v49] 顶/底玻璃总闸单源:流光总开关 AND 原子开关\n"
+  "    val navbarEffectiveEnabled: Boolean\n"
+  "        get() = iosStyleEnabled && navbarEnabled // [62v49]\n"
+  "\n"
+  "    val controlsEffectiveEnabled: Boolean\n"
+  "        get() = iosStyleEnabled && controlsEnabled // [62v49]\n"
+  "\n"
+  "    fun restoreDefaults() { // [55v6] 重置含导航栏/控件两开关\n")],
+ BASE49 + '/ui/components/EdgeToEdgeTopBar.kt': [(
+  "    val glassConfig = LiquidGlassState.config\n"
+  "    val glassEnabled = glassConfig.controlsEnabled &&\n",
+  "    val glassEnabled = LiquidGlassState.controlsEffectiveEnabled && // [62v49] 总闸AND顶子开关\n")],
+ BASE49 + '/ui/components/GlassTopBar.kt': [(
+  "    val glassEnabled = backdrop != null &&\n"
+  "        config.controlsEnabled &&\n",
+  "    val glassEnabled = backdrop != null &&\n"
+  "        LiquidGlassState.controlsEffectiveEnabled && // [62v49] 总闸AND顶子开关,空backdrop搜索框同门\n")],
+ BASE49 + '/ui/page/MainScreen.kt': [(
+  "    val liquidGlassEnabled = liquidGlassConfig.navbarEnabled &&\n",
+  "    val liquidGlassEnabled = LiquidGlassState.navbarEffectiveEnabled && // [62v49] 总闸AND底子开关\n")],
+ BASE49 + '/ui/page/ThemeSettingsPage.kt': [
+  ('                        subtitle = "首页、详情、设置页与弹窗毛玻璃彩色柔光", // [62v19][62v22][62v27] 覆盖面明示\n',
+   '                        subtitle = "首页、详情、设置页彩色柔光；顶栏底栏玻璃跟随总开关；弹窗为实底", // [62v19][62v22][62v27][62v49] 覆盖面明示\n'),
+  ("                    SettingsSwitchRow(\n"
+   "                        title = stringResource(R.string.theme_nav_bar),\n"
+   "                        checked = glassConfig.navbarEnabled,\n"
+   "                        onCheckedChange = { LiquidGlassState.navbarEnabled = it },\n"
+   "                    )\n",
+   "                    SettingsSwitchRow(\n"
+   "                        title = stringResource(R.string.theme_nav_bar),\n"
+   "                        subtitle = if (LiquidGlassState.iosStyleEnabled) null else \"需先开启流光玻璃\", // [62v49]\n"
+   "                        checked = glassConfig.navbarEnabled,\n"
+   "                        onCheckedChange = { LiquidGlassState.navbarEnabled = it },\n"
+   "                        enabled = LiquidGlassState.iosStyleEnabled, // [62v49] 关流光禁用不做摆设\n"
+   "                    )\n"),
+  ("                    SettingsSwitchRow(\n"
+   "                        title = stringResource(R.string.theme_app_controls),\n"
+   "                        checked = glassConfig.controlsEnabled,\n"
+   "                        onCheckedChange = { LiquidGlassState.controlsEnabled = it },\n"
+   "                    )\n",
+   "                    SettingsSwitchRow(\n"
+   "                        title = stringResource(R.string.theme_app_controls),\n"
+   "                        subtitle = if (LiquidGlassState.iosStyleEnabled) null else \"需先开启流光玻璃\", // [62v49]\n"
+   "                        checked = glassConfig.controlsEnabled,\n"
+   "                        onCheckedChange = { LiquidGlassState.controlsEnabled = it },\n"
+   "                        enabled = LiquidGlassState.iosStyleEnabled, // [62v49] 关流光禁用不做摆设\n"
+   "                    )\n")],
+}
+TOKENS49 = {
+ BASE49 + '/ui/theme/LiquidGlassState.kt': ['get() = iosStyleEnabled && navbarEnabled // [62v49]', 'get() = iosStyleEnabled && controlsEnabled // [62v49]'],
+ BASE49 + '/ui/components/EdgeToEdgeTopBar.kt': ['val glassEnabled = LiquidGlassState.controlsEffectiveEnabled && // [62v49]'],
+ BASE49 + '/ui/components/GlassTopBar.kt': ['LiquidGlassState.controlsEffectiveEnabled && // [62v49]'],
+ BASE49 + '/ui/page/MainScreen.kt': ['val liquidGlassEnabled = LiquidGlassState.navbarEffectiveEnabled && // [62v49]'],
+ BASE49 + '/ui/page/ThemeSettingsPage.kt': ['顶栏底栏玻璃跟随总开关；弹窗为实底', '需先开启流光玻璃'],
+}
+def die49(m):
+    print("[62v49] ERROR " + m, file=sys.stderr); sys.exit(1)
+texts49 = {}
+for path49 in PAIRS49:
+    if not os.path.isfile(path49):
+        die49("missing " + path49)
+    texts49[path49] = open(path49, encoding="utf-8").read()
+marked49 = [p for p, x in texts49.items() if "[62v49]" in x]
+if marked49:
+    if len(marked49) != len(PAIRS49):
+        die49("部分应用态:仅 %d/%d 文件带标记,不落盘" % (len(marked49), len(PAIRS49)))
+    for path49, toks49 in TOKENS49.items():
+        for tok49 in toks49:
+            if texts49[path49].count(tok49) < 1:
+                die49("已有标记但缺 " + tok49 + " in " + path49)
+    if texts49[BASE49 + '/ui/page/ThemeSettingsPage.kt'].count('需先开启流光玻璃') != 2:
+        die49("子开关说明应2处")
+    print("[62v49] 已应用，跳过")
+else:
+    out49 = {}
+    for path49, pairs49 in PAIRS49.items():
+        x49 = texts49[path49]
+        for old49, new49 in pairs49:
+            if x49.count(old49) != 1:
+                die49("锚点计数不符 期望 1 实际 %d in %s: %r" % (x49.count(old49), path49, old49[:80]))
+            x49 = x49.replace(old49, new49, 1)
+        for tok49 in TOKENS49[path49]:
+            if tok49 not in x49:
+                die49("补丁后缺 " + tok49 + " in " + path49)
+        if x49.count("{") != x49.count("}"):
+            die49("括号不平衡 " + path49)
+        if any(line49.lstrip().startswith("#") for line49 in x49.splitlines()):
+            die49("Kotlin产物出现#行 " + path49)
+        out49[path49] = x49
+    for path49, x49 in out49.items():
+        with open(path49, "w", encoding="utf-8", newline="\n") as f49:
+            f49.write(x49)
+        print("[62v49] patched " + path49)
+print("[62v49] OK")
+PY62V49
