@@ -4200,6 +4200,7 @@ apply(sys.argv[3], [(
     '            }\n'
     '            AppLog.i("echo-search-dt: key=" + sourceKey + " kind=" + kind +\n'
     '                " dt=" + (System.currentTimeMillis() - startedAt) + "ms")\n'
+    '            DiagLog.searchDt(kind, System.currentTimeMillis() - startedAt, sourceKey) // [63v16] 匿名短哈希，不记源名/搜索词\n'
     '        }\n'
     '    }\n'
     '\n'
@@ -5079,3 +5080,707 @@ print('[63v15] all checks ok')
 PY63V15
 
 info "63v15 done"
+
+# --- [63v16] 3b 本地诊断日志回收（2026-12-18，用户选 A：本地环形日志
+# + 设置页显式导出）---
+# 埋点只读：BoundedCall 拒绝/超时僵尸占用、SearchLoader 单源耗时分档；
+# 环形 1000 条/512KB 滚动，汇总聚合独立存不随滚动丢；偏好设置页底部
+# 「诊断」组导出/清空，清空真删（内存+待写队列+落盘+聚合）。字段白名单
+# 脱敏，不记 URL/密钥/源名/搜索词/tag 原文，源标识不可逆短哈希；导出前
+# 代码内敏感串断言命中拒导出。不改池数值 16/32、不碰播放主链、单脚本
+# 全包不动 62/59/49/07/build.yml，不新开 Activity/Manifest（FileProvider
+# 与 cache exports/ 现成）。DiagLog 直写文件不走 AppLog/Log，release
+# 日志剥除不影响；不用 Gson/反射，R8 可达不裁、无需 keep。
+V16_BASE="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc"
+V16_DIAG="${V16_BASE}/util/DiagLog.kt"
+V16_BOUNDED="${V16_BASE}/util/BoundedCall.kt"
+V16_SEARCH="${V16_BASE}/sourcedata/SearchLoader.kt"
+V16_PREF="${V16_BASE}/ui/page/PreferenceSettingsPage.kt"
+for f in "$V16_BOUNDED" "$V16_SEARCH" "$V16_PREF"; do
+    [ -f "$f" ] || die "缺文件：$f"
+done
+[ -d "$(dirname "$V16_DIAG")" ] || die "缺目录：$(dirname "$V16_DIAG")"
+
+python3 - "$V16_DIAG" "$V16_BOUNDED" "$V16_SEARCH" "$V16_PREF" <<'PY63V16'
+import os
+import sys
+
+DIAG_CONTENT = r"""package com.github.avbox.osc.util
+
+import android.content.Context
+import java.io.File
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+// [63v16] 3b 本地诊断日志回收：只读埋点（BoundedCall 拒绝/僵尸占用、
+// SearchLoader 单源耗时分档），本地环形 1000 条/512KB 滚动，汇总计数
+// 独立聚合不随滚动丢失；设置页显式导出才外发，清空真删。字段白名单：
+// 入口枚举/源类型/许可数/时长/超时档/是否传真取消回调/源匿名短哈希，
+// 不记 URL、密钥、源名、搜索词与 tag 原文。直写文件不走 AppLog/Log，
+// release 日志剥除不影响；不用 Gson/反射，无需 keep 规则。
+object DiagLog {
+
+    data class Stats(val count: Int, val bytes: Long)
+
+    private const val MAX_LINES = 1000
+    private const val MAX_BYTES = 512 * 1024
+    private const val TRIM_TO_BYTES = 384 * 1024
+    private const val LOG_NAME = "diag63.log"
+    private const val AGG_NAME = "diag63_agg.txt"
+
+    private val ENTRIES = listOf(
+        "search", "detail", "play", "list", "home",
+        "sort", "push", "live", "drama", "other",
+    )
+    private val KINDS = listOf("py", "js", "jar", "api0", "api1", "api4", "apiOther")
+    private val ZOMBIE_BOUNDS = longArrayOf(100, 500, 1000, 3000, 5000, 10000, 30000, 60000, 180000)
+
+    private val ring = ConcurrentLinkedQueue<String>()
+    private val ringSize = AtomicInteger(0)
+    private val ringBytes = AtomicLong(0)
+    private val generation = AtomicLong(0)
+    private val seq = AtomicLong(0)
+    private val initStarted = AtomicBoolean(false)
+    private val drainScheduled = AtomicBoolean(false)
+    private val pending = ConcurrentLinkedQueue<Pair<Long, String>>()
+
+    private val attempts = Array(ENTRIES.size) { AtomicLong(0) }
+    private val rejected = Array(ENTRIES.size) { AtomicLong(0) }
+    private val searchBuckets = Array(KINDS.size) { Array(4) { AtomicLong(0) } }
+    private val searchTotal = AtomicLong(0)
+    private val zombieTotal = AtomicLong(0)
+    private val zombieDoneCount = AtomicLong(0)
+    private val zombieAbandonPassed = AtomicLong(0)
+    private val zombieMaxMs = AtomicLong(0)
+    private val zombieHist = Array(ZOMBIE_BOUNDS.size + 1) { AtomicLong(0) }
+
+    private class Zombie(val startMs: Long, val entry: Int)
+
+    private val zombieOpen = ConcurrentHashMap<Long, Zombie>()
+
+    private val writer = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "diag63-writer").apply { isDaemon = true }
+    }
+
+    private fun entryOf(tag: String): Int = when {
+        tag.startsWith("echo--getSearch--") -> 0
+        tag.startsWith("echo--getDetail--") -> 1
+        tag.startsWith("echo--getPlay--") -> 2
+        tag.startsWith("echo--getList--") -> 3
+        tag.startsWith("echo--homeRecList--") -> 4
+        tag.startsWith("echo--getSort--") -> 5
+        tag.startsWith("echo--push-detail--") -> 6
+        tag.startsWith("echo-live") -> 7
+        tag.startsWith("drama-") -> 8
+        else -> 9
+    }
+
+    private fun kindOf(kind: String): Int = when (kind) {
+        "py" -> 0
+        "js" -> 1
+        "jar" -> 2
+        "api0" -> 3
+        "api1" -> 4
+        "api4" -> 5
+        else -> 6
+    }
+
+    private fun bucketOf(dtMs: Long): Int = when {
+        dtMs < 5000 -> 0
+        dtMs < 15000 -> 1
+        dtMs < 30000 -> 2
+        else -> 3
+    }
+
+    private fun anonId(sourceKey: String?): String = runCatching {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest((sourceKey ?: "").toByteArray(Charsets.UTF_8))
+        digest.take(4).joinToString("") { "%02x".format(it) }
+    }.getOrDefault("00000000")
+
+    private fun logFile(context: Context): File = File(context.filesDir, LOG_NAME)
+
+    private fun aggFile(context: Context): File = File(context.filesDir, AGG_NAME)
+
+    // 首次使用时在写线程异步载入旧日志与汇总（热路径不同步读盘）；
+    // 载入期间的新记录先入环形，汇总用加法合并；清空后代次变化，
+    // 未完成的载入直接放弃，旧数据不复活。
+    private fun ensureInit() {
+        val context = AppContextHolder.context() ?: return
+        if (!initStarted.compareAndSet(false, true)) return
+        val gen = generation.get()
+        runCatching {
+            writer.execute {
+                if (generation.get() != gen) return@execute
+                runCatching { loadAgg(aggFile(context)) }
+                runCatching {
+                    val file = logFile(context)
+                    if (file.exists()) {
+                        file.readLines().takeLast(MAX_LINES).forEach { addRing(it) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun addRing(line: String) {
+        ring.offer(line)
+        ringSize.incrementAndGet()
+        ringBytes.addAndGet(line.length + 1L)
+        while (ringSize.get() > MAX_LINES) {
+            val old = ring.poll() ?: break
+            ringSize.decrementAndGet()
+            ringBytes.addAndGet(-(old.length + 1L))
+        }
+    }
+
+    private fun record(line: String) {
+        runCatching {
+            ensureInit()
+            addRing(line)
+            pending.offer(generation.get() to line)
+            scheduleDrain()
+        }
+    }
+
+    private fun scheduleDrain() {
+        if (!drainScheduled.compareAndSet(false, true)) return
+        runCatching {
+            writer.execute {
+                try {
+                    drain()
+                } finally {
+                    drainScheduled.set(false)
+                    if (pending.isNotEmpty()) scheduleDrain()
+                }
+            }
+        }.onFailure { drainScheduled.set(false) }
+    }
+
+    private fun drain() {
+        val context = AppContextHolder.context() ?: return
+        val gen = generation.get()
+        val batch = ArrayList<String>()
+        while (batch.size < 500) {
+            val item = pending.poll() ?: break
+            if (item.first == gen) batch.add(item.second)
+        }
+        if (batch.isEmpty()) return
+        runCatching {
+            val file = logFile(context)
+            file.appendText(batch.joinToString("\n", postfix = "\n"))
+            if (file.length() > MAX_BYTES) {
+                val lines = file.readLines()
+                val keep = ArrayList<String>()
+                var bytes = 0L
+                for (line in lines.asReversed()) {
+                    bytes += line.length + 1L
+                    if (bytes > TRIM_TO_BYTES) break
+                    keep.add(line)
+                }
+                file.writeText(keep.asReversed().joinToString("\n", postfix = "\n"))
+            }
+            aggFile(context).writeText(aggText())
+        }
+    }
+
+    private fun aggText(): String {
+        val sb = StringBuilder()
+        for (i in ENTRIES.indices) {
+            sb.append("attempts").append(i).append('=').append(attempts[i].get()).append('\n')
+            sb.append("rejected").append(i).append('=').append(rejected[i].get()).append('\n')
+        }
+        for (k in KINDS.indices) {
+            for (b in 0 until 4) {
+                sb.append("search").append(k).append('_').append(b).append('=')
+                    .append(searchBuckets[k][b].get()).append('\n')
+            }
+        }
+        sb.append("searchTotal=").append(searchTotal.get()).append('\n')
+        sb.append("zombieTotal=").append(zombieTotal.get()).append('\n')
+        sb.append("zombieDone=").append(zombieDoneCount.get()).append('\n')
+        sb.append("zombieAbandon=").append(zombieAbandonPassed.get()).append('\n')
+        sb.append("zombieMax=").append(zombieMaxMs.get()).append('\n')
+        for (i in zombieHist.indices) {
+            sb.append("zombieHist").append(i).append('=').append(zombieHist[i].get()).append('\n')
+        }
+        return sb.toString()
+    }
+
+    private fun loadAgg(file: File) {
+        if (!file.exists()) return
+        for (raw in file.readLines()) {
+            val eq = raw.indexOf('=')
+            if (eq <= 0) continue
+            val key = raw.substring(0, eq)
+            val value = raw.substring(eq + 1).toLongOrNull() ?: continue
+            runCatching {
+                when {
+                    key.startsWith("attempts") ->
+                        attempts[key.removePrefix("attempts").toInt()].addAndGet(value)
+                    key.startsWith("rejected") ->
+                        rejected[key.removePrefix("rejected").toInt()].addAndGet(value)
+                    key.startsWith("search") && key.contains('_') -> {
+                        val parts = key.removePrefix("search").split('_')
+                        searchBuckets[parts[0].toInt()][parts[1].toInt()].addAndGet(value)
+                    }
+                    key == "searchTotal" -> searchTotal.addAndGet(value)
+                    key == "zombieTotal" -> zombieTotal.addAndGet(value)
+                    key == "zombieDone" -> zombieDoneCount.addAndGet(value)
+                    key == "zombieAbandon" -> zombieAbandonPassed.addAndGet(value)
+                    key == "zombieMax" -> zombieMaxMs.updateAndGet { maxOf(it, value) }
+                    key.startsWith("zombieHist") ->
+                        zombieHist[key.removePrefix("zombieHist").toInt()].addAndGet(value)
+                }
+            }
+        }
+    }
+
+    // ---- 埋点（只读：失败静默丢弃，不改变调用方任何时机与结果）----
+
+    @JvmStatic
+    fun callAttempt(tag: String) {
+        runCatching {
+            ensureInit()
+            attempts[entryOf(tag)].incrementAndGet()
+        }
+    }
+
+    @JvmStatic
+    fun rejected(tag: String, activePermits: Int) {
+        runCatching {
+            val entry = entryOf(tag)
+            rejected[entry].incrementAndGet()
+            record(
+                "t=" + System.currentTimeMillis() + " type=rejected entry=" +
+                    ENTRIES[entry] + " active=" + activePermits,
+            )
+        }
+    }
+
+    @JvmStatic
+    fun zombieStart(tag: String, timeoutMs: Long, abandonPassed: Boolean, reason: String): Long =
+        runCatching {
+            val entry = entryOf(tag)
+            val id = seq.incrementAndGet()
+            zombieOpen[id] = Zombie(System.currentTimeMillis(), entry)
+            zombieTotal.incrementAndGet()
+            if (abandonPassed) zombieAbandonPassed.incrementAndGet()
+            record(
+                "t=" + System.currentTimeMillis() + " type=zombie-start id=" + id +
+                    " entry=" + ENTRIES[entry] + " timeout=" + timeoutMs +
+                    " abandon=" + (if (abandonPassed) 1 else 0) + " reason=" + reason,
+            )
+            id
+        }.getOrDefault(0L)
+
+    @JvmStatic
+    fun zombieDone(id: Long) {
+        if (id == 0L) return
+        runCatching {
+            val zombie = zombieOpen.remove(id) ?: return
+            val dur = System.currentTimeMillis() - zombie.startMs
+            zombieDoneCount.incrementAndGet()
+            zombieMaxMs.updateAndGet { maxOf(it, dur) }
+            var bucket = ZOMBIE_BOUNDS.size
+            for (i in ZOMBIE_BOUNDS.indices) {
+                if (dur < ZOMBIE_BOUNDS[i]) {
+                    bucket = i
+                    break
+                }
+            }
+            zombieHist[bucket].incrementAndGet()
+            record(
+                "t=" + System.currentTimeMillis() + " type=zombie-done id=" + id +
+                    " entry=" + ENTRIES[zombie.entry] + " dur=" + dur,
+            )
+        }
+    }
+
+    @JvmStatic
+    fun searchDt(kind: String, dtMs: Long, sourceKey: String?) {
+        runCatching {
+            val kindIdx = kindOf(kind)
+            val bucket = bucketOf(dtMs)
+            searchTotal.incrementAndGet()
+            searchBuckets[kindIdx][bucket].incrementAndGet()
+            record(
+                "t=" + System.currentTimeMillis() + " type=search kind=" + KINDS[kindIdx] +
+                    " dt=" + dtMs + " bucket=" + bucket + " anon=" + anonId(sourceKey),
+            )
+        }
+    }
+
+    // ---- 设置页 ----
+
+    @JvmStatic
+    fun stats(): Stats {
+        ensureInit()
+        return Stats(ringSize.get(), ringBytes.get())
+    }
+
+    // 清空真删：代次推进使待写队列与未完成载入全部失效，内存环形、
+    // 待写队列、落盘文件、汇总聚合一并重置；清后立即导出不复活。
+    @JvmStatic
+    fun clear() {
+        runCatching {
+            generation.incrementAndGet()
+            ring.clear()
+            ringSize.set(0)
+            ringBytes.set(0)
+            pending.clear()
+            zombieOpen.clear()
+            attempts.forEach { it.set(0) }
+            rejected.forEach { it.set(0) }
+            searchBuckets.forEach { row -> row.forEach { it.set(0) } }
+            searchTotal.set(0)
+            zombieTotal.set(0)
+            zombieDoneCount.set(0)
+            zombieAbandonPassed.set(0)
+            zombieMaxMs.set(0)
+            zombieHist.forEach { it.set(0) }
+            val context = AppContextHolder.context()
+            if (context != null) {
+                writer.execute {
+                    runCatching { logFile(context).delete() }
+                    runCatching { aggFile(context).delete() }
+                }
+            }
+        }
+    }
+
+    private fun percentileApprox(p: Double): Long {
+        val done = zombieDoneCount.get()
+        if (done <= 0) return -1
+        val rank = maxOf(1L, kotlin.math.ceil(p * done).toLong())
+        var cumulative = 0L
+        for (i in zombieHist.indices) {
+            cumulative += zombieHist[i].get()
+            if (cumulative >= rank) {
+                return if (i < ZOMBIE_BOUNDS.size) ZOMBIE_BOUNDS[i] else zombieMaxMs.get()
+            }
+        }
+        return zombieMaxMs.get()
+    }
+
+    private fun summaryText(): String {
+        val sb = StringBuilder()
+        sb.append("HarBox diag63 v1\n")
+        sb.append("generated=").append(System.currentTimeMillis()).append('\n')
+        sb.append("ringLines=").append(ringSize.get())
+            .append(" ringBytes=").append(ringBytes.get()).append('\n')
+        for (i in ENTRIES.indices) {
+            val att = attempts[i].get()
+            val rej = rejected[i].get()
+            if (att > 0 || rej > 0) {
+                sb.append("entry=").append(ENTRIES[i])
+                    .append(" attempts=").append(att)
+                    .append(" rejected=").append(rej).append('\n')
+            }
+        }
+        sb.append("searchTotal=").append(searchTotal.get()).append('\n')
+        for (k in KINDS.indices) {
+            val row = searchBuckets[k]
+            if (row.any { it.get() > 0 }) {
+                sb.append("kind=").append(KINDS[k])
+                    .append(" lt5s=").append(row[0].get())
+                    .append(" 5to15s=").append(row[1].get())
+                    .append(" 15to30s=").append(row[2].get())
+                    .append(" ge30s=").append(row[3].get()).append('\n')
+            }
+        }
+        sb.append("zombieTotal=").append(zombieTotal.get())
+            .append(" zombieDone=").append(zombieDoneCount.get())
+            .append(" zombieOpen=").append(zombieOpen.size)
+            .append(" abandonPassed=").append(zombieAbandonPassed.get()).append('\n')
+        sb.append("zombieDurMs medianApprox=").append(percentileApprox(0.5))
+            .append(" p90Approx=").append(percentileApprox(0.9))
+            .append(" max=").append(zombieMaxMs.get()).append('\n')
+        sb.append("zombieHist=")
+            .append(zombieHist.joinToString(",") { it.get().toString() }).append('\n')
+        sb.append("--- lines ---\n")
+        return sb.toString()
+    }
+
+    // 显式导出：内存快照生成文本，敏感串断言命中拒绝导出（不假成功），
+    // 文件名带时间戳，写 cacheDir/exports/ 走现有 FileProvider 分享。
+    @JvmStatic
+    fun exportFile(context: Context): File? = runCatching {
+        ensureInit()
+        val lines = ring.toList().takeLast(MAX_LINES)
+            .sortedBy { it.substringAfter("t=").substringBefore(' ').toLongOrNull() ?: 0L }
+        val text = summaryText() + lines.joinToString("\n", postfix = if (lines.isEmpty()) "" else "\n")
+        val lower = text.lowercase(Locale.ROOT)
+        val banned = listOf("http://", "https://", "://", "token", "cookie", "password")
+        if (banned.any { lower.contains(it) }) return null
+        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date())
+        File(dir, "diag-$stamp.txt").apply { writeText(text) }
+    }.getOrNull()
+}
+"""
+
+def apply(path, pairs, checks):
+    s = open(path, encoding='utf-8').read()
+    for old, new, label in pairs:
+        if new in s:
+            print('[63v16]', path.rsplit('/', 1)[-1], label, 'already')
+            continue
+        n = s.count(old)
+        if n != 1:
+            print('[63v16] ERROR: %s %s 锚点出现 %d 次，应为 1: %r'
+                  % (path, label, n, old[:90]), file=sys.stderr)
+            sys.exit(1)
+        s = s.replace(old, new, 1)
+        print('[63v16]', path.rsplit('/', 1)[-1], label, 'ok')
+    failed = []
+    for name, ok in checks(s):
+        print('[63v16] check', path.rsplit('/', 1)[-1], name, 'ok' if ok else 'FAIL')
+        if not ok:
+            failed.append(name)
+    if failed:
+        print('[63v16] FAILED', path, failed, file=sys.stderr)
+        sys.exit(1)
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+
+# ① DiagLog.kt 新建（幂等：已存在且逐字一致跳过，不一致大声失败）
+diag_path = sys.argv[1]
+if os.path.exists(diag_path):
+    existing = open(diag_path, encoding='utf-8').read()
+    if existing != DIAG_CONTENT:
+        print('[63v16] ERROR: DiagLog.kt 已存在但与载荷不一致，部分应用态，拒绝覆盖',
+              file=sys.stderr)
+        sys.exit(1)
+    print('[63v16] DiagLog.kt already')
+else:
+    open(diag_path, 'w', encoding='utf-8', newline='\n').write(DIAG_CONTENT)
+    print('[63v16] DiagLog.kt created')
+diag_s = open(diag_path, encoding='utf-8').read()
+for name, ok in [
+    ('标记在位', diag_s.count('[63v16]') == 1),
+    ('环形上限', 'MAX_LINES = 1000' in diag_s and 'MAX_BYTES = 512 * 1024' in diag_s),
+    ('不走日志', 'AppLog' not in diag_s.split('object DiagLog')[1]
+     and 'android.util.Log' not in diag_s),
+    ('不用Gson反射', 'Gson' not in diag_s.split('object DiagLog')[1]
+     and 'Class.forName' not in diag_s),
+    ('清空代次', 'generation.incrementAndGet()' in diag_s),
+    ('导出断言', '"http://"' in diag_s and 'return null' in diag_s),
+]:
+    print('[63v16] check DiagLog.kt', name, 'ok' if ok else 'FAIL')
+    if not ok:
+        print('[63v16] FAILED DiagLog.kt', name, file=sys.stderr)
+        sys.exit(1)
+
+# ② BoundedCall 三处埋点（只增记录行，return null 时机与数值不动）
+apply(sys.argv[2], [
+    (
+        'import java.util.concurrent.atomic.AtomicInteger\n',
+        'import java.util.concurrent.atomic.AtomicBoolean // [63v16] 诊断僵尸登记\n'
+        'import java.util.concurrent.atomic.AtomicInteger\n'
+        'import java.util.concurrent.atomic.AtomicLong // [63v16] 诊断僵尸登记\n',
+        'import',
+    ),
+    (
+        '        if (!permits.tryAcquire()) {\n'
+        '            AppLog.i(tag + "-rejected(global cap " + MAX_WORKERS + ")")\n'
+        '            return null\n',
+        '        DiagLog.callAttempt(tag) // [63v16] 只读计数，不改判空时机\n'
+        '        if (!permits.tryAcquire()) {\n'
+        '            AppLog.i(tag + "-rejected(global cap " + MAX_WORKERS + ")")\n'
+        '            DiagLog.rejected(tag, MAX_WORKERS - permits.availablePermits()) // [63v16]\n'
+        '            return null\n',
+        'attempt+rejected',
+    ),
+    (
+        '        val executor = Executors.newSingleThreadExecutor { runnable ->\n',
+        '        val diagZombieId = AtomicLong(0) // [63v16] 超时登记与 worker 真结束配对\n'
+        '        val diagWorkerDone = AtomicBoolean(false) // [63v16]\n'
+        '        val executor = Executors.newSingleThreadExecutor { runnable ->\n',
+        'zombie-holder',
+    ),
+    (
+        '                    runCatching { onWorkerDone?.invoke() }\n',
+        '                    runCatching { onWorkerDone?.invoke() }\n'
+        '                    diagWorkerDone.set(true) // [63v16] worker 真结束回填僵尸占用\n'
+        '                    val diagDoneId = diagZombieId.get() // [63v16]\n'
+        '                    if (diagDoneId != 0L) DiagLog.zombieDone(diagDoneId) // [63v16]\n',
+        'worker-done',
+    ),
+    (
+        '            runCatching { onAbandon?.invoke() } // [49v41] 真取消底层 call\n'
+        '            null\n',
+        '            runCatching { onAbandon?.invoke() } // [49v41] 真取消底层 call\n'
+        '            val diagTimeoutId = DiagLog.zombieStart(tag, timeoutMs, onAbandon != null, "timeout") // [63v16]\n'
+        '            diagZombieId.set(diagTimeoutId) // [63v16]\n'
+        '            if (diagWorkerDone.get()) DiagLog.zombieDone(diagTimeoutId) // [63v16] 竞态兜底，幂等\n'
+        '            null\n',
+        'timeout-zombie',
+    ),
+    (
+        '            runCatching { onAbandon?.invoke() }\n'
+        '            Thread.currentThread().interrupt()\n',
+        '            runCatching { onAbandon?.invoke() }\n'
+        '            val diagInterruptId = DiagLog.zombieStart(tag, timeoutMs, onAbandon != null, "interrupt") // [63v16]\n'
+        '            diagZombieId.set(diagInterruptId) // [63v16]\n'
+        '            if (diagWorkerDone.get()) DiagLog.zombieDone(diagInterruptId) // [63v16]\n'
+        '            Thread.currentThread().interrupt()\n',
+        'interrupt-zombie',
+    ),
+], lambda s: [
+    ('池数值不动', 'MAX_WORKERS = 16' in s),
+    ('判空路径原样', s.count('return null') == 2),
+    ('埋点计数', s.count('DiagLog.callAttempt(tag)') == 1
+     and s.count('DiagLog.rejected(tag,') == 1
+     and s.count('DiagLog.zombieStart(tag,') == 2
+     and s.count('DiagLog.zombieDone(') == 3),
+    ('标记计数', s.count('[63v16]') == 15),
+])
+
+# ③ SearchLoader 耗时分档（复用 63v14 kind/dt，只增一行）
+apply(sys.argv[3], [
+    (
+        'import com.github.avbox.osc.util.BoundedCall\n',
+        'import com.github.avbox.osc.util.BoundedCall\n'
+        'import com.github.avbox.osc.util.DiagLog // [63v16] 诊断耗时分档\n',
+        'import',
+    ),
+    (
+        '                " dt=" + (System.currentTimeMillis() - startedAt) + "ms")\n',
+        '                " dt=" + (System.currentTimeMillis() - startedAt) + "ms")\n'
+        '            DiagLog.searchDt(kind, System.currentTimeMillis() - startedAt, sourceKey) // [63v16] 匿名短哈希，不记源名/搜索词\n',
+        'search-dt',
+    ),
+], lambda s: [
+    ('63v14日志保留', 'echo-search-dt' in s),
+    ('埋点计数', s.count('DiagLog.searchDt(kind,') == 1),
+    ('标记计数', s.count('[63v16]') == 2),
+])
+
+# ④ 偏好设置页底部「诊断」组（62v48 产物形态锚点，SettingsGroup/Row
+# 现有 token，清空走 AVBoxAlertDialog 不撞 62v22 计数锁）
+apply(sys.argv[4], [
+    (
+        'import com.github.avbox.osc.util.SearchSettingsState\n',
+        'import com.github.avbox.osc.util.SearchSettingsState\n'
+        'import android.content.Intent // [63v16] 诊断导出分享\n'
+        'import android.widget.Toast // [63v16] 诊断导出反馈\n'
+        'import androidx.compose.runtime.rememberCoroutineScope // [63v16]\n'
+        'import androidx.core.content.FileProvider // [63v16] 现有 FileProvider\n'
+        'import com.github.avbox.osc.util.DiagLog // [63v16] 诊断日志\n'
+        'import kotlinx.coroutines.Dispatchers // [63v16]\n'
+        'import kotlinx.coroutines.launch // [63v16]\n'
+        'import kotlinx.coroutines.withContext // [63v16]\n',
+        'import',
+    ),
+    (
+        '    var danmuApiDialog by remember { mutableStateOf(false) }\n',
+        '    var danmuApiDialog by remember { mutableStateOf(false) }\n'
+        '    var diagStats by remember { mutableStateOf(DiagLog.stats()) } // [63v16] 诊断条数/大小\n'
+        '    var diagClearDialog by remember { mutableStateOf(false) } // [63v16]\n'
+        '    val diagScope = rememberCoroutineScope() // [63v16]\n'
+        '    val diagContext = LocalContext.current // [63v16]\n',
+        'state',
+    ),
+    (
+        '            Spacer(Modifier.height(64.dp))\n',
+        '            Spacer(Modifier.height(12.dp)) // [63v16] 组距同其他组\n'
+        '\n'
+        '            SettingsGroup(title = "诊断", singleLayer = true) { // [63v16] 3b 诊断日志回收\n'
+        '                SettingsCard(SettingsCardPosition.FIRST) {\n'
+        '                    SettingsRow(\n'
+        '                        title = "导出诊断日志",\n'
+        '                        subtitle = "${diagStats.count} 条 · ${diagStats.bytes / 1024} KB（本地保存，点击才导出）",\n'
+        '                        leadingIconRes = R.drawable.ic_settings_about,\n'
+        '                        onClick = {\n'
+        '                            diagScope.launch {\n'
+        '                                val diagFile = withContext(Dispatchers.IO) {\n'
+        '                                    DiagLog.exportFile(diagContext)\n'
+        '                                }\n'
+        '                                if (diagFile == null) {\n'
+        '                                    Toast.makeText(diagContext, "诊断日志导出失败", Toast.LENGTH_SHORT).show()\n'
+        '                                } else {\n'
+        '                                    runCatching {\n'
+        '                                        val diagUri = FileProvider.getUriForFile(\n'
+        '                                            diagContext,\n'
+        '                                            diagContext.packageName + ".fileprovider",\n'
+        '                                            diagFile,\n'
+        '                                        )\n'
+        '                                        val diagSend = Intent(Intent.ACTION_SEND).apply {\n'
+        '                                            type = "text/plain"\n'
+        '                                            putExtra(Intent.EXTRA_STREAM, diagUri)\n'
+        '                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)\n'
+        '                                        }\n'
+        '                                        diagContext.startActivity(\n'
+        '                                            Intent.createChooser(diagSend, "导出诊断日志"),\n'
+        '                                        )\n'
+        '                                    }.onFailure {\n'
+        '                                        Toast.makeText(diagContext, "诊断日志导出失败", Toast.LENGTH_SHORT).show()\n'
+        '                                    }\n'
+        '                                }\n'
+        '                                diagStats = DiagLog.stats()\n'
+        '                            }\n'
+        '                        },\n'
+        '                    )\n'
+        '                }\n'
+        '                SettingsCard(SettingsCardPosition.LAST) {\n'
+        '                    SettingsRow(\n'
+        '                        title = "清空诊断日志",\n'
+        '                        subtitle = "内存与本地文件一并删除",\n'
+        '                        leadingIconRes = R.drawable.ic_delete,\n'
+        '                        onClick = { diagClearDialog = true },\n'
+        '                    )\n'
+        '                }\n'
+        '            }\n'
+        '\n'
+        '            Spacer(Modifier.height(64.dp))\n',
+        'diag-group',
+    ),
+    (
+        '    if (danmuApiDialog) {\n',
+        '    if (diagClearDialog) { // [63v16] 清空确认走主体实底弹窗\n'
+        '        AVBoxAlertDialog(\n'
+        '            onDismissRequest = { diagClearDialog = false },\n'
+        '            text = { Text("清空全部诊断日志？内存、本地文件与汇总计数一并删除。") },\n'
+        '            dismissButton = {\n'
+        '                val dismissAnimated = LocalSheetDismiss.current\n'
+        '                TextButton(onClick = { dismissAnimated() }) { Text(stringResource(R.string.common_cancel)) }\n'
+        '            },\n'
+        '            confirmButton = {\n'
+        '                val dismissThen = LocalSheetDismissThen.current\n'
+        '                TextButton(onClick = {\n'
+        '                    dismissThen {\n'
+        '                        DiagLog.clear()\n'
+        '                        diagStats = DiagLog.stats()\n'
+        '                        diagClearDialog = false\n'
+        '                    }\n'
+        '                }) { Text(stringResource(R.string.common_confirm)) }\n'
+        '            },\n'
+        '        )\n'
+        '    }\n'
+        '\n'
+        '    if (danmuApiDialog) {\n',
+        'clear-dialog',
+    ),
+], lambda s: [
+    ('诊断组在位', s.count('SettingsGroup(title = "诊断"') == 1
+     and s.count('"导出诊断日志"') == 2
+     and s.count('"清空诊断日志"') == 1),
+    ('不用material弹窗', 'androidx.compose.material3.AlertDialog' not in s
+     and s.count('AVBoxAlertDialog(') == 2),
+    ('无写死颜色', 'Color(0x' not in s and 'Color.White' not in s
+     and 'Color.Black' not in s),
+    ('标记计数', s.count('[63v16]') == 15),
+])
+
+print('[63v16] all checks ok')
+PY63V16
+
+info "63v16 done"
