@@ -7589,3 +7589,58 @@ else:
     print("[62v51] patched " + LIVE51)
 print("[62v51] OK")
 PY62V51
+
+# === 62 v52 (2026-12-18 订阅源sheet选中去实色填充+源名字号对齐搜索站点) ===
+# 归属：订阅源两排列表本体归60（60v1-v5），但sheet卡底单源settingsCardColor由62v43接管，
+# 60先于62跑、改background形态会撞62v43 else锚点，故本独立块落62尾（独立commit，不塞49v105）。
+# 图1搜索站点=ui/components/SearchSettingsSheet.kt SourceCard（bodySmall.copy 14sp Medium，仅参照不改）；
+# 图2订阅源=ui/page/HomePage.kt showSourceSheet（与短剧DramaSourceSheet无关，不动49）。
+# 改动：选中格去primaryContainer整块填充、与未选中同settingsCardColor原卡底，仅保留既有2dp primary边框；
+# 源名bodySmall(12sp)->bodyMedium(14sp).copy(Medium)，对齐图1；布局/列数/圆角16/行高50/源名全串/选中primary字色不动。
+python3 - <<'PY62V52'
+import pathlib, sys
+HOME52 = "avbox/app/src/main/java/com/github/avbox/osc/ui/page/HomePage.kt"
+def die52(m):
+    print("[62v52] ERROR " + m); sys.exit(1)
+p52 = pathlib.Path(HOME52)
+if not p52.is_file(): die52("missing " + HOME52)
+t52 = p52.read_text(encoding="utf-8")
+PAIRS52 = [
+    ("""                            .background(
+                                if (selected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    settingsCardColor() // [62v43] sheet内卡同设置卡底
+                                },
+                            )""",
+     """                            .background(settingsCardColor()) // [62v43][62v52] 选中去实色填充保留原卡底，仅主色边框"""),
+    ("                            style = MaterialTheme.typography.bodySmall,",
+     "                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), // [62v52] 源名14sp Medium对齐搜索站点"),
+]
+TOKENS52 = [new for _, new in PAIRS52]
+hits52 = sum(1 for tok in TOKENS52 if tok in t52)
+if hits52 == len(TOKENS52):
+    for tok in TOKENS52:
+        if t52.count(tok) != 1: die52("已应用态 token 计数不符: " + tok[:60])
+    print("[62v52] 已应用，跳过")
+elif hits52:
+    die52("部分应用态:仅 %d/%d 处带标记,不落盘" % (hits52, len(TOKENS52)))
+else:
+    x52 = t52
+    for old52, new52 in PAIRS52:
+        if x52.count(old52) != 1:
+            die52("锚点计数不符 期望 1 实际 %d: %r" % (x52.count(old52), old52[:80]))
+        x52 = x52.replace(old52, new52, 1)
+    if x52.count("{") != x52.count("}") or x52.count("(") != x52.count(")"):
+        die52("括号不平衡 " + HOME52)
+    if any(line52.lstrip().startswith("#") for line52 in x52.splitlines()):
+        die52("Kotlin产物出现#行 " + HOME52)
+    for tok52 in TOKENS52:
+        if x52.count(tok52) != 1: die52("产物 token 计数不符: " + tok52[:60])
+    if "MaterialTheme.colorScheme.primaryContainer" in x52.split("gridItemsIndexed(filtered)")[1].split("item(span")[0]:
+        die52("订阅源格仍残留primaryContainer填充")
+    with open(HOME52, "w", encoding="utf-8", newline="\n") as f52:
+        f52.write(x52)
+    print("[62v52] patched " + HOME52)
+print("[62v52] OK")
+PY62V52
