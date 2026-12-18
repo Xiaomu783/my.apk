@@ -12706,3 +12706,47 @@ else:
         print("[59v76] patched " + path76)
 print("[59v76] OK")
 PYEOF76
+# === 59 v77 大厅顶栏防重叠视口裁剪 + 创建密码4-8位纯数字(加入态宽松兼容旧房) ===
+python3 - <<'PYEOF77'
+import os, sys
+PAIRS77 = {'avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt': [('        if (password.isNotEmpty() && password.length < 4) { // [59v76] 后端新房密码至少 4 位,本地先拦不发请求(留空=无密码房合法,约定房传空串不受影响)\n            setError("房间密码至少 4 位（留空则无密码）")\n            return\n        }\n', '        if (password.isNotEmpty() && !(password.length in 4..8 && password.all { it in \'0\'..\'9\' })) { // [59v76][59v77] 创建密码限定 4-8 位纯数字,本地先拦不发请求(留空=无密码房合法,约定房传空串不受影响;加入侧不设此校验兼容旧房)\n            setError("房间密码须为 4–8 位纯数字（留空则无密码）")\n            return\n        }\n')], 'avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt': [('            OutlinedTextField(\n                value = password,\n                onValueChange = { password = it.take(64) },\n                label = { Text(if (mode == 0) "房间密码（可选，至少 4 位）" else "房间密码（无密码可空）") }, // [59v76] 创建态明示后端下限,加入态文案不变\n                singleLine = true,\n                isError = mode == 0 && password.isNotEmpty() && password.length < 4, // [59v76] 只创建态高亮,加入态旧短密码照常输不拦\n                supportingText = if (mode == 0) { // [59v76] 提示只创建态,加入态无 supportingText\n                    { Text(if (password.isNotEmpty() && password.length < 4) "密码至少 4 位（留空则无密码）" else "留空无密码；设置时至少 4 位") }\n                } else {\n                    null\n                },\n                visualTransformation = PasswordVisualTransformation(),\n                modifier = Modifier.fillMaxWidth(),\n            )\n', '            OutlinedTextField(\n                value = password,\n                onValueChange = { password = if (mode == 0) it.filter { ch -> ch in \'0\'..\'9\' }.take(8) else it.take(64) }, // [59v76][59v77] 创建态只收数字且最长 8 位(空格/字母/符号打不进),加入态原样兼容旧房\n                label = { Text(if (mode == 0) "房间密码（可选，4–8位纯数字）" else "房间密码（无密码可空）") }, // [59v76][59v77] 创建态明示 4-8 位纯数字,加入态文案不变\n                singleLine = true,\n                isError = mode == 0 && password.isNotEmpty() && !(password.length in 4..8 && password.all { it in \'0\'..\'9\' }), // [59v76][59v77] 只创建态高亮(含切回创建态的旧字母/超长残留),加入态不拦\n                supportingText = if (mode == 0) { // [59v76] 提示只创建态,加入态无 supportingText\n                    { Text(if (password.isNotEmpty() && !(password.length in 4..8 && password.all { it in \'0\'..\'9\' })) "密码须为 4–8 位纯数字（留空则无密码）" else "留空无密码；设置时 4–8 位纯数字") } // [59v77]\n                } else {\n                    null\n                },\n                keyboardOptions = if (mode == 0) KeyboardOptions(keyboardType = KeyboardType.NumberPassword) else KeyboardOptions.Default, // [59v77] 创建态数字键盘+掩码,加入态原键盘兼容旧房\n                visualTransformation = PasswordVisualTransformation(),\n                modifier = Modifier.fillMaxWidth(),\n            )\n'), ('            .fillMaxSize()\n            .verticalScroll(lobbyScrollState) // [59v58][59v62] 滚位提出去：键盘弹起 LaunchedEffect 滚到底，输入框不再被顶出屏\n            .imePadding()\n            .padding(start = 16.dp, end = 16.dp, top = topPad + 4.dp, bottom = 10.dp), // [59v35] 上下收紧给聊天让高\n', '            .fillMaxSize()\n            .padding(top = topPad) // [59v77] 滚动视口下移到 pinned 顶栏下方裁剪:房间卡/开关永不滚进标题/返回/已约区防叠字,常驻钮可点不被遮\n            .verticalScroll(lobbyScrollState) // [59v58][59v62] 滚位提出去：键盘弹起 LaunchedEffect 滚到底，输入框不再被顶出屏\n            .imePadding()\n            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp), // [59v35][59v77] topPad 已移视口外,内距只留 4 给聊天让高\n')]}
+TOKENS77 = {'avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt': ['[59v77]', 'password.length in 4..8', '房间密码须为 4–8 位纯数字'], 'avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt': ['[59v77]', '4–8位纯数字', 'KeyboardType.NumberPassword', 'padding(top = topPad)']}
+def die77(m):
+    print("[59v77] ERROR " + m, file=sys.stderr); sys.exit(1)
+texts77 = {}
+for path77 in PAIRS77:
+    if not os.path.isfile(path77):
+        die77("missing " + path77)
+    texts77[path77] = open(path77, encoding="utf-8").read()
+marked77 = [p for p in PAIRS77 if "[59v77]" in texts77[p]]
+if marked77:
+    if len(marked77) != len(PAIRS77):
+        die77("部分应用态:仅 %d/%d 文件带标记,不落盘" % (len(marked77), len(PAIRS77)))
+    for path77 in PAIRS77:
+        for tok77 in TOKENS77[path77]:
+            if tok77 not in texts77[path77]:
+                die77("部分应用态:已有标记但缺 " + tok77 + " in " + path77 + ",不落盘")
+    print("[59v77] 已应用，跳过")
+else:
+    out77 = {}
+    for path77, pairs77 in PAIRS77.items():
+        t77 = texts77[path77]
+        for old77, new77 in pairs77:
+            if t77.count(old77) != 1:
+                die77("锚点计数不符 期望 1 实际 %d in %s: %r" % (t77.count(old77), path77, old77[:80]))
+            t77 = t77.replace(old77, new77, 1)
+        for tok77 in TOKENS77[path77]:
+            if tok77 not in t77:
+                die77("补丁后缺 " + tok77 + " in " + path77)
+        for a77, b77 in [("{", "}"), ("(", ")"), ("[", "]")]:
+            if t77.count(a77) != t77.count(b77):
+                die77("括号不平衡 " + a77 + b77 + " in " + path77)
+        if any(line77.lstrip().startswith("#") for line77 in t77.splitlines()):
+            die77("产物含 # 行 in " + path77)
+        out77[path77] = t77
+    for path77, t77 in out77.items():
+        with open(path77, "w", encoding="utf-8", newline="\n") as f77:
+            f77.write(t77)
+        print("[59v77] patched " + path77)
+    print("[59v77] OK")
+PYEOF77
