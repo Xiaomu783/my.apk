@@ -12662,3 +12662,47 @@ else:
         print("[59v75] patched " + path75)
 print("[59v75] OK")
 PYEOF75
+# === 59 v76 创建房间密码至少4位(方案A:Manager前置拦截+入口创建态提示/高亮加入态不拦+errorMessage读嵌套error层修HTTP错误文案) ===
+python3 - <<'PYEOF76'
+import os, sys
+PAIRS76 = {'avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt': [('        val cleanNickname = nickname.trim().take(24)\n        if (cleanNickname.isEmpty()) {\n            setError("请填写昵称")\n            return\n        }\n        val server = usableServer() ?: return\n', '        val cleanNickname = nickname.trim().take(24)\n        if (cleanNickname.isEmpty()) {\n            setError("请填写昵称")\n            return\n        }\n        if (password.isNotEmpty() && password.length < 4) { // [59v76] 后端新房密码至少 4 位,本地先拦不发请求(留空=无密码房合法,约定房传空串不受影响)\n            setError("房间密码至少 4 位（留空则无密码）")\n            return\n        }\n        val server = usableServer() ?: return\n'), ('    private fun errorMessage(json: JSONObject, fallback: String): String {\n        val code = json.optStringClean("code")\n        return when (code) {\n            "ROOM_FULL" -> "房间已满（最多 8 人）"\n            "PASSWORD_WRONG" -> "房间密码错误"\n            "APPOINTMENT_ONLY" -> "约定房只接受被约人加入" // [59v46]\n            "RATE_LIMITED" -> "操作太频繁，请稍后再试"\n            else -> json.optStringClean("message").ifEmpty { fallback }\n        }\n    }\n', '    private fun errorMessage(json: JSONObject, fallback: String): String {\n        // [59v76] HTTP 错误体是嵌套 error:{code,message},先读嵌套层,顶层兜底兼容扁平体(socket 通道不走这里)\n        val nested76 = json.optJSONObject("error")\n        val code = nested76?.optStringClean("code")?.ifEmpty { null } ?: json.optStringClean("code")\n        val serverMessage76 = nested76?.optStringClean("message")?.ifEmpty { null } ?: json.optStringClean("message")\n        return when (code) {\n            "ROOM_FULL" -> "房间已满（最多 8 人）"\n            "PASSWORD_WRONG" -> "房间密码错误"\n            "APPOINTMENT_ONLY" -> "约定房只接受被约人加入" // [59v46]\n            "RATE_LIMITED" -> "操作太频繁，请稍后再试"\n            "INVALID_ARGUMENT" -> when { // [59v76] 后端参数校验 400:密码下限本地化,其余显服务端文案,无文案才兜底\n                serverMessage76.contains("password") && serverMessage76.contains("至少 4") -> "房间密码至少 4 位（留空则无密码）"\n                serverMessage76.isNotEmpty() -> serverMessage76\n                else -> "密码格式不符合要求，请检查长度后重试"\n            }\n            else -> serverMessage76.ifEmpty { fallback }\n        }\n    }\n')], 'avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt': [('            OutlinedTextField(\n                value = password,\n                onValueChange = { password = it.take(64) },\n                label = { Text(if (mode == 0) "房间密码（可选）" else "房间密码（无密码可空）") },\n                singleLine = true,\n                visualTransformation = PasswordVisualTransformation(),\n                modifier = Modifier.fillMaxWidth(),\n            )\n', '            OutlinedTextField(\n                value = password,\n                onValueChange = { password = it.take(64) },\n                label = { Text(if (mode == 0) "房间密码（可选，至少 4 位）" else "房间密码（无密码可空）") }, // [59v76] 创建态明示后端下限,加入态文案不变\n                singleLine = true,\n                isError = mode == 0 && password.isNotEmpty() && password.length < 4, // [59v76] 只创建态高亮,加入态旧短密码照常输不拦\n                supportingText = if (mode == 0) { // [59v76] 提示只创建态,加入态无 supportingText\n                    { Text(if (password.isNotEmpty() && password.length < 4) "密码至少 4 位（留空则无密码）" else "留空无密码；设置时至少 4 位") }\n                } else {\n                    null\n                },\n                visualTransformation = PasswordVisualTransformation(),\n                modifier = Modifier.fillMaxWidth(),\n            )\n')]}
+TOKENS76 = {'avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt': ['[59v76]', '房间密码至少 4 位（留空则无密码）', 'INVALID_ARGUMENT', 'nested76'], 'avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt': ['[59v76]', '房间密码（可选，至少 4 位）', 'supportingText', 'isError = mode == 0']}
+def die76(m):
+    print("[59v76] ERROR " + m, file=sys.stderr); sys.exit(1)
+texts76 = {}
+for path76 in PAIRS76:
+    if not os.path.isfile(path76):
+        die76("missing " + path76)
+    texts76[path76] = open(path76, encoding="utf-8").read()
+marked76 = [p for p in PAIRS76 if "[59v76]" in texts76[p]]
+if marked76:
+    if len(marked76) != len(PAIRS76):
+        die76("部分应用态:仅 %d/%d 文件带标记,不落盘" % (len(marked76), len(PAIRS76)))
+    for path76 in PAIRS76:
+        for tok76 in TOKENS76[path76]:
+            if tok76 not in texts76[path76]:
+                die76("部分应用态:已有标记但缺 " + tok76 + " in " + path76 + ",不落盘")
+    print("[59v76] 已应用，跳过")
+else:
+    out76 = {}
+    for path76, pairs76 in PAIRS76.items():
+        t76 = texts76[path76]
+        for old76, new76 in pairs76:
+            if t76.count(old76) != 1:
+                die76("锚点计数不符 期望 1 实际 %d in %s: %r" % (t76.count(old76), path76, old76[:80]))
+            t76 = t76.replace(old76, new76, 1)
+        for tok76 in TOKENS76[path76]:
+            if tok76 not in t76:
+                die76("补丁后缺 " + tok76 + " in " + path76)
+        for a76, b76 in [("{", "}"), ("(", ")"), ("[", "]")]:
+            if t76.count(a76) != t76.count(b76):
+                die76("括号不平衡 " + a76 + b76 + " in " + path76)
+        if any(line76.lstrip().startswith("#") for line76 in t76.splitlines()):
+            die76("产物含 # 行 in " + path76)
+        out76[path76] = t76
+    for path76, t76 in out76.items():
+        with open(path76, "w", encoding="utf-8", newline="\n") as f76:
+            f76.write(t76)
+        print("[59v76] patched " + path76)
+print("[59v76] OK")
+PYEOF76
