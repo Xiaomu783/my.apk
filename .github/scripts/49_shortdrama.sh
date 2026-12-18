@@ -40413,3 +40413,310 @@ for k, p in FILES.items():
     print("[49v103] patched "+str(p))
 print("[49v103] OK")
 PYEOF49V103
+
+# === 49 v104 焦点结构性缺口兜底（2026-12-18 残余1续，v103 实机可验证焦点源已过、闹钟 OEM 不申请焦点不判失败）：v103 只覆盖已持焦点且 PREPARING 起的 LOSS；解析期 IDLE/PAUSED 门不进、startPlay 前不申请焦点、onNewPlayback 清 pausedForLoss、onPrepared 无条件抢焦点、DUCK 加载期不记位。v104 硬约束：不刚进页/未起播/后台/取消时过早 requestFocus 误掐后台音乐——只在 startPlay/replay 即将 prepare 且 view 前台可见（isShown+windowVisibility）时申请，解析期不抢；playbackIntent104 绑定前台播放意图，LOSS/DUCK 覆盖 IDLE/PAUSED 加载间隙（手动暂停/终态不进）；onNewPlayback 不清 pausedForLoss/ducked，解析期已收到的 LOSS 不被新内容冲掉；requestFocus 在 pausedForLoss 时不抢（等 GAIN），onPrepared 查位：paused 则 forcePause 不出声不申请、ducked 则 0.1 音量起播，GAIN 恢复 1.0；离页 forcePause102/手动暂停/pause/release/错误/完播/网络警告 abort 清意图并 abandon。DUCK 按标准语义降音续播不暂停。 ===
+python3 - <<'PYEOF49V104'
+import pathlib, sys
+FILES = {
+ "focus": pathlib.Path("app/src/main/java/com/github/avbox/osc/player/host/PlayerAudioFocus.kt"),
+ "base": pathlib.Path("app/src/main/java/com/github/avbox/osc/player/BasePlayerView.kt"),
+}
+def die(m):
+    print("[49v104] ERROR "+m, file=sys.stderr); sys.exit(1)
+texts = {}
+for k, p in FILES.items():
+    if not p.is_file(): die("缺文件 "+str(p))
+    texts[k] = p.read_text(encoding="utf-8")
+if "[49v104]" in texts["focus"]:
+    for k, tok in [("focus","duckedForFocus104"),("base","playbackIntent104")]:
+        if tok not in texts[k]: die("已有[49v104]但 "+k+" 缺 "+tok)
+    print("[49v104] 已应用，跳过"); sys.exit(0)
+if "[49v103]" not in texts["focus"] or "[49v103]" not in texts["base"]:
+    die("缺 v103 前置产物，拒绝在旧形态上叠 v104")
+pairs = [
+# ---- PlayerAudioFocus: ducked 旗 + 查询 ----
+("focus",
+"""    private var pausedForLoss = false
+""",
+"""    private var pausedForLoss = false
+
+    // [49v104] DUCK 记位：加载期收到 CAN_DUCK 时还没出声，旧分支只在
+    // isPlaying 时降音量，prepared 后满音量出声。记位后 onPrepared 以
+    // 0.1 起播，GAIN 恢复 1.0。标准 duck 语义降音续播，不暂停。
+    private var duckedForFocus104 = false
+
+    val isPausedForLoss104: Boolean get() = pausedForLoss
+
+    val isDucked104: Boolean get() = duckedForFocus104
+"""),
+("focus",
+"""                startRequested = false
+                pausedForLoss = false
+                if (!target.isPlaybackMuted()) {""",
+"""                startRequested = false
+                pausedForLoss = false
+                duckedForFocus104 = false // [49v104] GAIN 恢复满音量
+                if (!target.isPlaybackMuted()) {"""),
+("focus",
+"""            AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                focusGranted = false""",
+"""            AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                focusGranted = false
+                duckedForFocus104 = false // [49v104] LOSS 压过 duck 记位"""),
+("focus",
+"""            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                if (target.isPlaybackPlaying() && !target.isPlaybackMuted()) {
+                    target.setPlaybackVolume(0.1f)
+                }
+            }""",
+"""            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                // [49v104] 加载期也记位（isPlaybackActiveOrLoading 含意图态），
+                // prepared 时 Base 查 isDucked104 以 0.1 起播；手动暂停不记。
+                if (target.isPlaybackActiveOrLoading() && !target.isUserManualPause() &&
+                    !target.isPlaybackMuted()
+                ) {
+                    duckedForFocus104 = true
+                    target.setPlaybackVolume(0.1f)
+                }
+            }"""),
+("focus",
+"""    fun onNewPlayback() {
+        startRequested = false
+        pausedForLoss = false
+    }""",
+"""    fun onNewPlayback() {
+        startRequested = false
+        // [49v104] 不清 pausedForLoss/ducked：解析期（startPlay 前）已收到的
+        // LOSS/DUCK 不能被新内容起播冲掉，否则 prepared 迟到出声/满音量。
+        // 清位只走 GAIN / onAbandon（离页/手动停/终态）。
+    }"""),
+("focus",
+"""        pausedForLoss = false
+        lastFocusChange = 0
+    }""",
+"""        pausedForLoss = false
+        duckedForFocus104 = false // [49v104] abandon 同清 duck 记位
+        lastFocusChange = 0
+    }"""),
+("focus",
+"""    fun onNewPlayback() {
+        actions.onNewPlayback()
+    }
+""",
+"""    fun onNewPlayback() {
+        actions.onNewPlayback()
+    }
+
+    // [49v104] Base onPrepared/startPlay 查位：焦点丢失未恢复不抢焦点。
+    fun isPausedForLoss104(): Boolean = actions.isPausedForLoss104
+
+    fun isDucked104(): Boolean = actions.isDucked104
+"""),
+("focus",
+"""    fun requestFocus() {
+        if (actions.focusGranted) {
+            return
+        }""",
+"""    fun requestFocus() {
+        if (actions.focusGranted) {
+            return
+        }
+        // [49v104] LOSS 未恢复时不主动抢回（闹钟/来电还占着），等 GAIN 回调
+        // 恢复；新内容 startPlay/onPrepared 走这里同样被拦，不迟到出声。
+        if (actions.isPausedForLoss104) {
+            return
+        }"""),
+# ---- BasePlayerView: 意图旗 + 前台申请 + 查位 + abandon 点 ----
+("base",
+"""    fun setUserManualPause(value: Boolean) {
+        userManualPause = value
+    }""",
+"""    fun setUserManualPause(value: Boolean) {
+        userManualPause = value
+        // [49v104] 通知/车机手动暂停同清播放意图，焦点记位不误记。
+        if (value) playbackIntent104 = false
+    }
+
+    // [49v104] 前台播放意图：startPlay/replay/resume 置位（即将 prepare/出声），
+    // 手动暂停/离页 forcePause102/pause/release/错误/完播/abort 清位。
+    // 解析期（PlaybackStarter 解析直链）不置位不申请焦点，不误掐后台音乐；
+    // 意图态下 LOSS/DUCK 覆盖 IDLE/PAUSED 加载间隙（v103 五态门之外）。
+    @Volatile
+    private var playbackIntent104 = false
+
+    // [49v104] 只在即将 prepare 且前台可见时申请焦点：刚进页未起播、后台、
+    // 隐藏 tab、已取消都不申请，不误掐后台音乐。pausedForLoss 时 helper 内拦。
+    private fun requestFocusBeforePrepare104() {
+        if (!enableAudioFocus || isMute()) return
+        # playerFrame 才挂在页面 slot 上，Base 本体未必挂窗口，判 playerFrame。
+        if (!playerFrame.isShown || playerFrame.windowVisibility != VISIBLE) return
+        ensureAudioFocusHelper()
+        audioFocusHelper?.requestFocus()
+    }"""),
+("base",
+"""        override fun isPlaybackActiveOrLoading(): Boolean =
+            when (kernelPlayer?.playState) {
+                PlayState.PREPARING, PlayState.PREPARED, PlayState.PLAYING,
+                PlayState.BUFFERING, PlayState.BUFFERED -> true
+                else -> false
+            }""",
+"""        override fun isPlaybackActiveOrLoading(): Boolean {
+            // [49v104] 意图态覆盖解析后 IDLE/PAUSED 间隙（startPlay 读进度未
+            // prepare、forcePause 后 PAUSED）；手动暂停/终态不进。
+            if (playbackIntent104 && !userManualPause) {
+                when (kernelPlayer?.playState) {
+                    PlayState.COMPLETED, PlayState.ERROR, PlayState.START_ABORT -> Unit
+                    else -> return true
+                }
+            }
+            return when (kernelPlayer?.playState) {
+                PlayState.PREPARING, PlayState.PREPARED, PlayState.PLAYING,
+                PlayState.BUFFERING, PlayState.BUFFERED -> true
+                else -> false
+            }
+        }"""),
+("base",
+"""    protected open fun startPlay(): Boolean {
+        if (showNetWarning()) {
+            kernelPlayer?.abortStart()
+            dispatchPlayState(PlayState.START_ABORT)
+            return false
+        }
+        // [49v98] startPlay 新内容清手动暂停位：换集/换源/新起播不继承旧手动停。
+        userManualPause = false
+        if (enableAudioFocus) {
+            ensureAudioFocusHelper()
+            audioFocusHelper?.onNewPlayback()
+        }""",
+"""    protected open fun startPlay(): Boolean {
+        if (showNetWarning()) {
+            // [49v104] abort 即取消：清意图并 abandon，不留焦点占用。
+            playbackIntent104 = false
+            audioFocusHelper?.abandonFocus()
+            kernelPlayer?.abortStart()
+            dispatchPlayState(PlayState.START_ABORT)
+            return false
+        }
+        // [49v98] startPlay 新内容清手动暂停位：换集/换源/新起播不继承旧手动停。
+        userManualPause = false
+        // [49v104] 即将 prepare 才置意图+前台申请焦点（解析期不抢）；
+        // onNewPlayback 不清 pausedForLoss/ducked，LOSS 未恢复 helper 拦申请。
+        playbackIntent104 = true
+        if (enableAudioFocus) {
+            ensureAudioFocusHelper()
+            audioFocusHelper?.onNewPlayback()
+            requestFocusBeforePrepare104()
+        }"""),
+("base",
+"""    open fun pause() {
+        if (kernelPlayer?.pause() != true) return
+        reportPlayState()
+        if (!isMute()) {
+            audioFocusHelper?.abandonFocus()
+        }
+        playerFrame.keepScreenOn = false
+    }""",
+"""    open fun pause() {
+        // [49v104] pause 即停意图：加载期 kernel pause 带门 return 时也清意图
+        // 并 abandon，不在后台/离页留焦点占用（焦点 LOSS 不走 pause，走
+        // forcePauseForFocus103 不 abandon 等 GAIN，口径不变）。
+        playbackIntent104 = false
+        if (kernelPlayer?.pause() != true) {
+            if (!isMute()) {
+                audioFocusHelper?.abandonFocus()
+            }
+            playerFrame.keepScreenOn = false
+            return
+        }
+        reportPlayState()
+        if (!isMute()) {
+            audioFocusHelper?.abandonFocus()
+        }
+        playerFrame.keepScreenOn = false
+    }"""),
+("base",
+"""    open fun forcePause102() {
+        kernelPlayer?.forcePause()""",
+"""    open fun forcePause102() {
+        playbackIntent104 = false // [49v104] 离页/切库清意图（下行 abandon 已有）
+        kernelPlayer?.forcePause()"""),
+("base",
+"""    private fun resumePlay() {
+        if (kernelPlayer?.start() != true) return""",
+"""    private fun resumePlay() {
+        playbackIntent104 = true // [49v104] 主动恢复即播放意图
+        if (kernelPlayer?.start() != true) return"""),
+("base",
+"""    open fun release() {
+        val hadActiveState = lastReportedPlayState != PlayState.IDLE""",
+"""    open fun release() {
+        playbackIntent104 = false // [49v104] 释放清意图（下行 abandon 已有）
+        val hadActiveState = lastReportedPlayState != PlayState.IDLE"""),
+("base",
+"""            dispatchPlayState(PlayState.PREPARED)
+            if (!isMute()) {
+                audioFocusHelper?.requestFocus()
+            }""",
+"""            dispatchPlayState(PlayState.PREPARED)
+            // [49v104] prepared 查位不抢焦点：LOSS 未恢复 forcePause 不出声
+            // 等 GAIN；ducked 以 0.1 起播等 GAIN 恢复；正常才申请。
+            if (audioFocusHelper?.isPausedForLoss104() == true) {
+                forcePauseForFocus103()
+            } else if (!isMute()) {
+                if (audioFocusHelper?.isDucked104() == true) {
+                    kernelPlayer?.setVolume(0.1f, 0.1f)
+                }
+                audioFocusHelper?.requestFocus()
+            }"""),
+("base",
+"""        override fun onError() {
+            playerFrame.keepScreenOn = false
+            reportPlayState()
+        }""",
+"""        override fun onError() {
+            // [49v104] 失败清意图并 abandon，不留焦点占用。
+            playbackIntent104 = false
+            audioFocusHelper?.abandonFocus()
+            playerFrame.keepScreenOn = false
+            reportPlayState()
+        }"""),
+("base",
+"""        override fun onCompletion() {
+            playerFrame.keepScreenOn = false""",
+"""        override fun onCompletion() {
+            // [49v104] 完播清意图并 abandon（连播下一集 startPlay 再申请）。
+            playbackIntent104 = false
+            audioFocusHelper?.abandonFocus()
+            playerFrame.keepScreenOn = false"""),
+("base",
+"""        if (enableAudioFocus) {
+            audioFocusHelper?.onNewPlayback()
+        }
+        player.resetTrackSelection()""",
+"""        playbackIntent104 = true // [49v104] replay 即将 prepare，同意图口径
+        if (enableAudioFocus) {
+            ensureAudioFocusHelper()
+            audioFocusHelper?.onNewPlayback()
+            requestFocusBeforePrepare104()
+        }
+        player.resetTrackSelection()"""),
+("base",
+"""        if (isPlaying) {
+            userManualPause = true
+            pause()""",
+"""        if (isPlaying) {
+            userManualPause = true
+            playbackIntent104 = false // [49v104] 手动暂停清意图
+            pause()"""),
+]
+for k, old, new in pairs:
+    if texts[k].count(old) != 1:
+        die("锚点计数不符 期望1实际%d %s: %r" % (texts[k].count(old), k, old[:70]))
+    texts[k] = texts[k].replace(old, new, 1)
+for k, p in FILES.items():
+    if "[49v104]" not in texts[k]: die("补丁后缺 [49v104] "+k)
+    if texts[k].count("{") != texts[k].count("}"): die("括号不平衡 "+k)
+    p.write_text(texts[k], encoding="utf-8", newline="\n")
+    print("[49v104] patched "+str(p))
+print("[49v104] OK")
+PYEOF49V104
