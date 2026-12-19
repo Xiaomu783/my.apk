@@ -95,7 +95,7 @@ set -e
 # [debt-guard-62] 工程债批1终态总守卫三态：全命中跳过/零命中首跑/部分命中 exit 1 不落盘
 _debt_root="$(cd "$(dirname "$0")/../.." && pwd)"
 _debt_hit=0; _debt_total=3
-grep -qF '[62v53]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+grep -qF '[62v54]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF '[62v52]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/page/HomePage.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF '[62v51]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/LiveScreens.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 if [ "$_debt_hit" -eq "$_debt_total" ]; then echo "[debt-guard-62] 终态 token 全命中，已应用，跳过整脚本"; exit 0; fi
@@ -7687,3 +7687,111 @@ else:
     print("[62v53] patched " + THEME53)
 print("[62v53] OK")
 PY62V53
+
+# === 62 v54 液态玻璃固定常开+主题页删应用效果卡（需求变更，独立块）===
+# 顶/底栏/控件液态玻璃不再跟流光总开关:参数固定默认(底栏/控件开,模糊5/扭曲30/
+# 通透50%/色散开),load()忽略存量KV旧值;流光总开关只管页面柔光/列表假玻璃/
+# 卡片半透明,关则回实色。主题页删「应用效果-液态玻璃效果」整卡+滑杆组件。
+# 弹窗62v48恒1f实底不动;安卓12/13降级门控在调用点不动。
+python3 - <<'PY62V54'
+import pathlib, sys
+STATE54="avbox/app/src/main/java/com/github/avbox/osc/ui/theme/LiquidGlassState.kt"
+THEME54="avbox/app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt"
+def die54(m):
+    print("[62v54] ERROR "+m); sys.exit(1)
+for f54 in (STATE54,THEME54):
+    if not pathlib.Path(f54).is_file(): die54("missing "+f54)
+s54=pathlib.Path(STATE54).read_text(encoding="utf-8")
+t54=pathlib.Path(THEME54).read_text(encoding="utf-8")
+TOKENS54=["[62v54] 液态玻璃固定常开","[62v54] 删应用效果卡"]
+hits54=sum(1 for tok in TOKENS54 if tok in s54+t54)
+if hits54==len(TOKENS54):
+    if s54.count(TOKENS54[0])!=1 or t54.count(TOKENS54[1])!=1: die54("已应用态 token 计数不符,不落盘")
+    if "theme_app_effects" in t54 or "iosStyleEnabled && navbarEnabled" in s54: die54("已应用态残留旧形,不落盘")
+    print("[62v54] 已应用，跳过")
+elif hits54:
+    die54("部分应用态:仅 %d/%d 处带标记,不落盘"%(hits54,len(TOKENS54)))
+else:
+    PAIRS_S54=[
+    ("""    private fun load(): LiquidGlassConfig = LiquidGlassConfig(
+        navbarEnabled = KV.get(KVKeys.LIQUID_GLASS_NAVBAR, true),
+        controlsEnabled = KV.get(KVKeys.LIQUID_GLASS_CONTROLS, true),
+        blurDp = KV.get(KVKeys.LIQUID_GLASS_BLUR, DEFAULT_BLUR_DP),
+        distortionDp = KV.get(KVKeys.LIQUID_GLASS_DISTORTION, DEFAULT_DISTORTION_DP),
+        translucency = KV.get(KVKeys.LIQUID_GLASS_TRANSLUCENCY, DEFAULT_TRANSLUCENCY),
+        dispersion = KV.get(KVKeys.LIQUID_GLASS_DISPERSION, DEFAULT_DISPERSION),
+    )""",
+     """    // [62v54] 液态玻璃固定常开:参数恒默认(底栏/控件开,模糊5/扭曲30/通透50%/色散开),
+    // 忽略存量KV旧关闭/调整值;流光总开关只管页面柔光/列表假玻璃/卡片半透明
+    private fun load(): LiquidGlassConfig = LiquidGlassConfig(
+        navbarEnabled = true,
+        controlsEnabled = true,
+        blurDp = DEFAULT_BLUR_DP,
+        distortionDp = DEFAULT_DISTORTION_DP,
+        translucency = DEFAULT_TRANSLUCENCY,
+        dispersion = DEFAULT_DISPERSION,
+    )"""),
+    ("        get() = iosStyleEnabled && navbarEnabled // [62v49]",
+     "        get() = true // [62v49][62v54] 底栏液态玻璃常开,不跟流光总开关"),
+    ("        get() = iosStyleEnabled && controlsEnabled // [62v49]",
+     "        get() = true // [62v49][62v54] 控件液态玻璃常开,不跟流光总开关"),
+    ]
+    x54=s54
+    for old54,new54 in PAIRS_S54:
+        if x54.count(old54)!=1: die54("锚点计数不符 期望 1 实际 %d: %r"%(x54.count(old54),old54[:70]))
+        x54=x54.replace(old54,new54,1)
+    PAIRS_T54=[
+    ('                        subtitle = "我的、首页、详情、搜索、直播、短剧等页面柔光玻璃；顶栏底栏跟随总开关；弹窗为实底", // [62v19][62v22][62v27][62v49][62v53] 覆盖面明示',
+     '                        subtitle = "我的、首页、详情、搜索、直播、短剧等页面柔光玻璃；顶栏底栏液态玻璃常开；弹窗为实底", // [62v19][62v22][62v27][62v49][62v53][62v54] 覆盖面明示'),
+    ("""    val glassConfig = LiquidGlassState.config
+    var blurValue by remember(glassConfig.blurDp) { mutableStateOf(glassConfig.blurDp) }
+    var distortionValue by remember(glassConfig.distortionDp) { mutableStateOf(glassConfig.distortionDp) }
+    var translucencyValue by remember(glassConfig.translucency) { mutableStateOf(glassConfig.translucency) }
+""",
+     "    // [62v54] 删应用效果卡:液态玻璃固定常开,主题页不再提供开关/滑杆/重置入口\n"),
+    ("import androidx.compose.material3.Slider\n",""),
+    ("import androidx.compose.material3.SliderDefaults\n",""),
+    ("import androidx.compose.material3.TextButton\n",""),
+    ("import com.github.avbox.osc.ui.components.RowLeadingIcon\n",""),
+    ("import kotlin.math.roundToInt\n",""),
+    ]
+    y54=t54
+    for old54,new54 in PAIRS_T54:
+        if y54.count(old54)!=1: die54("锚点计数不符 期望 1 实际 %d: %r"%(y54.count(old54),old54[:70]))
+        y54=y54.replace(old54,new54,1)
+    # 删应用效果整卡:起止标记各1,段内须含液态玻璃行且不含纯黑/种子弹窗
+    START54="            SettingsGroup(title = stringResource(R.string.theme_app_effects), singleLayer = true) { // [62v46] 拼合组单层\n"
+    END54="            Spacer(Modifier.height(24.dp)) // [62v8] 页底留白收小"
+    if y54.count(START54)!=1 or y54.count(END54)!=1: die54("应用效果卡起止锚点计数不符")
+    i54=y54.index(START54); j54=y54.index(END54)
+    if j54<=i54: die54("应用效果卡起止顺序异常")
+    span54=y54[i54:j54]
+    for must54 in ("theme_liquid_glass","theme_nav_bar","theme_app_controls","restoreDefaults","GlassSliderRow"):
+        if must54 not in span54: die54("应用效果卡段内缺 "+must54)
+    for ban54 in ("theme_pure_black","seedPickerOpen","ThemeColorPickerSheet"):
+        if ban54 in span54: die54("应用效果卡段内误含 "+ban54)
+    y54=y54[:i54]+y54[j54:]
+    # 删滑杆组件:起止标记各1
+    START54B="@Composable\nprivate fun GlassSliderRow("
+    END54B="// [55v1] 官方色圆网格"
+    if y54.count(START54B)!=1 or y54.count(END54B)!=1: die54("GlassSliderRow起止锚点计数不符")
+    i54=y54.index(START54B); j54=y54.index(END54B)
+    if j54<=i54: die54("GlassSliderRow起止顺序异常")
+    span54=y54[i54:j54]
+    if "SliderDefaults" not in span54 or "SeedColorGrid" in span54: die54("GlassSliderRow段内容异常")
+    y54=y54[:i54]+y54[j54:]
+    for name54,txt54 in ((STATE54,x54),(THEME54,y54)):
+        if txt54.count("{")!=txt54.count("}") or txt54.count("(")!=txt54.count(")") or txt54.count("[")!=txt54.count("]"):
+            die54("括号不平衡 "+name54)
+        if any(l54.lstrip().startswith("#") for l54 in txt54.splitlines()):
+            die54("Kotlin产物出现#行 "+name54)
+    if x54.count(TOKENS54[0])!=1 or y54.count(TOKENS54[1])!=1: die54("产物 token 计数不符")
+    for gone54 in ("theme_app_effects","theme_liquid_glass","GlassSliderRow","restoreDefaults","需先开启流光玻璃"):
+        if gone54 in y54: die54("主题页残留 "+gone54)
+    if "iosStyleEnabled &&" in x54.split("navbarEffectiveEnabled")[1]: die54("有效门控仍跟流光总开关")
+    pathlib.Path(STATE54).write_text(x54,encoding="utf-8",newline="\n")
+    pathlib.Path(THEME54).write_text(y54,encoding="utf-8",newline="\n")
+    print("[62v54] patched "+STATE54)
+    print("[62v54] patched "+THEME54)
+print("[62v54] OK")
+PY62V54
