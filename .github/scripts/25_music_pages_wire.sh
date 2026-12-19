@@ -6,6 +6,13 @@
 # - 本脚本：写 PlaylistScreen/SettingsScreen/SearchScreen 三个文件，
 #   然后给 MusicHomeActivity.kt 打导航接线补丁（数据壳保留、新 UI 注入）
 set -e
+# [debt-guard-25] 工程债批1终态总守卫三态：全命中跳过/零命中首跑/部分命中 exit 1 不落盘
+_debt_root="$(cd "$(dirname "$0")/../.." && pwd)"
+_debt_hit=0; _debt_total=2
+grep -qF '[25v2]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/MusicHomeActivity.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+grep -qF '方案 B：封面内缩悬浮' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/music/playlist/PlaylistScreen.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+if [ "$_debt_hit" -eq "$_debt_total" ]; then echo "[debt-guard-25] 终态 token 全命中，已应用，跳过整脚本"; exit 0; fi
+if [ "$_debt_hit" -ne 0 ]; then echo "[debt-guard-25] ERROR 部分命中 $_debt_hit/$_debt_total，部分应用态，exit 1 不落盘" >&2; exit 1; fi
 cd "$(dirname "$0")/../.." 2>/dev/null || true
 BASE="avbox"
 MUSIC_DIR="$BASE/app/src/main/java/com/github/avbox/osc/ui/music"

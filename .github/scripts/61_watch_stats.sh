@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 # [61v1][61v2][61v3][61v4] 观影统计与称号：本地记账、统计页、解锁动画弹窗；v2 统计页对齐主体规范（AppTopBarScaffold 顶栏+整体收小）；v3 manifest 锚点兼容 59v38 adjustResize 新行（构建红修复）；v4 无痕完全不记（口径甲：tick/markFinished 入口查 HistoryHelper.isIncognito() 直接返回，tick 清采样基准防关无痕后补记封顶 10 秒；存量不清、_pending 不新置）
 set -euo pipefail
+# [debt-guard-61] 工程债批1终态总守卫三态：全命中跳过/零命中首跑/部分命中 exit 1 不落盘
+_debt_root="$(cd "$(dirname "$0")/../.." && pwd)"
+_debt_hit=0; _debt_total=2
+grep -qF '[61v4]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/util/WatchStats.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+grep -qF '[61v2]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/page/WatchStatsPage.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+if [ "$_debt_hit" -eq "$_debt_total" ]; then echo "[debt-guard-61] 终态 token 全命中，已应用，跳过整脚本"; exit 0; fi
+if [ "$_debt_hit" -ne 0 ]; then echo "[debt-guard-61] ERROR 部分命中 $_debt_hit/$_debt_total，部分应用态，exit 1 不落盘" >&2; exit 1; fi
 cd "$(dirname "$0")/../.."
 mkdir -p avbox/app/src/main/java/com/github/avbox/osc/util
 cat > avbox/app/src/main/java/com/github/avbox/osc/util/WatchStats.kt <<'EOF61'
