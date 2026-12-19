@@ -16,6 +16,14 @@
 # [49v31] 2026-12-09 构建红修：48v29 在 49 之前把 MYMUSIC 一步直达拦截写进 selectTab，v3-fix/v6/v9 的 selectTab 旧锚点对不上；三处锚点兼容带拦截形态并原样保留拦截（v7/v8 只动条件行/头部，不受影响）。
 # [49v9] 2026-11-29 用户确认（14:54）：短剧自成独立页——点短剧 tab 开 DramaHomeActivity，自带底部 4 tab（推荐/剧库/历史/首页），默认推荐＝竖屏 feed 嵌进来（抖音式上下滑，每部从第 1 集播；右侧详情加回、点开即简介 tab；底部栏改“看全集 · <状态>”）；剧库＝现有列表页；历史＝复用 HistoryViewModel 筛短剧源（限 100 条）；首页＝FLAG_ACTIVITY_CLEAR_TOP 回主 App 首页；主 pager SHORTDRAMA 分支保留为列表页（横滑可达，与独立页剧库同一页），selectTab 可见索引比对改拉独立页；Manifest 加 DramaHomeActivity 声明。
 set -e
+# [debt-guard-49] 工程债批1终态总守卫三态：全命中跳过/零命中首跑/部分命中 exit 1 不落盘
+_debt_root="$(cd "$(dirname "$0")/../.." && pwd)"
+_debt_hit=0; _debt_total=3
+grep -qF '[49v105]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/page/DramaHistoryPage.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+grep -qF '[49v105]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/page/ShortDramaPage.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+grep -qF '[49v104]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/BasePlayerView.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+if [ "$_debt_hit" -eq "$_debt_total" ]; then echo "[debt-guard-49] 终态 token 全命中，已应用，跳过整脚本"; exit 0; fi
+if [ "$_debt_hit" -ne 0 ]; then echo "[debt-guard-49] ERROR 部分命中 $_debt_hit/$_debt_total，部分应用态，exit 1 不落盘" >&2; exit 1; fi
 cd "$(dirname "$0")/../.." 2>/dev/null || true
 # CI 布局：仓库根下有 avbox/（全新 clone 的主体），须 cd 进去再动 app/...；仿真布局脚本已在 avbox/ 内，无此目录则不跳
 [ -d avbox ] && cd avbox
