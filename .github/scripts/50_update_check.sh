@@ -62,6 +62,13 @@
 #       Composable 文件不 import net/api/base/data/sourcedata（更新逻辑在 util/AppUpdater，
 #       ViewModel 只调它）；禁裸 !!；状态只在 ViewModel 里产生，UI 只读。
 set -e
+# [debt-guard-50] 工程债批1终态总守卫三态：全命中跳过/零命中首跑/部分命中 exit 1 不落盘
+_debt_root="$(cd "$(dirname "$0")/../.." && pwd)"
+_debt_hit=0; _debt_total=2
+grep -qF '[50v14]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/page/SettingsPage.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+grep -qF '[50v14]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/util/AppUpdater.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+if [ "$_debt_hit" -eq "$_debt_total" ]; then echo "[debt-guard-50] 终态 token 全命中，已应用，跳过整脚本"; exit 0; fi
+if [ "$_debt_hit" -ne 0 ]; then echo "[debt-guard-50] ERROR 部分命中 $_debt_hit/$_debt_total，部分应用态，exit 1 不落盘" >&2; exit 1; fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"

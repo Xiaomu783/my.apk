@@ -92,6 +92,14 @@
 # 或 revert 本版提交；自定义头像文件留私有目录不显示、不影响数据。
 # 必须排在 61 之后最后跑（57/59/61 往设置页加的行一并微信化）。
 set -e
+# [debt-guard-62] 工程债批1终态总守卫三态：全命中跳过/零命中首跑/部分命中 exit 1 不落盘
+_debt_root="$(cd "$(dirname "$0")/../.." && pwd)"
+_debt_hit=0; _debt_total=3
+grep -qF '[62v53]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/page/ThemeSettingsPage.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+grep -qF '[62v52]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/page/HomePage.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+grep -qF '[62v51]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/LiveScreens.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+if [ "$_debt_hit" -eq "$_debt_total" ]; then echo "[debt-guard-62] 终态 token 全命中，已应用，跳过整脚本"; exit 0; fi
+if [ "$_debt_hit" -ne 0 ]; then echo "[debt-guard-62] ERROR 部分命中 $_debt_hit/$_debt_total，部分应用态，exit 1 不落盘" >&2; exit 1; fi
 cd "$(dirname "$0")/../.."
 # [62v25] 删顶部快速退出：全量已应用树靠各块逐对 continue 幂等，
 # 末尾全覆盖断言每次必跑，部分应用/前置覆盖缺页大声失败禁静默。

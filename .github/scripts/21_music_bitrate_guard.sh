@@ -35,6 +35,13 @@
 # 幂等：已打过 v9 则跳过；支持 v6/v7/v8 → v9 增量升级；锚点未命中则报错退出（v7/v8
 #      的宽松逻辑保留但已验证 v9 精确锚点为最终生效路径）。
 set -e
+# [debt-guard-21] 工程债批1终态总守卫三态：全命中跳过/零命中首跑/部分命中 exit 1 不落盘
+_debt_root="$(cd "$(dirname "$0")/../.." && pwd)"
+_debt_hit=0; _debt_total=2
+grep -qF '[21v76]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/LxPlayerManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+grep -qF 'LxPlayerManager.isChangingTrack' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/LxPlayerActivity.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+if [ "$_debt_hit" -eq "$_debt_total" ]; then echo "[debt-guard-21] 终态 token 全命中，已应用，跳过整脚本"; exit 0; fi
+if [ "$_debt_hit" -ne 0 ]; then echo "[debt-guard-21] ERROR 部分命中 $_debt_hit/$_debt_total，部分应用态，exit 1 不落盘" >&2; exit 1; fi
 cd avbox
 
 echo "=== 播放器音质验货补丁 v7 ==="

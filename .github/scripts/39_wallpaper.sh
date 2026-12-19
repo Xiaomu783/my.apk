@@ -3,6 +3,13 @@
 # [base-a6da734e] round2 pool
 # 39_wallpaper.sh [39wp5] 自定义壁纸：Manager(图/渐变双模式+Peek三件:文字模式/不透明度/模糊) + 设置页(效果调整) + 在线壁纸库(真实源:搜图神器) + MusicHome 根注入(壁纸层+Scrim+Local色覆盖) + 六页根透出 + 搜索框玻璃化
 set -e
+# [debt-guard-39] 工程债批1终态总守卫三态：全命中跳过/零命中首跑/部分命中 exit 1 不落盘
+_debt_root="$(cd "$(dirname "$0")/../.." && pwd)"
+_debt_hit=0; _debt_total=2
+grep -qF '[39fb]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/LxPlayerActivity.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+grep -qF '[39wp5]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/WallpaperManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+if [ "$_debt_hit" -eq "$_debt_total" ]; then echo "[debt-guard-39] 终态 token 全命中，已应用，跳过整脚本"; exit 0; fi
+if [ "$_debt_hit" -ne 0 ]; then echo "[debt-guard-39] ERROR 部分命中 $_debt_hit/$_debt_total，部分应用态，exit 1 不落盘" >&2; exit 1; fi
 cd "$(dirname "$0")/../.." 2>/dev/null || true
 mkdir -p avbox/app/src/main/java/com/github/avbox/osc/ui
 TMPB64=$(mktemp)
