@@ -4,6 +4,13 @@
 # v6 (2026-10-23): 搜索历史落地页（屏内历史区 + Activity SEARCH_HIST_V1 接线）
 # v5 (2026-10-21): 搜索中中央三点动效（SearchResultScreen isSearching 门控）+ doSearch 并发令牌
 set -e
+# [debt-guard-31] 工程债批2终态总守卫三态：全命中跳过/零命中首跑/部分命中 exit 1 不落盘
+_debt_root="$(cd "$(dirname "$0")/../.." && pwd)"
+_debt_hit=0; _debt_total=2
+grep -qF -- '[31v5]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/LxMusicSearchActivity.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+grep -qF -- '[31v5]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/music/search/SearchResultScreen.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+if [ "$_debt_hit" -eq "$_debt_total" ]; then echo "[debt-guard-31] 终态 token 全命中，已应用，跳过整脚本"; exit 0; fi
+if [ "$_debt_hit" -ne 0 ]; then echo "[debt-guard-31] ERROR 部分命中 $_debt_hit/$_debt_total，部分应用态，exit 1 不落盘" >&2; exit 1; fi
 cd "$(dirname "$0")/../.." 2>/dev/null || true
 BASE="avbox"
 TARGET="$BASE/app/src/main/java/com/github/avbox/osc/ui/music/search/SearchResultScreen.kt"

@@ -1,6 +1,13 @@
 #!/bin/bash
 # [base-a6da734e] round1 tvbox->avbox
 set -e
+# [debt-guard-37] 工程债批2终态总守卫三态：全命中跳过/零命中首跑/部分命中 exit 1 不落盘
+_debt_root="$(cd "$(dirname "$0")/../.." && pwd)"
+_debt_hit=0; _debt_total=2
+grep -qF -- 'LxEqSettingsActivity' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/LxEqSettingsActivity.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+grep -qF -- 'LxEqSettingsActivity' "$_debt_root/avbox/app/src/main/AndroidManifest.xml" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+if [ "$_debt_hit" -eq "$_debt_total" ]; then echo "[debt-guard-37] 终态 token 全命中，已应用，跳过整脚本"; exit 0; fi
+if [ "$_debt_hit" -ne 0 ]; then echo "[debt-guard-37] ERROR 部分命中 $_debt_hit/$_debt_total，部分应用态，exit 1 不落盘" >&2; exit 1; fi
 # 37 - 均衡器页（新功能，须排在 15 之后、35 之前；build.yml 调用行由用户手动加在 36 后、35 前）
 # 写 LxEqSettingsActivity（6 维滑块+预设+开关；只写 eq_settings prefs 并调 Manager.applyEqFromPrefs，
 # 频段映射/钳制在 21 v32 的 Manager 侧）；manifest 注册 Activity + 补 MODIFY_AUDIO_SETTINGS 权限；

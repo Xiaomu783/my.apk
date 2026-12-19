@@ -3,6 +3,13 @@
 # [base-a6da734e] round2 pool
 # 40_recommend.sh [40rec] 推荐 Tab（卡片式大图单列 Feed）：时效加权 Top3 + 收藏加成 + 平台偏好 + 已听排除 + 每日轮换 + 深挖扩展 + 每 8 张探索位；播放页/挂件/32/21/Manager/搜索 API 零改动
 set -e
+# [debt-guard-40] 工程债批2终态总守卫三态：全命中跳过/零命中首跑/部分命中 exit 1 不落盘
+_debt_root="$(cd "$(dirname "$0")/../.." && pwd)"
+_debt_hit=0; _debt_total=2
+grep -qF -- '[40final]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/music/recommend/RecommendScreen.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+grep -qF -- 'RecommendScreen' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/MusicHomeActivity.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+if [ "$_debt_hit" -eq "$_debt_total" ]; then echo "[debt-guard-40] 终态 token 全命中，已应用，跳过整脚本"; exit 0; fi
+if [ "$_debt_hit" -ne 0 ]; then echo "[debt-guard-40] ERROR 部分命中 $_debt_hit/$_debt_total，部分应用态，exit 1 不落盘" >&2; exit 1; fi
 cd "$(dirname "$0")/../.." 2>/dev/null || true
 mkdir -p avbox/app/src/main/java/com/github/avbox/osc/ui/music/recommend
 cat > avbox/app/src/main/java/com/github/avbox/osc/ui/music/recommend/RecommendScreen.kt << 'EOF40REC'

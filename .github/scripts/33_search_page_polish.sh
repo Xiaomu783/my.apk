@@ -7,6 +7,13 @@
 # [33v4] 榜单序号三重组合（颜色+字重+透明度），火苗图标accent
 # [33v5] 搜索中中央三点动效 + 隐藏热搜列表
 set -e
+# [debt-guard-33] 工程债批2终态总守卫三态：全命中跳过/零命中首跑/部分命中 exit 1 不落盘
+_debt_root="$(cd "$(dirname "$0")/../.." && pwd)"
+_debt_hit=0; _debt_total=2
+grep -qF -- '[33v5]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/music/search/SearchScreen.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+grep -qF -- '[33v1]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/music/search/SearchScreen.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+if [ "$_debt_hit" -eq "$_debt_total" ]; then echo "[debt-guard-33] 终态 token 全命中，已应用，跳过整脚本"; exit 0; fi
+if [ "$_debt_hit" -ne 0 ]; then echo "[debt-guard-33] ERROR 部分命中 $_debt_hit/$_debt_total，部分应用态，exit 1 不落盘" >&2; exit 1; fi
 cd avbox
 
 echo "=== 33 v5: 搜索页视觉微调 ==="

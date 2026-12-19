@@ -3,6 +3,13 @@
 # [base-a6da734e] round2 player
 # round2 审计（2026-11-24）：解码后载荷 LxPlayerActivity.kt(82386B)/LxPlayerManager.kt(49423B) 全文 grep，LOG/HawkConfig/RefreshEvent/OkGoHelper/PlayerHelper/MyVideoView 均为 0 处——无重接点，不改代码。探针走 java.net.HttpURLConnection、日志走 android.util.Log、持久化走 SharedPreferences，均在新主体下仍存在；未碰上游 PlaybackController/Engine/Session（13 自带 ExoPlayer，与上游 MusicPlayerActivity 是两个类、名字不同、不合并、不改名）。Manifest 用 .ui.LxPlayerActivity，相对新 namespace 解析正确。
 set -e
+# [debt-guard-13] 工程债批2终态总守卫三态：全命中跳过/零命中首跑/部分命中 exit 1 不落盘
+_debt_root="$(cd "$(dirname "$0")/../.." && pwd)"
+_debt_hit=0; _debt_total=2
+grep -qF -- '[21v76]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/LxPlayerManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+grep -qF -- '[39fb]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/LxPlayerActivity.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+if [ "$_debt_hit" -eq "$_debt_total" ]; then echo "[debt-guard-13] 终态 token 全命中，已应用，跳过整脚本"; exit 0; fi
+if [ "$_debt_hit" -ne 0 ]; then echo "[debt-guard-13] ERROR 部分命中 $_debt_hit/$_debt_total，部分应用态，exit 1 不落盘" >&2; exit 1; fi
 # 先解析脚本自身绝对路径（必须在 cd avbox 之前，否则 dirname 的相对路径会错）
 SCRIPT_ABS="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 export SCRIPT_ABS

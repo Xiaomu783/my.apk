@@ -7,6 +7,13 @@
 # [35sheet1] 自建歌单接线：+ 号开 ModalBottomSheet 添加当前歌、底部列表图标改跳 LxUserPlaylistActivity。
 # [35tok] 批4 状态色 Token 化：错误提示/取消定时改 musicColors().error（依赖 32v172）、进度底轨改 sliderTrack、输入下划线改 textHint、播放钮图标/转圈改 accentText；7 行、行数不变，须与 32v172 同批推。
 set -e
+# [debt-guard-35] 工程债批2终态总守卫三态：全命中跳过/零命中首跑/部分命中 exit 1 不落盘
+_debt_root="$(cd "$(dirname "$0")/../.." && pwd)"
+_debt_hit=0; _debt_total=2
+grep -qF -- '[35tok]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/PlayerControls.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+grep -qF -- '[35tok]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/PlayerProgressBar.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+if [ "$_debt_hit" -eq "$_debt_total" ]; then echo "[debt-guard-35] 终态 token 全命中，已应用，跳过整脚本"; exit 0; fi
+if [ "$_debt_hit" -ne 0 ]; then echo "[debt-guard-35] ERROR 部分命中 $_debt_hit/$_debt_total，部分应用态，exit 1 不落盘" >&2; exit 1; fi
 cd avbox
 echo "=== 35: 播放页基线（七文件全量写入）==="
 
