@@ -95,7 +95,7 @@ set -e
 # [debt-guard-59] 工程债批2终态总守卫三态：全命中跳过/零命中首跑/部分命中 exit 1 不落盘
 _debt_root="$(cd "$(dirname "$0")/../.." && pwd)"
 _debt_hit=0; _debt_total=3
-grep -qF -- '[59v82]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+grep -qF -- '[59v83]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF -- '[59v78]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF -- '[59v79]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 if [ "$_debt_hit" -eq "$_debt_total" ]; then echo "[debt-guard-59] 终态 token 全命中，已应用，跳过整脚本"; exit 0; fi
@@ -13000,3 +13000,57 @@ else:
         print("[59v82] patched " + path82)
     print("[59v82] OK")
 PYEOF82
+# === 59 v83 约看提醒闹钟时钟主路径与分享引导(精确闹钟实测被OEM推迟未触发,闹钟时钟升主+精确并行不同PendingIntent,诊断清旧撤除防误读,房主一键分享新码被约人引导明说需分享;渠道密码整栏59v80不动,不新增AlertDialog) ===
+python3 - <<'PYEOF83'
+import os, sys
+PAIRS83 = {'avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt': [('        roomCode82: String = "",\n        isProposer82: Boolean = false,\n    ): PendingIntent { // [59v71][59v82] 精确闹钟广播 PendingIntent，按 scheduleId 区分，带房码与角色供点通知直达\n        val intent = Intent(context, WatchRoomReminderReceiver71::class.java)\n            .setAction("com.github.avbox.osc.WATCH_REMIND_71")\n            .setData(Uri.parse("harbox://watch-remind/" + scheduleId))', '        roomCode82: String = "",\n        isProposer82: Boolean = false,\n        source83: String = "exact",\n    ): PendingIntent { // [59v71][59v82][59v83] 提醒广播 PendingIntent，按 scheduleId 与来源区分防闹钟时钟与精确闹钟互替，带房码角色供直达\n        val intent = Intent(context, WatchRoomReminderReceiver71::class.java)\n            .setAction("com.github.avbox.osc.WATCH_REMIND_71")\n            .setData(Uri.parse("harbox://watch-remind/" + scheduleId + if (source83 == "legacy") "" else "/" + source83))\n            .putExtra("source83", source83)'), ('        val mode82 = p82.getString("remind_mode82_" + schedule.id, "").orEmpty().ifEmpty { "未排" }\n        return "提醒诊断：排程 " + t82("scheduled") + "（" + mode82 + "）·广播 " + t82("receiver") +\n            "·兜底 " + t82("worker") + "·通知 " + t82("notify") + "·撤除 " + t82("cancel") +\n            "。广播兜底都无=没触发或被系统冻结；有通知无横幅=系统横幅被压。"', '        val mode82 = p82.getString("remind_mode82_" + schedule.id, "").orEmpty().ifEmpty { "未排" }\n        val scheduled82 = p82.getLong("remind_diag82_" + schedule.id + "_scheduled", 0L) // [59v83] 早于本轮排程的旧撤除/广播不算本轮，防确认前 pending 撤除误读\n        fun fresh82(event82: String): String {\n            val v83 = p82.getLong("remind_diag82_" + schedule.id + "_" + event82, 0L)\n            return if (v83 <= scheduled82) "无" else t82(event82)\n        }\n        val recvExact83 = p82.getLong("remind_diag82_" + schedule.id + "_receiver_exact", 0L)\n        val recvClock83 = p82.getLong("remind_diag82_" + schedule.id + "_receiver_clock", 0L)\n        val recv83 = when {\n            recvClock83 > scheduled82 && (recvExact83 <= scheduled82 || recvClock83 <= recvExact83) -> fresh82("receiver_clock") + "（闹钟时钟）"\n            recvExact83 > scheduled82 -> fresh82("receiver_exact") + "（精确闹钟）"\n            else -> fresh82("receiver")\n        }\n        return "提醒诊断：排程 " + t82("scheduled") + "（" + mode82 + "）·广播 " + recv83 +\n            "·兜底 " + fresh82("worker") + "·通知 " + fresh82("notify") + "·撤除 " + fresh82("cancel") +\n            "。广播兜底都无=没触发或被系统冻结；有通知无横幅=系统横幅被压。"'), ('            setError("房主还没进房，等房主进房后把房间码发给你")', '            setError("还没拿到新房间码：等房主建好约定房后把房间码或邀请链接发给你，点链接自动填码；也可去入口加入页手输房码。稍后再进不会自动拿到新码") // [59v83] 旧后端无绑定推送，明说需房主分享不误导直达'), ('        setError("房主还没建约定房，等房主进房后把房间码发给你，或在已约详情里自己建房")', '        setError("还没拿到新房间码：等房主建好约定房后把房间码或邀请链接发给你，点链接自动填码；也可去入口加入页手输房码，或在已约详情里自己建房") // [59v83] 同上'), ('            val pending71 = reminderPendingIntent71(context, schedule.id, other71, title71, episode71, roomCode82, isProposer82) // [59v82] 带房码角色\n            val canExact71 = Build.VERSION.SDK_INT < 31 || am71.canScheduleExactAlarms()\n            var exactOk72 = canExact71\n            var mode82 = if (canExact71) "精确闹钟" else "闹钟时钟兜底" // [59v82] 诊断记实际排程方式，不静默降级\n            try {\n                if (canExact71) {\n                    am71.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, schedule.scheduledAtMs, pending71) // [59v71] 杀进程/Doze 到点横幅\n                } else {\n                    alarmClock82(context, am71, schedule, pending71) // [59v82] 未授权不再弱降级，闹钟时钟强兜底\n                    exactOk72 = true\n                }\n            } catch (e: SecurityException) { // [59v72][59v82] 精确闹钟被拒改闹钟时钟，不吞\n                Log.w("HarBox59v72", "setExact denied id=" + schedule.id, e)\n                mode82 = "闹钟时钟兜底"\n                runCatching { alarmClock82(context, am71, schedule, pending71) }\n                    .onSuccess { exactOk72 = true }\n                    .onFailure {\n                        exactOk72 = false\n                        mode82 = "排程失败"\n                        Log.w("HarBox59v72", "fallback alarm fail id=" + schedule.id, it)\n                    }\n            } catch (e: Exception) {\n                exactOk72 = false\n                mode82 = "排程失败"\n                Log.w("HarBox59v72", "alarm fail id=" + schedule.id, e)\n            }\n            prefs(context).edit().putString("remind_mode82_" + schedule.id, mode82).apply() // [59v82] 诊断模式落盘\n            diag82(context, schedule.id, "scheduled") // [59v82] 排程时刻落盘', '            val canExact71 = Build.VERSION.SDK_INT < 31 || am71.canScheduleExactAlarms()\n            var clockOk83 = false // [59v83] 闹钟时钟升主路径：实测精确闹钟被 OEM 推迟未触发，闹钟时钟不易被 Doze/省电推迟，代价状态栏闹钟图标\n            runCatching {\n                alarmClock82(context, am71, schedule, reminderPendingIntent71(context, schedule.id, other71, title71, episode71, roomCode82, isProposer82, "clock"))\n            }.onSuccess { clockOk83 = true }\n                .onFailure { Log.w("HarBox59v83", "alarmClock fail id=" + schedule.id, it) }\n            var exactOk72 = false // [59v83] 精确闹钟保留并行第二路，不同 PendingIntent 防互替，先到者发通知后者去重\n            if (canExact71) {\n                runCatching {\n                    am71.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, schedule.scheduledAtMs, reminderPendingIntent71(context, schedule.id, other71, title71, episode71, roomCode82, isProposer82, "exact"))\n                }.onSuccess { exactOk72 = true }\n                    .onFailure { Log.w("HarBox59v83", "setExact fail id=" + schedule.id, it) }\n            }\n            val mode82 = when {\n                clockOk83 && exactOk72 -> "闹钟时钟+精确闹钟"\n                clockOk83 -> "闹钟时钟"\n                exactOk72 -> "精确闹钟"\n                else -> "排程失败"\n            } // [59v83] 诊断区分主兜底实际形态\n            exactOk72 = clockOk83 || exactOk72\n            prefs(context).edit().putString("remind_mode82_" + schedule.id, mode82)\n                .remove("remind_diag82_" + schedule.id + "_cancel") // [59v83] 新一轮排程清旧撤除，防确认前 pending 撤除误读为本轮被撤\n                .remove("remind_diag82_" + schedule.id + "_receiver")\n                .remove("remind_diag82_" + schedule.id + "_receiver_exact")\n                .remove("remind_diag82_" + schedule.id + "_receiver_clock")\n                .remove("remind_diag82_" + schedule.id + "_worker")\n                .remove("remind_diag82_" + schedule.id + "_notify")\n                .apply()\n            diag82(context, schedule.id, "scheduled") // [59v82] 排程时刻落盘'), ('                scope.launch { Toast.makeText(context, "精确提醒未开启，约定提醒可能延迟，可在已约详情里开启", Toast.LENGTH_LONG).show() }', '                scope.launch { Toast.makeText(context, "约定提醒排程失败，到点可能不提醒，请在已约详情看诊断", Toast.LENGTH_LONG).show() } // [59v83] 闹钟时钟主路径不需精确授权，两路都失败才提示'), ('        runCatching { // [59v71] 精确闹钟同撤\n            val am71 = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager\n            am71?.cancel(reminderPendingIntent71(context, scheduleId, "", "", ""))\n        }', '        runCatching { // [59v71][59v83] 闹钟时钟+精确闹钟+旧版单路三路同撤\n            val am71 = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager\n            for (source83 in listOf("clock", "exact", "legacy")) {\n                am71?.cancel(reminderPendingIntent71(context, scheduleId, "", "", "", source83 = source83))\n            }\n        }'), ('        diagReminder82(context, intent.getStringExtra("scheduleId").orEmpty(), "receiver") // [59v82] 广播到达落盘', '        diagReminder82(context, intent.getStringExtra("scheduleId").orEmpty(), "receiver_" + intent.getStringExtra("source83").orEmpty().ifEmpty { "exact" }) // [59v82][59v83] 广播到达落盘并记来源')], 'avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt': [('                Text(\n                    text = state.roomCode,\n                    style = MaterialTheme.typography.headlineSmall, // [59v35] 房间码收字号给聊天让高\n                    fontWeight = FontWeight.Bold,\n                    color = MaterialTheme.colorScheme.onSurface,\n                )', '                Text(\n                    text = state.roomCode,\n                    style = MaterialTheme.typography.headlineSmall, // [59v35] 房间码收字号给聊天让高\n                    fontWeight = FontWeight.Bold,\n                    color = MaterialTheme.colorScheme.onSurface,\n                )\n                if (state.appointmentRoom) { // [59v83] 约定房新码被约人拿不到，房主一键分享房码/链接，点链接自动填码\n                    TextButton(onClick = { WatchRoomManager.shareInvite(context) }) {\n                        Text("分享房间码给被约人")\n                    }\n                }'), ('                                arrived71 && invitee71 -> "已到约定时间。房主还没来不用干等：点“房主没来，我来建房”自己建约定房，进大厅把房间码发给发起人；若发起人也建了房，以先分享房码的那个为准，别重复建房。" // [59v71]', '                                arrived71 && invitee71 -> "已到约定时间。新房间码不会自动同步到你这边：等房主把房间码或邀请链接发给你（点链接自动填码），或点“房主没来，我来建房”自己建约定房再把房间码发给发起人；稍后再进也不会自动拿到新码，以先分享房码的那个为准，别重复建房。" // [59v71][59v83]'), ('                                text = "精确提醒未开启（Android 12+ 需单独授权，Android 14+ 默认不授予），到点通知可能延迟几分钟，另有兜底提醒补发。", // [59v71]', '                                text = "精确提醒未开启也不影响：已用闹钟时钟兜底到点提醒（状态栏会显示闹钟图标）；开启精确提醒可多一路并行。", // [59v71][59v83]')]}
+COUNTS83 = {'avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt': [('[59v83]', 11), ('source83', 9), ('clockOk83', 5), ('receiver_clock', 3), ('还没拿到新房间码', 2)], 'avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt': [('[59v83]', 3), ('分享房间码给被约人', 1), ('shareInvite', 1)]}
+ABSENT83 = {'avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt': ['房主还没进房，等房主进房后把房间码发给你")', '房主还没建约定房'], 'avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt': ['到点通知可能延迟几分钟']}
+def die83(m):
+    print("[59v83] ERROR " + m, file=sys.stderr); sys.exit(1)
+texts83 = {}
+for path83 in PAIRS83:
+    if not os.path.isfile(path83): die83("missing " + path83)
+    texts83[path83] = open(path83, encoding="utf-8").read()
+def verify83(all83):
+    for path83, counts83 in COUNTS83.items():
+        for tok83, want83 in counts83:
+            if all83[path83].count(tok83) != want83:
+                die83("计数不符 " + path83 + " " + tok83 + " 期望 %d 实际 %d,不落盘" % (want83, all83[path83].count(tok83)))
+    for path83, toks83 in ABSENT83.items():
+        for tok83 in toks83:
+            if tok83 in all83[path83]: die83("残留旧形 " + path83 + " " + repr(tok83[:60]) + ",不落盘")
+    for path83, text83 in all83.items():
+        if path83.endswith(".kt"):
+            for a83, b83 in [("{","}"),("(",")"),("[","]")]:
+                if text83.count(a83) != text83.count(b83): die83("括号不平衡 " + path83 + " " + a83 + b83)
+            if any(line83.lstrip().startswith("#") for line83 in text83.splitlines()): die83("产物含 # 行 " + path83)
+            for line83 in text83.splitlines():
+                if "[59v83]" in line83 and "//" in line83:
+                    comment83 = line83.split("//",1)[1]
+                    for tag83 in ["[59v83]","[59v82]","[59v81]","[59v71]","[59v72]","[59v43]","[59v63]","[59v70]"]:
+                        comment83 = comment83.replace(tag83,"")
+                    if ")" in comment83 or "}" in comment83 or "]" in comment83:
+                        die83("行尾注释吞闭合符号: " + line83.strip()[:80])
+applied83 = [p83 for p83,t83 in texts83.items() if "[59v83]" in t83]
+if len(applied83) == len(texts83):
+    verify83(texts83)
+    print("[59v83] 已应用，跳过")
+elif applied83:
+    die83("部分应用态:仅 %s 带标记,不落盘" % applied83)
+else:
+    for tok83 in ["handleReminderClick83","reminderDiag83","alarmClock83","WatchRoomBootReceiver83"]:
+        if any(tok83 in t83 for t83 in texts83.values()): die83("部分应用态:无标记但已有 " + tok83 + ",不落盘")
+    out83 = dict(texts83)
+    for path83, pairs83 in PAIRS83.items():
+        for old83, new83 in pairs83:
+            if out83[path83].count(old83) != 1:
+                die83("锚点计数不符 " + path83 + " 期望 1 实际 %d: %r" % (out83[path83].count(old83), old83[:80]))
+            out83[path83] = out83[path83].replace(old83, new83, 1)
+    verify83(out83)
+    for path83 in PAIRS83:
+        with open(path83, "w", encoding="utf-8", newline="\n") as f83:
+            f83.write(out83[path83])
+        print("[59v83] patched " + path83)
+    print("[59v83] OK")
+PYEOF83
