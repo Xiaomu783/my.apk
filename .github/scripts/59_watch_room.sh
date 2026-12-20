@@ -95,7 +95,7 @@ set -e
 # [debt-guard-59] 工程债批2终态总守卫三态：全命中跳过/零命中首跑/部分命中 exit 1 不落盘
 _debt_root="$(cd "$(dirname "$0")/../.." && pwd)"
 _debt_hit=0; _debt_total=3
-grep -qF -- '[59v80]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+grep -qF -- '[59v81]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF -- '[59v78]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF -- '[59v79]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 if [ "$_debt_hit" -eq "$_debt_total" ]; then echo "[debt-guard-59] 终态 token 全命中，已应用，跳过整脚本"; exit 0; fi
@@ -12899,3 +12899,50 @@ else:
     print("[59v80] patched " + PATH80)
     print("[59v80] OK")
 PYEOF80
+# === 59 v81 约看横幅通知最小批(清旧同名渠道+排提醒预建高重要渠道默认声振动锁屏可见+重要性被降诚实提示+精确闹钟未授权确认当下提示;59v80 不闪大厅/密码/整栏/退出三选/弹窗1f 不动,不新增 AlertDialog) ===
+python3 - <<'PYEOF81'
+import os, sys
+PAIRS81 = [('import android.app.NotificationManager\n', 'import android.app.NotificationManager\nimport android.media.AudioAttributes // [59v81] 提醒渠道默认通知声属性\nimport android.media.RingtoneManager // [59v81] 提醒渠道默认通知声\nimport android.os.Handler // [59v81] 后台发通知时切主线程提示横幅未开\nimport android.os.Looper // [59v81] 后台发通知时切主线程提示横幅未开\n'), ('                    refreshScheduleReminders(context) // [59v43][59v71] 确认后排本地提醒（用补写后剧名），取消/拒绝清提醒\n', '                    refreshScheduleReminders(context, promptExact81 = true) // [59v43][59v71][59v81] 确认当下排提醒并提示精确闹钟/横幅未开，取消/拒绝清提醒\n'), ('    private fun refreshScheduleReminders(context: Context) { // [59v43] 确认后排本地提醒，取消/拒绝清提醒\n', '    private fun refreshScheduleReminders(context: Context, promptExact81: Boolean = false) { // [59v43][59v81] 确认后排本地提醒，取消/拒绝清提醒；确认当下才提示未授权\n'), ('                scheduleReminder(appContext, schedule)\n', '                scheduleReminder(appContext, schedule, promptExact81) // [59v81] 确认当下提示透传，快照刷新不反复弹\n'), ('    private fun scheduleReminder(context: Context, schedule: WatchSchedule) { // [59v43][59v71] 精确闹钟主提醒 + WorkManager 兜底补发\n', '    private fun scheduleReminder(context: Context, schedule: WatchSchedule, promptExact81: Boolean = false) { // [59v43][59v71][59v81] 精确闹钟主提醒 + WorkManager 兜底补发\n'), ('        val title71 = schedule.title.ifEmpty {\n', '        val importance81 = ensureWatchReminderChannel81(context) // [59v81] 排提醒即预建高重要渠道并清旧同名渠道，用户可提前在系统里调类别\n        if (promptExact81 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && importance81 in 1 until NotificationManager.IMPORTANCE_HIGH) { // [59v81] 渠道被降重要性时确认当下明说，代码改不了用户设置\n            scope.launch { Toast.makeText(context, "一起看提醒横幅未开启，请在系统通知设置里把「一起看提醒」设为横幅/重要", Toast.LENGTH_LONG).show() }\n        }\n        val title71 = schedule.title.ifEmpty {\n'), ('            if (!exactOk72 && !wasDegraded72) { // [59v72] 降级只提示一次，走 Main scope 防 WS 线程 Toast 崩\n                scope.launch { Toast.makeText(context, "精确提醒未开启，约定提醒可能延迟", Toast.LENGTH_LONG).show() }\n            }\n', '            if (!exactOk72 && (promptExact81 || !wasDegraded72)) { // [59v72][59v81] 确认当下必提示未授权（入口在已约详情），其余刷新只提示一次，走 Main scope 防 WS 线程 Toast 崩\n                scope.launch { Toast.makeText(context, "精确提醒未开启，约定提醒可能延迟，可在已约详情里开启", Toast.LENGTH_LONG).show() }\n            }\n'), ('// [59v71] 约看提醒单源：精确闹钟广播与 WorkManager 兜底共用，高重要新渠道（旧低重要渠道不复用），已发去重。\n', '// [59v81] 提醒渠道单源：清旧同名渠道防双类别混淆，预建高重要渠道（默认声/振动/锁屏可见）；已存在渠道的属性由系统/用户掌控，重复创建改不了被降的重要性。\ninternal fun ensureWatchReminderChannel81(context: Context): Int {\n    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return -1\n    val manager81 = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return -1\n    runCatching { manager81.deleteNotificationChannel("watch_room_reminder") } // [59v81] 旧低重要同名渠道残留会与新渠道双类别混淆，清掉只留新渠道\n    val channel81 = NotificationChannel(\n        "watch_room_reminder_high71",\n        "一起看提醒",\n        NotificationManager.IMPORTANCE_HIGH,\n    ).apply {\n        setSound(\n            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),\n            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build(),\n        ) // [59v81] 默认通知声\n        enableVibration(true) // [59v81] 渠道振动\n        vibrationPattern = longArrayOf(0L, 250L, 100L, 250L) // [59v81] 两段短震\n        lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC // [59v81] 锁屏可见\n    }\n    runCatching { manager81.createNotificationChannel(channel81) }\n    return manager81.getNotificationChannel("watch_room_reminder_high71")?.importance ?: -1\n}\n\n// [59v71] 约看提醒单源：精确闹钟广播与 WorkManager 兜底共用，高重要新渠道（旧低重要渠道不复用），已发去重。\n'), ('    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {\n        val channel = NotificationChannel(\n            "watch_room_reminder_high71", // [59v71] 新 ID 高重要，兼容已建低重要旧渠道\n            "一起看提醒",\n            NotificationManager.IMPORTANCE_HIGH,\n        )\n        manager?.createNotificationChannel(channel)\n    }\n', '    val importance81 = ensureWatchReminderChannel81(appContext) // [59v81] 发通知前同单源清旧渠道/建高重要渠道\n    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && importance81 in 1 until NotificationManager.IMPORTANCE_HIGH) { // [59v81] 重要性被降时只进通知栏不弹横幅，明说去系统开，不假装能弹\n        Handler(Looper.getMainLooper()).post {\n            Toast.makeText(appContext, "一起看提醒横幅未开启，请在系统通知设置里把「一起看提醒」设为横幅/重要", Toast.LENGTH_LONG).show()\n        }\n    }\n')]
+PATH81 = 'avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt'
+COUNTS81 = [('ensureWatchReminderChannel81', 3), ('promptExact81', 6), ('importance81', 4), ('deleteNotificationChannel("watch_room_reminder")', 1), ('[59v81]', 19)]
+ABSENT81 = ['manager?.createNotificationChannel(channel)', 'if (!exactOk72 && !wasDegraded72)']
+def die81(m):
+    print("[59v81] ERROR " + m, file=sys.stderr); sys.exit(1)
+if not os.path.isfile(PATH81):
+    die81("missing " + PATH81)
+t81 = open(PATH81, encoding="utf-8").read()
+def verify81(text81):
+    for tok81, want81 in COUNTS81:
+        if text81.count(tok81) != want81:
+            die81("计数不符 " + tok81 + " 期望 %d 实际 %d,不落盘" % (want81, text81.count(tok81)))
+    for tok81 in ABSENT81:
+        if tok81 in text81:
+            die81("残留旧形 " + repr(tok81[:60]) + ",不落盘")
+    for a81, b81 in [("{", "}"), ("(", ")"), ("[", "]")]:
+        if text81.count(a81) != text81.count(b81):
+            die81("括号不平衡 " + a81 + b81)
+    if any(line81.lstrip().startswith("#") for line81 in text81.splitlines()):
+        die81("产物含 # 行")
+    for line81 in text81.splitlines():
+        if "[59v81]" in line81 and "//" in line81:
+            comment81 = line81.split("//", 1)[1].replace("[59v81]", "").replace("[59v71]", "").replace("[59v72]", "").replace("[59v43]", "")
+            if ")" in comment81 or "}" in comment81 or "]" in comment81:
+                die81("行尾注释吞闭合符号: " + line81.strip()[:80])
+if "[59v81]" in t81:
+    verify81(t81)
+    print("[59v81] 已应用，跳过")
+else:
+    for tok81 in ["ensureWatchReminderChannel81", "promptExact81", "importance81"]:
+        if tok81 in t81:
+            die81("部分应用态:无标记但已有 " + tok81 + ",不落盘")
+    out81 = t81
+    for old81, new81 in PAIRS81:
+        if out81.count(old81) != 1:
+            die81("锚点计数不符 期望 1 实际 %d: %r" % (out81.count(old81), old81[:80]))
+        out81 = out81.replace(old81, new81, 1)
+    verify81(out81)
+    with open(PATH81, "w", encoding="utf-8", newline="\n") as f81:
+        f81.write(out81)
+    print("[59v81] patched " + PATH81)
+    print("[59v81] OK")
+PYEOF81
