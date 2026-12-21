@@ -95,7 +95,7 @@ set -e
 # [debt-guard-59] 工程债批2终态总守卫三态：全命中跳过/零命中首跑/部分命中 exit 1 不落盘
 _debt_root="$(cd "$(dirname "$0")/../.." && pwd)"
 _debt_hit=0; _debt_total=3
-grep -qF -- '[59v84]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+grep -qF -- '[59v85]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF -- '[59v78]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF -- '[59v79]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 if [ "$_debt_hit" -eq "$_debt_total" ]; then echo "[debt-guard-59] 终态 token 全命中，已应用，跳过整脚本"; exit 0; fi
@@ -13108,3 +13108,57 @@ else:
         print("[59v84] patched " + path84)
     print("[59v84] OK")
 PYEOF84
+# === 59 v85 分享链接 https 落地页(分享改发/join?code&from#invite凭证只进fragment去裸server与明文凭证行,applyInvite解析fragment凭证内存预填加入页不自动进房,入口无码引导挪顶部首屏;59v76-84密码整栏渠道诊断闹钟时钟bound直达不动,不新增AlertDialog) ===
+python3 - <<'PYEOF85'
+import os, sys
+PAIRS85 = {'avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt': [('    val inviterNickname: String = "", // [59v43] 邀请人\n) {', '    val inviterNickname: String = "", // [59v43] 邀请人\n    val inviteTokenPrefill85: String = "", // [59v85] 深链 fragment 邀请凭证内存预填，只进加入页凭证框，不落盘不进日志\n) {'), ('        val link = "harbox://watch-room?server=" + Uri.encode(current.serverUrl) +\n            "&code=" + current.roomCode + "&from=" + Uri.encode(who)\n        val inviteTokenText = if (current.appointmentRoom) storedAppointmentInviteToken(current.roomCode) else "" // [59v49] 约定房邀请文案附凭证原文，被约人首次进房时填加入页\n        return who + "在 " + formatDateTime(System.currentTimeMillis()) + " 邀请你" + what +\n            "，房间码 " + current.roomCode + "。点链接打开 HarBox 一起看，确认后点加入进房。" +\n            (if (inviteTokenText.isEmpty()) "" else "\\n邀请凭证：" + inviteTokenText + "（被约人首次进房时填在加入页，仅首次绑定被约席位用）") + "\\n" + link', '        val inviteTokenText = if (current.appointmentRoom) storedAppointmentInviteToken(current.roomCode) else "" // [59v49][59v85] 当前约定房凭证只进链接 fragment，不再明文成行\n        val link = DEFAULT_SERVER_URL + "/join?code=" + current.roomCode + "&from=" + Uri.encode(who) +\n            (if (inviteTokenText.isEmpty()) "" else "#invite=" + Uri.encode(inviteTokenText)) // [59v85] https 落地页链接聊天可点，无凭证不带 fragment，去裸 server 防误进 CF\n        return who + "在 " + formatDateTime(System.currentTimeMillis()) + " 邀请你" + what +\n            "，房间码 " + current.roomCode + "。点链接打开 HarBox 一起看，确认后点加入进房。\\n" + link'), ('        val inviter = intent.getStringExtra("watchInviter").orEmpty()\n            .ifEmpty { data?.getQueryParameter("from").orEmpty() }\n        val appContext = AppContextHolder.context() ?: return\n        ensureInit(appContext)\n        _state.update {\n            it.copy(inviteCode = code, inviteAutoJoin = false, inviterNickname = inviter.take(24))\n        }', '        val inviter = intent.getStringExtra("watchInviter").orEmpty()\n            .ifEmpty { data?.getQueryParameter("from").orEmpty() }\n        val fragmentInvite85 = data?.fragment?.let { frag85 ->\n            runCatching { Uri.parse("harbox://watch-room?" + frag85).getQueryParameter("invite") }.getOrNull()\n        }.orEmpty() // [59v85] 凭证优先读 fragment（不进服务端日志），query 只作兼容\n        val invite85 = fragmentInvite85.ifEmpty { data?.getQueryParameter("invite").orEmpty() }\n            .trim().takeIf { it.matches(Regex("[A-Za-z0-9]{1,128}")) }.orEmpty() // [59v85] 凭证安全字符校验，非法丢弃不预填\n        val appContext = AppContextHolder.context() ?: return\n        ensureInit(appContext)\n        if (invite85.isNotEmpty()) saveAppointmentInviteToken(code, invite85) // [59v85] 凭证只进内存 map，退出/解散即清\n        _state.update {\n            it.copy(inviteCode = code, inviteAutoJoin = false, inviterNickname = inviter.take(24), inviteTokenPrefill85 = invite85) // [59v85] 只预填不自动进房，inviteAutoJoin 恒 false\n        }'), ('                inviteCode = "", // [59v43]\n                inviteAutoJoin = false, // [59v43]\n                inviterNickname = "", // [59v43]', '                inviteCode = "", // [59v43]\n                inviteAutoJoin = false, // [59v43]\n                inviterNickname = "", // [59v43]\n                inviteTokenPrefill85 = "", // [59v85] 退出/解散清凭证预填')], 'avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt': [('    LaunchedEffect(state.inviteCode) { // [59v45] 邀请链接只预填房码与本会话内存凭证密码，绝不自动进房，等用户点加入确认\n        if (state.inviteCode.isEmpty()) return@LaunchedEffect\n        mode = 1\n        roomCode = state.inviteCode\n        if (password.isEmpty()) password = WatchRoomManager.storedInvitePassword(state.inviteCode)\n    }', '    LaunchedEffect(state.inviteCode) { // [59v45] 邀请链接只预填房码与本会话内存凭证密码，绝不自动进房，等用户点加入确认\n        if (state.inviteCode.isEmpty()) return@LaunchedEffect\n        mode = 1\n        roomCode = state.inviteCode\n        if (password.isEmpty()) password = WatchRoomManager.storedInvitePassword(state.inviteCode)\n    }\n    LaunchedEffect(state.inviteTokenPrefill85) { // [59v85] 凭证预填独立触发，二次点同房码链接也生效（onNewIntent 已调 applyInvite）\n        if (state.inviteTokenPrefill85.isEmpty()) return@LaunchedEffect\n        mode = 1\n        inviteToken = state.inviteTokenPrefill85\n    }'), ('        Text(\n            text = "最多 8 人，房主控制播放，成员自动跟随。",', '        state.entryNotice74?.takeIf { it.isNotEmpty() }?.let { notice74 -> // [59v74][59v85] 中性提示挪入口顶部首屏，不压表单底部\n            Text(\n                text = notice74,\n                style = MaterialTheme.typography.bodyMedium,\n                color = MaterialTheme.colorScheme.onSurfaceVariant,\n            )\n            Spacer(Modifier.height(8.dp))\n        }\n        state.error?.takeIf { it.isNotEmpty() }?.let { error -> // [59v85] 无码引导/error 挪入口顶部首屏，点通知进来第一眼可见\n            Text(\n                text = error,\n                style = MaterialTheme.typography.bodyMedium,\n                color = MaterialTheme.colorScheme.error,\n            )\n            Spacer(Modifier.height(8.dp))\n        }\n        Text(\n            text = "最多 8 人，房主控制播放，成员自动跟随。",'), ('        state.entryNotice74?.takeIf { it.isNotEmpty() }?.let { notice74 -> // [59v74] 中性提示不走 error 红字\n            Spacer(Modifier.height(12.dp))\n            Text(\n                text = notice74,\n                style = MaterialTheme.typography.bodyMedium,\n                color = MaterialTheme.colorScheme.onSurfaceVariant,\n            )\n        }\n        state.error?.takeIf { it.isNotEmpty() }?.let { error ->\n            Spacer(Modifier.height(12.dp))\n            Text(\n                text = error,\n                style = MaterialTheme.typography.bodyMedium,\n                color = MaterialTheme.colorScheme.error,\n            )\n        }\n        if (mode != 2) {', '        // [59v85] error/中性提示已挪入口顶部首屏，此处不再压表单底部\n        if (mode != 2) {')]}
+COUNTS85 = {'avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt': [('[59v85]', 8), ('inviteTokenPrefill85', 3), ('/join?code=', 1)], 'avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt': [('[59v85]', 4), ('inviteTokenPrefill85', 3)]}
+ABSENT85 = {'avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt': ['harbox://watch-room?server=', '\\n邀请凭证：'], 'avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt': []}
+def die85(m):
+    print("[59v85] ERROR " + m, file=sys.stderr); sys.exit(1)
+texts85 = {}
+for path85 in PAIRS85:
+    if not os.path.isfile(path85): die85("missing " + path85)
+    texts85[path85] = open(path85, encoding="utf-8").read()
+def verify85(all85):
+    for path85, counts85 in COUNTS85.items():
+        for tok85, want85 in counts85:
+            if all85[path85].count(tok85) != want85:
+                die85("计数不符 " + path85 + " " + tok85 + " 期望 %d 实际 %d,不落盘" % (want85, all85[path85].count(tok85)))
+    for path85, toks85 in ABSENT85.items():
+        for tok85 in toks85:
+            if tok85 in all85[path85]: die85("残留旧形 " + path85 + " " + repr(tok85[:60]) + ",不落盘")
+    for path85, text85 in all85.items():
+        if path85.endswith(".kt"):
+            for a85, b85 in [("{","}"),("(",")"),("[","]")]:
+                if text85.count(a85) != text85.count(b85): die85("括号不平衡 " + path85 + " " + a85 + b85)
+            if any(line85.lstrip().startswith("#") for line85 in text85.splitlines()): die85("产物含 # 行 " + path85)
+            for line85 in text85.splitlines():
+                if "[59v85]" in line85 and "//" in line85:
+                    comment85 = line85.split("//",1)[1]
+                    for tag85 in ["[59v85]","[59v84]","[59v83]","[59v82]","[59v49]","[59v45]","[59v74]","[59v81]","[59v71]","[59v72]","[59v43]","[59v63]","[59v70]"]:
+                        comment85 = comment85.replace(tag85,"")
+                    if ")" in comment85 or "}" in comment85 or "]" in comment85:
+                        die85("行尾注释吞闭合符号: " + line85.strip()[:80])
+applied85 = [p85 for p85,t85 in texts85.items() if "[59v85]" in t85]
+if len(applied85) == len(texts85):
+    verify85(texts85)
+    print("[59v85] 已应用，跳过")
+elif applied85:
+    die85("部分应用态:仅 %s 带标记,不落盘" % applied85)
+else:
+    for tok85 in ["inviteTokenPrefill85","fragmentInvite85"]:
+        if any(tok85 in t85 for t85 in texts85.values()): die85("部分应用态:无标记但已有 " + tok85 + ",不落盘")
+    out85 = dict(texts85)
+    for path85, pairs85 in PAIRS85.items():
+        for old85, new85 in pairs85:
+            if out85[path85].count(old85) != 1:
+                die85("锚点计数不符 " + path85 + " 期望 1 实际 %d: %r" % (out85[path85].count(old85), old85[:80]))
+            out85[path85] = out85[path85].replace(old85, new85, 1)
+    verify85(out85)
+    for path85 in PAIRS85:
+        with open(path85, "w", encoding="utf-8", newline="\n") as f85:
+            f85.write(out85[path85])
+        print("[59v85] patched " + path85)
+    print("[59v85] OK")
+PYEOF85
