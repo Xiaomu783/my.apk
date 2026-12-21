@@ -95,7 +95,7 @@ set -e
 # [debt-guard-59] 工程债批2终态总守卫三态：全命中跳过/零命中首跑/部分命中 exit 1 不落盘
 _debt_root="$(cd "$(dirname "$0")/../.." && pwd)"
 _debt_hit=0; _debt_total=3
-grep -qF -- '[59v89]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+grep -qF -- '[59v90]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF -- '[59v78]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF -- '[59v79]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 if [ "$_debt_hit" -eq "$_debt_total" ]; then echo "[debt-guard-59] 终态 token 全命中，已应用，跳过整脚本"; exit 0; fi
@@ -13318,3 +13318,55 @@ else:
         print("[59v89] patched " + path89)
     print("[59v89] OK")
 PYEOF89
+# === 59 v90 已约详情撤诊断展示+中性提示自动消失(已约详情弹窗移除提醒诊断六行调试UI整块含其Spacer,底层诊断落盘/字段保留供隐藏排查只删UI展示;保留59v89排版三按钮同底/未到置灰/时间只出一次/48dp不裁切/取消只留底部;顶部已离开房间等entryNotice74中性提示原无自动消失只切tab/建房/加入/进房清会长期常驻,加5秒自动消失只清同一条不动error真错误切tab清保留;不动59v76-89其他逻辑,不新增写死颜色/AlertDialog) ===
+python3 - <<'PYEOF90'
+import os, sys
+PAIRS90 = {'avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt': [('    fun clearError() { // [59v6] 切页签时清残留错误\n        if (_state.value.error != null || _state.value.chatError != null || _state.value.entryNotice74 != null) { // [59v41][59v74] 切 tab 同清中性提示\n            _state.update { it.copy(error = null, chatError = null, entryNotice74 = null) } // [59v74]\n        }\n    }', '    fun clearError() { // [59v6] 切页签时清残留错误\n        if (_state.value.error != null || _state.value.chatError != null || _state.value.entryNotice74 != null) { // [59v41][59v74] 切 tab 同清中性提示\n            _state.update { it.copy(error = null, chatError = null, entryNotice74 = null) } // [59v74]\n        }\n    }\n\n    fun clearEntryNotice90(notice90: String) { // [59v90] 入口中性提示自动消失：只清同一条，不误清后来新提示、不动 error 真错误\n        if (_state.value.entryNotice74 == notice90) {\n            _state.update { it.copy(entryNotice74 = null) } // [59v90]\n        }\n    }')], 'avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt': [('    LaunchedEffect(state.inviteTokenPrefill85) { // [59v85] 凭证预填独立触发，二次点同房码链接也生效（onNewIntent 已调 applyInvite）\n        if (state.inviteTokenPrefill85.isEmpty()) return@LaunchedEffect\n        mode = 1\n        inviteToken = state.inviteTokenPrefill85\n    }\n    LaunchedEffect(mode) {', '    LaunchedEffect(state.inviteTokenPrefill85) { // [59v85] 凭证预填独立触发，二次点同房码链接也生效（onNewIntent 已调 applyInvite）\n        if (state.inviteTokenPrefill85.isEmpty()) return@LaunchedEffect\n        mode = 1\n        inviteToken = state.inviteTokenPrefill85\n    }\n    LaunchedEffect(state.entryNotice74) { // [59v90] 入口中性提示（已离开房间等）5 秒自动消失，不长期常驻顶部；切 tab/建房/加入清的既有口径不变\n        val notice90 = state.entryNotice74?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect // [59v90]\n        delay(5_000L) // [59v90]\n        WatchRoomManager.clearEntryNotice90(notice90) // [59v90] 只清同一条，不误清后来新提示、不动 error 真错误\n    }\n    LaunchedEffect(mode) {'), ('                        Spacer(Modifier.height(4.dp))\n                        Text(\n                            text = WatchRoomManager.reminderDiag82(context, appointment).replace("·", "\\n").replace("。广播兜底", "\\n广播兜底"), // [59v82][59v89] 诊断拆字段逐行（排程/广播/兜底/通知/撤除/说明各一行），不再挤成一段\n                            style = MaterialTheme.typography.bodySmall,\n                            color = MaterialTheme.colorScheme.onSurfaceVariant,\n                        )\n                        // [59v89] 删除本机提醒/关闭已挪到底部 dismiss 槽，与进入播放同一按钮区，中部不再孤悬', '                        // [59v90] 提醒诊断展示整块已撤（调试 UI 不进正式弹窗）；底层诊断落盘/字段保留供隐藏排查\n                        // [59v89] 删除本机提醒/关闭已挪到底部 dismiss 槽，与进入播放同一按钮区，中部不再孤悬')]}
+COUNTS90 = {'avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt': [('[59v90]', 2), ('[59v89]', 8), ('clearEntryNotice90', 1), ('fun reminderDiag82', 1), ('private fun diag82', 1)], 'avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt': [('[59v90]', 5), ('[59v89]', 13), ('clearEntryNotice90', 1), ('reminderDiag82', 0), ('showCancel89', 5), ('未到约定时间', 3)]}
+ABSENT90 = {'avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt': [], 'avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt': ['reminderDiag82', '广播兜底都无', '诊断拆字段逐行']}
+def die90(m):
+    print("[59v90] ERROR " + m, file=sys.stderr); sys.exit(1)
+texts90 = {}
+for path90 in PAIRS90:
+    if not os.path.isfile(path90): die90("missing " + path90)
+    texts90[path90] = open(path90, encoding="utf-8").read()
+def verify90(all90):
+    for path90, counts90 in COUNTS90.items():
+        for tok90, want90 in counts90:
+            if all90[path90].count(tok90) != want90:
+                die90("计数不符 " + path90 + " " + tok90 + " 期望 %d 实际 %d,不落盘" % (want90, all90[path90].count(tok90)))
+    for path90, toks90 in ABSENT90.items():
+        for tok90 in toks90:
+            if tok90 in all90[path90]: die90("残留旧形 " + path90 + " " + repr(tok90[:60]) + ",不落盘")
+    for path90, text90 in all90.items():
+        if path90.endswith(".kt"):
+            for a90, b90 in [("{","}"),("(",")"),("[","]")]:
+                if text90.count(a90) != text90.count(b90): die90("括号不平衡 " + path90 + " " + a90 + b90)
+            if any(line90.lstrip().startswith("#") for line90 in text90.splitlines()): die90("产物含 # 行 " + path90)
+            for line90 in text90.splitlines():
+                if "[59v90]" in line90 and "//" in line90:
+                    comment90 = line90.split("//",1)[1]
+                    for tag90 in ["[59v90]","[59v89]","[59v85]","[59v6]","[59v41]","[59v74]"]:
+                        comment90 = comment90.replace(tag90,"")
+                    if ")" in comment90 or "}" in comment90 or "]" in comment90:
+                        die90("行尾注释吞闭合符号: " + line90.strip()[:80])
+applied90 = [p90 for p90,t90 in texts90.items() if "[59v90]" in t90]
+if len(applied90) == len(texts90):
+    verify90(texts90)
+    print("[59v90] 已应用，跳过")
+elif applied90:
+    die90("部分应用态:仅 %s 带标记,不落盘" % applied90)
+else:
+    out90 = dict(texts90)
+    for path90, pairs90 in PAIRS90.items():
+        for old90, new90 in pairs90:
+            if out90[path90].count(old90) != 1:
+                die90("锚点计数不符 " + path90 + " 期望 1 实际 %d: %r" % (out90[path90].count(old90), old90[:80]))
+            out90[path90] = out90[path90].replace(old90, new90, 1)
+    verify90(out90)
+    for path90 in PAIRS90:
+        with open(path90, "w", encoding="utf-8", newline="\n") as f90:
+            f90.write(out90[path90])
+        print("[59v90] patched " + path90)
+    print("[59v90] OK")
+PYEOF90
