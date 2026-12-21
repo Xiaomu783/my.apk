@@ -95,7 +95,7 @@ set -e
 # [debt-guard-59] 工程债批2终态总守卫三态：全命中跳过/零命中首跑/部分命中 exit 1 不落盘
 _debt_root="$(cd "$(dirname "$0")/../.." && pwd)"
 _debt_hit=0; _debt_total=3
-grep -qF -- '[59v85]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+grep -qF -- '[59v87]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF -- '[59v78]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF -- '[59v79]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 if [ "$_debt_hit" -eq "$_debt_total" ]; then echo "[debt-guard-59] 终态 token 全命中，已应用，跳过整脚本"; exit 0; fi
@@ -13162,3 +13162,55 @@ else:
         print("[59v85] patched " + path85)
     print("[59v85] OK")
 PYEOF85
+# === 59 v87 半屏成员操作统一(删旧底部成员卡右侧常驻列拍一拍/静音/约看/关闭,点/长按成员统一开WatchMemberActionCard拍一拍/静音/勿扰/约看/关闭不叠加,自己单击不弹长按只显勿扰关闭;59v86清码预留跳号;单退出三选解散二次确认59v85分享预填密码整栏弹窗实底不动,不新增AlertDialog) ===
+python3 - <<'PYEOF87'
+import os, sys
+PAIRS87 = {'avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt': [('    var selectedMember by remember { mutableStateOf<WatchMember?>(null) } // [59v43] 半屏点头像开底部小卡片\n    var actionMember by remember { mutableStateOf<WatchMember?>(null) } // [59v52] 长按头像操作卡目标', '    var actionMember by remember { mutableStateOf<WatchMember?>(null) } // [59v52][59v87] 点/长按成员统一开操作卡，删旧底部小卡片状态'), ('                                        onClick = { if (member.memberId != state.selfId) selectedMember = member }, // [59v43][59v60] 点自己头像不弹小卡片，他人点开照常\n                                        onLongClick = { actionMember = member }, // [59v52] 长按头像开操作卡', '                                        onClick = { if (member.memberId != state.selfId) actionMember = member }, // [59v87] 点他人统一开操作卡，自己单击不弹对他人操作\n                                        onLongClick = { actionMember = member }, // [59v52][59v87] 长按同开操作卡不叠加，自己长按只显勿扰/关闭'), ('        selectedMember?.let { member -> // [59v43] 底部小卡片只盖面板区\n            Card(\n                colors = CardDefaults.cardColors(\n                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,\n                ),\n                shape = RoundedCornerShape(20.dp),\n                modifier = Modifier.fillMaxWidth(),\n            ) {\n                Row(\n                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),\n                    verticalAlignment = Alignment.CenterVertically,\n                ) {\n                    WatchAvatar(member = member, size = 42.dp)\n                    Spacer(Modifier.width(10.dp))\n                    Column(Modifier.weight(1f)) {\n                        Text(\n                            text = member.nickname + if (member.memberId == state.selfId) "（我）" else "",\n                            style = MaterialTheme.typography.bodyLarge,\n                            color = MaterialTheme.colorScheme.onSurface,\n                            maxLines = 1,\n                        )\n                        Text(\n                            text = memberStatusText(state, member),\n                            style = MaterialTheme.typography.bodySmall,\n                            color = watchReadable71(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurfaceVariant), // [59v71] 副标题对比兜底\n                        )\n                    }\n                    Column(horizontalAlignment = Alignment.End) {\n                        val memberBtn71 = ButtonDefaults.textButtonColors(contentColor = watchReadable71(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.primary)) // [59v71] 成员卡按钮前景重绑\n                        if (member.memberId != state.selfId) {\n                            TextButton(\n                                onClick = { WatchRoomManager.sendNudge(member.memberId) },\n                                enabled = state.connected && member.memberId !in state.pendingNudgeTargets70, // [59v70] 离线禁用+防重\n                                colors = memberBtn71,\n                            ) { Text("拍一拍") }\n                            TextButton(onClick = { WatchRoomManager.toggleMuteMember(member.memberId) }, colors = memberBtn71) {\n                                Text(if (WatchRoomManager.isMemberMuted(member.memberId)) "已静音" else "静音")\n                            }\n                            TextButton(onClick = { scheduleTarget = member }, colors = memberBtn71) { Text("约看") }\n                        }\n                        TextButton(onClick = { selectedMember = null }, colors = memberBtn71) { Text("关闭") }\n                    }\n                }\n            }\n            Spacer(Modifier.height(12.dp))\n        }\n', '        // [59v87] 旧底部成员卡及右侧常驻列已删，操作统一走 WatchMemberActionCard，不再叠加撑乱行布局\n')]}
+COUNTS87 = {'avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt': [('[59v87]', 4), ('selectedMember', 0), ('memberBtn71', 0)]}
+ABSENT87 = {'avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt': ['selectedMember', 'memberBtn71']}
+def die87(m):
+    print("[59v87] ERROR " + m, file=sys.stderr); sys.exit(1)
+texts87 = {}
+for path87 in PAIRS87:
+    if not os.path.isfile(path87): die87("missing " + path87)
+    texts87[path87] = open(path87, encoding="utf-8").read()
+def verify87(all87):
+    for path87, counts87 in COUNTS87.items():
+        for tok87, want87 in counts87:
+            if all87[path87].count(tok87) != want87:
+                die87("计数不符 " + path87 + " " + tok87 + " 期望 %d 实际 %d,不落盘" % (want87, all87[path87].count(tok87)))
+    for path87, toks87 in ABSENT87.items():
+        for tok87 in toks87:
+            if tok87 in all87[path87]: die87("残留旧形 " + path87 + " " + repr(tok87[:60]) + ",不落盘")
+    for path87, text87 in all87.items():
+        if path87.endswith(".kt"):
+            for a87, b87 in [("{","}"),("(",")"),("[","]")]:
+                if text87.count(a87) != text87.count(b87): die87("括号不平衡 " + path87 + " " + a87 + b87)
+            if any(line87.lstrip().startswith("#") for line87 in text87.splitlines()): die87("产物含 # 行 " + path87)
+            for line87 in text87.splitlines():
+                if "[59v87]" in line87 and "//" in line87:
+                    comment87 = line87.split("//",1)[1]
+                    for tag87 in ["[59v87]","[59v52]","[59v85]","[59v43]"]:
+                        comment87 = comment87.replace(tag87,"")
+                    if ")" in comment87 or "}" in comment87 or "]" in comment87:
+                        die87("行尾注释吞闭合符号: " + line87.strip()[:80])
+applied87 = [p87 for p87,t87 in texts87.items() if "[59v87]" in t87]
+if len(applied87) == len(texts87):
+    verify87(texts87)
+    print("[59v87] 已应用，跳过")
+elif applied87:
+    die87("部分应用态:仅 %s 带标记,不落盘" % applied87)
+else:
+    out87 = dict(texts87)
+    for path87, pairs87 in PAIRS87.items():
+        for old87, new87 in pairs87:
+            if out87[path87].count(old87) != 1:
+                die87("锚点计数不符 " + path87 + " 期望 1 实际 %d: %r" % (out87[path87].count(old87), old87[:80]))
+            out87[path87] = out87[path87].replace(old87, new87, 1)
+    verify87(out87)
+    for path87 in PAIRS87:
+        with open(path87, "w", encoding="utf-8", newline="\n") as f87:
+            f87.write(out87[path87])
+        print("[59v87] patched " + path87)
+    print("[59v87] OK")
+PYEOF87
