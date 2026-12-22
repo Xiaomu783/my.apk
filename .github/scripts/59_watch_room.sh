@@ -95,7 +95,7 @@ set -e
 # [debt-guard-59] 工程债批2终态总守卫三态：全命中跳过/零命中首跑/部分命中 exit 1 不落盘
 _debt_root="$(cd "$(dirname "$0")/../.." && pwd)"
 _debt_hit=0; _debt_total=3
-grep -qF -- '[59v90]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+grep -qF -- '[59v91]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF -- '[59v78]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF -- '[59v79]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 if [ "$_debt_hit" -eq "$_debt_total" ]; then echo "[debt-guard-59] 终态 token 全命中，已应用，跳过整脚本"; exit 0; fi
@@ -13370,3 +13370,55 @@ else:
         print("[59v90] patched " + path90)
     print("[59v90] OK")
 PYEOF90
+# === 59 v91 删单人静音+他人卡去勿扰(用户定:单人静音与自己勿扰重复,入口与逻辑都删不留死代码toggleMuteMember/isMemberMuted/mutedMemberIds状态与清理全清,isNudgeSuppressed只剩dndEnabled判断调用点同步;他人操作卡只留拍一拍/约看/转房主+关闭,勿扰是自己全局只留长按自己卡+半屏胶囊+全屏入口;提示文案口径同步;不动59v76-90其他逻辑,不新增写死颜色/AlertDialog) ===
+python3 - <<'PYEOF91'
+import os, sys
+PAIRS91 = {'avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt': [('    val dndEnabled: Boolean = false, // [59v43] 本房勿扰，不持久\n    val mutedMemberIds: Set<String> = emptySet(), // [59v43] 本房单人静音，不持久\n    val scheduleNotice: String? = null,', '    val dndEnabled: Boolean = false, // [59v43] 本房勿扰，不持久\n    val scheduleNotice: String? = null,'), ('    fun toggleMuteMember(memberId: String) { // [59v43] 单人静音，本房会话内有效\n        if (memberId.isEmpty() || memberId == _state.value.selfId) return\n        _state.update { current ->\n            val muted = current.mutedMemberIds.toMutableSet()\n            if (!muted.add(memberId)) muted.remove(memberId)\n            current.copy(mutedMemberIds = muted)\n        }\n    }\n\n    fun isMemberMuted(memberId: String): Boolean = _state.value.mutedMemberIds.contains(memberId)\n\n    fun isNudgeSuppressed(fromMemberId: String): Boolean { // [59v43] 勿扰/静音只记红点\n        return _state.value.dndEnabled || _state.value.mutedMemberIds.contains(fromMemberId)\n    }', '    fun isNudgeSuppressed(): Boolean { // [59v91] 单人压制已删（与勿扰重复），拍一拍压制只看自己勿扰\n        return _state.value.dndEnabled // [59v91]\n    }'), ('                    if (isNudgeSuppressed(nudge.fromMemberId)) { // [59v44] 勿扰/静音只记红点，不震动、不进聊天', '                    if (isNudgeSuppressed()) { // [59v44][59v91] 勿扰只记红点，不震动、不进聊天'), ('        for (pending in parseNudges(json.optJSONArray("pendingNudges"))) { // [59v45] 离线待领拍一拍：勿扰/静音只记红点，不进聊天；否则按接收方文案进聊天列表\n            if (!isNudgeSuppressed(pending.fromMemberId)) {', '        for (pending in parseNudges(json.optJSONArray("pendingNudges"))) { // [59v45][59v91] 离线待领拍一拍：勿扰只记红点，不进聊天；否则按接收方文案进聊天列表\n            if (!isNudgeSuppressed()) {'), ('            if (pendingNudgeVibrate) vibrateForNudge(context) // [59v55] 离线待领拍一拍进房补震一次，勿扰/静音不震', '            if (pendingNudgeVibrate) vibrateForNudge(context) // [59v55][59v91] 离线待领拍一拍进房补震一次，勿扰不震'), ('                dndEnabled = false, // [59v43]\n                mutedMemberIds = emptySet(), // [59v43]\n                scheduleNotice = null,', '                dndEnabled = false, // [59v43]\n                scheduleNotice = null,')], 'avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt': [('import androidx.compose.material.icons.filled.VolumeOff\n', ''), ('                    text = "点成员或长按头像可拍一拍/静音/约看",', '                    text = "点成员或长按头像可拍一拍/约看", // [59v91] 提示口径同步'), ('// [59v52] 长按头像操作卡：只放已有动作（拍一拍/静音/勿扰/约看/转房主），不新发明；本人不带拍一拍（沿用原有定稿，静音/约看/转房主同样只对他人）', '// [59v52][59v91] 长按头像操作卡：他人只放拍一拍/约看/转房主（单人压制与勿扰重复已删、勿扰是自己全局不进他人卡），本人只勿扰/关闭'), ('                    WatchMemberActionRow( // [59v59]\n                        icon = Icons.Filled.VolumeOff,\n                        label = if (WatchRoomManager.isMemberMuted(member.memberId)) "已静音" else "静音",\n                        onClick = { WatchRoomManager.toggleMuteMember(member.memberId); onDismiss() },\n                    )\n                }\n                WatchMemberActionRow( // [59v59]\n                    icon = Icons.Filled.NotificationsOff,\n                    label = if (state.dndEnabled) "勿扰开" else "勿扰",\n                    onClick = { WatchRoomManager.setDnd(context, !state.dndEnabled); onDismiss() },\n                )', '                }\n                if (isSelf) { // [59v91] 勿扰是自己全局，只留长按自己卡（半屏胶囊/全屏入口不变），不进他人卡\n                    WatchMemberActionRow( // [59v59]\n                        icon = Icons.Filled.NotificationsOff,\n                        label = if (state.dndEnabled) "勿扰开" else "勿扰",\n                        onClick = { WatchRoomManager.setDnd(context, !state.dndEnabled); onDismiss() },\n                    )\n                }')]}
+COUNTS91 = {'avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt': [('[59v91]', 5), ('isNudgeSuppressed()', 3), ('fun isNudgeSuppressed()', 1), ('dndEnabled', 5)], 'avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt': [('[59v91]', 3), ('NotificationsOff', 2), ('setDnd', 3)]}
+ABSENT91 = {'avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt': ['toggleMuteMember', 'isMemberMuted', 'mutedMemberIds', '静音'], 'avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt': ['toggleMuteMember', 'isMemberMuted', 'mutedMemberIds', 'VolumeOff', '静音']}
+def die91(m):
+    print("[59v91] ERROR " + m, file=sys.stderr); sys.exit(1)
+texts91 = {}
+for path91 in PAIRS91:
+    if not os.path.isfile(path91): die91("missing " + path91)
+    texts91[path91] = open(path91, encoding="utf-8").read()
+def verify91(all91):
+    for path91, counts91 in COUNTS91.items():
+        for tok91, want91 in counts91:
+            if all91[path91].count(tok91) != want91:
+                die91("计数不符 " + path91 + " " + tok91 + " 期望 %d 实际 %d,不落盘" % (want91, all91[path91].count(tok91)))
+    for path91, toks91 in ABSENT91.items():
+        for tok91 in toks91:
+            if tok91 in all91[path91]: die91("残留旧形 " + path91 + " " + repr(tok91[:60]) + ",不落盘")
+    for path91, text91 in all91.items():
+        if path91.endswith(".kt"):
+            for a91, b91 in [("{","}"),("(",")"),("[","]")]:
+                if text91.count(a91) != text91.count(b91): die91("括号不平衡 " + path91 + " " + a91 + b91)
+            if any(line91.lstrip().startswith("#") for line91 in text91.splitlines()): die91("产物含 # 行 " + path91)
+            for line91 in text91.splitlines():
+                if "[59v91]" in line91 and "//" in line91:
+                    comment91 = line91.split("//",1)[1]
+                    for tag91 in ["[59v91]","[59v52]","[59v44]","[59v45]","[59v55]"]:
+                        comment91 = comment91.replace(tag91,"")
+                    if ")" in comment91 or "}" in comment91 or "]" in comment91:
+                        die91("行尾注释吞闭合符号: " + line91.strip()[:80])
+applied91 = [p91 for p91,t91 in texts91.items() if "[59v91]" in t91]
+if len(applied91) == len(texts91):
+    verify91(texts91)
+    print("[59v91] 已应用，跳过")
+elif applied91:
+    die91("部分应用态:仅 %s 带标记,不落盘" % applied91)
+else:
+    out91 = dict(texts91)
+    for path91, pairs91 in PAIRS91.items():
+        for old91, new91 in pairs91:
+            if out91[path91].count(old91) != 1:
+                die91("锚点计数不符 " + path91 + " 期望 1 实际 %d: %r" % (out91[path91].count(old91), old91[:80]))
+            out91[path91] = out91[path91].replace(old91, new91, 1)
+    verify91(out91)
+    for path91 in PAIRS91:
+        with open(path91, "w", encoding="utf-8", newline="\n") as f91:
+            f91.write(out91[path91])
+        print("[59v91] patched " + path91)
+    print("[59v91] OK")
+PYEOF91
