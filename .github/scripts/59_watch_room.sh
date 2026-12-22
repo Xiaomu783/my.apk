@@ -94,8 +94,9 @@
 set -e
 # [debt-guard-59] 工程债批2终态总守卫三态：全命中跳过/零命中首跑/部分命中 exit 1 不落盘
 _debt_root="$(cd "$(dirname "$0")/../.." && pwd)"
-_debt_hit=0; _debt_total=3
+_debt_hit=0; _debt_total=4
 grep -qF -- '[59v92]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+grep -qF -- '[59v93]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF -- '[59v78]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF -- '[59v79]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 if [ "$_debt_hit" -eq "$_debt_total" ]; then echo "[debt-guard-59] 终态 token 全命中，已应用，跳过整脚本"; exit 0; fi
@@ -13472,3 +13473,44 @@ else:
         print("[59v92] patched " + path92)
     print("[59v92] OK")
 PYEOF92
+
+# === 59 v93 约看弹窗排版优化 ===
+python3 - <<'PYEOF93'
+import os, sys
+PAIRS93 = {'avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt': [('                        Text(\n                            text = when {\n                                arrived71 && invitee71 && WatchRoomManager.effectiveBoundRoomCode(appointment).isNotEmpty() -> "已到约定时间，房主的约定房已同步，点“进入播放”直接进房；需密码只补输密码，不用手输房间码。" // [59v84][59v88] 已约页统一读 effective 码\n                                arrived71 && invitee71 -> "已到约定时间。还没同步到新房间码：等房主建好约定房后新码会自动同步到这里，也可等房主分享房间码或邀请链接（点链接自动填码），或点“房主没来，我来建房”自己建约定房再把房间码发给发起人，以先同步/分享房码的那个为准，别重复建房。" // [59v71][59v83][59v84]\n                                arrived71 -> "已到约定时间，点“进入播放”进房一起看。"\n                                else -> "到约定时间（" + WatchRoomManager.formatScheduleTime(appointment.scheduledAtMs) + "）点“进入播放”进房一起看，到点前按钮置灰。"\n                            },\n                            style = MaterialTheme.typography.bodySmall,\n                            color = MaterialTheme.colorScheme.onSurfaceVariant,\n                        )\n                        if (arrived71 && invitee71 && WatchRoomManager.effectiveBoundRoomCode(appointment).isEmpty()) { // [59v71][59v84][59v88] 已同步 effective 新码不自建防重复房，未同步保留自建入口\n                            TextButton(onClick = {\n                                showAppointmentDialog = false\n                                WatchRoomManager.createAppointmentRoomAsInvitee71(context, appointment)\n                            }) { Text("房主没来，我来建房") }\n                        }', '                        val noCode93 = arrived71 && invitee71 && WatchRoomManager.effectiveBoundRoomCode(appointment).isEmpty() // [59v93] 到点无码拆文字墙：状态/说明/自建按钮分层\n                        if (noCode93) { // [59v93]\n                            Spacer(Modifier.height(8.dp)) // [59v93]\n                            Text(text = "还没同步到新房间码", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface) // [59v93] 状态提示单独一行\n                            Spacer(Modifier.height(4.dp)) // [59v93]\n                            Text(text = "房主建好约定房后会自动同步到这里，也可等房主分享链接。\\n以先同步到的房码为准，别重复建房。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) // [59v93] 短说明两行，不与按钮重复\n                            Spacer(Modifier.height(8.dp)) // [59v93]\n                            OutlinedButton(onClick = { showAppointmentDialog = false; WatchRoomManager.createAppointmentRoomAsInvitee71(context, appointment) }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(12.dp)) { Text("房主没来，我来建房", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false) } // [59v93] 标准描边按钮与内容边距对齐\n                        } else { // [59v93]\n                            Spacer(Modifier.height(4.dp)) // [59v93]\n                            Text(text = when { arrived71 && invitee71 -> "已到约定时间，房主的约定房已同步，点进入播放直接进房；需密码只补输密码。"; arrived71 -> "已到约定时间，点进入播放进房一起看。"; else -> "到约定时间点进入播放进房一起看。" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) // [59v93] 未到不重复时间、压缩空白\n                        } // [59v93]'), ('                confirmButton = {\n                    val arrived71 = System.currentTimeMillis() >= appointment.scheduledAtMs // [59v71] 到点前置灰显时间\n                    TextButton(\n                        onClick = {\n                            showAppointmentDialog = false\n                            WatchRoomManager.enterPlaybackForSchedule(context, appointment) // [59v71] 发起人新建约定房，不依赖旧房\n                        },\n                        enabled = arrived71,\n                    ) { Text(if (arrived71) "进入播放" else "未到约定时间") } // [59v89] 未到置灰短文案，约定时间已在正文首行，按钮不再拼长串挤压底部区\n', '                confirmButton = { // [59v93] 固定底部操作区：主槽按钮内显进入播放/未到约定时间，不裸文本右漂\n                    val arrived71 = System.currentTimeMillis() >= appointment.scheduledAtMs // [59v71] 到点前置灰显时间\n                    Button(onClick = { showAppointmentDialog = false; WatchRoomManager.enterPlaybackForSchedule(context, appointment) }, enabled = arrived71, modifier = Modifier.height(48.dp), shape = RoundedCornerShape(12.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 0.dp)) { Text(if (arrived71) "进入播放" else "未到约定时间", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false) } // [59v93] 禁用态走 Button 默认 disabled token\n'), ('                    Row {\n                        TextButton(onClick = { confirmCancelAppointment = true }) { Text("删除本机提醒") } // [59v63][59v70][59v89] 房外诚实版：只删本机，对方仍显示已约，不写取消\n                        TextButton(onClick = { showAppointmentDialog = false }) { Text("关闭") }\n                    }', '                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) { // [59v93] 删除/关闭统一 TextButton 同行同高\n                        TextButton(onClick = { confirmCancelAppointment = true }, modifier = Modifier.height(48.dp)) { Text("删除本机提醒", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false) } // [59v63][59v70][59v93]\n                        TextButton(onClick = { showAppointmentDialog = false }, modifier = Modifier.height(48.dp)) { Text("关闭", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false) } // [59v93]\n                    }'), ('Column(verticalArrangement = Arrangement.spacedBy(24.dp)) { // [59v66] 组间距 24dp，组内 8dp', 'Column(verticalArrangement = Arrangement.spacedBy(16.dp)) { // [59v66][59v93] 区块间距 16dp，4/8 栅格压缩空白'), ('                                modifier = Modifier.width(72.dp), // [59v66] 输入框 72dp\n                                placeholder = { Text("时", color = MaterialTheme.colorScheme.onSurfaceVariant) },', '                                modifier = Modifier.width(72.dp).height(48.dp), // [59v66][59v93] 输入框与确定同高 48dp\n                                placeholder = { Text("时", color = MaterialTheme.colorScheme.onSurfaceVariant) },'), ('                                modifier = Modifier.width(72.dp), // [59v66] 输入框 72dp\n                                placeholder = { Text("分", color = MaterialTheme.colorScheme.onSurfaceVariant) },', '                                modifier = Modifier.width(72.dp).height(48.dp), // [59v66][59v93] 输入框与确定同高 48dp\n                                placeholder = { Text("分", color = MaterialTheme.colorScheme.onSurfaceVariant) },'), ('                                modifier = Modifier.height(56.dp),', '                                modifier = Modifier.widthIn(min = 72.dp).height(48.dp), // [59v93] 确定与输入框同高、最小宽防竖排\n                                shape = RoundedCornerShape(12.dp), // [59v93] 圆角与输入框一致'), ('                                Text("确定", fontWeight = FontWeight.Bold)', '                                Text("确定", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) // [59v93] 单行不竖排'), ('            ) { Text("发送约定") }', '            ) { Text("发送约定", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false) } // [59v93] 禁用态已走 surfaceVariant/disabledContent 统一 token')]}
+COUNTS93 = {'avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt': [('[59v93]', 24)]}
+def die93(m):
+    print("[59v93] ERROR " + m, file=sys.stderr); sys.exit(1)
+texts93 = {}
+for path93 in PAIRS93:
+    if not os.path.isfile(path93): die93("missing " + path93)
+    texts93[path93] = open(path93, encoding="utf-8").read()
+def verify93(all93):
+    for path93, counts93 in COUNTS93.items():
+        for tok93, want93 in counts93:
+            if all93[path93].count(tok93) != want93: die93("计数不符 " + tok93 + " 期望 %d 实际 %d,不落盘" % (want93, all93[path93].count(tok93)))
+    for path93, text93 in all93.items():
+        for a93, b93 in [("{","}"),("(",")"),("[","]")]:
+            if text93.count(a93) != text93.count(b93): die93("括号不平衡 " + a93 + b93)
+        if any(l93.lstrip().startswith("#") for l93 in text93.splitlines()): die93("产物含 # 行")
+        for l93 in text93.splitlines():
+            if "[59v93]" in l93 and "//" in l93:
+                c93 = l93.split("//",1)[1].replace("[59v93]","").replace("[59v66]","").replace("[59v63]","").replace("[59v70]","").replace("[59v71]","")
+                if ")" in c93 or "}" in c93 or "]" in c93: die93("行尾注释吞闭合: " + l93.strip()[:80])
+applied93 = [p93 for p93,t93 in texts93.items() if "[59v93]" in t93]
+if len(applied93) == len(texts93):
+    verify93(texts93); print("[59v93] 已应用，跳过")
+elif applied93:
+    die93("部分应用态,不落盘")
+else:
+    out93 = dict(texts93)
+    for path93, pairs93 in PAIRS93.items():
+        for old93, new93 in pairs93:
+            if out93[path93].count(old93) != 1: die93("锚点计数不符 期望1实际%d: %r" % (out93[path93].count(old93), old93[:80]))
+            out93[path93] = out93[path93].replace(old93, new93, 1)
+    verify93(out93)
+    for path93 in PAIRS93:
+        with open(path93, "w", encoding="utf-8", newline="\n") as f93: f93.write(out93[path93])
+        print("[59v93] patched " + path93)
+    print("[59v93] OK")
+PYEOF93
