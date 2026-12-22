@@ -5566,7 +5566,21 @@ def apply(path, pairs, checks):
 diag_path = sys.argv[1]
 if os.path.exists(diag_path):
     existing = open(diag_path, encoding='utf-8').read()
-    if existing != DIAG_CONTENT:
+    # [63v19] 双形态认账：v19 已把 probe92 段拼进导出/清空，二跑时
+    # DiagLog.kt 是 v16 载荷+v19 两处替换形态，与原载荷同样算已应用。
+    diag_v19 = DIAG_CONTENT.replace(
+        '        val text = summaryText() + lines.joinToString("\\n", postfix = if (lines.isEmpty()) "" else "\\n")\n',
+        '        val probe92 = runCatching { context.getSharedPreferences("watch_room_private", Context.MODE_PRIVATE).getString("probe92_log", "").orEmpty() }.getOrDefault("") // [63v19] 59v92 探针环形拼进导出，脱敏只记布尔/时长/版本\n'
+        '        val text = summaryText() + lines.joinToString("\\n", postfix = if (lines.isEmpty()) "" else "\\n") +\n'
+        '            "--- probe92 ---\\n" + probe92.ifEmpty { "无" } + "\\n"\n',
+        1).replace(
+        '            val context = AppContextHolder.context()\n'
+        '            if (context != null) {\n',
+        '            val context = AppContextHolder.context()\n'
+        '            if (context != null) {\n'
+        '                runCatching { context.getSharedPreferences("watch_room_private", Context.MODE_PRIVATE).edit().remove("probe92_log").apply() } // [63v19] 清空诊断同步删探针环形，保真删口径\n',
+        1)
+    if existing != DIAG_CONTENT and existing != diag_v19:
         print('[63v16] ERROR: DiagLog.kt 已存在但与载荷不一致，部分应用态，拒绝覆盖',
               file=sys.stderr)
         sys.exit(1)
@@ -5994,3 +6008,70 @@ print('[63v18] all checks ok')
 PY63V18
 
 info "63v18 done"
+
+# --- [63v19] 59v92 探针并入诊断导出（推前补导出，归属 63）---
+# 59v92 probe92 只落 prefs 环形（watch_room_private/probe92_log）+ reminderDiag82
+# 诊断串，后者展示 UI 已于 59v90 撤掉，双机验拍一拍 RTT/半屏耗时/绑定状态
+# 拿不到证据。DiagLog.kt 与导出组装（exportFile）由 63v16 建、63 在链中排
+# 59 之后，59 锚不到导出组装处，故最小接法落 63：exportFile 拼文本时读
+# probe92_log 拼「--- probe92 ---」段，拼在敏感串断言之前同受扫描（探针只记
+# 布尔/时长/版本，无房码明文/凭证/token/URL）；clear() 同步删 probe92_log
+# 保清空真删口径。不新增 UI/弹窗/排版，不改池/门/超时数值。
+V19_DIAG="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/util/DiagLog.kt"
+[ -f "$V19_DIAG" ] || die "缺文件：$V19_DIAG"
+
+python3 - "$V19_DIAG" <<'PY63V19'
+import sys
+
+def apply(path, pairs, checks):
+    s = open(path, encoding='utf-8').read()
+    for old, new, label in pairs:
+        if new in s:
+            print('[63v19]', path.rsplit('/', 1)[-1], label, 'already')
+            continue
+        n = s.count(old)
+        if n != 1:
+            print('[63v19] ERROR: %s %s 锚点出现 %d 次，应为 1: %r'
+                  % (path, label, n, old[:90]), file=sys.stderr)
+            sys.exit(1)
+        s = s.replace(old, new, 1)
+        print('[63v19]', path.rsplit('/', 1)[-1], label, 'ok')
+    failed = []
+    for name, ok in checks(s):
+        print('[63v19] check', path.rsplit('/', 1)[-1], name, 'ok' if ok else 'FAIL')
+        if not ok:
+            failed.append(name)
+    if failed:
+        print('[63v19] FAILED', path, failed, file=sys.stderr)
+        sys.exit(1)
+    open(path, 'w', encoding='utf-8', newline='\n').write(s)
+
+apply(sys.argv[1], [
+    (
+        '        val text = summaryText() + lines.joinToString("\\n", postfix = if (lines.isEmpty()) "" else "\\n")\n',
+        '        val probe92 = runCatching { context.getSharedPreferences("watch_room_private", Context.MODE_PRIVATE).getString("probe92_log", "").orEmpty() }.getOrDefault("") // [63v19] 59v92 探针环形拼进导出，脱敏只记布尔/时长/版本\n'
+        '        val text = summaryText() + lines.joinToString("\\n", postfix = if (lines.isEmpty()) "" else "\\n") +\n'
+        '            "--- probe92 ---\\n" + probe92.ifEmpty { "无" } + "\\n"\n',
+        'export-probe92',
+    ),
+    (
+        '            val context = AppContextHolder.context()\n'
+        '            if (context != null) {\n',
+        '            val context = AppContextHolder.context()\n'
+        '            if (context != null) {\n'
+        '                runCatching { context.getSharedPreferences("watch_room_private", Context.MODE_PRIVATE).edit().remove("probe92_log").apply() } // [63v19] 清空诊断同步删探针环形，保真删口径\n',
+        'clear-probe92',
+    ),
+], lambda s: [
+    ('标记计数', s.count('[63v19]') == 2),
+    ('probe92_log读写各一', s.count('"probe92_log"') == 2),
+    ('导出段唯一', s.count('--- probe92 ---') == 1),
+    ('探针段在敏感扫描前', 0 < s.find('--- probe92 ---') < s.find('val banned')),
+    ('导出组装保留', s.count('summaryText() + lines.joinToString') == 1),
+    ('清空真删保留', 'logFile(context).delete()' in s and 'aggFile(context).delete()' in s),
+])
+
+print('[63v19] all checks ok')
+PY63V19
+
+info "63v19 done"

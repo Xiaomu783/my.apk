@@ -95,7 +95,7 @@ set -e
 # [debt-guard-59] 工程债批2终态总守卫三态：全命中跳过/零命中首跑/部分命中 exit 1 不落盘
 _debt_root="$(cd "$(dirname "$0")/../.." && pwd)"
 _debt_hit=0; _debt_total=3
-grep -qF -- '[59v91]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+grep -qF -- '[59v92]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF -- '[59v78]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF -- '[59v79]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 if [ "$_debt_hit" -eq "$_debt_total" ]; then echo "[debt-guard-59] 终态 token 全命中，已应用，跳过整脚本"; exit 0; fi
@@ -13422,3 +13422,53 @@ else:
         print("[59v91] patched " + path91)
     print("[59v91] OK")
 PYEOF91
+
+# === 59 v92 清码版本对齐补缺+绑定直达提示+只读双机探针 ===
+python3 - <<'PYEOF92'
+import os, sys
+PAIRS92 = {'avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt': [('        val cleared88 = maxOf(schedule.boundClearedAtMs, local88?.boundClearedAtMs ?: 0L)', '        val cleared88 = maxOf(schedule.boundClearedAtMs, local88?.boundClearedAtMs ?: 0L, AppContextHolder.context()?.let { prefs(it).getLong("bound_cleared88_" + schedule.id, 0L) } ?: 0L) // [59v92] effective 读点同查 prefs tombstone：约定已清掉后旧快照 schedule 对象带旧码也不复活'), ('        appointmentIsProposer71 = isProposer71\n        _state.update { it.copy(appointmentSchedule = schedule, appointmentIsProposer71 = isProposer71) }', '        appointmentIsProposer71 = isProposer71\n        val tomb92 = prefs(context).getLong("bound_cleared88_" + schedule.id, 0L) // [59v92] 冷启动读回同查清码版本\n        val loaded92 = if (schedule.boundRoomCode.isNotEmpty() && schedule.boundAtMs <= tomb92 && tomb92 > 0L) schedule.copy(boundRoomCode = "", boundClearedAtMs = maxOf(schedule.boundClearedAtMs, tomb92)) else schedule // [59v92] 落盘旧码版本不大于清码版本即清码不清版本，旧后端无 tombstone 不误清\n        _state.update { it.copy(appointmentSchedule = loaded92, appointmentIsProposer71 = isProposer71) }'), ('                if (appointment && json.has("scheduleBound")) { // [59v84] 绑定结果明说：成功被约人自动拿到新码，失败回落分享引导不假成功\n                    val bound84 = json.optBoolean("scheduleBound", false)\n                    Toast.makeText(appContext, if (bound84) "新房间码已同步给被约人" else "新房间码没同步成功，请点分享房间码给被约人", Toast.LENGTH_LONG).show()\n                }', '                if (appointment) { // [59v84][59v92] 绑定结果明说：true 已同步；false/回包缺字段（旧后端）/无绑定凭证一律明说请分享，不假成功不沉默\n                    val bound92 = json.has("scheduleBound") && json.optBoolean("scheduleBound", false)\n                    probe92(appContext, "bind-result", "httpMs=" + (System.currentTimeMillis() - createStart92) + " bound=" + bound92 + " field=" + json.has("scheduleBound") + " sent=" + (scheduleBind84 != null)) // [59v92] 只记布尔\n                    Toast.makeText(appContext, if (bound92) "新房间码已同步给被约人" else "新房间码没同步成功，请点分享房间码给被约人", Toast.LENGTH_LONG).show()\n                }'), ('        _state.update { it.copy(connecting = true, error = null, entryNotice74 = null, syncError = null, chatError = null) } // [59v74] 建房即清入口提示\n        scope.launch {', '        _state.update { it.copy(connecting = true, error = null, entryNotice74 = null, syncError = null, chatError = null) } // [59v74] 建房即清入口提示\n        val createStart92 = System.currentTimeMillis() // [59v92] 建房阶段耗时探针起点，只记时长\n        scope.launch {'), ('        prefs(context).edit().putString(KEY_APPOINTMENT, json.toString()).putLong("bound_cleared88_" + effective71.id, effective71.boundClearedAtMs).apply() // [59v88] tombstone 独立键，约定清掉后仍保留', '        prefs(context).edit().putString(KEY_APPOINTMENT, json.toString()).putLong("bound_cleared88_" + effective71.id, effective71.boundClearedAtMs).apply() // [59v88] tombstone 独立键，约定清掉后仍保留\n        probe92(context, "bind-state", "hasCode=" + effective71.boundRoomCode.isNotEmpty() + " boundAtMs=" + effective71.boundAtMs + " boundClearedAtMs=" + effective71.boundClearedAtMs) // [59v92] 只记布尔与版本，不记明文房码'), ('    fun enterPlaybackForSchedule(context: Context, schedule: WatchSchedule) { // [59v57] 到时间进房入口：已在房内直接进播放；未进房时发起人当场建约定房，被约人等房主分享房码\n        val appContext = context.applicationContext', '    fun enterPlaybackForSchedule(context: Context, schedule: WatchSchedule) { // [59v57] 到时间进房入口：已在房内直接进播放；未进房时发起人当场建约定房，被约人等房主分享房码\n        val appContext = context.applicationContext\n        probe92(appContext, "enter-schedule", "inRoom=" + _state.value.inRoom + " connecting=" + _state.value.connecting + " hasCode=" + effectiveBoundRoomCode(schedule).isNotEmpty() + " boundAtMs=" + schedule.boundAtMs + " boundClearedAtMs=" + schedule.boundClearedAtMs) // [59v92] 选剧/进房各阶段起点：是否在房/连接中/有无绑定码，只记布尔与版本'), ('    fun enterPlayback() {\n        val playback = _state.value.playback ?: return', '    fun enterPlayback() {\n        probe92(AppContextHolder.context(), "enter-playback", "hasPlayback=" + (_state.value.playback != null) + " inRoom=" + _state.value.inRoom + " owner=" + _state.value.isOwner) // [59v92] 半屏选剧阶段：无播放即卡在等选剧/解析，有播放走导航\n        val playback = _state.value.playback ?: return'), ('        send(JSONObject().put("type", "room.nudge").put("targetMemberId", targetMemberId).put("requestId", requestId))', '        probe92(AppContextHolder.context(), "nudge-send", "") // [59v92] 拍一拍发送时刻，ack 时算 RTT\n        send(JSONObject().put("type", "room.nudge").put("targetMemberId", targetMemberId).put("requestId", requestId))'), ('                if (pendingNudge != null && ackNudgeId.isNotEmpty()) {', '                if (pendingNudge != null) probe92(context, "nudge-ack", "rttMs=" + (System.currentTimeMillis() - pendingNudge.second)) // [59v92] 发送到 ack 往返\n                if (pendingNudge != null && ackNudgeId.isNotEmpty()) {'), ('        pendingNudgeRequests.remove(failedNudgeRequestId)?.let { sent -> _state.update { it.copy(pendingNudgeTargets70 = it.pendingNudgeTargets70 - sent.first) } } // [59v70]', '        pendingNudgeRequests.remove(failedNudgeRequestId)?.let { sent -> probe92(context, "nudge-error", "rttMs=" + (System.currentTimeMillis() - sent.second) + " code=" + code); _state.update { it.copy(pendingNudgeTargets70 = it.pendingNudgeTargets70 - sent.first) } } // [59v70][59v92] 被拒也记 RTT 与业务码'), ('                    if (isNudgeSuppressed()) { // [59v44][59v91] 勿扰只记红点，不震动、不进聊天', '                    probe92(context, "nudge-recv", "serverDeltaMs=" + (System.currentTimeMillis() - nudge.serverTimeMs) + " suppressed=" + isNudgeSuppressed()) // [59v92] 接收时刻与服务端时刻差（含双机时钟偏差参考）+勿扰是否压住震动\n                    if (isNudgeSuppressed()) { // [59v44][59v91] 勿扰只记红点，不震动、不进聊天'), ('    private fun diag82(context: Context, scheduleId: String, event82: String) { // [59v82] 提醒诊断落盘：排程/广播/兜底/通知/撤除各记时刻，区分没排被撤没触发被冻结', '    private fun probe92(context: Context?, event92: String, detail92: String) { // [59v92] 只读双机探针：prefs 环形落盘最近 60 行，只记事件/时长/布尔/版本，不记明文房码/凭证/token/完整 URL，失败静默不改任何时机\n        val ctx92 = context?.applicationContext ?: return\n        runCatching {\n            val old92 = prefs(ctx92).getString("probe92_log", "").orEmpty()\n            val line92 = "t=" + System.currentTimeMillis() + " " + event92 + if (detail92.isEmpty()) "" else " " + detail92\n            val kept92 = (old92.split("\\n").filter { it.isNotEmpty() } + line92).takeLast(60)\n            prefs(ctx92).edit().putString("probe92_log", kept92.joinToString("\\n")).apply()\n        }\n    }\n\n    fun probe92Log(context: Context): String = // [59v92] 探针导出读点，并入现有提醒诊断串，不新增 UI\n        prefs(context.applicationContext).getString("probe92_log", "").orEmpty()\n\n    private fun diag82(context: Context, scheduleId: String, event82: String) { // [59v82] 提醒诊断落盘：排程/广播/兜底/通知/撤除各记时刻，区分没排被撤没触发被冻结'), ('            "。广播兜底都无=没触发或被系统冻结；有通知无横幅=系统横幅被压。"', '            "。广播兜底都无=没触发或被系统冻结；有通知无横幅=系统横幅被压。" +\n            "\\n探针92：\\n" + probe92Log(context).ifEmpty { "无" } // [59v92] 拍一拍 RTT/进房阶段/绑定状态探针并入现有诊断导出')]}
+COUNTS92 = {'avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt': [('[59v92]', 16), ('probe92(', 9), ('fun probe92(', 1)]}
+ABSENT92 = {'avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt': []}
+def die92(m):
+    print("[59v92] ERROR " + m, file=sys.stderr); sys.exit(1)
+texts92 = {}
+for path92 in PAIRS92:
+    if not os.path.isfile(path92): die92("missing " + path92)
+    texts92[path92] = open(path92, encoding="utf-8").read()
+def verify92(all92):
+    for path92, counts92 in COUNTS92.items():
+        for tok92, want92 in counts92:
+            if all92[path92].count(tok92) != want92:
+                die92("计数不符 " + path92 + " " + tok92 + " 期望 %d 实际 %d,不落盘" % (want92, all92[path92].count(tok92)))
+    for path92, text92 in all92.items():
+        if path92.endswith(".kt"):
+            for a92, b92 in [("{","}"),("(",")"),("[","]")]:
+                if text92.count(a92) != text92.count(b92): die92("括号不平衡 " + path92 + " " + a92 + b92)
+            if any(line92.lstrip().startswith("#") for line92 in text92.splitlines()): die92("产物含 # 行 " + path92)
+            for line92 in text92.splitlines():
+                if "[59v92]" in line92 and "//" in line92:
+                    comment92 = line92.split("//",1)[1]
+                    for tag92 in ["[59v92]","[59v84]","[59v88]","[59v44]","[59v91]","[59v70]"]:
+                        comment92 = comment92.replace(tag92,"")
+                    if ")" in comment92 or "}" in comment92 or "]" in comment92:
+                        die92("行尾注释吞闭合符号: " + line92.strip()[:80])
+applied92 = [p92 for p92,t92 in texts92.items() if "[59v92]" in t92]
+if len(applied92) == len(texts92):
+    verify92(texts92)
+    print("[59v92] 已应用，跳过")
+elif applied92:
+    die92("部分应用态:仅 %s 带标记,不落盘" % applied92)
+else:
+    out92 = dict(texts92)
+    for path92, pairs92 in PAIRS92.items():
+        for old92, new92 in pairs92:
+            if out92[path92].count(old92) != 1:
+                die92("锚点计数不符 " + path92 + " 期望 1 实际 %d: %r" % (out92[path92].count(old92), old92[:80]))
+            out92[path92] = out92[path92].replace(old92, new92, 1)
+    verify92(out92)
+    for path92 in PAIRS92:
+        with open(path92, "w", encoding="utf-8", newline="\n") as f92:
+            f92.write(out92[path92])
+        print("[59v92] patched " + path92)
+    print("[59v92] OK")
+PYEOF92
