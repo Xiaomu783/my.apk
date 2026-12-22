@@ -94,9 +94,10 @@
 set -e
 # [debt-guard-59] 工程债批2终态总守卫三态：全命中跳过/零命中首跑/部分命中 exit 1 不落盘
 _debt_root="$(cd "$(dirname "$0")/../.." && pwd)"
-_debt_hit=0; _debt_total=4
+_debt_hit=0; _debt_total=5
 grep -qF -- '[59v92]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF -- '[59v93]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+grep -qF -- '[59v94]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF -- '[59v78]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF -- '[59v79]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 if [ "$_debt_hit" -eq "$_debt_total" ]; then echo "[debt-guard-59] 终态 token 全命中，已应用，跳过整脚本"; exit 0; fi
@@ -13514,3 +13515,44 @@ else:
         print("[59v93] patched " + path93)
     print("[59v93] OK")
 PYEOF93
+
+# === 59 v94 到点在原房无播放建约定房前置修复 ===
+python3 - <<'PYEOF94'
+import os, sys
+PAIRS94 = {'avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt': [('        if (_state.value.inRoom) {\n            if (_state.value.isOwner) {\n                val player = PlaybackService.peek()?.player()\n                if (player != null && lastPos > 0L) runCatching { player.seekTo(lastPos) }\n            }\n            enterPlayback()\n            return\n        }', '        if (_state.value.inRoom) { // [59v94] 在原房到点不再无条件进播放早退：无播放时建房路径原不可达、静默无反应\n            val now94 = System.currentTimeMillis() // [59v94]\n            val due94 = now94 >= schedule.scheduledAtMs - 30L * 60L * 1000L && now94 <= schedule.scheduledAtMs + 2L * 60L * 60L * 1000L // [59v94] 与后端绑定时间窗 -30m..+2h 同口径\n            val proposer94 = isAppointmentProposer71(schedule) // [59v94] 退房清 selfId 前先判角色\n            if (due94 && proposer94 && effectiveCode88 != _state.value.roomCode) { // [59v94] 到点发起人必须建约定房：先离原房再落到下方建房，绑定凭证已落盘不随退房清\n                if (!_state.value.connected) { // [59v94] 未连接不假退房：明说中文、回落分享/重试，不静默\n                    setError("当前未连接，暂时建不了约定房；请检查网络后重试，或先分享房间码给被约人")\n                    return\n                }\n                appointmentIsProposer71 = true // [59v94] 退房清 selfId 后下方角色判定仍认发起人\n                recordLastPosition() // [59v94] 约看从最后停播位置起播\n                if (!send(JSONObject().put("type", "room.leave"))) { // [59v94] leave 真发出才清本地，与 leaveRoom 同口径\n                    setError("离开原房间失败，暂时建不了约定房；请重试，或先分享房间码给被约人")\n                    return\n                }\n                clearLocalRoom(null, notice74 = "已离开原房间，正在建约定房") // [59v94] 只清房会话，已约与绑定凭证落盘保留\n            } else {\n                if (_state.value.isOwner) {\n                    val player = PlaybackService.peek()?.player()\n                    if (player != null && lastPos > 0L) runCatching { player.seekTo(lastPos) }\n                }\n                if (_state.value.playback == null) { // [59v94] 无播放不静默早退：按角色/到点显中文\n                    setError(when { // [59v94]\n                        proposer94 && !due94 -> "还没到约定时间，到点后再点进入播放建约定房"\n                        !proposer94 -> "还没拿到新房间码：等房主建好约定房后会自动同步，也可等房主分享房间码或邀请链接"\n                        else -> "当前房间还没有播放内容，请先选剧，或退出后点进入播放建约定房"\n                    })\n                } else {\n                    enterPlayback()\n                }\n                return\n            }\n        }')]}
+COUNTS94 = {'avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt': [('[59v94]', 12)]}
+def die94(m):
+    print("[59v94] ERROR " + m, file=sys.stderr); sys.exit(1)
+texts94 = {}
+for path94 in PAIRS94:
+    if not os.path.isfile(path94): die94("missing " + path94)
+    texts94[path94] = open(path94, encoding="utf-8").read()
+def verify94(all94):
+    for path94, counts94 in COUNTS94.items():
+        for tok94, want94 in counts94:
+            if all94[path94].count(tok94) != want94: die94("计数不符 " + tok94 + " 期望 %d 实际 %d,不落盘" % (want94, all94[path94].count(tok94)))
+    for path94, text94 in all94.items():
+        for a94, b94 in [("{","}"),("(",")"),("[","]")]:
+            if text94.count(a94) != text94.count(b94): die94("括号不平衡 " + a94 + b94)
+        if any(l94.lstrip().startswith("#") for l94 in text94.splitlines()): die94("产物含 # 行")
+        for l94 in text94.splitlines():
+            if "[59v94]" in l94 and "//" in l94:
+                c94 = l94.split("//",1)[1].replace("[59v94]","")
+                if ")" in c94 or "}" in c94 or "]" in c94: die94("行尾注释吞闭合: " + l94.strip()[:80])
+applied94 = [p94 for p94,t94 in texts94.items() if "[59v94]" in t94]
+if len(applied94) == len(texts94):
+    verify94(texts94); print("[59v94] 已应用，跳过")
+elif applied94:
+    die94("部分应用态,不落盘")
+else:
+    out94 = dict(texts94)
+    for path94, pairs94 in PAIRS94.items():
+        for old94, new94 in pairs94:
+            if out94[path94].count(old94) != 1: die94("锚点计数不符 期望1实际%d: %r" % (out94[path94].count(old94), old94[:80]))
+            out94[path94] = out94[path94].replace(old94, new94, 1)
+    verify94(out94)
+    for path94 in PAIRS94:
+        with open(path94, "w", encoding="utf-8", newline="\n") as f94: f94.write(out94[path94])
+        print("[59v94] patched " + path94)
+    print("[59v94] OK")
+PYEOF94
