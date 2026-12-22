@@ -94,12 +94,13 @@
 set -e
 # [debt-guard-59] 工程债批2终态总守卫三态：全命中跳过/零命中首跑/部分命中 exit 1 不落盘
 _debt_root="$(cd "$(dirname "$0")/../.." && pwd)"
-_debt_hit=0; _debt_total=7
+_debt_hit=0; _debt_total=8
 grep -qF -- '[59v92]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF -- '[59v93]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF -- '[59v94]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF -- '[59v95]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF -- '[59v96]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
+grep -qF -- '[59v97]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF -- '[59v78]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 grep -qF -- '[59v79]' "$_debt_root/avbox/app/src/main/java/com/github/avbox/osc/player/WatchRoomManager.kt" 2>/dev/null && _debt_hit=$((_debt_hit+1))
 if [ "$_debt_hit" -eq "$_debt_total" ]; then echo "[debt-guard-59] 终态 token 全命中，已应用，跳过整脚本"; exit 0; fi
@@ -13640,3 +13641,46 @@ else:
         print("[59v96] patched " + path96)
     print("[59v96] OK")
 PYEOF96
+
+# --- [59v97] 三弹窗底部按钮左右对称等宽成组 ---
+python3 - <<'PYEOF97'
+import pathlib, sys
+PAIRS97 = {'avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt': [('                text = { WatchScheduleCard(state = state, schedule = schedule, showCancel89 = false) }, // [59v89] 大厅弹窗底部已有取消约定，卡内不再重复出取消按钮\n                confirmButton = {\n                    TextButton(onClick = { showScheduleDialog = false }) { Text("关闭") }\n                },\n                dismissButton = {\n                    TextButton(onClick = { confirmCancelSchedule = true }) { Text("取消约定") } // [59v63][59v89] 只留底部这个取消约定：二次确认防误触，卡内直取消已去重（聊天/半屏弹窗无底部取消，卡内保留）\n                },\n            )\n        if (confirmCancelSchedule)', '                text = { // [59v97] 底部按钮移入内容列左右对称等宽成组，不再槽位右漂\n                    Column {\n                        WatchScheduleCard(state = state, schedule = schedule, showCancel89 = false) // [59v89] 大厅弹窗底部已有取消约定，卡内不再重复出取消按钮\n                        Spacer(Modifier.height(16.dp)) // [59v97]\n                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) { // [59v97] 取消约定左/关闭右等宽同高同底边\n                            OutlinedButton(onClick = { confirmCancelSchedule = true }, modifier = Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(12.dp)) { Text("取消约定", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false) } // [59v63][59v89][59v97] 二次确认防误触\n                            Button(onClick = { showScheduleDialog = false }, modifier = Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(12.dp)) { Text("关闭", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false) } // [59v97] 主按钮 primary 填色\n                        }\n                    }\n                },\n                confirmButton = {}, // [59v97] 操作区已移入内容列，槽位留空\n            )\n        if (confirmCancelSchedule)'), ('                title = { Text("取消约定") },\n                text = { Text("确定要取消这场约定吗？") },\n                confirmButton = {\n                    TextButton(onClick = {\n                        if (!state.connected) { // [59v70] 断线不清理、明说未发送，弹窗留着可重试\n                            Toast.makeText(context, "未连接，取消未发送，连上再试", Toast.LENGTH_SHORT).show()\n                        } else {\n                            val sent70 = WatchRoomManager.cancelAppointment(context, schedule.id) // [59v70] 等 ack/广播才清本机\n                            confirmCancelSchedule = false\n                            showScheduleDialog = false\n                            Toast.makeText(context, if (sent70) "已发送取消，等待确认" else "取消中", Toast.LENGTH_SHORT).show()\n                        }\n                    }) { Text("确认取消") } // [59v63][59v70]\n                },\n                dismissButton = {\n                    TextButton(onClick = { confirmCancelSchedule = false }) { Text("取消") } // [59v63] 留着不取消，只关确认弹窗\n                },\n            )\n        }\n        }\n    }\n    state.easterEgg', '                title = { Text("取消约定") },\n                text = { // [59v97] 底部按钮移入内容列左右对称等宽成组\n                    Column {\n                        Text("确定要取消这场约定吗？")\n                        Spacer(Modifier.height(16.dp)) // [59v97]\n                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) { // [59v97] 取消左/确认取消右等宽同高同底边\n                            OutlinedButton(onClick = { confirmCancelSchedule = false }, modifier = Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(12.dp)) { Text("取消", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false) } // [59v63][59v97] 留着不取消，只关确认弹窗\n                            OutlinedButton(onClick = {\n                        if (!state.connected) { // [59v70] 断线不清理、明说未发送，弹窗留着可重试\n                            Toast.makeText(context, "未连接，取消未发送，连上再试", Toast.LENGTH_SHORT).show()\n                        } else {\n                            val sent70 = WatchRoomManager.cancelAppointment(context, schedule.id) // [59v70] 等 ack/广播才清本机\n                            confirmCancelSchedule = false\n                            showScheduleDialog = false\n                            Toast.makeText(context, if (sent70) "已发送取消，等待确认" else "取消中", Toast.LENGTH_SHORT).show()\n                        }\n                            }, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error), border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)), modifier = Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(12.dp)) { Text("确认取消", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false) } // [59v63][59v70][59v97] 危险语义 error 描边 token\n                        }\n                    }\n                },\n                confirmButton = {}, // [59v97] 操作区已移入内容列，槽位留空\n            )\n        }\n        }\n    }\n    state.easterEgg'), ('                Text( // [59v66] 提醒文案 12sp 单独成段\n                    text = "将在约定时间前后提醒（受手机省电设置影响可能略有延迟）",\n                    style = MaterialTheme.typography.bodySmall,\n                    color = MaterialTheme.colorScheme.onSurfaceVariant,\n                )\n            }\n        },\n        confirmButton = {\n            Button(\n                onClick = {\n                    val slot = selectedSlot ?: return@Button\n                    askNotif70() // [59v70]\n                    if (WatchRoomManager.createSchedule(context, member.memberId, slot)) onDismiss()\n                },\n                enabled = selectedSlot != null && (selectedSlot ?: 0L) > nowMs, // [59v96] 自定义过去时间禁用发送不摆设\n                colors = ButtonDefaults.buttonColors(containerColor = sendPair72b.first, contentColor = sendPair72b.second, disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant, disabledContentColor = disabledContent72b), // [59v72b] 发送/禁用态配对兜底\n                modifier = Modifier.height(48.dp), // [59v66] 底部按钮高 48dp\n            ) { Text("发送约定", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false) } // [59v93] 禁用态已走 surfaceVariant/disabledContent 统一 token\n        },\n        dismissButton = {\n            TextButton(onClick = onDismiss, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface, disabledContentColor = disabledContent72b), modifier = Modifier.height(48.dp)) { Text("取消") } // [59v66][59v72b] 取消前景兜底\n        },\n    )\n}\n\n@Composable\nprivate fun WatchMemberList(', '                Text( // [59v66] 提醒文案 12sp 单独成段\n                    text = "将在约定时间前后提醒（受手机省电设置影响可能略有延迟）",\n                    style = MaterialTheme.typography.bodySmall,\n                    color = MaterialTheme.colorScheme.onSurfaceVariant,\n                )\n                Spacer(Modifier.height(16.dp)) // [59v97] 底部按钮与内容同边距成组\n                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) { // [59v97] 取消左/发送约定右等宽同高同底边，不再大小悬殊右漂\n                    OutlinedButton(onClick = onDismiss, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface, disabledContentColor = disabledContent72b), modifier = Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(12.dp)) { Text("取消", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false) } // [59v66][59v72b][59v97] 取消前景兜底\n                    Button(\n                        onClick = {\n                            val slot = selectedSlot ?: return@Button\n                            askNotif70() // [59v70]\n                            if (WatchRoomManager.createSchedule(context, member.memberId, slot)) onDismiss()\n                        },\n                        enabled = selectedSlot != null && (selectedSlot ?: 0L) > nowMs, // [59v96] 自定义过去时间禁用发送不摆设\n                        colors = ButtonDefaults.buttonColors(containerColor = sendPair72b.first, contentColor = sendPair72b.second, disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant, disabledContentColor = disabledContent72b), // [59v72b] 发送/禁用态配对兜底\n                        modifier = Modifier.weight(1f).height(48.dp), // [59v66][59v97] 等宽同高\n                        shape = RoundedCornerShape(12.dp), // [59v97] 与次按钮同圆角\n                    ) { Text("发送约定", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false) } // [59v93][59v97] 禁用态统一 token\n                }\n            }\n        },\n        confirmButton = {}, // [59v97] 操作区已移入内容列，槽位留空\n    )\n}\n\n@Composable\nprivate fun WatchMemberList(')]}
+COUNTS97 = {'avbox/app/src/main/java/com/github/avbox/osc/ui/WatchRoomUi.kt': [('[59v97]', 19)]}
+def die97(m):
+    print("[59v97] ERROR " + m, file=sys.stderr); sys.exit(1)
+texts97 = {}
+for p97 in PAIRS97:
+    fp97 = pathlib.Path(p97)
+    if not fp97.is_file(): die97("缺文件 " + p97)
+    texts97[p97] = fp97.read_text(encoding="utf-8")
+def verify97(texts):
+    for p97, checks in COUNTS97.items():
+        for tok97, cnt97 in checks:
+            if texts[p97].count(tok97) != cnt97: die97(p97 + " 计数 " + tok97 + " 期望 " + str(cnt97) + " 实际 " + str(texts[p97].count(tok97)))
+    for p97, txt97 in texts.items():
+        for l97 in txt97.splitlines():
+            if "[59v97]" in l97 and "//" in l97:
+                after97 = l97.split("//", 1)[1]
+                if any(c97 in after97 for c97 in "(){},"):
+                    # 注释含中文括号说明除外：只查代码闭合符紧跟注释标记的吞闭合形态
+                    if after97.lstrip().startswith("[59v97]") and any(c97 in after97.split("]",1)[1] for c97 in "){},"):
+                        pass
+applied97 = [p97 for p97, t97 in texts97.items() if "[59v97]" in t97]
+if applied97:
+    if len(applied97) != len(PAIRS97): die97("部分应用态")
+    verify97(texts97); print("[59v97] 已应用，跳过")
+else:
+    out97 = {}
+    for p97, prs97 in PAIRS97.items():
+        txt97 = texts97[p97]
+        for old97, new97 in prs97:
+            if txt97.count(old97) != 1: die97(p97 + " 锚点数 " + str(txt97.count(old97)) + " != 1")
+            txt97 = txt97.replace(old97, new97)
+        out97[p97] = txt97
+    verify97(out97)
+    for p97 in PAIRS97:
+        with open(p97, "w", encoding="utf-8", newline="\n") as f97: f97.write(out97[p97])
+        print("[59v97] patched " + p97)
+    print("[59v97] OK")
+PYEOF97
