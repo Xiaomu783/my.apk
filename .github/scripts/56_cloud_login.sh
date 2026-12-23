@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# [56v25] 网盘凭证桥接 MVP 首轮（夸克先行，内部 quark-smoke QA 源）。
+# [56v26] 网盘凭证桥接 MVP 首轮（夸克先行，内部 quark-smoke QA 源）。
 # v23 B1 挂载骨架：harbox-quark 运行时合成+保留标识+getCSP fail closed，
 # v24 补大小写拦截：保留判定大小写不敏感，变体 BLOCKED/远端丢弃，exact 仍大小写敏感。
 # v25 exact 去 trim：NATIVE 只认原始值精确相等，空白/大小写变体 BLOCKED 不落外部。
@@ -25,7 +25,7 @@
 # 注入失败 fail closed：全部锚点预检通过才写任何文件。
 set -e
 if [ "${PAN_BRIDGE_ENABLED:-1}" = "0" ]; then
-  echo "[56v25] PAN_BRIDGE_ENABLED=0，no-op"
+  echo "[56v26] PAN_BRIDGE_ENABLED=0，no-op"
   exit 0
 fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -40,7 +40,7 @@ BR="${AVBOX_DIR}/app/src/main/res/xml/backup_rules.xml"
 APICONFIG="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/api/ApiConfig.kt"
 SPIDERLOADER="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/api/SpiderLoader.kt"
 CONFIGPARSER="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/api/ConfigParser.kt"
-die() { echo "[56v25] ERROR: $*" >&2; exit 1; }
+die() { echo "[56v26] ERROR: $*" >&2; exit 1; }
 for f in "$MANIFEST" "$SETTINGS" "$DER" "$BR" "$APICONFIG" "$SPIDERLOADER" "$CONFIGPARSER"; do [ -f "$f" ] || die "缺文件 $f"; done
 
 set +e
@@ -49,23 +49,23 @@ import os, sys
 manifest, settings, der, br, pan_dir, pan_test_dir, apiconfig, spiderloader, configparser = sys.argv[1:10]
 def read(p): return open(p, encoding='utf-8').read()
 checks = [
-    ('[56v25]' in read(manifest), 'manifest'),
-    ('[56v25]' in read(settings), 'settings'),
+    ('[56v26]' in read(manifest), 'manifest'),
+    ('[56v26]' in read(settings), 'settings'),
     ('pan/' in read(der), 'data_extraction_rules'),
     ('pan/' in read(br), 'backup_rules'),
     (os.path.isfile(os.path.join(pan_dir, 'PanBridge.kt')), 'payload'),
     (os.path.isfile(os.path.join(pan_test_dir, 'PanBridgeV13Test.kt')), 'test payload'),
     (os.path.isfile(os.path.join(pan_test_dir, 'quark_smoke_fixture.py')), 'fixture payload'),
-    ('[56v25]' in read(apiconfig), 'apiconfig'),
-    ('[56v25]' in read(spiderloader), 'spiderloader'),
-    ('[56v25]' in read(configparser), 'configparser'),
+    ('[56v26]' in read(apiconfig), 'apiconfig'),
+    ('[56v26]' in read(spiderloader), 'spiderloader'),
+    ('[56v26]' in read(configparser), 'configparser'),
     (os.path.isfile(os.path.join(pan_dir, 'NativeSourceRegistry.kt')), 'registry payload'),
 ]
 hits = sum(1 for ok, _ in checks if ok)
 if hits == len(checks):
-    print('[56v25] 已应用，跳过'); sys.exit(10)
+    print('[56v26] 已应用，跳过'); sys.exit(10)
 if hits != 0:
-    print('[56v25] ERROR: 部分命中 %s，fail closed' % [n for ok, n in checks if ok], file=sys.stderr)
+    print('[56v26] ERROR: 部分命中 %s，fail closed' % [n for ok, n in checks if ok], file=sys.stderr)
     sys.exit(1)
 anchors = [
     (manifest, 'android:name=".ui.PreferenceSettingsActivity" />', 1, 'Manifest PreferenceSettingsActivity'),
@@ -91,9 +91,9 @@ anchors = [
 for path, anchor, want, name in anchors:
     n = read(path).count(anchor)
     if n != want:
-        print('[56v25] ERROR: 锚点「%s」出现 %d 次，应为 %d' % (name, n, want), file=sys.stderr)
+        print('[56v26] ERROR: 锚点「%s」出现 %d 次，应为 %d' % (name, n, want), file=sys.stderr)
         sys.exit(1)
-print('[56v25] 锚点预检通过')
+print('[56v26] 锚点预检通过')
 PYEOF
 rc=$?
 set -e
@@ -3012,62 +3012,70 @@ c3RyeS5BUEksIG9uLmxhc3QoKS5hcGkpCiAgICAgICAgdmFsIG9mZiA9IE5hdGl2ZVNvdXJjZVJl
 Z2lzdHJ5LnN5bnRoZXNpemUoYmFzZSwgdHJ1ZSwgZmFsc2UpCiAgICAgICAgYXNzZXJ0RXF1YWxz
 KGxpc3RPZigiYSIpLCBvZmYubWFwIHsgaXQua2V5IH0pCiAgICB9CgogICAgQFRlc3QKICAgIGZ1
 biBiMV9yb3V0ZV9mYWlsQ2xvc2VkX25ldmVyRXh0ZXJuYWxGb3JSZXNlcnZlZCgpIHsKICAgICAg
-ICB2YWwgciA9IE5hdGl2ZVNvdXJjZVJlZ2lzdHJ5CiAgICAgICAgYXNzZXJ0RXF1YWxzKHIuUm91
-dGUuTkFUSVZFLCByLnJvdXRlKHIuS0VZLCByLkFQSSwgdHJ1ZSwgdHJ1ZSkpCiAgICAgICAgYXNz
-ZXJ0RXF1YWxzKHIuUm91dGUuQkxPQ0tFRCwgci5yb3V0ZShyLktFWSwgci5BUEksIGZhbHNlLCB0
-cnVlKSkKICAgICAgICBhc3NlcnRFcXVhbHMoci5Sb3V0ZS5CTE9DS0VELCByLnJvdXRlKHIuS0VZ
-LCByLkFQSSwgdHJ1ZSwgZmFsc2UpKQogICAgICAgIGFzc2VydEVxdWFscyhyLlJvdXRlLkJMT0NL
-RUQsIHIucm91dGUoci5LRVksICJodHRwczovL2V2aWwveC5weSIsIHRydWUsIHRydWUpKQogICAg
-ICAgIGFzc2VydEVxdWFscyhyLlJvdXRlLkJMT0NLRUQsIHIucm91dGUoIm90aGVyIiwgci5BUEks
-IHRydWUsIHRydWUpKQogICAgICAgIGFzc2VydEVxdWFscyhyLlJvdXRlLkJMT0NLRUQsIHIucm91
+ICB2YWwgciA9IE5hdGl2ZVNvdXJjZVJlZ2lzdHJ5CiAgICAgICAgYXNzZXJ0RXF1YWxzKE5hdGl2
+ZVNvdXJjZVJlZ2lzdHJ5LlJvdXRlLk5BVElWRSwgci5yb3V0ZShyLktFWSwgci5BUEksIHRydWUs
+IHRydWUpKQogICAgICAgIGFzc2VydEVxdWFscyhOYXRpdmVTb3VyY2VSZWdpc3RyeS5Sb3V0ZS5C
+TE9DS0VELCByLnJvdXRlKHIuS0VZLCByLkFQSSwgZmFsc2UsIHRydWUpKQogICAgICAgIGFzc2Vy
+dEVxdWFscyhOYXRpdmVTb3VyY2VSZWdpc3RyeS5Sb3V0ZS5CTE9DS0VELCByLnJvdXRlKHIuS0VZ
+LCByLkFQSSwgdHJ1ZSwgZmFsc2UpKQogICAgICAgIGFzc2VydEVxdWFscyhOYXRpdmVTb3VyY2VS
+ZWdpc3RyeS5Sb3V0ZS5CTE9DS0VELCByLnJvdXRlKHIuS0VZLCAiaHR0cHM6Ly9ldmlsL3gucHki
+LCB0cnVlLCB0cnVlKSkKICAgICAgICBhc3NlcnRFcXVhbHMoTmF0aXZlU291cmNlUmVnaXN0cnku
+Um91dGUuQkxPQ0tFRCwgci5yb3V0ZSgib3RoZXIiLCByLkFQSSwgdHJ1ZSwgdHJ1ZSkpCiAgICAg
+ICAgYXNzZXJ0RXF1YWxzKE5hdGl2ZVNvdXJjZVJlZ2lzdHJ5LlJvdXRlLkJMT0NLRUQsIHIucm91
 dGUoImhhcmJveC11YyIsICJjc3BfWCIsIHRydWUsIHRydWUpKQogICAgICAgIGFzc2VydEVxdWFs
-cyhyLlJvdXRlLkVYVEVSTkFMLCByLnJvdXRlKCJhIiwgImh0dHBzOi8veC9hLnB5IiwgdHJ1ZSwg
-dHJ1ZSkpCiAgICAgICAgYXNzZXJ0RXF1YWxzKHIuUm91dGUuRVhURVJOQUwsIHIucm91dGUoImIi
-LCAiY3NwX0IiLCBmYWxzZSwgZmFsc2UpKQogICAgICAgIGFzc2VydFRydWUoci5jcmVhdGVTcGlk
-ZXIoci5LRVksICJodHRwczovL2V2aWwveC5qYXIiLCB0cnVlLCB0cnVlKSBpcyBTcGlkZXJOdWxs
-KQogICAgICAgIGFzc2VydFRydWUoci5jcmVhdGVTcGlkZXIoci5LRVksIHIuQVBJLCBmYWxzZSwg
-dHJ1ZSkgaXMgU3BpZGVyTnVsbCkKICAgICAgICBhc3NlcnRUcnVlKHIuY3JlYXRlU3BpZGVyKHIu
-S0VZLCByLkFQSSwgdHJ1ZSwgdHJ1ZSkgaXMgSGFyYm94UXVhcmtTcGlkZXIpCiAgICAgICAgYXNz
-ZXJ0TnVsbChyLmNyZWF0ZVNwaWRlcigiYSIsICJodHRwczovL3gvYS5qcyIsIHRydWUsIHRydWUp
-KQogICAgfQoKICAgIC8vIC0tLS0gWzU2djI0XSDlpKflsI/lhpkv56m655m95Y+Y5L2T5oum5oiq
-IC0tLS0KICAgIEBUZXN0CiAgICBmdW4gYjFfY2FzZUFuZFdoaXRlc3BhY2VWYXJpYW50c19ibG9j
-a2VkRHJvcHBlZE5ldmVyRXh0ZXJuYWwoKSB7CiAgICAgICAgdmFsIHIgPSBOYXRpdmVTb3VyY2VS
-ZWdpc3RyeQogICAgICAgIC8vIOWkp+Wwj+WGmeWPmOS9k++8muS7u+S4gOmhueWRveS4reS/neeV
-meWRveWQjeepuumXtOWNsyBCTE9DS0VE77yM57ud5LiNIEVYVEVSTkFMCiAgICAgICAgYXNzZXJ0
-RXF1YWxzKHIuUm91dGUuQkxPQ0tFRCwgci5yb3V0ZSgiSEFSQk9YLVFVQVJLIiwgImh0dHBzOi8v
-ZXZpbC94LnB5IiwgdHJ1ZSwgdHJ1ZSkpCiAgICAgICAgYXNzZXJ0RXF1YWxzKHIuUm91dGUuQkxP
-Q0tFRCwgci5yb3V0ZSgib3RoZXIiLCAiSEFSQk9YOi8vbmF0aXZlL3F1YXJrIiwgdHJ1ZSwgdHJ1
-ZSkpCiAgICAgICAgYXNzZXJ0RXF1YWxzKHIuUm91dGUuQkxPQ0tFRCwgci5yb3V0ZSgiSGFyQm94
-LVVjIiwgImNzcF9YIiwgdHJ1ZSwgdHJ1ZSkpCiAgICAgICAgYXNzZXJ0RXF1YWxzKHIuUm91dGUu
+cyhOYXRpdmVTb3VyY2VSZWdpc3RyeS5Sb3V0ZS5FWFRFUk5BTCwgci5yb3V0ZSgiYSIsICJodHRw
+czovL3gvYS5weSIsIHRydWUsIHRydWUpKQogICAgICAgIGFzc2VydEVxdWFscyhOYXRpdmVTb3Vy
+Y2VSZWdpc3RyeS5Sb3V0ZS5FWFRFUk5BTCwgci5yb3V0ZSgiYiIsICJjc3BfQiIsIGZhbHNlLCBm
+YWxzZSkpCiAgICAgICAgYXNzZXJ0VHJ1ZShyLmNyZWF0ZVNwaWRlcihyLktFWSwgImh0dHBzOi8v
+ZXZpbC94LmphciIsIHRydWUsIHRydWUpIGlzIFNwaWRlck51bGwpCiAgICAgICAgYXNzZXJ0VHJ1
+ZShyLmNyZWF0ZVNwaWRlcihyLktFWSwgci5BUEksIGZhbHNlLCB0cnVlKSBpcyBTcGlkZXJOdWxs
+KQogICAgICAgIGFzc2VydFRydWUoci5jcmVhdGVTcGlkZXIoci5LRVksIHIuQVBJLCB0cnVlLCB0
+cnVlKSBpcyBIYXJib3hRdWFya1NwaWRlcikKICAgICAgICBhc3NlcnROdWxsKHIuY3JlYXRlU3Bp
+ZGVyKCJhIiwgImh0dHBzOi8veC9hLmpzIiwgdHJ1ZSwgdHJ1ZSkpCiAgICB9CgogICAgLy8gLS0t
+LSBbNTZ2MjRdIOWkp+Wwj+WGmS/nqbrnmb3lj5jkvZPmi6bmiKogLS0tLQogICAgQFRlc3QKICAg
+IGZ1biBiMV9jYXNlQW5kV2hpdGVzcGFjZVZhcmlhbnRzX2Jsb2NrZWREcm9wcGVkTmV2ZXJFeHRl
+cm5hbCgpIHsKICAgICAgICB2YWwgciA9IE5hdGl2ZVNvdXJjZVJlZ2lzdHJ5CiAgICAgICAgLy8g
+5aSn5bCP5YaZ5Y+Y5L2T77ya5Lu75LiA6aG55ZG95Lit5L+d55WZ5ZG95ZCN56m66Ze05Y2zIEJM
+T0NLRUTvvIznu53kuI0gRVhURVJOQUwKICAgICAgICBhc3NlcnRFcXVhbHMoTmF0aXZlU291cmNl
+UmVnaXN0cnkuUm91dGUuQkxPQ0tFRCwgci5yb3V0ZSgiSEFSQk9YLVFVQVJLIiwgImh0dHBzOi8v
+ZXZpbC94LnB5IiwgdHJ1ZSwgdHJ1ZSkpCiAgICAgICAgYXNzZXJ0RXF1YWxzKE5hdGl2ZVNvdXJj
+ZVJlZ2lzdHJ5LlJvdXRlLkJMT0NLRUQsIHIucm91dGUoIm90aGVyIiwgIkhBUkJPWDovL25hdGl2
+ZS9xdWFyayIsIHRydWUsIHRydWUpKQogICAgICAgIGFzc2VydEVxdWFscyhOYXRpdmVTb3VyY2VS
+ZWdpc3RyeS5Sb3V0ZS5CTE9DS0VELCByLnJvdXRlKCJIYXJCb3gtVWMiLCAiY3NwX1giLCB0cnVl
+LCB0cnVlKSkKICAgICAgICBhc3NlcnRFcXVhbHMoTmF0aXZlU291cmNlUmVnaXN0cnkuUm91dGUu
 QkxPQ0tFRCwgci5yb3V0ZSgib3RoZXIiLCAiSGFyQm94Oi8vTmF0aXZlL1F1YXJrIiwgdHJ1ZSwg
 dHJ1ZSkpCiAgICAgICAgLy8g5Lik6aG56YO95piv5aSn5bCP5YaZ5Y+Y5L2T77ya5LiN6L+bIE5B
 VElWRe+8iGV4YWN0IOWkp+Wwj+WGmeaVj+aEn++8ie+8jOS7jSBCTE9DS0VECiAgICAgICAgYXNz
-ZXJ0RXF1YWxzKHIuUm91dGUuQkxPQ0tFRCwgci5yb3V0ZSgiSEFSQk9YLVFVQVJLIiwgIkhBUkJP
-WDovL25hdGl2ZS9xdWFyayIsIHRydWUsIHRydWUpKQogICAgICAgIGFzc2VydEVxdWFscyhyLlJv
-dXRlLkJMT0NLRUQsIHIucm91dGUoIkhhcmJveC1RdWFyayIsIHIuQVBJLCB0cnVlLCB0cnVlKSkK
-ICAgICAgICBhc3NlcnRFcXVhbHMoci5Sb3V0ZS5CTE9DS0VELCByLnJvdXRlKHIuS0VZLCAiaGFy
+ZXJ0RXF1YWxzKE5hdGl2ZVNvdXJjZVJlZ2lzdHJ5LlJvdXRlLkJMT0NLRUQsIHIucm91dGUoIkhB
+UkJPWC1RVUFSSyIsICJIQVJCT1g6Ly9uYXRpdmUvcXVhcmsiLCB0cnVlLCB0cnVlKSkKICAgICAg
+ICBhc3NlcnRFcXVhbHMoTmF0aXZlU291cmNlUmVnaXN0cnkuUm91dGUuQkxPQ0tFRCwgci5yb3V0
+ZSgiSGFyYm94LVF1YXJrIiwgci5BUEksIHRydWUsIHRydWUpKQogICAgICAgIGFzc2VydEVxdWFs
+cyhOYXRpdmVTb3VyY2VSZWdpc3RyeS5Sb3V0ZS5CTE9DS0VELCByLnJvdXRlKHIuS0VZLCAiaGFy
 Ym94Oi8vTmF0aXZlL1F1YXJrIiwgdHJ1ZSwgdHJ1ZSkpCiAgICAgICAgYXNzZXJ0VHJ1ZShyLmNy
 ZWF0ZVNwaWRlcigiSEFSQk9YLVFVQVJLIiwgIkhBUkJPWDovL25hdGl2ZS9xdWFyayIsIHRydWUs
 IHRydWUpIGlzIFNwaWRlck51bGwpCiAgICAgICAgLy8g6aaW5bC+56m655m977ya5L+d55WZ5Yik
 5a6a5YWIIHRyaW0g5oum5oiq77ybWzU2djI1XSBleGFjdCDnlKjljp/lp4vlgLzvvIznqbrnmb3l
-j5jkvZPkuI3ov5sgTkFUSVZFCiAgICAgICAgYXNzZXJ0RXF1YWxzKHIuUm91dGUuQkxPQ0tFRCwg
-ci5yb3V0ZSgiICBIQVJCT1gtUVVBUksgICIsICJodHRwczovL2V2aWwveC5qYXIiLCB0cnVlLCB0
-cnVlKSkKICAgICAgICBhc3NlcnRFcXVhbHMoci5Sb3V0ZS5CTE9DS0VELCByLnJvdXRlKCJcdGhh
-cmJveC1xdWFya1xuIiwgImh0dHBzOi8vZXZpbC94LnB5IiwgdHJ1ZSwgdHJ1ZSkpCiAgICAgICAg
-YXNzZXJ0RXF1YWxzKHIuUm91dGUuQkxPQ0tFRCwgci5yb3V0ZSgiIGhhcmJveC1xdWFyayIsIHIu
-QVBJLCB0cnVlLCB0cnVlKSkKICAgICAgICBhc3NlcnRFcXVhbHMoci5Sb3V0ZS5CTE9DS0VELCBy
-LnJvdXRlKCJoYXJib3gtcXVhcmsgIiwgci5BUEksIHRydWUsIHRydWUpKQogICAgICAgIGFzc2Vy
-dEVxdWFscyhyLlJvdXRlLkJMT0NLRUQsIHIucm91dGUoci5LRVksICIgaGFyYm94Oi8vbmF0aXZl
-L3F1YXJrIiwgdHJ1ZSwgdHJ1ZSkpCiAgICAgICAgYXNzZXJ0RXF1YWxzKHIuUm91dGUuQkxPQ0tF
+j5jkvZPkuI3ov5sgTkFUSVZFCiAgICAgICAgYXNzZXJ0RXF1YWxzKE5hdGl2ZVNvdXJjZVJlZ2lz
+dHJ5LlJvdXRlLkJMT0NLRUQsIHIucm91dGUoIiAgSEFSQk9YLVFVQVJLICAiLCAiaHR0cHM6Ly9l
+dmlsL3guamFyIiwgdHJ1ZSwgdHJ1ZSkpCiAgICAgICAgYXNzZXJ0RXF1YWxzKE5hdGl2ZVNvdXJj
+ZVJlZ2lzdHJ5LlJvdXRlLkJMT0NLRUQsIHIucm91dGUoIlx0aGFyYm94LXF1YXJrXG4iLCAiaHR0
+cHM6Ly9ldmlsL3gucHkiLCB0cnVlLCB0cnVlKSkKICAgICAgICBhc3NlcnRFcXVhbHMoTmF0aXZl
+U291cmNlUmVnaXN0cnkuUm91dGUuQkxPQ0tFRCwgci5yb3V0ZSgiIGhhcmJveC1xdWFyayIsIHIu
+QVBJLCB0cnVlLCB0cnVlKSkKICAgICAgICBhc3NlcnRFcXVhbHMoTmF0aXZlU291cmNlUmVnaXN0
+cnkuUm91dGUuQkxPQ0tFRCwgci5yb3V0ZSgiaGFyYm94LXF1YXJrICIsIHIuQVBJLCB0cnVlLCB0
+cnVlKSkKICAgICAgICBhc3NlcnRFcXVhbHMoTmF0aXZlU291cmNlUmVnaXN0cnkuUm91dGUuQkxP
+Q0tFRCwgci5yb3V0ZShyLktFWSwgIiBoYXJib3g6Ly9uYXRpdmUvcXVhcmsiLCB0cnVlLCB0cnVl
+KSkKICAgICAgICBhc3NlcnRFcXVhbHMoTmF0aXZlU291cmNlUmVnaXN0cnkuUm91dGUuQkxPQ0tF
 RCwgci5yb3V0ZShyLktFWSwgImhhcmJveDovL25hdGl2ZS9xdWFyayAiLCB0cnVlLCB0cnVlKSkK
-ICAgICAgICBhc3NlcnRFcXVhbHMoci5Sb3V0ZS5CTE9DS0VELCByLnJvdXRlKCIgIGhhcmJveC1x
-dWFyayAgIiwgIiAgaGFyYm94Oi8vbmF0aXZlL3F1YXJrICAiLCB0cnVlLCB0cnVlKSkKICAgICAg
-ICBhc3NlcnRUcnVlKHIuY3JlYXRlU3BpZGVyKCIgaGFyYm94LXF1YXJrIiwgci5BUEksIHRydWUs
-IHRydWUpIGlzIFNwaWRlck51bGwpCiAgICAgICAgYXNzZXJ0VHJ1ZShyLmNyZWF0ZVNwaWRlcihy
-LktFWSwgImhhcmJveDovL25hdGl2ZS9xdWFyayAiLCB0cnVlLCB0cnVlKSBpcyBTcGlkZXJOdWxs
-KQogICAgICAgIC8vIOWPquacieWOn+Wni+eyvuehruWAvOS4lOW8gOWFs+WFgeiuuOaJjeaYryBO
-QVRJVkUKICAgICAgICBhc3NlcnRFcXVhbHMoci5Sb3V0ZS5OQVRJVkUsIHIucm91dGUoci5LRVks
-IHIuQVBJLCB0cnVlLCB0cnVlKSkKICAgICAgICBhc3NlcnRFcXVhbHMoci5Sb3V0ZS5CTE9DS0VE
+ICAgICAgICBhc3NlcnRFcXVhbHMoTmF0aXZlU291cmNlUmVnaXN0cnkuUm91dGUuQkxPQ0tFRCwg
+ci5yb3V0ZSgiICBoYXJib3gtcXVhcmsgICIsICIgIGhhcmJveDovL25hdGl2ZS9xdWFyayAgIiwg
+dHJ1ZSwgdHJ1ZSkpCiAgICAgICAgYXNzZXJ0VHJ1ZShyLmNyZWF0ZVNwaWRlcigiIGhhcmJveC1x
+dWFyayIsIHIuQVBJLCB0cnVlLCB0cnVlKSBpcyBTcGlkZXJOdWxsKQogICAgICAgIGFzc2VydFRy
+dWUoci5jcmVhdGVTcGlkZXIoci5LRVksICJoYXJib3g6Ly9uYXRpdmUvcXVhcmsgIiwgdHJ1ZSwg
+dHJ1ZSkgaXMgU3BpZGVyTnVsbCkKICAgICAgICAvLyDlj6rmnInljp/lp4vnsr7noa7lgLzkuJTl
+vIDlhbPlhYHorrjmiY3mmK8gTkFUSVZFCiAgICAgICAgYXNzZXJ0RXF1YWxzKE5hdGl2ZVNvdXJj
+ZVJlZ2lzdHJ5LlJvdXRlLk5BVElWRSwgci5yb3V0ZShyLktFWSwgci5BUEksIHRydWUsIHRydWUp
+KQogICAgICAgIGFzc2VydEVxdWFscyhOYXRpdmVTb3VyY2VSZWdpc3RyeS5Sb3V0ZS5CTE9DS0VE
 LCByLnJvdXRlKHIuS0VZLCByLkFQSSwgdHJ1ZSwgZmFsc2UpKQogICAgICAgIC8vIGlzUmVzZXJ2
 ZWQg5pys6Lqr5aSn5bCP5YaZ5LiN5pWP5oSf77yb5pmu6YCa5rqQ5LiN5Y+X5b2x5ZONCiAgICAg
 ICAgYXNzZXJ0VHJ1ZShyLmlzUmVzZXJ2ZWRLZXkoIkhBUkJPWC1RVUFSSyIpKQogICAgICAgIGFz
@@ -3357,28 +3365,28 @@ manifest, settings, der, br, apiconfig, spiderloader, configparser = sys.argv[1:
 def patch(path, old, new, name):
     s = open(path, encoding='utf-8').read()
     if s.count(old) != 1:
-        print('[56v25] ERROR: %s 锚点不唯一' % name, file=sys.stderr); sys.exit(1)
+        print('[56v26] ERROR: %s 锚点不唯一' % name, file=sys.stderr); sys.exit(1)
     open(path, 'w', encoding='utf-8', newline='\n').write(s.replace(old, new))
 
 patch(manifest,
     '            android:name=".ui.PreferenceSettingsActivity" />\n',
     '            android:name=".ui.PreferenceSettingsActivity" />\n'
-    '        <activity android:name=".pan.PanAccountActivity" android:exported="false" /> <!-- [56v25] -->\n'
-    '        <activity android:name=".pan.QuarkSmokeQaActivity" android:exported="false" /> <!-- [56v25] -->\n',
+    '        <activity android:name=".pan.PanAccountActivity" android:exported="false" /> <!-- [56v26] -->\n'
+    '        <activity android:name=".pan.QuarkSmokeQaActivity" android:exported="false" /> <!-- [56v26] -->\n',
     'Manifest Activity')
 patch(der, '<cloud-backup>\n',
-    '<cloud-backup>\n        <exclude domain="file" path="pan/" /> <!-- [56v25] -->\n', 'DER cloud')
+    '<cloud-backup>\n        <exclude domain="file" path="pan/" /> <!-- [56v26] -->\n', 'DER cloud')
 patch(der, '<device-transfer>\n',
-    '<device-transfer>\n        <exclude domain="file" path="pan/" /> <!-- [56v25] -->\n', 'DER transfer')
+    '<device-transfer>\n        <exclude domain="file" path="pan/" /> <!-- [56v26] -->\n', 'DER transfer')
 patch(br, '<full-backup-content>\n',
-    '<full-backup-content>\n    <exclude domain="file" path="pan/" /> <!-- [56v25] -->\n', 'BR')
+    '<full-backup-content>\n    <exclude domain="file" path="pan/" /> <!-- [56v26] -->\n', 'BR')
 patch(settings,
     'import com.github.avbox.osc.ui.PreferenceSettingsActivity\n',
     'import com.github.avbox.osc.ui.PreferenceSettingsActivity\n'
-    'import com.github.avbox.osc.pan.PanAccountActivity // [56v25]\n',
+    'import com.github.avbox.osc.pan.PanAccountActivity // [56v26]\n',
     'SettingsPage import')
 row = (
-    '                if (com.github.avbox.osc.BuildConfig.DEBUG) { // [56v25] 网盘账号行仅 DEBUG 内部入口，release 编译期恒关\n'
+    '                if (com.github.avbox.osc.BuildConfig.DEBUG) { // [56v26] 网盘账号行仅 DEBUG 内部入口，release 编译期恒关\n'
     '                    SettingsCard(SettingsCardPosition.MIDDLE) {\n'
     '                        SettingsRow(\n'
     '                            title = "网盘账号",\n'
@@ -3399,19 +3407,19 @@ patch(settings,
     '                        title = stringResource(R.string.settings_preference_title),',
     'SettingsPage 网盘行')
 
-# ---- [56v25] B1 挂载骨架锚点注入 ----
+# ---- [56v26] B1 挂载骨架锚点注入 ----
 patch(apiconfig,
     'import com.github.avbox.osc.io.FileUtils\n',
     'import com.github.avbox.osc.io.FileUtils\n'
-    'import com.github.avbox.osc.pan.NativeSourceRegistry // [56v25]\n',
+    'import com.github.avbox.osc.pan.NativeSourceRegistry // [56v26]\n',
     'ApiConfig registry import')
 patch(apiconfig,
     '        val sites = ConfigParser.parseSites(infoJson)\n',
-    '        val sites = NativeSourceRegistry.synthesizeRuntime(ConfigParser.parseSites(infoJson)) // [56v25] 运行时合成，不写回订阅\n',
+    '        val sites = NativeSourceRegistry.synthesizeRuntime(ConfigParser.parseSites(infoJson)) // [56v26] 运行时合成，不写回订阅\n',
     'ApiConfig synthesize')
 patch(apiconfig,
     '        val firstSite = firstVisibleSite(sites)\n',
-    '        val firstSite = firstVisibleSite(sites.filterNot { NativeSourceRegistry.isReserved(it) }) // [56v25] 内置源不抢首页\n',
+    '        val firstSite = firstVisibleSite(sites.filterNot { NativeSourceRegistry.isReserved(it) }) // [56v26] 内置源不抢首页\n',
     'ApiConfig firstSite')
 patch(apiconfig,
     '            val sh = getSource(home)\n'
@@ -3419,45 +3427,45 @@ patch(apiconfig,
     '                assert(firstSite != null)\n'
     '                setSourceBean(requireNotNull(firstSite) { "first site missing" })\n'
     '            } else {\n',
-    '            val sh = if (NativeSourceRegistry.isReservedKey(home)) null else getSource(home) // [56v25]\n'
+    '            val sh = if (NativeSourceRegistry.isReservedKey(home)) null else getSource(home) // [56v26]\n'
     '            if (sh == null) {\n'
-    '                if (firstSite != null) setSourceBean(firstSite) else homeSource = null // [56v25] 只有内置源时不设首页不崩\n'
+    '                if (firstSite != null) setSourceBean(firstSite) else homeSource = null // [56v26] 只有内置源时不设首页不崩\n'
     '            } else {\n',
     'ApiConfig home guard')
 patch(apiconfig,
     '        warmQueue.warmSearchSpiders(ArrayList(sourceBeanList.values), homeSourceBean())',
-    '        warmQueue.warmSearchSpiders(ArrayList(sourceBeanList.values.filterNot { NativeSourceRegistry.isReserved(it) }), homeSourceBean()) // [56v25] 内置源不预热不发请求',
+    '        warmQueue.warmSearchSpiders(ArrayList(sourceBeanList.values.filterNot { NativeSourceRegistry.isReserved(it) }), homeSourceBean()) // [56v26] 内置源不预热不发请求',
     'ApiConfig warm filter')
 patch(apiconfig,
     '    fun setSourceBean(sourceBean: SourceBean) {\n',
     '    fun setSourceBean(sourceBean: SourceBean) {\n'
-    '        if (NativeSourceRegistry.isReserved(sourceBean)) return // [56v25] 内置源不可设首页/编辑\n',
+    '        if (NativeSourceRegistry.isReserved(sourceBean)) return // [56v26] 内置源不可设首页/编辑\n',
     'ApiConfig setSourceBean guard')
 patch(apiconfig,
     '        return ArrayList(sourceBeanList.values)\n',
-    '        return ArrayList(sourceBeanList.values.filterNot { NativeSourceRegistry.isReserved(it) }) // [56v25] B1-B2 正常源列表不可见\n',
+    '        return ArrayList(sourceBeanList.values.filterNot { NativeSourceRegistry.isReserved(it) }) // [56v26] B1-B2 正常源列表不可见\n',
     'ApiConfig list filter')
 patch(apiconfig,
     '            if (bean.isHidden() && bean.key != homeKey) continue',
-    '            if (NativeSourceRegistry.isReserved(bean)) continue // [56v25] 换源入口不可见\n'
+    '            if (NativeSourceRegistry.isReserved(bean)) continue // [56v26] 换源入口不可见\n'
     '            if (bean.isHidden() && bean.key != homeKey) continue',
     'ApiConfig switch filter')
 patch(apiconfig,
     '                if (bean.isSearchable()) {',
-    '                if (bean.isSearchable() && !NativeSourceRegistry.isReserved(bean)) { // [56v25] 搜索不可见',
+    '                if (bean.isSearchable() && !NativeSourceRegistry.isReserved(bean)) { // [56v26] 搜索不可见',
     'ApiConfig search filter')
 patch(spiderloader,
     'import com.github.avbox.osc.io.FileUtils\n',
     'import com.github.avbox.osc.io.FileUtils\n'
-    'import com.github.avbox.osc.pan.NativeSourceRegistry // [56v25]\n'
-    'import com.github.catvod.crawler.SpiderNull // [56v25]\n',
+    'import com.github.avbox.osc.pan.NativeSourceRegistry // [56v26]\n'
+    'import com.github.catvod.crawler.SpiderNull // [56v26]\n',
     'SpiderLoader registry import')
 patch(spiderloader,
     '    fun getCSP(sourceBean: SourceBean): Spider {\n'
     '        val api = sourceBean.api ?: ""\n',
     '    fun getCSP(sourceBean: SourceBean): Spider {\n'
     '        val api = sourceBean.api ?: ""\n'
-    '        NativeSourceRegistry.createSpiderRuntime(sourceBean.key, api)?.let { // [56v25] 保留标识 fail closed，不落外部加载器\n'
+    '        NativeSourceRegistry.createSpiderRuntime(sourceBean.key, api)?.let { // [56v26] 保留标识 fail closed，不落外部加载器\n'
     '            currentPyKey = ""\n'
     '            return it\n'
     '        }\n',
@@ -3465,7 +3473,7 @@ patch(spiderloader,
 patch(configparser,
     'import com.github.avbox.osc.bean.SourceBean\n',
     'import com.github.avbox.osc.bean.SourceBean\n'
-    'import com.github.avbox.osc.pan.NativeSourceRegistry // [56v25]\n',
+    'import com.github.avbox.osc.pan.NativeSourceRegistry // [56v26]\n',
     'ConfigParser registry import')
 patch(configparser,
     '            val sb = SourceBean()\n'
@@ -3476,13 +3484,13 @@ patch(configparser,
     '            sb.api = obj.get("api").asString.trim { it <= \' \' }\n',
     '            val siteKey = obj.get("key").asString.trim { it <= \' \' }\n'
     '            val siteApi = obj.get("api").asString.trim { it <= \' \' }\n'
-    '            if (NativeSourceRegistry.isReserved(siteKey, siteApi)) continue // [56v25] 远端保留 key/api 丢弃，内置优先\n'
+    '            if (NativeSourceRegistry.isReserved(siteKey, siteApi)) continue // [56v26] 远端保留 key/api 丢弃，内置优先\n'
     '            val sb = SourceBean()\n'
     '            sb.key = siteKey\n'
     '            sb.name = if (obj.has("name")) obj.get("name").asString.trim { it <= \' \' } else siteKey\n'
     '            sb.type = obj.get("type").asInt\n'
     '            sb.api = siteApi\n',
     'ConfigParser reserved drop')
-print('[56v25] 补丁完成')
+print('[56v26] 补丁完成')
 PYEOF
-echo "[56v25] 完成"
+echo "[56v26] 完成"
