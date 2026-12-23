@@ -191,6 +191,14 @@ jobs:
           else
             ./gradlew assembleDebug --stacktrace 2>&1 | tee ../build.log
           fi
+      - name: 全量单测
+        if: success()
+        continue-on-error: true
+        run: |
+          cd avbox
+          set -o pipefail
+          ./gradlew :app:testDebugUnitTest --stacktrace 2>&1 | tee ../pan-test.log || echo "::warning::单测有失败"
+          grep -h "<testsuite " app/build/test-results/testDebugUnitTest/*.xml || echo "无结果"
       - name: 编译错误摘要
         if: failure()
         run: |
