@@ -191,15 +191,14 @@ jobs:
           else
             ./gradlew assembleDebug --stacktrace 2>&1 | tee ../build.log
           fi
-      - name: 网盘单测（56v14 指纹）
-        if: success() && (inputs.build_type || 'debug') != 'release'
-        continue-on-error: true
+      - name: 网盘单测
+        if: success()
         run: |
           cd avbox
           set -o pipefail
-          ./gradlew :app:testDebugUnitTest --tests "com.github.avbox.osc.pan.PanBridgeV13Test" --stacktrace 2>&1 | tee ../pan-test.log || echo "::warning::单测有失败，看上面日志"
+          ./gradlew :app:testDebugUnitTest --tests "com.github.avbox.osc.pan.PanBridgeV13Test" --stacktrace 2>&1 | tee ../pan-test.log
           echo "----- 单测结果计数 -----"
-          grep -h "<testsuite " app/build/test-results/testDebugUnitTest/*.xml || echo "无 test-results，单测没跑起来"
+          grep -h "<testsuite " app/build/test-results/testDebugUnitTest/*.xml || exit 1
       - name: 编译错误摘要
         if: failure()
         run: |
