@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# [56v23] 网盘凭证桥接 MVP 首轮（夸克先行，内部 quark-smoke QA 源）。
+# [56v24] 网盘凭证桥接 MVP 首轮（夸克先行，内部 quark-smoke QA 源）。
 # v23 B1 挂载骨架：harbox-quark 运行时合成+保留标识+getCSP fail closed，
+# v24 补大小写拦截：保留判定大小写不敏感，变体 BLOCKED/远端丢弃，exact 仍大小写敏感。
 # 正常列表/换源/搜索不可见、release 编译期恒关、不发请求不碰桥接凭证。
 # v22 v2/play 手动按钮（方案 A，fmp4 只取 accessable，v1 download 不动，失败不自动切 v1 不标失效）。
 # v21 A 探针实测 412 后修 B：A/B 探针同 Range、播放同 UA+Referer 只差 Cookie；
@@ -23,7 +24,7 @@
 # 注入失败 fail closed：全部锚点预检通过才写任何文件。
 set -e
 if [ "${PAN_BRIDGE_ENABLED:-1}" = "0" ]; then
-  echo "[56v23] PAN_BRIDGE_ENABLED=0，no-op"
+  echo "[56v24] PAN_BRIDGE_ENABLED=0，no-op"
   exit 0
 fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -38,7 +39,7 @@ BR="${AVBOX_DIR}/app/src/main/res/xml/backup_rules.xml"
 APICONFIG="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/api/ApiConfig.kt"
 SPIDERLOADER="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/api/SpiderLoader.kt"
 CONFIGPARSER="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/api/ConfigParser.kt"
-die() { echo "[56v23] ERROR: $*" >&2; exit 1; }
+die() { echo "[56v24] ERROR: $*" >&2; exit 1; }
 for f in "$MANIFEST" "$SETTINGS" "$DER" "$BR" "$APICONFIG" "$SPIDERLOADER" "$CONFIGPARSER"; do [ -f "$f" ] || die "缺文件 $f"; done
 
 set +e
@@ -47,23 +48,23 @@ import os, sys
 manifest, settings, der, br, pan_dir, pan_test_dir, apiconfig, spiderloader, configparser = sys.argv[1:10]
 def read(p): return open(p, encoding='utf-8').read()
 checks = [
-    ('[56v23]' in read(manifest), 'manifest'),
-    ('[56v23]' in read(settings), 'settings'),
+    ('[56v24]' in read(manifest), 'manifest'),
+    ('[56v24]' in read(settings), 'settings'),
     ('pan/' in read(der), 'data_extraction_rules'),
     ('pan/' in read(br), 'backup_rules'),
     (os.path.isfile(os.path.join(pan_dir, 'PanBridge.kt')), 'payload'),
     (os.path.isfile(os.path.join(pan_test_dir, 'PanBridgeV13Test.kt')), 'test payload'),
     (os.path.isfile(os.path.join(pan_test_dir, 'quark_smoke_fixture.py')), 'fixture payload'),
-    ('[56v23]' in read(apiconfig), 'apiconfig'),
-    ('[56v23]' in read(spiderloader), 'spiderloader'),
-    ('[56v23]' in read(configparser), 'configparser'),
+    ('[56v24]' in read(apiconfig), 'apiconfig'),
+    ('[56v24]' in read(spiderloader), 'spiderloader'),
+    ('[56v24]' in read(configparser), 'configparser'),
     (os.path.isfile(os.path.join(pan_dir, 'NativeSourceRegistry.kt')), 'registry payload'),
 ]
 hits = sum(1 for ok, _ in checks if ok)
 if hits == len(checks):
-    print('[56v23] 已应用，跳过'); sys.exit(10)
+    print('[56v24] 已应用，跳过'); sys.exit(10)
 if hits != 0:
-    print('[56v23] ERROR: 部分命中 %s，fail closed' % [n for ok, n in checks if ok], file=sys.stderr)
+    print('[56v24] ERROR: 部分命中 %s，fail closed' % [n for ok, n in checks if ok], file=sys.stderr)
     sys.exit(1)
 anchors = [
     (manifest, 'android:name=".ui.PreferenceSettingsActivity" />', 1, 'Manifest PreferenceSettingsActivity'),
@@ -89,9 +90,9 @@ anchors = [
 for path, anchor, want, name in anchors:
     n = read(path).count(anchor)
     if n != want:
-        print('[56v23] ERROR: 锚点「%s」出现 %d 次，应为 %d' % (name, n, want), file=sys.stderr)
+        print('[56v24] ERROR: 锚点「%s」出现 %d 次，应为 %d' % (name, n, want), file=sys.stderr)
         sys.exit(1)
-print('[56v23] 锚点预检通过')
+print('[56v24] 锚点预检通过')
 PYEOF
 rc=$?
 set -e
@@ -2189,9 +2190,11 @@ kq3mlL7vvIjlkI7lpIfvvIkiKSB9CiAgICAgICAgICAgICAgICB9CiAgICAgICAgICAgIH0KICAg
 ICAgICB9CiAgICB9Cn0K
 B64
 write_payload "NativeSourceRegistry.kt" <<'B64'
-cGFja2FnZSBjb20uZ2l0aHViLmF2Ym94Lm9zYy5wYW4KCi8vIFs1NnYyM10gQjEg5oyC6L296aqo
-5p6277yaaGFyYm94LXF1YXJrIOWGhee9riBLb3RsaW4g5rqQ55qE5L+d55WZ5qCH6K+G44CB6L+Q
-6KGM5pe25ZCI5oiQ5LiO6Lev55Sx44CCCi8vIOi+ueeVjO+8muS4jeWPkee9kee7nOivt+axgu+8
+cGFja2FnZSBjb20uZ2l0aHViLmF2Ym94Lm9zYy5wYW4KCi8vIFs1NnYyM11bNTZ2MjRdIEIxIOaM
+gui9vemqqOaetu+8mmhhcmJveC1xdWFyayDlhoXnva4gS290bGluIOa6kOeahOS/neeVmeagh+iv
+huOAgei/kOihjOaXtuWQiOaIkOS4jui3r+eUseOAggovLyB2MjQg6KGl5aSn5bCP5YaZ5oum5oiq
+77ya5L+d55WZ5Yik5a6a5aSn5bCP5YaZ5LiN5pWP5oSf77yM5aSn5bCP5YaZ5Y+Y5L2T5LiA5b6L
+IEJMT0NLRUQg5LiN6JC95aSW6YOo44CCCi8vIOi+ueeVjO+8muS4jeWPkee9kee7nOivt+axgu+8
 jOS4jeW8leeUqOahpeaOpS/lh63or4HlupMvQ0RO77yM5LiN5Lqn55SfIGNvb2tpZS/lh63mja7o
 r7vlj5Yv5pel5b+X5a2X5q6144CCCi8vIOazqOWFpeWPquWBmui/kOihjOaXtuWGheWtmOWQiOaI
 kO+8jOawuOS4jeWGmeWbnuiuoumYhemFjee9ri/nvJPlrZgv5a+85Ye677ybQjEtQjIg5q2j5bi4
@@ -2209,87 +2212,101 @@ eCDlhoXnva7vvIkiCgogICAgLy8g5LiO546w5pyJIFFBIOW8gOWFs+WQjOS4gCBwcmVmcyDplK7v
 vIzlj6ror7vluIPlsJTvvIzkuI3or7vku7vkvZXlh63or4HlhoXlrrnjgIIKICAgIHByaXZhdGUg
 Y29uc3QgdmFsIFBSRUYgPSAicGFuX2JyaWRnZSIKICAgIHByaXZhdGUgY29uc3QgdmFsIFBSRUZf
 S0VZID0gImVuYWJsZWQiCgogICAgZW51bSBjbGFzcyBSb3V0ZSB7IE5BVElWRSwgQkxPQ0tFRCwg
-RVhURVJOQUwgfQoKICAgIC8qKiDkv53nlZkga2V577ya5YaF572u5rqQ5pys6LqrICsgaGFyYm94
-LSDliY3nvIDlkb3lkI3nqbrpl7TvvIzov5znq6/orqLpmIXkuIDlvovkuKLlvIPjgIIgKi8KICAg
-IGZ1biBpc1Jlc2VydmVkS2V5KGtleTogU3RyaW5nPyk6IEJvb2xlYW4gewogICAgICAgIHZhbCBr
-ID0ga2V5Py50cmltKCkub3JFbXB0eSgpCiAgICAgICAgcmV0dXJuIGsgPT0gS0VZIHx8IGsuc3Rh
-cnRzV2l0aCgiaGFyYm94LSIpCiAgICB9CgogICAgLyoqIOS/neeVmSBhcGnvvJrlk6jlhbXlgLwg
-KyBoYXJib3g6Ly8g5ZG95ZCN56m66Ze077yM5YaS5YWF5LiA5b6L5oum5oiq5LiN6JC95aSW6YOo
-5Yqg6L295Zmo44CCICovCiAgICBmdW4gaXNSZXNlcnZlZEFwaShhcGk6IFN0cmluZz8pOiBCb29s
-ZWFuIHsKICAgICAgICB2YWwgYSA9IGFwaT8udHJpbSgpLm9yRW1wdHkoKQogICAgICAgIHJldHVy
-biBhID09IEFQSSB8fCBhLnN0YXJ0c1dpdGgoImhhcmJveDovLyIpCiAgICB9CgogICAgZnVuIGlz
-UmVzZXJ2ZWQoa2V5OiBTdHJpbmc/LCBhcGk6IFN0cmluZz8pOiBCb29sZWFuID0KICAgICAgICBp
-c1Jlc2VydmVkS2V5KGtleSkgfHwgaXNSZXNlcnZlZEFwaShhcGkpCgogICAgZnVuIGlzUmVzZXJ2
-ZWQoYmVhbjogU291cmNlQmVhbik6IEJvb2xlYW4gPSBpc1Jlc2VydmVkKGJlYW4ua2V5LCBiZWFu
-LmFwaSkKCiAgICAvKiog57qv5Yik5a6a77yacmVsZWFzZe+8iGRlYnVnPWZhbHNl77yJ5oGS5YWz
-77yM5byA5YWz5peg5rOV6LaK6L+H57yW6K+R5pyf6Zeo44CCICovCiAgICBmdW4gZWZmZWN0aXZl
-RW5hYmxlZChkZWJ1ZzogQm9vbGVhbiwgZmxhZzogQm9vbGVhbik6IEJvb2xlYW4gPSBkZWJ1ZyAm
-JiBmbGFnCgogICAgLyoqCiAgICAgKiDov5DooYzml7bliKTlrprvvJpCdWlsZENvbmZpZy5ERUJV
-RyDkuLrnvJbor5HmnJ/luLjph4/vvIxyZWxlYXNlIOefrei3r+S4jeivuyBwcmVmc++8jAogICAg
-ICogU2hhcmVkUHJlZmVyZW5jZXMvSW50ZW50L+i/nOerr+mFjee9rumDveaJk+S4jeW8gOOAggog
-ICAgICovCiAgICBmdW4gcnVudGltZUVuYWJsZWQoKTogQm9vbGVhbiA9CiAgICAgICAgQnVpbGRD
-b25maWcuREVCVUcgJiYgZmxhZ0VuYWJsZWQoQXBwLmdldEluc3RhbmNlKCkpCgogICAgcHJpdmF0
-ZSBmdW4gZmxhZ0VuYWJsZWQoY29udGV4dDogQ29udGV4dD8pOiBCb29sZWFuID0KICAgICAgICBj
-b250ZXh0Py5nZXRTaGFyZWRQcmVmZXJlbmNlcyhQUkVGLCBDb250ZXh0Lk1PREVfUFJJVkFURSkK
-ICAgICAgICAgICAgPy5nZXRCb29sZWFuKFBSRUZfS0VZLCBmYWxzZSkgPzogZmFsc2UKCiAgICAv
-Kiog5YaF572u5rqQIFNvdXJjZUJlYW4g5Luj56CB5p6E6YCg77ya6ZqQ6JeP44CB5LiN5Y+v5pCc
-57Si44CB5LiN5Y+v5o2i5rqQ44CB5LiN5Y+v57yW6L6R5Yig6Zmk44CCICovCiAgICBmdW4gYmVh
-bigpOiBTb3VyY2VCZWFuID0gU291cmNlQmVhbigpLmFwcGx5IHsKICAgICAgICBrZXkgPSBLRVkK
-ICAgICAgICBuYW1lID0gTkFNRQogICAgICAgIHR5cGUgPSAzCiAgICAgICAgYXBpID0gQVBJCiAg
-ICAgICAgZXh0ID0gIiIKICAgICAgICBqYXIgPSAiIgogICAgICAgIHNlYXJjaGFibGUgPSAwCiAg
-ICAgICAgcXVpY2tTZWFyY2ggPSAwCiAgICAgICAgY2hhbmdlYWJsZSA9IDAKICAgICAgICBmaWx0
-ZXJhYmxlID0gMAogICAgICAgIGhpZGUgPSAxCiAgICB9CgogICAgLyoqCiAgICAgKiDov5DooYzm
-l7blkIjmiJDvvIjnuq/lh73mlbDvvInvvJrlhYjliZTpmaTov5znq6/kv53nlZnpobnvvIjlkIwg
-a2V5L2FwaSDov5znq6/kuKLlvIPjgIHlhoXnva7kvJjlhYjvvInvvIwKICAgICAqIOacieaViOaX
-tuWcqOacq+Wwvui/veWKoOWUr+S4gOWGhee9rumhue+8m+WFtuS9mea6kOmhuuW6j+S4jeWPmOOA
-guW5guetie+8muWvuee7k+aenOWGjeWQiOaIkOS4jeWPmO+8jAogICAgICog6YWN572u5Yi35paw
-L+eDremHjei9vemHjeWkjeiwg+eUqOS4jemHjeWkjeazqOWFpeOAggogICAgICovCiAgICBmdW4g
-c3ludGhlc2l6ZShleGlzdGluZzogTGlzdDxTb3VyY2VCZWFuPiwgZGVidWc6IEJvb2xlYW4sIGZs
-YWc6IEJvb2xlYW4pOiBMaXN0PFNvdXJjZUJlYW4+IHsKICAgICAgICB2YWwga2VwdCA9IGV4aXN0
-aW5nLmZpbHRlck5vdCB7IGlzUmVzZXJ2ZWQoaXQpIH0KICAgICAgICBpZiAoIWVmZmVjdGl2ZUVu
-YWJsZWQoZGVidWcsIGZsYWcpKSByZXR1cm4ga2VwdAogICAgICAgIHJldHVybiBrZXB0ICsgYmVh
-bigpCiAgICB9CgogICAgZnVuIHN5bnRoZXNpemVSdW50aW1lKGV4aXN0aW5nOiBMaXN0PFNvdXJj
-ZUJlYW4+KTogTGlzdDxTb3VyY2VCZWFuPiA9CiAgICAgICAgc3ludGhlc2l6ZShleGlzdGluZywg
-QnVpbGRDb25maWcuREVCVUcsIEJ1aWxkQ29uZmlnLkRFQlVHICYmIGZsYWdFbmFibGVkKEFwcC5n
-ZXRJbnN0YW5jZSgpKSkKCiAgICAvKioKICAgICAqIGdldENTUCDot6/nlLHvvIjnuq/lh73mlbDv
-vIxmYWlsIGNsb3NlZO+8ie+8muS/neeVmeagh+ivhuWPquWcqCBrZXkrYXBpIOWPjOeyvuehruS4
-lAogICAgICog5pyJ5pWI5pe26LWw5YaF572u77yb5qCH6K+G5LiN5a6M5pW0L+WGkuWFhS/lhbPp
-l60vcmVsZWFzZSDkuIDlvosgQkxPQ0tFRO+8jAogICAgICog57ud5LiN5Zue6YCA5aSW6YOoIGph
-ci9qcy9weeOAgumdnuS/neeVmemhuei1sOWOn+WklumDqOS4iei3r+OAggogICAgICovCiAgICBm
-dW4gcm91dGUoa2V5OiBTdHJpbmc/LCBhcGk6IFN0cmluZz8sIGRlYnVnOiBCb29sZWFuLCBmbGFn
-OiBCb29sZWFuKTogUm91dGUgewogICAgICAgIGlmICghaXNSZXNlcnZlZChrZXksIGFwaSkpIHJl
-dHVybiBSb3V0ZS5FWFRFUk5BTAogICAgICAgIHZhbCBleGFjdCA9IGtleT8udHJpbSgpID09IEtF
-WSAmJiBhcGk/LnRyaW0oKSA9PSBBUEkKICAgICAgICByZXR1cm4gaWYgKGV4YWN0ICYmIGVmZmVj
-dGl2ZUVuYWJsZWQoZGVidWcsIGZsYWcpKSBSb3V0ZS5OQVRJVkUgZWxzZSBSb3V0ZS5CTE9DS0VE
-CiAgICB9CgogICAgZnVuIHJvdXRlUnVudGltZShrZXk6IFN0cmluZz8sIGFwaTogU3RyaW5nPyk6
-IFJvdXRlID0KICAgICAgICByb3V0ZShrZXksIGFwaSwgQnVpbGRDb25maWcuREVCVUcsIEJ1aWxk
-Q29uZmlnLkRFQlVHICYmIGZsYWdFbmFibGVkKEFwcC5nZXRJbnN0YW5jZSgpKSkKCiAgICAvKiog
-QkxPQ0tFRCDov5Tlm54gU3BpZGVyTnVsbO+8iOepuu+8ie+8jE5BVElWRSDov5Tlm57pqqjmnrbv
-vIxFWFRFUk5BTCDov5Tlm54gbnVsbCDkuqTljp/ot6/jgIIgKi8KICAgIGZ1biBjcmVhdGVTcGlk
-ZXIoa2V5OiBTdHJpbmc/LCBhcGk6IFN0cmluZz8sIGRlYnVnOiBCb29sZWFuLCBmbGFnOiBCb29s
-ZWFuKTogU3BpZGVyPyA9CiAgICAgICAgd2hlbiAocm91dGUoa2V5LCBhcGksIGRlYnVnLCBmbGFn
-KSkgewogICAgICAgICAgICBSb3V0ZS5OQVRJVkUgLT4gSGFyYm94UXVhcmtTcGlkZXIoKS5hcHBs
-eSB7IHNpdGVLZXkgPSBLRVkgfQogICAgICAgICAgICBSb3V0ZS5CTE9DS0VEIC0+IFNwaWRlck51
-bGwoKQogICAgICAgICAgICBSb3V0ZS5FWFRFUk5BTCAtPiBudWxsCiAgICAgICAgfQoKICAgIGZ1
-biBjcmVhdGVTcGlkZXJSdW50aW1lKGtleTogU3RyaW5nPywgYXBpOiBTdHJpbmc/KTogU3BpZGVy
-PyA9CiAgICAgICAgY3JlYXRlU3BpZGVyKGtleSwgYXBpLCBCdWlsZENvbmZpZy5ERUJVRywgcnVu
-dGltZUVuYWJsZWQoKSkKfQoKLyoqCiAqIFs1NnYyM10gQjEg6aqo5p62IFNwaWRlcu+8muWPqui/
-lOWbnuepuuaAgS/liIbnsbvplJnor6/vvIzkuI3lj5Hor7fmsYLjgIHkuI3ovazlrZjjgIHkuI3m
-kq3mlL7jgIIKICogdjEg5pKt5pS+5LiO5omL5Yqo6L2s56CB5ZyoIEIzIOaOpeWFpe+8jOacrOex
-u+S4jeW8leeUqOahpeaOpeS4juWHreivgeOAggogKi8KY2xhc3MgSGFyYm94UXVhcmtTcGlkZXIg
-OiBTcGlkZXIoKSB7CgogICAgb3ZlcnJpZGUgZnVuIGhvbWVDb250ZW50KGZpbHRlcjogQm9vbGVh
-bik6IFN0cmluZyA9ICIiInsiY2xhc3MiOltdLCJsaXN0IjpbXX0iIiIKCiAgICBvdmVycmlkZSBm
-dW4gaG9tZVZpZGVvQ29udGVudCgpOiBTdHJpbmcgPSAiIiJ7Imxpc3QiOltdfSIiIgoKICAgIG92
-ZXJyaWRlIGZ1biBjYXRlZ29yeUNvbnRlbnQoCiAgICAgICAgdGlkOiBTdHJpbmc/LAogICAgICAg
-IHBnOiBTdHJpbmcsCiAgICAgICAgZmlsdGVyOiBCb29sZWFuLAogICAgICAgIGV4dGVuZDogSGFz
-aE1hcDxTdHJpbmcsIFN0cmluZz4/LAogICAgKTogU3RyaW5nID0gIiIieyJsaXN0IjpbXSwicGFn
-ZSI6MSwicGFnZWNvdW50IjowLCJsaW1pdCI6MCwidG90YWwiOjB9IiIiCgogICAgb3ZlcnJpZGUg
-ZnVuIGRldGFpbENvbnRlbnQoaWRzOiBMaXN0PFN0cmluZz4/KTogU3RyaW5nID0gIiIieyJsaXN0
-IjpbXX0iIiIKCiAgICBvdmVycmlkZSBmdW4gc2VhcmNoQ29udGVudChrZXk6IFN0cmluZz8sIHF1
-aWNrOiBCb29sZWFuKTogU3RyaW5nID0gIiIieyJsaXN0IjpbXX0iIiIKCiAgICBvdmVycmlkZSBm
-dW4gcGxheWVyQ29udGVudChmbGFnOiBTdHJpbmc/LCBpZDogU3RyaW5nLCB2aXBGbGFnczogTGlz
-dDxTdHJpbmc+Pyk6IFN0cmluZyA9CiAgICAgICAgIiIieyJwYXJzZSI6MCwicGxheVVybCI6IiIs
-InVybCI6IiIsIm1zZyI6Iue9keebmOa6kOWwmuacquWQr+eUqOaSreaUviJ9IiIiCn0K
+RVhURVJOQUwgfQoKICAgIC8qKgogICAgICog5L+d55WZ5Yik5a6a6KeE6IyD5YyW77ya5Y676aaW
+5bC+56m655m9ICsg5bCP5YaZ44CCWzU2djI0XQogICAgICog5Y+q55So5LqO44CM5piv5LiN5piv
+5L+d55WZ5ZG95ZCN56m66Ze044CN55qE5oum5oiq5Yik5a6a77yM5aSn5bCP5YaZ5Y+Y5L2TCiAg
+ICAgKiDvvIhIQVJCT1gtUVVBUksgLyBIYXJCb3gtVWMgLyBIQVJCT1g6Ly/igKbvvInlkIzmoLfn
+rpfkv53nlZnvvIwKICAgICAqIOi/nOerr+S4ouW8g+OAgei3r+eUsSBCTE9DS0VE77yM57ud5LiN
+5Zug5aSn5bCP5YaZ5LiN5ZCM6JC95Yiw5aSW6YOo5Yqg6L295Zmo44CCCiAgICAgKiDov5vlhaUg
+TkFUSVZFIOeahCBleGFjdCDliKTlrprkuI3otbDmraTop4TojIPljJbvvIzku43opoHmsYLljp/m
+lofnsr7noa7nm7jnrYnvvIjop4Egcm91dGXvvInjgIIKICAgICAqLwogICAgcHJpdmF0ZSBmdW4g
+bm9ybWFsaXplUmVzZXJ2ZWQodmFsdWU6IFN0cmluZz8pOiBTdHJpbmcgPQogICAgICAgIHZhbHVl
+Py50cmltKCk/Lmxvd2VyY2FzZSgpLm9yRW1wdHkoKQoKICAgIC8qKiDkv53nlZkga2V577ya5YaF
+572u5rqQ5pys6LqrICsgaGFyYm94LSDliY3nvIDlkb3lkI3nqbrpl7TvvIjlpKflsI/lhpnkuI3m
+lY/mhJ/vvInvvIzov5znq6/kuIDlvovkuKLlvIPjgIIgKi8KICAgIGZ1biBpc1Jlc2VydmVkS2V5
+KGtleTogU3RyaW5nPyk6IEJvb2xlYW4gewogICAgICAgIHZhbCBrID0gbm9ybWFsaXplUmVzZXJ2
+ZWQoa2V5KQogICAgICAgIHJldHVybiBrID09IEtFWSB8fCBrLnN0YXJ0c1dpdGgoImhhcmJveC0i
+KQogICAgfQoKICAgIC8qKiDkv53nlZkgYXBp77ya5ZOo5YW15YC8ICsgaGFyYm94Oi8vIOWRveWQ
+jeepuumXtO+8iOWkp+Wwj+WGmeS4jeaVj+aEn++8ie+8jOWGkuWFheS4gOW+i+aLpuaIquOAgiAq
+LwogICAgZnVuIGlzUmVzZXJ2ZWRBcGkoYXBpOiBTdHJpbmc/KTogQm9vbGVhbiB7CiAgICAgICAg
+dmFsIGEgPSBub3JtYWxpemVSZXNlcnZlZChhcGkpCiAgICAgICAgcmV0dXJuIGEgPT0gQVBJIHx8
+IGEuc3RhcnRzV2l0aCgiaGFyYm94Oi8vIikKICAgIH0KCiAgICBmdW4gaXNSZXNlcnZlZChrZXk6
+IFN0cmluZz8sIGFwaTogU3RyaW5nPyk6IEJvb2xlYW4gPQogICAgICAgIGlzUmVzZXJ2ZWRLZXko
+a2V5KSB8fCBpc1Jlc2VydmVkQXBpKGFwaSkKCiAgICBmdW4gaXNSZXNlcnZlZChiZWFuOiBTb3Vy
+Y2VCZWFuKTogQm9vbGVhbiA9IGlzUmVzZXJ2ZWQoYmVhbi5rZXksIGJlYW4uYXBpKQoKICAgIC8q
+KiDnuq/liKTlrprvvJpyZWxlYXNl77yIZGVidWc9ZmFsc2XvvInmgZLlhbPvvIzlvIDlhbPml6Dm
+s5Xotorov4fnvJbor5HmnJ/pl6jjgIIgKi8KICAgIGZ1biBlZmZlY3RpdmVFbmFibGVkKGRlYnVn
+OiBCb29sZWFuLCBmbGFnOiBCb29sZWFuKTogQm9vbGVhbiA9IGRlYnVnICYmIGZsYWcKCiAgICAv
+KioKICAgICAqIOi/kOihjOaXtuWIpOWumu+8mkJ1aWxkQ29uZmlnLkRFQlVHIOS4uue8luivkeac
+n+W4uOmHj++8jHJlbGVhc2Ug55+t6Lev5LiN6K+7IHByZWZz77yMCiAgICAgKiBTaGFyZWRQcmVm
+ZXJlbmNlcy9JbnRlbnQv6L+c56uv6YWN572u6YO95omT5LiN5byA44CCCiAgICAgKi8KICAgIGZ1
+biBydW50aW1lRW5hYmxlZCgpOiBCb29sZWFuID0KICAgICAgICBCdWlsZENvbmZpZy5ERUJVRyAm
+JiBmbGFnRW5hYmxlZChBcHAuZ2V0SW5zdGFuY2UoKSkKCiAgICBwcml2YXRlIGZ1biBmbGFnRW5h
+YmxlZChjb250ZXh0OiBDb250ZXh0Pyk6IEJvb2xlYW4gPQogICAgICAgIGNvbnRleHQ/LmdldFNo
+YXJlZFByZWZlcmVuY2VzKFBSRUYsIENvbnRleHQuTU9ERV9QUklWQVRFKQogICAgICAgICAgICA/
+LmdldEJvb2xlYW4oUFJFRl9LRVksIGZhbHNlKSA/OiBmYWxzZQoKICAgIC8qKiDlhoXnva7mupAg
+U291cmNlQmVhbiDku6PnoIHmnoTpgKDvvJrpmpDol4/jgIHkuI3lj6/mkJzntKLjgIHkuI3lj6/m
+jaLmupDjgIHkuI3lj6/nvJbovpHliKDpmaTjgIIgKi8KICAgIGZ1biBiZWFuKCk6IFNvdXJjZUJl
+YW4gPSBTb3VyY2VCZWFuKCkuYXBwbHkgewogICAgICAgIGtleSA9IEtFWQogICAgICAgIG5hbWUg
+PSBOQU1FCiAgICAgICAgdHlwZSA9IDMKICAgICAgICBhcGkgPSBBUEkKICAgICAgICBleHQgPSAi
+IgogICAgICAgIGphciA9ICIiCiAgICAgICAgc2VhcmNoYWJsZSA9IDAKICAgICAgICBxdWlja1Nl
+YXJjaCA9IDAKICAgICAgICBjaGFuZ2VhYmxlID0gMAogICAgICAgIGZpbHRlcmFibGUgPSAwCiAg
+ICAgICAgaGlkZSA9IDEKICAgIH0KCiAgICAvKioKICAgICAqIOi/kOihjOaXtuWQiOaIkO+8iOe6
+r+WHveaVsO+8ie+8muWFiOWJlOmZpOi/nOerr+S/neeVmemhue+8iOWQjCBrZXkvYXBpIOi/nOer
+r+S4ouW8g+OAgeWGhee9ruS8mOWFiO+8ie+8jAogICAgICog5pyJ5pWI5pe25Zyo5pyr5bC+6L+9
+5Yqg5ZSv5LiA5YaF572u6aG577yb5YW25L2Z5rqQ6aG65bqP5LiN5Y+Y44CC5bmC562J77ya5a+5
+57uT5p6c5YaN5ZCI5oiQ5LiN5Y+Y77yMCiAgICAgKiDphY3nva7liLfmlrAv54Ot6YeN6L296YeN
+5aSN6LCD55So5LiN6YeN5aSN5rOo5YWl44CCCiAgICAgKi8KICAgIGZ1biBzeW50aGVzaXplKGV4
+aXN0aW5nOiBMaXN0PFNvdXJjZUJlYW4+LCBkZWJ1ZzogQm9vbGVhbiwgZmxhZzogQm9vbGVhbik6
+IExpc3Q8U291cmNlQmVhbj4gewogICAgICAgIHZhbCBrZXB0ID0gZXhpc3RpbmcuZmlsdGVyTm90
+IHsgaXNSZXNlcnZlZChpdCkgfQogICAgICAgIGlmICghZWZmZWN0aXZlRW5hYmxlZChkZWJ1Zywg
+ZmxhZykpIHJldHVybiBrZXB0CiAgICAgICAgcmV0dXJuIGtlcHQgKyBiZWFuKCkKICAgIH0KCiAg
+ICBmdW4gc3ludGhlc2l6ZVJ1bnRpbWUoZXhpc3Rpbmc6IExpc3Q8U291cmNlQmVhbj4pOiBMaXN0
+PFNvdXJjZUJlYW4+ID0KICAgICAgICBzeW50aGVzaXplKGV4aXN0aW5nLCBCdWlsZENvbmZpZy5E
+RUJVRywgQnVpbGRDb25maWcuREVCVUcgJiYgZmxhZ0VuYWJsZWQoQXBwLmdldEluc3RhbmNlKCkp
+KQoKICAgIC8qKgogICAgICogZ2V0Q1NQIOi3r+eUse+8iOe6r+WHveaVsO+8jGZhaWwgY2xvc2Vk
+77yJ77ya5L+d55WZ5qCH6K+G5Y+q5ZyoIGtleSthcGkg5Y+M57K+56Gu5LiUCiAgICAgKiDmnInm
+lYjml7botbDlhoXnva7vvJvmoIfor4bkuI3lrozmlbQv5YaS5YWFL+WFs+mXrS9yZWxlYXNlIOS4
+gOW+iyBCTE9DS0VE77yMCiAgICAgKiDnu53kuI3lm57pgIDlpJbpg6ggamFyL2pzL3B544CC6Z2e
+5L+d55WZ6aG56LWw5Y6f5aSW6YOo5LiJ6Lev44CCCiAgICAgKiBleGFjdCDlj6rlgZrpppblsL7n
+qbrnmb3op4TojIPljJbjgIHlpKflsI/lhpnmlY/mhJ/vvJpbNTZ2MjRdIOWkp+Wwj+WGmeWPmOS9
+kwogICAgICog5Y2z5L2/5Lik6aG56YO95a+55b6X5LiK5bCP5YaZ5b2i5Lmf5Y+q6L+bIEJMT0NL
+RUTvvIzkuI3ov5sgTkFUSVZF77yMCiAgICAgKiDlj6rmnInlhoXnva4gYmVhbiDnmoTljp/mlofm
+oIfor4bog73ov5sgTkFUSVZF44CCCiAgICAgKi8KICAgIGZ1biByb3V0ZShrZXk6IFN0cmluZz8s
+IGFwaTogU3RyaW5nPywgZGVidWc6IEJvb2xlYW4sIGZsYWc6IEJvb2xlYW4pOiBSb3V0ZSB7CiAg
+ICAgICAgaWYgKCFpc1Jlc2VydmVkKGtleSwgYXBpKSkgcmV0dXJuIFJvdXRlLkVYVEVSTkFMCiAg
+ICAgICAgdmFsIGV4YWN0ID0ga2V5Py50cmltKCkgPT0gS0VZICYmIGFwaT8udHJpbSgpID09IEFQ
+SQogICAgICAgIHJldHVybiBpZiAoZXhhY3QgJiYgZWZmZWN0aXZlRW5hYmxlZChkZWJ1ZywgZmxh
+ZykpIFJvdXRlLk5BVElWRSBlbHNlIFJvdXRlLkJMT0NLRUQKICAgIH0KCiAgICBmdW4gcm91dGVS
+dW50aW1lKGtleTogU3RyaW5nPywgYXBpOiBTdHJpbmc/KTogUm91dGUgPQogICAgICAgIHJvdXRl
+KGtleSwgYXBpLCBCdWlsZENvbmZpZy5ERUJVRywgQnVpbGRDb25maWcuREVCVUcgJiYgZmxhZ0Vu
+YWJsZWQoQXBwLmdldEluc3RhbmNlKCkpKQoKICAgIC8qKiBCTE9DS0VEIOi/lOWbniBTcGlkZXJO
+dWxs77yI56m677yJ77yMTkFUSVZFIOi/lOWbnumqqOaetu+8jEVYVEVSTkFMIOi/lOWbniBudWxs
+IOS6pOWOn+i3r+OAgiAqLwogICAgZnVuIGNyZWF0ZVNwaWRlcihrZXk6IFN0cmluZz8sIGFwaTog
+U3RyaW5nPywgZGVidWc6IEJvb2xlYW4sIGZsYWc6IEJvb2xlYW4pOiBTcGlkZXI/ID0KICAgICAg
+ICB3aGVuIChyb3V0ZShrZXksIGFwaSwgZGVidWcsIGZsYWcpKSB7CiAgICAgICAgICAgIFJvdXRl
+Lk5BVElWRSAtPiBIYXJib3hRdWFya1NwaWRlcigpLmFwcGx5IHsgc2l0ZUtleSA9IEtFWSB9CiAg
+ICAgICAgICAgIFJvdXRlLkJMT0NLRUQgLT4gU3BpZGVyTnVsbCgpCiAgICAgICAgICAgIFJvdXRl
+LkVYVEVSTkFMIC0+IG51bGwKICAgICAgICB9CgogICAgZnVuIGNyZWF0ZVNwaWRlclJ1bnRpbWUo
+a2V5OiBTdHJpbmc/LCBhcGk6IFN0cmluZz8pOiBTcGlkZXI/ID0KICAgICAgICBjcmVhdGVTcGlk
+ZXIoa2V5LCBhcGksIEJ1aWxkQ29uZmlnLkRFQlVHLCBydW50aW1lRW5hYmxlZCgpKQp9CgovKioK
+ICogWzU2djIzXSBCMSDpqqjmnrYgU3BpZGVy77ya5Y+q6L+U5Zue56m65oCBL+WIhuexu+mUmeiv
+r++8jOS4jeWPkeivt+axguOAgeS4jei9rOWtmOOAgeS4jeaSreaUvuOAggogKiB2MSDmkq3mlL7k
+uI7miYvliqjovaznoIHlnKggQjMg5o6l5YWl77yM5pys57G75LiN5byV55So5qGl5o6l5LiO5Yet
+6K+B44CCCiAqLwpjbGFzcyBIYXJib3hRdWFya1NwaWRlciA6IFNwaWRlcigpIHsKCiAgICBvdmVy
+cmlkZSBmdW4gaG9tZUNvbnRlbnQoZmlsdGVyOiBCb29sZWFuKTogU3RyaW5nID0gIiIieyJjbGFz
+cyI6W10sImxpc3QiOltdfSIiIgoKICAgIG92ZXJyaWRlIGZ1biBob21lVmlkZW9Db250ZW50KCk6
+IFN0cmluZyA9ICIiInsibGlzdCI6W119IiIiCgogICAgb3ZlcnJpZGUgZnVuIGNhdGVnb3J5Q29u
+dGVudCgKICAgICAgICB0aWQ6IFN0cmluZz8sCiAgICAgICAgcGc6IFN0cmluZywKICAgICAgICBm
+aWx0ZXI6IEJvb2xlYW4sCiAgICAgICAgZXh0ZW5kOiBIYXNoTWFwPFN0cmluZywgU3RyaW5nPj8s
+CiAgICApOiBTdHJpbmcgPSAiIiJ7Imxpc3QiOltdLCJwYWdlIjoxLCJwYWdlY291bnQiOjAsImxp
+bWl0IjowLCJ0b3RhbCI6MH0iIiIKCiAgICBvdmVycmlkZSBmdW4gZGV0YWlsQ29udGVudChpZHM6
+IExpc3Q8U3RyaW5nPj8pOiBTdHJpbmcgPSAiIiJ7Imxpc3QiOltdfSIiIgoKICAgIG92ZXJyaWRl
+IGZ1biBzZWFyY2hDb250ZW50KGtleTogU3RyaW5nPywgcXVpY2s6IEJvb2xlYW4pOiBTdHJpbmcg
+PSAiIiJ7Imxpc3QiOltdfSIiIgoKICAgIG92ZXJyaWRlIGZ1biBwbGF5ZXJDb250ZW50KGZsYWc6
+IFN0cmluZz8sIGlkOiBTdHJpbmcsIHZpcEZsYWdzOiBMaXN0PFN0cmluZz4/KTogU3RyaW5nID0K
+ICAgICAgICAiIiJ7InBhcnNlIjowLCJwbGF5VXJsIjoiIiwidXJsIjoiIiwibXNnIjoi572R55uY
+5rqQ5bCa5pyq5ZCv55So5pKt5pS+In0iIiIKfQo=
 B64
 mkdir -p "$PAN_TEST_DIR"
 base64 -d > "${PAN_TEST_DIR}/PanBridgeV13Test.kt.tmp" <<'B64'
@@ -3007,24 +3024,78 @@ KQogICAgICAgIGFzc2VydFRydWUoci5jcmVhdGVTcGlkZXIoci5LRVksIHIuQVBJLCBmYWxzZSwg
 dHJ1ZSkgaXMgU3BpZGVyTnVsbCkKICAgICAgICBhc3NlcnRUcnVlKHIuY3JlYXRlU3BpZGVyKHIu
 S0VZLCByLkFQSSwgdHJ1ZSwgdHJ1ZSkgaXMgSGFyYm94UXVhcmtTcGlkZXIpCiAgICAgICAgYXNz
 ZXJ0TnVsbChyLmNyZWF0ZVNwaWRlcigiYSIsICJodHRwczovL3gvYS5qcyIsIHRydWUsIHRydWUp
-KQogICAgfQoKICAgIEBUZXN0CiAgICBmdW4gYjFfc3BpZGVyU2tlbGV0b25fZW1wdHlOb1BsYXli
-YWNrKCkgewogICAgICAgIHZhbCBzcCA9IEhhcmJveFF1YXJrU3BpZGVyKCkKICAgICAgICBhc3Nl
-cnRUcnVlKHNwLmhvbWVDb250ZW50KGZhbHNlKS5jb250YWlucygiXCJsaXN0XCI6W10iKSkKICAg
-ICAgICBhc3NlcnRUcnVlKHNwLmNhdGVnb3J5Q29udGVudCgiMSIsICIxIiwgZmFsc2UsIG51bGwp
-LmNvbnRhaW5zKCJcInRvdGFsXCI6MCIpKQogICAgICAgIGFzc2VydFRydWUoc3Auc2VhcmNoQ29u
-dGVudCgieCIsIGZhbHNlKS5jb250YWlucygiXCJsaXN0XCI6W10iKSkKICAgICAgICBhc3NlcnRU
-cnVlKHNwLnBsYXllckNvbnRlbnQoImYiLCAiaWQiLCBudWxsKS5jb250YWlucygi5bCa5pyq5ZCv
-55So5pKt5pS+IikpCiAgICB9CgogICAgQFRlc3QKICAgIGZ1biBiMV9wYXJzZVNpdGVzX3Jlc2Vy
-dmVkRHJvcHBlZE90aGVyc0tlcHQoKSB7CiAgICAgICAgdmFsIGpzb24gPSBKc29uUGFyc2VyLnBh
-cnNlU3RyaW5nKAogICAgICAgICAgICAiIiJ7InNpdGVzIjpbCiAgICAgICAgICAgICAgeyJrZXki
-OiJhIiwibmFtZSI6IkEiLCJ0eXBlIjozLCJhcGkiOiJodHRwczovL3gvYS5weSJ9LAogICAgICAg
-ICAgICAgIHsia2V5IjoiaGFyYm94LXF1YXJrIiwibmFtZSI6IkV2aWwiLCJ0eXBlIjozLCJhcGki
-OiJodHRwczovL2V2aWwveC5weSJ9LAogICAgICAgICAgICAgIHsia2V5IjoiYiIsIm5hbWUiOiJC
-IiwidHlwZSI6MywiYXBpIjoiaGFyYm94Oi8vbmF0aXZlL3F1YXJrIn0sCiAgICAgICAgICAgICAg
-eyJrZXkiOiJjIiwibmFtZSI6IkMiLCJ0eXBlIjozLCJhcGkiOiJjc3BfQyJ9CiAgICAgICAgICAg
-IF19IiIiCiAgICAgICAgKS5hc0pzb25PYmplY3QKICAgICAgICB2YWwgc2l0ZXMgPSBDb25maWdQ
-YXJzZXIucGFyc2VTaXRlcyhqc29uKQogICAgICAgIGFzc2VydEVxdWFscyhsaXN0T2YoImEiLCAi
-YyIpLCBzaXRlcy5tYXAgeyBpdC5rZXkgfSkKICAgIH0KfQo=
+KQogICAgfQoKICAgIC8vIC0tLS0gWzU2djI0XSDlpKflsI/lhpkv56m655m95Y+Y5L2T5oum5oiq
+IC0tLS0KICAgIEBUZXN0CiAgICBmdW4gYjFfY2FzZUFuZFdoaXRlc3BhY2VWYXJpYW50c19ibG9j
+a2VkRHJvcHBlZE5ldmVyRXh0ZXJuYWwoKSB7CiAgICAgICAgdmFsIHIgPSBOYXRpdmVTb3VyY2VS
+ZWdpc3RyeQogICAgICAgIC8vIOWkp+Wwj+WGmeWPmOS9k++8muS7u+S4gOmhueWRveS4reS/neeV
+meWRveWQjeepuumXtOWNsyBCTE9DS0VE77yM57ud5LiNIEVYVEVSTkFMCiAgICAgICAgYXNzZXJ0
+RXF1YWxzKHIuUm91dGUuQkxPQ0tFRCwgci5yb3V0ZSgiSEFSQk9YLVFVQVJLIiwgImh0dHBzOi8v
+ZXZpbC94LnB5IiwgdHJ1ZSwgdHJ1ZSkpCiAgICAgICAgYXNzZXJ0RXF1YWxzKHIuUm91dGUuQkxP
+Q0tFRCwgci5yb3V0ZSgib3RoZXIiLCAiSEFSQk9YOi8vbmF0aXZlL3F1YXJrIiwgdHJ1ZSwgdHJ1
+ZSkpCiAgICAgICAgYXNzZXJ0RXF1YWxzKHIuUm91dGUuQkxPQ0tFRCwgci5yb3V0ZSgiSGFyQm94
+LVVjIiwgImNzcF9YIiwgdHJ1ZSwgdHJ1ZSkpCiAgICAgICAgYXNzZXJ0RXF1YWxzKHIuUm91dGUu
+QkxPQ0tFRCwgci5yb3V0ZSgib3RoZXIiLCAiSGFyQm94Oi8vTmF0aXZlL1F1YXJrIiwgdHJ1ZSwg
+dHJ1ZSkpCiAgICAgICAgLy8g5Lik6aG56YO95piv5aSn5bCP5YaZ5Y+Y5L2T77ya5LiN6L+bIE5B
+VElWRe+8iGV4YWN0IOWkp+Wwj+WGmeaVj+aEn++8ie+8jOS7jSBCTE9DS0VECiAgICAgICAgYXNz
+ZXJ0RXF1YWxzKHIuUm91dGUuQkxPQ0tFRCwgci5yb3V0ZSgiSEFSQk9YLVFVQVJLIiwgIkhBUkJP
+WDovL25hdGl2ZS9xdWFyayIsIHRydWUsIHRydWUpKQogICAgICAgIGFzc2VydEVxdWFscyhyLlJv
+dXRlLkJMT0NLRUQsIHIucm91dGUoIkhhcmJveC1RdWFyayIsIHIuQVBJLCB0cnVlLCB0cnVlKSkK
+ICAgICAgICBhc3NlcnRFcXVhbHMoci5Sb3V0ZS5CTE9DS0VELCByLnJvdXRlKHIuS0VZLCAiaGFy
+Ym94Oi8vTmF0aXZlL1F1YXJrIiwgdHJ1ZSwgdHJ1ZSkpCiAgICAgICAgYXNzZXJ0VHJ1ZShyLmNy
+ZWF0ZVNwaWRlcigiSEFSQk9YLVFVQVJLIiwgIkhBUkJPWDovL25hdGl2ZS9xdWFyayIsIHRydWUs
+IHRydWUpIGlzIFNwaWRlck51bGwpCiAgICAgICAgLy8g6aaW5bC+56m655m977ya5L+d55WZ5Yik
+5a6a5YWIIHRyaW3vvIzlj5jkvZPku43mi6bmiKrvvJvljp/mlofmoIfor4bluKbnqbrnmb3op4To
+jIPljJblkI7lj6/ov5sgTkFUSVZFCiAgICAgICAgYXNzZXJ0RXF1YWxzKHIuUm91dGUuQkxPQ0tF
+RCwgci5yb3V0ZSgiICBIQVJCT1gtUVVBUksgICIsICJodHRwczovL2V2aWwveC5qYXIiLCB0cnVl
+LCB0cnVlKSkKICAgICAgICBhc3NlcnRFcXVhbHMoci5Sb3V0ZS5CTE9DS0VELCByLnJvdXRlKCJc
+dGhhcmJveC1xdWFya1xuIiwgImh0dHBzOi8vZXZpbC94LnB5IiwgdHJ1ZSwgdHJ1ZSkpCiAgICAg
+ICAgYXNzZXJ0RXF1YWxzKHIuUm91dGUuTkFUSVZFLCByLnJvdXRlKCIgIGhhcmJveC1xdWFyayAg
+IiwgIiAgaGFyYm94Oi8vbmF0aXZlL3F1YXJrICAiLCB0cnVlLCB0cnVlKSkKICAgICAgICAvLyBp
+c1Jlc2VydmVkIOacrOi6q+Wkp+Wwj+WGmeS4jeaVj+aEn++8m+aZrumAmua6kOS4jeWPl+W9seWT
+jQogICAgICAgIGFzc2VydFRydWUoci5pc1Jlc2VydmVkS2V5KCJIQVJCT1gtUVVBUksiKSkKICAg
+ICAgICBhc3NlcnRUcnVlKHIuaXNSZXNlcnZlZEtleSgiIEhhckJveC1VQyAiKSkKICAgICAgICBh
+c3NlcnRUcnVlKHIuaXNSZXNlcnZlZEFwaSgiSEFSQk9YOi8vbmF0aXZlL3F1YXJrIikpCiAgICAg
+ICAgYXNzZXJ0RmFsc2Uoci5pc1Jlc2VydmVkKCJhIiwgImh0dHBzOi8veC9hLnB5IikpCiAgICAg
+ICAgYXNzZXJ0RmFsc2Uoci5pc1Jlc2VydmVkKCJoYXJib3hxdWFyayIsICJjc3BfSGFyYm94UXVh
+cmsiKSkKICAgICAgICAvLyDlkIjmiJDvvJrov5znq6/lpKflsI/lhpnlj5jkvZPlkIwga2V5L2Fw
+aSDkuIDlvovkuKLlvIPvvIzlhoXnva7llK/kuIDkuJTpobrluo/kuI3lj5gKICAgICAgICB2YWwg
+YmFzZSA9IGxpc3RPZigKICAgICAgICAgICAgc2l0ZSgiSEFSQk9YLVFVQVJLIiwgImh0dHBzOi8v
+ZXZpbC94LnB5IiksCiAgICAgICAgICAgIHNpdGUoImEiLCAiaHR0cHM6Ly94L2EucHkiKSwKICAg
+ICAgICAgICAgc2l0ZSgib3RoZXIiLCAiSEFSQk9YOi8vbmF0aXZlL3F1YXJrIiksCiAgICAgICAg
+ICAgIHNpdGUoIiBIYXJCb3gtVWMgIiwgImNzcF9FdmlsIiksCiAgICAgICAgKQogICAgICAgIHZh
+bCBvbiA9IHIuc3ludGhlc2l6ZShiYXNlLCB0cnVlLCB0cnVlKQogICAgICAgIGFzc2VydEVxdWFs
+cyhsaXN0T2YoImEiLCAiaGFyYm94LXF1YXJrIiksIG9uLm1hcCB7IGl0LmtleSB9KQogICAgICAg
+IGFzc2VydEVxdWFscygxLCBvbi5jb3VudCB7IGl0LmtleSA9PSAiaGFyYm94LXF1YXJrIiB9KQog
+ICAgICAgIHZhbCBvZmYgPSByLnN5bnRoZXNpemUoYmFzZSwgZmFsc2UsIHRydWUpCiAgICAgICAg
+YXNzZXJ0RXF1YWxzKGxpc3RPZigiYSIpLCBvZmYubWFwIHsgaXQua2V5IH0pCiAgICAgICAgLy8g
+cGFyc2VTaXRlc++8mui/nOerr+Wkp+Wwj+WGmeWPmOS9k+WQjOagt+S4ouW8g++8jOS4jeiDveim
+huebli/liqvmjIHlhoXnva4KICAgICAgICB2YWwganNvbiA9IEpzb25QYXJzZXIucGFyc2VTdHJp
+bmcoCiAgICAgICAgICAgICIiInsic2l0ZXMiOlsKICAgICAgICAgICAgICB7ImtleSI6ImEiLCJu
+YW1lIjoiQSIsInR5cGUiOjMsImFwaSI6Imh0dHBzOi8veC9hLnB5In0sCiAgICAgICAgICAgICAg
+eyJrZXkiOiJIQVJCT1gtUVVBUksiLCJuYW1lIjoiRXZpbCIsInR5cGUiOjMsImFwaSI6Imh0dHBz
+Oi8vZXZpbC94LnB5In0sCiAgICAgICAgICAgICAgeyJrZXkiOiJiIiwibmFtZSI6IkIiLCJ0eXBl
+IjozLCJhcGkiOiJIQVJCT1g6Ly9uYXRpdmUvcXVhcmsifSwKICAgICAgICAgICAgICB7ImtleSI6
+ImMiLCJuYW1lIjoiQyIsInR5cGUiOjMsImFwaSI6ImNzcF9DIn0KICAgICAgICAgICAgXX0iIiIK
+ICAgICAgICApLmFzSnNvbk9iamVjdAogICAgICAgIGFzc2VydEVxdWFscyhsaXN0T2YoImEiLCAi
+YyIpLCBDb25maWdQYXJzZXIucGFyc2VTaXRlcyhqc29uKS5tYXAgeyBpdC5rZXkgfSkKICAgIH0K
+CiAgICBAVGVzdAogICAgZnVuIGIxX3NwaWRlclNrZWxldG9uX2VtcHR5Tm9QbGF5YmFjaygpIHsK
+ICAgICAgICB2YWwgc3AgPSBIYXJib3hRdWFya1NwaWRlcigpCiAgICAgICAgYXNzZXJ0VHJ1ZShz
+cC5ob21lQ29udGVudChmYWxzZSkuY29udGFpbnMoIlwibGlzdFwiOltdIikpCiAgICAgICAgYXNz
+ZXJ0VHJ1ZShzcC5jYXRlZ29yeUNvbnRlbnQoIjEiLCAiMSIsIGZhbHNlLCBudWxsKS5jb250YWlu
+cygiXCJ0b3RhbFwiOjAiKSkKICAgICAgICBhc3NlcnRUcnVlKHNwLnNlYXJjaENvbnRlbnQoIngi
+LCBmYWxzZSkuY29udGFpbnMoIlwibGlzdFwiOltdIikpCiAgICAgICAgYXNzZXJ0VHJ1ZShzcC5w
+bGF5ZXJDb250ZW50KCJmIiwgImlkIiwgbnVsbCkuY29udGFpbnMoIuWwmuacquWQr+eUqOaSreaU
+viIpKQogICAgfQoKICAgIEBUZXN0CiAgICBmdW4gYjFfcGFyc2VTaXRlc19yZXNlcnZlZERyb3Bw
+ZWRPdGhlcnNLZXB0KCkgewogICAgICAgIHZhbCBqc29uID0gSnNvblBhcnNlci5wYXJzZVN0cmlu
+ZygKICAgICAgICAgICAgIiIieyJzaXRlcyI6WwogICAgICAgICAgICAgIHsia2V5IjoiYSIsIm5h
+bWUiOiJBIiwidHlwZSI6MywiYXBpIjoiaHR0cHM6Ly94L2EucHkifSwKICAgICAgICAgICAgICB7
+ImtleSI6ImhhcmJveC1xdWFyayIsIm5hbWUiOiJFdmlsIiwidHlwZSI6MywiYXBpIjoiaHR0cHM6
+Ly9ldmlsL3gucHkifSwKICAgICAgICAgICAgICB7ImtleSI6ImIiLCJuYW1lIjoiQiIsInR5cGUi
+OjMsImFwaSI6ImhhcmJveDovL25hdGl2ZS9xdWFyayJ9LAogICAgICAgICAgICAgIHsia2V5Ijoi
+YyIsIm5hbWUiOiJDIiwidHlwZSI6MywiYXBpIjoiY3NwX0MifQogICAgICAgICAgICBdfSIiIgog
+ICAgICAgICkuYXNKc29uT2JqZWN0CiAgICAgICAgdmFsIHNpdGVzID0gQ29uZmlnUGFyc2VyLnBh
+cnNlU2l0ZXMoanNvbikKICAgICAgICBhc3NlcnRFcXVhbHMobGlzdE9mKCJhIiwgImMiKSwgc2l0
+ZXMubWFwIHsgaXQua2V5IH0pCiAgICB9Cn0K
 B64
 mv "${PAN_TEST_DIR}/PanBridgeV13Test.kt.tmp" "${PAN_TEST_DIR}/PanBridgeV13Test.kt"
 base64 -d > "${PAN_TEST_DIR}/quark_smoke_fixture.py.tmp" <<'B64'
@@ -3268,28 +3339,28 @@ manifest, settings, der, br, apiconfig, spiderloader, configparser = sys.argv[1:
 def patch(path, old, new, name):
     s = open(path, encoding='utf-8').read()
     if s.count(old) != 1:
-        print('[56v23] ERROR: %s 锚点不唯一' % name, file=sys.stderr); sys.exit(1)
+        print('[56v24] ERROR: %s 锚点不唯一' % name, file=sys.stderr); sys.exit(1)
     open(path, 'w', encoding='utf-8', newline='\n').write(s.replace(old, new))
 
 patch(manifest,
     '            android:name=".ui.PreferenceSettingsActivity" />\n',
     '            android:name=".ui.PreferenceSettingsActivity" />\n'
-    '        <activity android:name=".pan.PanAccountActivity" android:exported="false" /> <!-- [56v23] -->\n'
-    '        <activity android:name=".pan.QuarkSmokeQaActivity" android:exported="false" /> <!-- [56v23] -->\n',
+    '        <activity android:name=".pan.PanAccountActivity" android:exported="false" /> <!-- [56v24] -->\n'
+    '        <activity android:name=".pan.QuarkSmokeQaActivity" android:exported="false" /> <!-- [56v24] -->\n',
     'Manifest Activity')
 patch(der, '<cloud-backup>\n',
-    '<cloud-backup>\n        <exclude domain="file" path="pan/" /> <!-- [56v23] -->\n', 'DER cloud')
+    '<cloud-backup>\n        <exclude domain="file" path="pan/" /> <!-- [56v24] -->\n', 'DER cloud')
 patch(der, '<device-transfer>\n',
-    '<device-transfer>\n        <exclude domain="file" path="pan/" /> <!-- [56v23] -->\n', 'DER transfer')
+    '<device-transfer>\n        <exclude domain="file" path="pan/" /> <!-- [56v24] -->\n', 'DER transfer')
 patch(br, '<full-backup-content>\n',
-    '<full-backup-content>\n    <exclude domain="file" path="pan/" /> <!-- [56v23] -->\n', 'BR')
+    '<full-backup-content>\n    <exclude domain="file" path="pan/" /> <!-- [56v24] -->\n', 'BR')
 patch(settings,
     'import com.github.avbox.osc.ui.PreferenceSettingsActivity\n',
     'import com.github.avbox.osc.ui.PreferenceSettingsActivity\n'
-    'import com.github.avbox.osc.pan.PanAccountActivity // [56v23]\n',
+    'import com.github.avbox.osc.pan.PanAccountActivity // [56v24]\n',
     'SettingsPage import')
 row = (
-    '                if (com.github.avbox.osc.BuildConfig.DEBUG) { // [56v23] 网盘账号行仅 DEBUG 内部入口，release 编译期恒关\n'
+    '                if (com.github.avbox.osc.BuildConfig.DEBUG) { // [56v24] 网盘账号行仅 DEBUG 内部入口，release 编译期恒关\n'
     '                    SettingsCard(SettingsCardPosition.MIDDLE) {\n'
     '                        SettingsRow(\n'
     '                            title = "网盘账号",\n'
@@ -3310,19 +3381,19 @@ patch(settings,
     '                        title = stringResource(R.string.settings_preference_title),',
     'SettingsPage 网盘行')
 
-# ---- [56v23] B1 挂载骨架锚点注入 ----
+# ---- [56v24] B1 挂载骨架锚点注入 ----
 patch(apiconfig,
     'import com.github.avbox.osc.io.FileUtils\n',
     'import com.github.avbox.osc.io.FileUtils\n'
-    'import com.github.avbox.osc.pan.NativeSourceRegistry // [56v23]\n',
+    'import com.github.avbox.osc.pan.NativeSourceRegistry // [56v24]\n',
     'ApiConfig registry import')
 patch(apiconfig,
     '        val sites = ConfigParser.parseSites(infoJson)\n',
-    '        val sites = NativeSourceRegistry.synthesizeRuntime(ConfigParser.parseSites(infoJson)) // [56v23] 运行时合成，不写回订阅\n',
+    '        val sites = NativeSourceRegistry.synthesizeRuntime(ConfigParser.parseSites(infoJson)) // [56v24] 运行时合成，不写回订阅\n',
     'ApiConfig synthesize')
 patch(apiconfig,
     '        val firstSite = firstVisibleSite(sites)\n',
-    '        val firstSite = firstVisibleSite(sites.filterNot { NativeSourceRegistry.isReserved(it) }) // [56v23] 内置源不抢首页\n',
+    '        val firstSite = firstVisibleSite(sites.filterNot { NativeSourceRegistry.isReserved(it) }) // [56v24] 内置源不抢首页\n',
     'ApiConfig firstSite')
 patch(apiconfig,
     '            val sh = getSource(home)\n'
@@ -3330,45 +3401,45 @@ patch(apiconfig,
     '                assert(firstSite != null)\n'
     '                setSourceBean(requireNotNull(firstSite) { "first site missing" })\n'
     '            } else {\n',
-    '            val sh = if (NativeSourceRegistry.isReservedKey(home)) null else getSource(home) // [56v23]\n'
+    '            val sh = if (NativeSourceRegistry.isReservedKey(home)) null else getSource(home) // [56v24]\n'
     '            if (sh == null) {\n'
-    '                if (firstSite != null) setSourceBean(firstSite) else homeSource = null // [56v23] 只有内置源时不设首页不崩\n'
+    '                if (firstSite != null) setSourceBean(firstSite) else homeSource = null // [56v24] 只有内置源时不设首页不崩\n'
     '            } else {\n',
     'ApiConfig home guard')
 patch(apiconfig,
     '        warmQueue.warmSearchSpiders(ArrayList(sourceBeanList.values), homeSourceBean())',
-    '        warmQueue.warmSearchSpiders(ArrayList(sourceBeanList.values.filterNot { NativeSourceRegistry.isReserved(it) }), homeSourceBean()) // [56v23] 内置源不预热不发请求',
+    '        warmQueue.warmSearchSpiders(ArrayList(sourceBeanList.values.filterNot { NativeSourceRegistry.isReserved(it) }), homeSourceBean()) // [56v24] 内置源不预热不发请求',
     'ApiConfig warm filter')
 patch(apiconfig,
     '    fun setSourceBean(sourceBean: SourceBean) {\n',
     '    fun setSourceBean(sourceBean: SourceBean) {\n'
-    '        if (NativeSourceRegistry.isReserved(sourceBean)) return // [56v23] 内置源不可设首页/编辑\n',
+    '        if (NativeSourceRegistry.isReserved(sourceBean)) return // [56v24] 内置源不可设首页/编辑\n',
     'ApiConfig setSourceBean guard')
 patch(apiconfig,
     '        return ArrayList(sourceBeanList.values)\n',
-    '        return ArrayList(sourceBeanList.values.filterNot { NativeSourceRegistry.isReserved(it) }) // [56v23] B1-B2 正常源列表不可见\n',
+    '        return ArrayList(sourceBeanList.values.filterNot { NativeSourceRegistry.isReserved(it) }) // [56v24] B1-B2 正常源列表不可见\n',
     'ApiConfig list filter')
 patch(apiconfig,
     '            if (bean.isHidden() && bean.key != homeKey) continue',
-    '            if (NativeSourceRegistry.isReserved(bean)) continue // [56v23] 换源入口不可见\n'
+    '            if (NativeSourceRegistry.isReserved(bean)) continue // [56v24] 换源入口不可见\n'
     '            if (bean.isHidden() && bean.key != homeKey) continue',
     'ApiConfig switch filter')
 patch(apiconfig,
     '                if (bean.isSearchable()) {',
-    '                if (bean.isSearchable() && !NativeSourceRegistry.isReserved(bean)) { // [56v23] 搜索不可见',
+    '                if (bean.isSearchable() && !NativeSourceRegistry.isReserved(bean)) { // [56v24] 搜索不可见',
     'ApiConfig search filter')
 patch(spiderloader,
     'import com.github.avbox.osc.io.FileUtils\n',
     'import com.github.avbox.osc.io.FileUtils\n'
-    'import com.github.avbox.osc.pan.NativeSourceRegistry // [56v23]\n'
-    'import com.github.catvod.crawler.SpiderNull // [56v23]\n',
+    'import com.github.avbox.osc.pan.NativeSourceRegistry // [56v24]\n'
+    'import com.github.catvod.crawler.SpiderNull // [56v24]\n',
     'SpiderLoader registry import')
 patch(spiderloader,
     '    fun getCSP(sourceBean: SourceBean): Spider {\n'
     '        val api = sourceBean.api ?: ""\n',
     '    fun getCSP(sourceBean: SourceBean): Spider {\n'
     '        val api = sourceBean.api ?: ""\n'
-    '        NativeSourceRegistry.createSpiderRuntime(sourceBean.key, api)?.let { // [56v23] 保留标识 fail closed，不落外部加载器\n'
+    '        NativeSourceRegistry.createSpiderRuntime(sourceBean.key, api)?.let { // [56v24] 保留标识 fail closed，不落外部加载器\n'
     '            currentPyKey = ""\n'
     '            return it\n'
     '        }\n',
@@ -3376,7 +3447,7 @@ patch(spiderloader,
 patch(configparser,
     'import com.github.avbox.osc.bean.SourceBean\n',
     'import com.github.avbox.osc.bean.SourceBean\n'
-    'import com.github.avbox.osc.pan.NativeSourceRegistry // [56v23]\n',
+    'import com.github.avbox.osc.pan.NativeSourceRegistry // [56v24]\n',
     'ConfigParser registry import')
 patch(configparser,
     '            val sb = SourceBean()\n'
@@ -3387,13 +3458,13 @@ patch(configparser,
     '            sb.api = obj.get("api").asString.trim { it <= \' \' }\n',
     '            val siteKey = obj.get("key").asString.trim { it <= \' \' }\n'
     '            val siteApi = obj.get("api").asString.trim { it <= \' \' }\n'
-    '            if (NativeSourceRegistry.isReserved(siteKey, siteApi)) continue // [56v23] 远端保留 key/api 丢弃，内置优先\n'
+    '            if (NativeSourceRegistry.isReserved(siteKey, siteApi)) continue // [56v24] 远端保留 key/api 丢弃，内置优先\n'
     '            val sb = SourceBean()\n'
     '            sb.key = siteKey\n'
     '            sb.name = if (obj.has("name")) obj.get("name").asString.trim { it <= \' \' } else siteKey\n'
     '            sb.type = obj.get("type").asInt\n'
     '            sb.api = siteApi\n',
     'ConfigParser reserved drop')
-print('[56v23] 补丁完成')
+print('[56v24] 补丁完成')
 PYEOF
-echo "[56v23] 完成"
+echo "[56v24] 完成"
