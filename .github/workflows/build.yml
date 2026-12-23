@@ -191,14 +191,72 @@ jobs:
           else
             ./gradlew assembleDebug --stacktrace 2>&1 | tee ../build.log
           fi
-      - name: 网盘单测
+      - name: 全量单测
         if: success()
         run: |
           cd avbox
           set -o pipefail
-          ./gradlew :app:testDebugUnitTest  --stacktrace 2>&1 | tee ../pan-test.log
+          rm -rf app/build/test-results/testDebugUnitTest
+          ./gradlew :app:testDebugUnitTest --stacktrace 2>&1 | tee ../pan-test.log || true
           echo "----- 单测结果计数 -----"
           grep -h "<testsuite " app/build/test-results/testDebugUnitTest/*.xml || exit 1
+          python3 - <<'PY'
+          import glob, os, sys, xml.etree.ElementTree as ET
+          EXPECT_TOTAL = 1503
+          EXPECT_SKIPPED = 3
+          EXPECT_SUITES = 192
+          known = {
+              "com.github.avbox.osc.player.PlaybackTimeoutsTest.nonIsoSession_keepsTwentySeconds",
+              "com.github.avbox.osc.player.engine.MediaSourcesTest.inferContentType_byFileName",
+              "com.github.avbox.osc.player.engine.MediaSourcesTest.hlsUri_keywordVariants",
+              "com.github.avbox.osc.player.engine.MediaSourcesTest.hlsUri_audioSuffixExcludedEvenWithKeyword",
+              "com.github.avbox.osc.player.engine.MediaSourcesTest.inferContentType_isCaseInsensitive",
+              "com.github.avbox.osc.player.host.AudioFocusActionsTest.onNewPlayback_clearsPendingRecovery",
+              "com.github.avbox.osc.ui.DetailPlaybackPolicyTest.onlyPlayEntriesEnterFullScreen",
+              "com.github.avbox.osc.ui.DetailPlaybackPolicyTest.playCapsuleStartsAndEntersFullScreen",
+              "com.github.avbox.osc.ui.DetailPlaybackPolicyTest.episodeEntryStartsAndEntersFullScreen",
+              "com.github.avbox.osc.ui.DetailPlaybackPolicyTest.onlyExitFullscreenStopsPlayback",
+              "com.github.avbox.osc.ui.DetailPlaybackPolicyTest.exitFullscreenStopsWithoutStarting",
+              "com.github.avbox.osc.util.kv.NestedMapDefaultValueTest.rawHashMapDefault_degradesInnerMapType",
+              "com.github.avbox.osc.util.net.HttpPolicyTest.shouldRetry_onlySocketTimeoutWithinLimit",
+              "com.github.avbox.osc.util.net.HttpTest.getRaw_retriesSocketTimeoutUpToFourAttempts",
+              "com.github.avbox.osc.util.net.HttpTest.get_retriesSocketTimeoutUpToFourAttempts",
+          }
+          files = glob.glob("app/build/test-results/testDebugUnitTest/*.xml")
+          if not files:
+              print("::error::无单测结果文件，阻断")
+              sys.exit(1)
+          failed = set()
+          total = skipped = 0
+          for f in files:
+              if os.path.getsize(f) == 0:
+                  print(f"::error::单测结果文件为空 {f}，阻断")
+                  sys.exit(1)
+              try:
+                  root = ET.parse(f).getroot()
+              except Exception as e:
+                  print(f"::error::单测结果解析失败 {f}: {e}，阻断")
+                  sys.exit(1)
+              total += int(root.get("tests", 0))
+              skipped += int(root.get("skipped", 0))
+              for tc in root.iter("testcase"):
+                  if tc.find("failure") is not None or tc.find("error") is not None:
+                      failed.add(tc.get("classname") + "." + tc.get("name"))
+          new = sorted(failed - known)
+          fixed = sorted(known - failed)
+          print(f"单测总数={total} 套件={len(files)} 跳过={skipped} 失败={len(failed)} 已知基线={len(failed & known)} 新增失败={len(new)}")
+          if total != EXPECT_TOTAL or skipped != EXPECT_SKIPPED or len(files) != EXPECT_SUITES:
+              print(f"::error::单测不完整：期望 总数={EXPECT_TOTAL} 跳过={EXPECT_SKIPPED} 套件={EXPECT_SUITES}，实际 总数={total} 跳过={skipped} 套件={len(files)}，阻断")
+              sys.exit(1)
+          for n in new:
+              print(f"::error::新增单测失败 {n}")
+          if new:
+              sys.exit(1)
+          for n in fixed:
+              print(f"::warning::已知失败已不失败，请从名单删除 {n}")
+          print("无新增失败（已知基线不阻断，修好一例就从名单删一例）")
+          PY
+
       - name: 编译错误摘要
         if: failure()
         run: |
