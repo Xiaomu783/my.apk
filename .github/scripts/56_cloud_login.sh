@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# [56v30] B3 播放闭环：内置 Kotlin 源正常路由（原画默认/转码手动/proxy 会话流）+关开关清除可用。
+# [56v31] 修 B3 单测 896 字面 $ 未转义编译错（$b 被当字符串模板），断言不变。
 # v29 B2 总开关语义；v28 B2 账号页五态/去 QA 化/release 不可达/备份排除。
 # 网盘凭证桥接 MVP（夸克先行）。
 # v27 单测去 Robolectric（运行时下载 android-all jar 网络失败整类 classMethod FAILED）：
@@ -30,7 +30,7 @@
 # 注入失败 fail closed：全部锚点预检通过才写任何文件。
 set -e
 if [ "${PAN_BRIDGE_ENABLED:-1}" = "0" ]; then
-  echo "[56v30] PAN_BRIDGE_ENABLED=0，no-op"
+  echo "[56v31] PAN_BRIDGE_ENABLED=0，no-op"
   exit 0
 fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -47,7 +47,7 @@ SPIDERLOADER="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/api/SpiderLoad
 CONFIGPARSER="${AVBOX_DIR}/app/src/main/java/com/github/avbox/osc/api/ConfigParser.kt"
 APPBG="${AVBOX_DIR}/app/build.gradle.kts"
 TOML="${AVBOX_DIR}/gradle/libs.versions.toml"
-die() { echo "[56v30] ERROR: $*" >&2; exit 1; }
+die() { echo "[56v31] ERROR: $*" >&2; exit 1; }
 for f in "$MANIFEST" "$SETTINGS" "$DER" "$BR" "$APICONFIG" "$SPIDERLOADER" "$CONFIGPARSER" "$APPBG" "$TOML"; do [ -f "$f" ] || die "缺文件 $f"; done
 
 set +e
@@ -56,25 +56,25 @@ import os, sys
 manifest, settings, der, br, pan_dir, pan_test_dir, apiconfig, spiderloader, configparser, appbg, toml = sys.argv[1:12]
 def read(p): return open(p, encoding='utf-8').read()
 checks = [
-    ('[56v30]' in read(manifest), 'manifest'),
-    ('[56v30]' in read(settings), 'settings'),
+    ('[56v31]' in read(manifest), 'manifest'),
+    ('[56v31]' in read(settings), 'settings'),
     ('pan/' in read(der), 'data_extraction_rules'),
     ('pan/' in read(br), 'backup_rules'),
     (os.path.isfile(os.path.join(pan_dir, 'PanBridge.kt')), 'payload'),
     (os.path.isfile(os.path.join(pan_test_dir, 'PanBridgeV13Test.kt')), 'test payload'),
     (os.path.isfile(os.path.join(pan_test_dir, 'quark_smoke_fixture.py')), 'fixture payload'),
-    ('[56v30]' in read(apiconfig), 'apiconfig'),
-    ('[56v30]' in read(spiderloader), 'spiderloader'),
-    ('[56v30]' in read(configparser), 'configparser'),
+    ('[56v31]' in read(apiconfig), 'apiconfig'),
+    ('[56v31]' in read(spiderloader), 'spiderloader'),
+    ('[56v31]' in read(configparser), 'configparser'),
     (os.path.isfile(os.path.join(pan_dir, 'NativeSourceRegistry.kt')), 'registry payload'),
-    ('[56v30]' in read(appbg), 'app build.gradle.kts'),
-    ('[56v30]' in read(toml), 'libs.versions.toml'),
+    ('[56v31]' in read(appbg), 'app build.gradle.kts'),
+    ('[56v31]' in read(toml), 'libs.versions.toml'),
 ]
 hits = sum(1 for ok, _ in checks if ok)
 if hits == len(checks):
-    print('[56v30] 已应用，跳过'); sys.exit(10)
+    print('[56v31] 已应用，跳过'); sys.exit(10)
 if hits != 0:
-    print('[56v30] ERROR: 部分命中 %s，fail closed' % [n for ok, n in checks if ok], file=sys.stderr)
+    print('[56v31] ERROR: 部分命中 %s，fail closed' % [n for ok, n in checks if ok], file=sys.stderr)
     sys.exit(1)
 anchors = [
     (manifest, 'android:name=".ui.PreferenceSettingsActivity" />', 1, 'Manifest PreferenceSettingsActivity'),
@@ -103,9 +103,9 @@ anchors = [
 for path, anchor, want, name in anchors:
     n = read(path).count(anchor)
     if n != want:
-        print('[56v30] ERROR: 锚点「%s」出现 %d 次，应为 %d' % (name, n, want), file=sys.stderr)
+        print('[56v31] ERROR: 锚点「%s」出现 %d 次，应为 %d' % (name, n, want), file=sys.stderr)
         sys.exit(1)
-print('[56v30] 锚点预检通过')
+print('[56v31] 锚点预检通过')
 PYEOF
 rc=$?
 set -e
@@ -3657,9 +3657,11 @@ ICAgYXNzZXJ0RmFsc2UoUXVhcmtQbGF5TG9naWMuaXNTaGFyZUxpbmtRdWVyeSgiIikpCiAgICAg
 ICAgdmFsIHNwID0gSGFyYm94UXVhcmtTcGlkZXIoKQogICAgICAgIGFzc2VydFRydWUoc3Auc2Vh
 cmNoQ29udGVudCgiaHR0cHM6Ly9wYW4ucXVhcmsuY24vcy9hYmMxMjMiLCBmYWxzZSkuY29udGFp
 bnMoIuWkuOWFi+WIhuS6qyIpKQogICAgfQoKICAgIEBUZXN0CiAgICBmdW4gYjNfZXBpc29kZU5h
-bWVfc2FuaXRpemVzU2VwYXJhdG9ycygpIHsKICAgICAgICBhc3NlcnRFcXVhbHMoImEgYiBjLm1w
-NCIsIFF1YXJrUGxheUxvZ2ljLmVwaXNvZGVOYW1lKCJhJGIjYy5tcDQiKSkKICAgICAgICBhc3Nl
-cnRFcXVhbHMoIuaWh+S7tiIsIFF1YXJrUGxheUxvZ2ljLmVwaXNvZGVOYW1lKCIkIyIpKQogICAg
+bWVfc2FuaXRpemVzU2VwYXJhdG9ycygpIHsKICAgICAgICAvLyBbNTZ2MzFdIOWtl+mdoiAkIOW/
+hemhu+i9rOS5ie+8jOWQpuWImSAkYiDooqvlvZPlrZfnrKbkuLLmqKHmnb/vvIhDSSA4OTYgVW5y
+ZXNvbHZlZCByZWZlcmVuY2UgJ2In77yJCiAgICAgICAgYXNzZXJ0RXF1YWxzKCJhIGIgYy5tcDQi
+LCBRdWFya1BsYXlMb2dpYy5lcGlzb2RlTmFtZSgiYVwkYiNjLm1wNCIpKQogICAgICAgIGFzc2Vy
+dEVxdWFscygi5paH5Lu2IiwgUXVhcmtQbGF5TG9naWMuZXBpc29kZU5hbWUoIlwkIyIpKQogICAg
 ICAgIGFzc2VydFRydWUoUXVhcmtQbGF5TG9naWMuaXNUcmFuc2NvZGVGbGFnKFF1YXJrUGxheUxv
 Z2ljLkZMQUdfVjIpKQogICAgICAgIGFzc2VydEZhbHNlKFF1YXJrUGxheUxvZ2ljLmlzVHJhbnNj
 b2RlRmxhZyhRdWFya1BsYXlMb2dpYy5GTEFHX1YxKSkKICAgICAgICBhc3NlcnRGYWxzZShRdWFy
@@ -4033,31 +4035,31 @@ manifest, settings, der, br, apiconfig, spiderloader, configparser, appbg, toml 
 def patch(path, old, new, name):
     s = open(path, encoding='utf-8').read()
     if s.count(old) != 1:
-        print('[56v30] ERROR: %s 锚点不唯一' % name, file=sys.stderr); sys.exit(1)
+        print('[56v31] ERROR: %s 锚点不唯一' % name, file=sys.stderr); sys.exit(1)
     open(path, 'w', encoding='utf-8', newline='\n').write(s.replace(old, new))
 
 patch(manifest,
     '            android:name=".ui.PreferenceSettingsActivity" />\n',
     '            android:name=".ui.PreferenceSettingsActivity" />\n'
-    '        <activity android:name=".pan.PanAccountActivity" android:exported="false" /> <!-- [56v30] -->\n'
-    '        <activity android:name=".pan.QuarkSmokeQaActivity" android:exported="false" /> <!-- [56v30] -->\n',
+    '        <activity android:name=".pan.PanAccountActivity" android:exported="false" /> <!-- [56v31] -->\n'
+    '        <activity android:name=".pan.QuarkSmokeQaActivity" android:exported="false" /> <!-- [56v31] -->\n',
     'Manifest Activity')
 patch(der, '<cloud-backup>\n',
-    '<cloud-backup>\n        <exclude domain="file" path="pan/" /> <!-- [56v30] -->\n'
-    '        <exclude domain="sharedpref" path="pan_bridge.xml" /> <!-- [56v30] B2 备份排除开关 prefs -->\n', 'DER cloud')
+    '<cloud-backup>\n        <exclude domain="file" path="pan/" /> <!-- [56v31] -->\n'
+    '        <exclude domain="sharedpref" path="pan_bridge.xml" /> <!-- [56v31] B2 备份排除开关 prefs -->\n', 'DER cloud')
 patch(der, '<device-transfer>\n',
-    '<device-transfer>\n        <exclude domain="file" path="pan/" /> <!-- [56v30] -->\n'
-    '        <exclude domain="sharedpref" path="pan_bridge.xml" /> <!-- [56v30] -->\n', 'DER transfer')
+    '<device-transfer>\n        <exclude domain="file" path="pan/" /> <!-- [56v31] -->\n'
+    '        <exclude domain="sharedpref" path="pan_bridge.xml" /> <!-- [56v31] -->\n', 'DER transfer')
 patch(br, '<full-backup-content>\n',
-    '<full-backup-content>\n    <exclude domain="file" path="pan/" /> <!-- [56v30] -->\n'
-    '    <exclude domain="sharedpref" path="pan_bridge.xml" /> <!-- [56v30] -->\n', 'BR')
+    '<full-backup-content>\n    <exclude domain="file" path="pan/" /> <!-- [56v31] -->\n'
+    '    <exclude domain="sharedpref" path="pan_bridge.xml" /> <!-- [56v31] -->\n', 'BR')
 patch(settings,
     'import com.github.avbox.osc.ui.PreferenceSettingsActivity\n',
     'import com.github.avbox.osc.ui.PreferenceSettingsActivity\n'
-    'import com.github.avbox.osc.pan.PanAccountActivity // [56v30]\n',
+    'import com.github.avbox.osc.pan.PanAccountActivity // [56v31]\n',
     'SettingsPage import')
 row = (
-    '                if (com.github.avbox.osc.BuildConfig.DEBUG) { // [56v30] 网盘账号行仅 DEBUG 内部入口，release 编译期恒关\n'
+    '                if (com.github.avbox.osc.BuildConfig.DEBUG) { // [56v31] 网盘账号行仅 DEBUG 内部入口，release 编译期恒关\n'
     '                    SettingsCard(SettingsCardPosition.MIDDLE) {\n'
     '                        SettingsRow(\n'
     '                            title = "网盘账号",\n'
@@ -4078,19 +4080,19 @@ patch(settings,
     '                        title = stringResource(R.string.settings_preference_title),',
     'SettingsPage 网盘行')
 
-# ---- [56v30] B1 挂载骨架锚点注入 ----
+# ---- [56v31] B1 挂载骨架锚点注入 ----
 patch(apiconfig,
     'import com.github.avbox.osc.io.FileUtils\n',
     'import com.github.avbox.osc.io.FileUtils\n'
-    'import com.github.avbox.osc.pan.NativeSourceRegistry // [56v30]\n',
+    'import com.github.avbox.osc.pan.NativeSourceRegistry // [56v31]\n',
     'ApiConfig registry import')
 patch(apiconfig,
     '        val sites = ConfigParser.parseSites(infoJson)\n',
-    '        val sites = NativeSourceRegistry.synthesizeRuntime(ConfigParser.parseSites(infoJson)) // [56v30] 运行时合成，不写回订阅\n',
+    '        val sites = NativeSourceRegistry.synthesizeRuntime(ConfigParser.parseSites(infoJson)) // [56v31] 运行时合成，不写回订阅\n',
     'ApiConfig synthesize')
 patch(apiconfig,
     '        val firstSite = firstVisibleSite(sites)\n',
-    '        val firstSite = firstVisibleSite(sites.filterNot { NativeSourceRegistry.isReserved(it) }) // [56v30] 内置源不抢首页\n',
+    '        val firstSite = firstVisibleSite(sites.filterNot { NativeSourceRegistry.isReserved(it) }) // [56v31] 内置源不抢首页\n',
     'ApiConfig firstSite')
 patch(apiconfig,
     '            val sh = getSource(home)\n'
@@ -4098,27 +4100,27 @@ patch(apiconfig,
     '                assert(firstSite != null)\n'
     '                setSourceBean(requireNotNull(firstSite) { "first site missing" })\n'
     '            } else {\n',
-    '            val sh = if (NativeSourceRegistry.isReservedKey(home)) null else getSource(home) // [56v30]\n'
+    '            val sh = if (NativeSourceRegistry.isReservedKey(home)) null else getSource(home) // [56v31]\n'
     '            if (sh == null) {\n'
-    '                if (firstSite != null) setSourceBean(firstSite) else homeSource = null // [56v30] 只有内置源时不设首页不崩\n'
+    '                if (firstSite != null) setSourceBean(firstSite) else homeSource = null // [56v31] 只有内置源时不设首页不崩\n'
     '            } else {\n',
     'ApiConfig home guard')
 patch(apiconfig,
     '        warmQueue.warmSearchSpiders(ArrayList(sourceBeanList.values), homeSourceBean())',
-    '        warmQueue.warmSearchSpiders(ArrayList(sourceBeanList.values.filterNot { NativeSourceRegistry.isReserved(it) }), homeSourceBean()) // [56v30] 内置源不预热不发请求',
+    '        warmQueue.warmSearchSpiders(ArrayList(sourceBeanList.values.filterNot { NativeSourceRegistry.isReserved(it) }), homeSourceBean()) // [56v31] 内置源不预热不发请求',
     'ApiConfig warm filter')
 patch(spiderloader,
     'import com.github.avbox.osc.io.FileUtils\n',
     'import com.github.avbox.osc.io.FileUtils\n'
-    'import com.github.avbox.osc.pan.NativeSourceRegistry // [56v30]\n'
-    'import com.github.catvod.crawler.SpiderNull // [56v30]\n',
+    'import com.github.avbox.osc.pan.NativeSourceRegistry // [56v31]\n'
+    'import com.github.catvod.crawler.SpiderNull // [56v31]\n',
     'SpiderLoader registry import')
 patch(spiderloader,
     '    fun getCSP(sourceBean: SourceBean): Spider {\n'
     '        val api = sourceBean.api ?: ""\n',
     '    fun getCSP(sourceBean: SourceBean): Spider {\n'
     '        val api = sourceBean.api ?: ""\n'
-    '        NativeSourceRegistry.createSpiderRuntime(sourceBean.key, api)?.let { // [56v30] 保留标识 fail closed，不落外部加载器\n'
+    '        NativeSourceRegistry.createSpiderRuntime(sourceBean.key, api)?.let { // [56v31] 保留标识 fail closed，不落外部加载器\n'
     '            currentPyKey = ""\n'
     '            return it\n'
     '        }\n',
@@ -4126,7 +4128,7 @@ patch(spiderloader,
 patch(configparser,
     'import com.github.avbox.osc.bean.SourceBean\n',
     'import com.github.avbox.osc.bean.SourceBean\n'
-    'import com.github.avbox.osc.pan.NativeSourceRegistry // [56v30]\n',
+    'import com.github.avbox.osc.pan.NativeSourceRegistry // [56v31]\n',
     'ConfigParser registry import')
 patch(configparser,
     '            val sb = SourceBean()\n'
@@ -4137,31 +4139,31 @@ patch(configparser,
     '            sb.api = obj.get("api").asString.trim { it <= \' \' }\n',
     '            val siteKey = obj.get("key").asString.trim { it <= \' \' }\n'
     '            val siteApi = obj.get("api").asString.trim { it <= \' \' }\n'
-    '            if (NativeSourceRegistry.isReserved(siteKey, siteApi)) continue // [56v30] 远端保留 key/api 丢弃，内置优先\n'
+    '            if (NativeSourceRegistry.isReserved(siteKey, siteApi)) continue // [56v31] 远端保留 key/api 丢弃，内置优先\n'
     '            val sb = SourceBean()\n'
     '            sb.key = siteKey\n'
     '            sb.name = if (obj.has("name")) obj.get("name").asString.trim { it <= \' \' } else siteKey\n'
     '            sb.type = obj.get("type").asInt\n'
     '            sb.api = siteApi\n',
     'ConfigParser reserved drop')
-# ---- [56v30] 单测 org.json 真实现（去 Robolectric 运行时下载）----
+# ---- [56v31] 单测 org.json 真实现（去 Robolectric 运行时下载）----
 # 主体无 org.json 版本目录条目、无 BOM 管它，版本写进 libs.versions.toml（主体写法）；
 # testImplementation 插 dependencies 首行（gradle 依赖注入铁律）。
 patch(toml,
     'junit = "4.13.2"\n',
     'junit = "4.13.2"\n'
-    'orgJson = "20261213" # [56v30] 单测 org.json 真实现版本\n',
+    'orgJson = "20261213" # [56v31] 单测 org.json 真实现版本\n',
     'toml orgJson version')
 patch(toml,
     'junit = { group = "junit", name = "junit", version.ref = "junit" }\n',
     'junit = { group = "junit", name = "junit", version.ref = "junit" }\n'
-    'org-json = { group = "org.json", name = "json", version.ref = "orgJson" } # [56v30]\n',
+    'org-json = { group = "org.json", name = "json", version.ref = "orgJson" } # [56v31]\n',
     'toml org-json library')
 patch(appbg,
     'dependencies {\n',
     'dependencies {\n'
-    '    testImplementation(libs.org.json) // [56v30] 纯 JVM 单测 org.json 真实现，不用 Robolectric 运行时下载\n',
+    '    testImplementation(libs.org.json) // [56v31] 纯 JVM 单测 org.json 真实现，不用 Robolectric 运行时下载\n',
     'appbg org.json testImplementation')
-print('[56v30] 补丁完成')
+print('[56v31] 补丁完成')
 PYEOF
-echo "[56v30] 完成"
+echo "[56v31] 完成"
