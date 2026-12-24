@@ -202,7 +202,7 @@ jobs:
           grep -h "<testsuite " app/build/test-results/testDebugUnitTest/*.xml || exit 1
           python3 - <<'PY'
           import glob, os, sys, xml.etree.ElementTree as ET
-          EXPECT_TOTAL = 1507
+          EXPECT_TOTAL = 1512
           EXPECT_SKIPPED = 3
           EXPECT_SUITES = 192
           known = {
