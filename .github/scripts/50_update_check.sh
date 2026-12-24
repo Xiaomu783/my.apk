@@ -345,7 +345,7 @@ object AppUpdater {
 
     private fun normalizeVersion(v: String): List<Int> {
         var s = v.trim()
-        while (s.isNotEmpty() && s[0].isLetter()) { // [50v14] 剥任意字母前缀 mod/g/v
+        while (s.isNotEmpty() && s[0].isLetter()) { // [50v99] 剥任意字母前缀 mod/g/v
             s = s.substring(1)
         }
         val core = s.substringBefore('-').substringBefore('+')
