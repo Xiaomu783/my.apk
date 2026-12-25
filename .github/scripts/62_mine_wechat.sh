@@ -9954,3 +9954,189 @@ if any(l.startswith(":") for l in n64.splitlines()): die64("Kotlin产物冒号�
 NAV64.write_text(n64,encoding="utf-8",newline="\n")
 print("[62v64] OK")
 PY62V64
+
+# === 62 v65 补齐Iris漏抄:p^0.6曲线+两端exact+追踪失败回退 [62v65] ===
+python3 << 'PY62V65'
+import pathlib, sys
+def die65(m): print("[62v65] "+m, file=sys.stderr); sys.exit(1)
+NAV65=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/navbar/InterestNav.kt")
+if not NAV65.exists(): die65("缺失 "+str(NAV65))
+n65=NAV65.read_text(encoding="utf-8")
+if "[62v65]" in n65 and "exact65" in n65:
+    print("[62v65] 已应用，跳过"); sys.exit(0)
+if "[62v65]" in n65: die65("部分命中，拒绝写入")
+if "[62v64]" not in n65: die65("前置62v64未应用")
+pairs65=[
+ ("        val btnR: Double = with(density) { 28.dp.toPx() }.toDouble() * btnScale.toDouble() // [62v63] 按压缩圆随背景",
+  "        val btnR: Double = (with(density) { 28.dp.toPx() }.toDouble() * btnScale.toDouble()).takeIf { it.isFinite() && it > 0.0 } ?: with(density) { 28.dp.toPx() }.toDouble() // [62v63][62v65] 按压缩圆随背景,异常兜底"),
+ ("""        val p: Double = gapPx / reachPx // [62v63] 0连体,1撕开到位间隙8
+        // [62v63] 颈厚随 gap 均匀变细(Iris 公式),k 由目标颈厚反推,撕开后 k 回缩尖端拉回
+        val kTear: Double = max(4.0 * (hypot((reachPx * Tear + 2.0 * btnR) / 2.0, MinNeck) - btnR), 0.0)
+        var k: Double = if (p < Tear) {
+            val u = p / Tear
+            val neck = max(btnR * (1.0 - u * u), MinNeck)
+            max(4.0 * (hypot((gapPx + 2.0 * btnR) / 2.0, neck) - btnR), 0.0)
+        } else {
+            val rest = (1.0 - p) / (1.0 - Tear)
+            kTear * rest * rest * 0.98
+        }
+        // [62v63] 同形重叠期 k 渐入,关闭态是 exact 正圆不膨胀;上限防侧向鼓包
+        k = min(k * ((sep - 0.1f) / 0.35f).coerceIn(0f, 1f).toDouble(), with(density) { 36.dp.toPx() }.toDouble())""",
+  """        val p: Double = gapPx / reachPx // [62v63] 0连体,1撕开到位间隙8
+        // [62v65] Iris p^0.6 中心距曲线:颈进度前置,腰在分离初期就显形变细,不等 gap 走完;
+        // 原版 distance=(2r+reach)*p^0.6,此处两体中心由外部轨迹驱动,曲线作用于颈进度 q 与有效分离距
+        val q: Double = p.coerceIn(0.0, 1.0).pow(0.6) // [62v65]
+        val gapEffPx: Double = reachPx * q // [62v65] 曲线后有效分离距,撕开点提前到 gap 约4.6dp
+        // [62v63] 颈厚随 gap 均匀变细(Iris 公式),k 由目标颈厚反推,撕开后 k 回缩尖端拉回
+        val kTear: Double = max(4.0 * (hypot((reachPx * Tear + 2.0 * btnR) / 2.0, MinNeck) - btnR), 0.0)
+        var k: Double = if (q < Tear) {
+            val u = q / Tear
+            val neck = max(btnR * (1.0 - u * u), MinNeck)
+            max(4.0 * (hypot((gapEffPx + 2.0 * btnR) / 2.0, neck) - btnR), 0.0)
+        } else {
+            val rest = (1.0 - q) / (1.0 - Tear)
+            kTear * rest * rest * 0.98
+        }
+        // [62v65] k 渐入同样走 sep^0.6:连体升起期融合颈提前拉出;上限防侧向鼓包
+        val sepQ: Double = sep.coerceIn(0f, 1f).toDouble().pow(0.6) // [62v65]
+        k = min(k * ((sepQ - 0.1) / 0.35).coerceIn(0.0, 1.0), with(density) { 36.dp.toPx() }.toDouble())
+        if (!k.isFinite()) k = 0.0 // [62v65] 异常参数不产 NaN 轮廓"""),
+ ("""        val cardCyPx: Double = with(density) { cardBottom.toPx() }.toDouble() - with(density) { cardH.toPx() }.toDouble() / 2.0
+        val halfWPx: Double = with(density) { cardW.toPx() }.toDouble() / 2.0
+        val halfHPx: Double = with(density) { cardH.toPx() }.toDouble() / 2.0
+        val radiusPx: Double = with(density) { cardRadius.toPx() }.toDouble()""",
+  """        val cardBottomPx: Double = with(density) { cardBottom.toPx() }.toDouble().takeIf { it.isFinite() } ?: (h * 0.68) // [62v65]
+        val cardWPx: Double = with(density) { cardW.toPx() }.toDouble().takeIf { it.isFinite() && it > 0.0 } ?: w // [62v65]
+        val cardHPx: Double = with(density) { cardH.toPx() }.toDouble().takeIf { it.isFinite() && it > 0.0 } ?: (h * 0.68) // [62v65]
+        val radiusPx: Double = with(density) { cardRadius.toPx() }.toDouble().takeIf { it.isFinite() } ?: with(density) { 24.dp.toPx() }.toDouble() // [62v65]
+        // [62v65] 两端 exact(Iris separate):合并态真圆,终态真圆角卡+真圆,不走逐行多边形消锯齿
+        if (sep <= 0.005f) return exact65(w, h, btnR, cardBottomPx, cardWPx, cardHPx, radiusPx, onlyCircle = true) // [62v65]
+        if (sep >= 1f) return exact65(w, h, btnR, cardBottomPx, cardWPx, cardHPx, radiusPx, onlyCircle = false) // [62v65]
+        val cardCyPx: Double = cardBottomPx - cardHPx / 2.0 // [62v65]
+        val halfWPx: Double = cardWPx / 2.0 // [62v65]
+        val halfHPx: Double = cardHPx / 2.0 // [62v65]"""),
+ ("""        // [62v63] 逐行二分找零线右缘(竖向对称镜像左半),空行即撕开分两体
+        val path = Path()
+        var seg = ArrayList<DoubleArray>()
+        fun flush() {
+            if (seg.size >= 2) {
+                path.moveTo((w / 2.0).toFloat(), seg.first()[0].toFloat())
+                for (pt in seg) path.lineTo(pt[1].toFloat(), pt[0].toFloat())
+                path.lineTo((w / 2.0).toFloat(), seg.last()[0].toFloat())
+                for (i in seg.size - 1 downTo 0) path.lineTo((w - seg[i][1]).toFloat(), seg[i][0].toFloat())
+                path.close()
+            }
+            seg = ArrayList()
+        }
+        var y = 0.0
+        while (y <= h) {
+            if (field.value(w / 2.0, y) > 0.0) {
+                flush()
+            } else {
+                var lo = w / 2.0
+                var hi = w
+                repeat(24) {
+                    val m = (lo + hi) / 2.0
+                    if (field.value(m, y) <= 0.0) lo = m else hi = m
+                }
+                seg.add(doubleArrayOf(y, lo))
+            }
+            y += Step
+        }
+        flush()
+        return Outline.Generic(path)""",
+  """        // [62v63] 逐行二分找零线右缘(竖向对称镜像左半),空行即撕开分两体
+        // [62v65] 追踪失败回退 plain 两体不缺形(Iris separate 兜底):异常/超步/无有效轮廓都回退
+        val path = Path()
+        var seg = ArrayList<DoubleArray>()
+        var segCount65 = 0 // [62v65] 有效段数
+        var pointCount65 = 0 // [62v65] 有效点数
+        fun flush() {
+            if (seg.size >= 2) {
+                segCount65++
+                pointCount65 += seg.size
+                path.moveTo((w / 2.0).toFloat(), seg.first()[0].toFloat())
+                for (pt in seg) path.lineTo(pt[1].toFloat(), pt[0].toFloat())
+                path.lineTo((w / 2.0).toFloat(), seg.last()[0].toFloat())
+                for (i in seg.size - 1 downTo 0) path.lineTo((w - seg[i][1]).toFloat(), seg[i][0].toFloat())
+                path.close()
+            }
+            seg = ArrayList()
+        }
+        try {
+            var y = 0.0
+            var steps65 = 0 // [62v65] 同 Iris MaxSteps 防死循环
+            while (y <= h) {
+                if (++steps65 > MaxSteps) return exact65(w, h, btnR, cardBottomPx, cardWPx, cardHPx, radiusPx, onlyCircle = false) // [62v65] 超步回退
+                if (field.value(w / 2.0, y) > 0.0) {
+                    flush()
+                } else {
+                    var lo = w / 2.0
+                    var hi = w
+                    repeat(24) {
+                        val m = (lo + hi) / 2.0
+                        if (field.value(m, y) <= 0.0) lo = m else hi = m
+                    }
+                    seg.add(doubleArrayOf(y, lo))
+                }
+                y += Step
+            }
+            flush()
+        } catch (e: Throwable) {
+            return exact65(w, h, btnR, cardBottomPx, cardWPx, cardHPx, radiusPx, onlyCircle = false) // [62v65] 追踪异常回退 plain 两体
+        }
+        if (segCount65 == 0 || pointCount65 < 4) {
+            return exact65(w, h, btnR, cardBottomPx, cardWPx, cardHPx, radiusPx, onlyCircle = false) // [62v65] 无有效轮廓回退
+        }
+        return Outline.Generic(path)"""),
+ ("    override fun equals(other: Any?): Boolean = other is InterestMetaballShape &&",
+  """    // [62v65] exact/plain 两体:真圆角矩形+真圆,终态与追踪失败回退共用(Iris separate)
+    private fun exact65(
+        w: Double, h: Double, btnR: Double,
+        cardBottomPx: Double, cardWPx: Double, cardHPx: Double, radiusPx: Double,
+        onlyCircle: Boolean,
+    ): Outline {
+        val path = Path()
+        if (!onlyCircle) {
+            val r = min(radiusPx, min(cardWPx, cardHPx) / 2.0).coerceAtLeast(0.0)
+            path.addRoundRect(
+                RoundRect(
+                    left = ((w - cardWPx) / 2.0).toFloat(),
+                    top = (cardBottomPx - cardHPx).toFloat(),
+                    right = ((w + cardWPx) / 2.0).toFloat(),
+                    bottom = cardBottomPx.toFloat(),
+                    cornerRadius = CornerRadius(r.toFloat(), r.toFloat()),
+                )
+            )
+        }
+        path.addOval(
+            Rect(
+                (w / 2.0 - btnR).toFloat(), (h - 2.0 * btnR).toFloat(),
+                (w / 2.0 + btnR).toFloat(), h.toFloat(),
+            )
+        )
+        return Outline.Generic(path)
+    }
+
+    override fun equals(other: Any?): Boolean = other is InterestMetaballShape &&"""),
+ ("        const val MinNeck = 2.0 // [62v63] 最细颈 px,同 Iris",
+  "        const val MinNeck = 2.0 // [62v63] 最细颈 px,同 Iris\n        const val MaxSteps = 6000 // [62v65] 零线追踪步数上限,同 Iris"),
+ ("import androidx.compose.ui.geometry.Rect // [62v63]\nimport androidx.compose.ui.geometry.Size",
+  "import androidx.compose.ui.geometry.CornerRadius // [62v65] exact圆角卡\nimport androidx.compose.ui.geometry.Rect // [62v63]\nimport androidx.compose.ui.geometry.RoundRect // [62v65] exact圆角卡\nimport androidx.compose.ui.geometry.Size"),
+ ("import kotlin.math.min // [62v63]\nimport kotlin.math.roundToInt",
+  "import kotlin.math.min // [62v63]\nimport kotlin.math.pow // [62v65] p^0.6曲线\nimport kotlin.math.roundToInt"),
+ ("package com.github.avbox.osc.ui.navbar // [62v55][62v56][62v57][62v58][62v59][62v60][62v61][62v62][62v63][62v64]",
+  "package com.github.avbox.osc.ui.navbar // [62v55][62v56][62v57][62v58][62v59][62v60][62v61][62v62][62v63][62v64][62v65]"),
+]
+for old65,new65 in pairs65:
+    if n65.count(old65)!=1: die65("锚点计数不符(%d!=1): "%n65.count(old65)+old65[:70])
+    n65=n65.replace(old65,new65,1)
+for need65 in ("pow(0.6)","exact65","sep <= 0.005f","sep >= 1f","MaxSteps = 6000","catch (e: Throwable)","addRoundRect","addOval","import kotlin.math.pow // [62v65]","import androidx.compose.ui.geometry.RoundRect // [62v65]","[62v65]"):
+    if need65 not in n65: die65("产物缺失 "+need65)
+if n65.count("drawBackdrop(")!=1: die65("drawBackdrop计数不符(%d!=1)"%n65.count("drawBackdrop("))
+if n65.count("{")!=n65.count("}") or n65.count("(")!=n65.count(")"): die65("括号不平衡 InterestNav")
+if any(l.lstrip().startswith("#") for l in n65.splitlines()): die65("Kotlin产物#行 InterestNav")
+if any(l.startswith(":") for l in n65.splitlines()): die65("Kotlin产物冒号行 InterestNav")
+NAV65.write_text(n65,encoding="utf-8",newline="\n")
+print("[62v65] OK")
+PY62V65
