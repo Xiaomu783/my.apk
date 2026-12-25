@@ -8552,7 +8552,7 @@ if "[62v58]" not in n59: die59("前置62v58未应用")
 n59=n59.replace("import androidx.compose.foundation.layout.fillMaxSize // [62v58] 点卡外收起遮罩",
 "import androidx.compose.foundation.layout.fillMaxSize // [62v58] 点卡外收起遮罩\nimport android.os.Build // [62v59] SDF安卓13门\nimport androidx.compose.ui.draw.drawBehind // [62v59] SDF shader层\nimport androidx.compose.ui.graphics.ShaderBrush // [62v59]\nimport com.kyant.backdrop.RuntimeShader // [62v59] AGSL\nimport com.kyant.backdrop.asComposeShader // [62v59]\nimport com.kyant.backdrop.isRuntimeShaderSupported // [62v59]",1)
 tail59 = """// [62v59] SDF真融合(安卓13+):卡圆角矩形SDF与钮圆SDF smooth-min合并k=36dp>2倍间隙12提前连桥,
-:卡96x136底在胶囊顶上方6dp(钮56正圆顶即胶囊顶,间隙6),
+// 卡96x136底在胶囊顶上方6dp(钮56正圆顶即胶囊顶,间隙6),
 // 弹出卡先被吸向钮拉伸(scaleY锚底+下移)再弹簧到位阻尼0.5,卡底圆角28呼应钮顶弧,
 // 钮56正圆完整;COUI行高40padding8标题15sp,mask跟手每行tick松手选手指下行,
 // 橡皮筋28按压缩0.85选中放大1.18保持;安卓12以下降级分离版
@@ -8818,6 +8818,7 @@ n59=n59.replace("package com.github.avbox.osc.ui.navbar // [62v55][62v56][62v57]
 if "单形morph" in n59: die59("单形未删净")
 if n59.count("{")!=n59.count("}") or n59.count("(")!=n59.count(")"): die59("括号不平衡 InterestNav")
 if any(l.lstrip().startswith("#") for l in n59.splitlines()): die59("Kotlin产物#行 InterestNav")
+if any(l.startswith(":") for l in n59.splitlines()): die59("Kotlin产物冒号行 InterestNav")
 NAV59.write_text(n59,encoding="utf-8",newline="\n")
 print("[62v59] OK")
 PY62V59
