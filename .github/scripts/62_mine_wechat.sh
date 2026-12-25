@@ -9547,13 +9547,13 @@ private class InterestMetaballShape(
         val w = size.width.toDouble()
         val h = size.height.toDouble()
         if (w <= 0.0 || h <= 0.0) return Outline.Rectangle(Rect(0f, 0f, size.width, size.height))
-        val btnR = with(density) { 28.dp.toPx() }.toDouble() * btnScale.toDouble() // [62v63] 按压缩圆随背景
-        val reachPx = max(with(density) { reach.toPx() }.toDouble(), 1.0)
-        val gapPx = with(density) { gap.toPx() }.toDouble().coerceIn(0.0, reachPx)
-        val p = gapPx / reachPx // [62v63] 0连体,1撕开到位间隙8
+        val btnR: Double = with(density) { 28.dp.toPx() }.toDouble() * btnScale.toDouble() // [62v63] 按压缩圆随背景
+        val reachPx: Double = max(with(density) { reach.toPx() }.toDouble(), 1.0)
+        val gapPx: Double = with(density) { gap.toPx() }.toDouble().coerceIn(0.0, reachPx)
+        val p: Double = gapPx / reachPx // [62v63] 0连体,1撕开到位间隙8
         // [62v63] 颈厚随 gap 均匀变细(Iris 公式),k 由目标颈厚反推,撕开后 k 回缩尖端拉回
-        val kTear = max(4.0 * (hypot((reachPx * Tear + 2.0 * btnR) / 2.0, MinNeck) - btnR), 0.0)
-        var k = if (p < Tear) {
+        val kTear: Double = max(4.0 * (hypot((reachPx * Tear + 2.0 * btnR) / 2.0, MinNeck) - btnR), 0.0)
+        var k: Double = if (p < Tear) {
             val u = p / Tear
             val neck = max(btnR * (1.0 - u * u), MinNeck)
             max(4.0 * (hypot((gapPx + 2.0 * btnR) / 2.0, neck) - btnR), 0.0)
@@ -9563,12 +9563,16 @@ private class InterestMetaballShape(
         }
         // [62v63] 同形重叠期 k 渐入,关闭态是 exact 正圆不膨胀;上限防侧向鼓包
         k = min(k * ((sep - 0.1f) / 0.35f).coerceIn(0f, 1f).toDouble(), with(density) { 36.dp.toPx() }.toDouble())
+        val cardCyPx: Double = with(density) { cardBottom.toPx() }.toDouble() - with(density) { cardH.toPx() }.toDouble() / 2.0
+        val halfWPx: Double = with(density) { cardW.toPx() }.toDouble() / 2.0
+        val halfHPx: Double = with(density) { cardH.toPx() }.toDouble() / 2.0
+        val radiusPx: Double = with(density) { cardRadius.toPx() }.toDouble()
         val field = Field(
             cx = w / 2.0, w = w, btnR = btnR, btnCy = h - btnR,
-            cardCy = with(density) { cardBottom.toPx() }.toDouble() - with(density) { cardH.toPx() }.toDouble() / 2.0,
-            halfW = with(density) { cardW.toPx() }.toDouble() / 2.0,
-            halfH = with(density) { cardH.toPx() }.toDouble() / 2.0,
-            radius = with(density) { cardRadius.toPx() }.toDouble(),
+            cardCy = cardCyPx,
+            halfW = halfWPx,
+            halfH = halfHPx,
+            radius = radiusPx,
             k = k,
         )
         // [62v63] 逐行二分找零线右缘(竖向对称镜像左半),空行即撕开分两体
@@ -9849,6 +9853,8 @@ if "// [62v61] 分离过程" not in n63: die63("v61尾段锚点缺失")
 start63=n63.index("// [62v61] 分离过程")
 n63=n63[:start63]+tail63
 pairs63=[
+ ("import androidx.compose.ui.unit.Density",
+  "import androidx.compose.ui.unit.Density\nimport androidx.compose.ui.unit.Dp // [62v63] MetaballShape参数"),
  ("import androidx.compose.runtime.Composable",
   "import androidx.compose.runtime.Immutable // [62v63] MetaballShape\nimport androidx.compose.runtime.Composable"),
  ("import androidx.compose.ui.geometry.Size",
@@ -9861,7 +9867,7 @@ pairs63=[
 for old63,new63 in pairs63:
     if n63.count(old63)!=1: die63("锚点计数不符(%d!=1): "%n63.count(old63)+old63[:70])
     n63=n63.replace(old63,new63,1)
-for need63 in ("InterestMetaballShape","gap = gap63.dp","reach = 8.dp","Apache-2.0","Tear = 0.72","height(200.dp)"):
+for need63 in ("InterestMetaballShape","gap = gap63.dp","reach = 8.dp","Apache-2.0","Tear = 0.72","height(200.dp)","import androidx.compose.ui.unit.Dp // [62v63]","val gapPx: Double","val cardCyPx: Double"):
     if need63 not in n63: die63("产物缺失 "+need63)
 if "InterestBridgeShape" in n63 or "InterestSdfAgsl" in n63 or "sdfShader" in n63 or "lens(config" in n63: die63("旧颈/shader/lens未删净")
 if n63.count("drawBackdrop(")!=1: die63("drawBackdrop计数不符(%d!=1)"%n63.count("drawBackdrop("))
