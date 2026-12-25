@@ -9139,3 +9139,309 @@ MAIN60.write_text(s60,encoding="utf-8",newline="\n")
 NAV60.write_text(n60,encoding="utf-8",newline="\n")
 print("[62v60] OK")
 PY62V60
+
+# === 62 v61 卡从兴趣圆分离液颈拉细断开 [62v61] ===
+python3 << 'PY62V61'
+import pathlib, sys
+def die61(m): print("[62v61] "+m, file=sys.stderr); sys.exit(1)
+NAV61=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/navbar/InterestNav.kt")
+if not NAV61.exists(): die61("缺失 "+str(NAV61))
+n61=NAV61.read_text(encoding="utf-8")
+if "[62v61]" in n61 and "sepProgress" in n61:
+    print("[62v61] 已应用，跳过"); sys.exit(0)
+if "[62v61]" in n61: die61("部分命中，拒绝写入")
+if "[62v60]" not in n61: die61("前置62v60未应用")
+tail61 = """// [62v61] 分离过程:卡先与钮56同形重叠(缩放0.583x0.412圆角48),拉长升起仍与钮连体,
+// 卡底过圆顶后液颈拉长变细(颈宽先粗后细),p=0.9颈断开,终态间隙15卡独立到位;
+// 收起反向:颈重连变粗把卡吸回圆内;单进度弹簧阻尼0.45,中途反向从当前进度续跑不跳变;
+// 钮居中与卡同中轴,卡底终态高出胶囊顶15dp,胶囊右留白120卡左缘离胶囊8dp;
+// COUI行高40padding8标题15sp,mask跟手每行tick松手选手指下行,橡皮筋28按压缩0.85选中放大1.18保持
+// [62v61] AGSL:sdRoundBox(卡)+sdCircle(钮) smooth-min,k随颈变细42->10,断开前淡出
+private const val InterestSdfAgsl = \"\"\"
+uniform float2 size; uniform float progress; uniform float density;
+layout(color) uniform half4 tint; layout(color) uniform half4 rim;
+float sdBox(float2 q, float2 b, float r){ float2 d=abs(q)-b+r; return length(max(d,0.0))+min(max(d.x,d.y),0.0)-r; }
+float smin(float a,float b,float k){ float h=clamp(0.5+0.5*(b-a)/k,0.0,1.0); return mix(b,a,h)-k*h*(1.0-h); }
+half4 main(float2 coord){
+  float d=density; float w=size.x; float h=size.y;
+  float cardH=136.0*d; float r=28.0*d;
+  float2 cardC=float2(w*0.5, 4.0*d-cardH*0.5); // 颈盒顶埋卡底4,卡心在颈盒上方64
+  float dc=sdBox(coord-cardC, float2(w*0.5,cardH*0.5), 24.0*d);
+  float db=length(coord-float2(w*0.5,h-4.0*d+r))-r; // 颈盒底埋圆顶4,钮心同中轴
+  float dist=smin(dc,db,(10.0+32.0*progress)*d); // k随颈变细收缩,断开不留鼓包
+  float inside=smoothstep(1.5*d,-1.5*d,dist);
+  float edge=smoothstep(3.0*d,0.0,abs(dist));
+  float refr=smoothstep(14.0*d,0.0,abs(dist+7.0*d))*0.18;
+  half4 col=tint*inside + rim*(edge*0.55+refr);
+  return col*clamp(progress*6.0,0.0,1.0); // 颈捏断前淡出
+}
+\"\"\"
+// [62v61] 液颈轮廓:q=1粗颈连体,q->0腰先捏细到0断开,顶埋卡底底埋圆顶,绘制在卡钮之下
+private class InterestBridgeShape(private val p: Float) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val w = size.width; val h = size.height; val cx = w / 2f
+        val q = p.coerceIn(0f, 1f)
+        val topHalf = w * 0.30f * (0.35f + 0.65f * q) // 顶埋卡底,随分离收窄
+        val waistHalf = w * 0.15f * q * q * (3f - 2f * q) // 腰先捏细,q=0断开
+        val botHalf = w * 0.20f * (0.35f + 0.65f * q) // 底埋圆顶,随分离收窄
+        val path = Path().apply {
+            moveTo(cx - topHalf, 0f); lineTo(cx + topHalf, 0f)
+            cubicTo(cx + topHalf, h * 0.45f, cx + waistHalf, h * 0.35f, cx + waistHalf, h * 0.58f)
+            cubicTo(cx + waistHalf, h * 0.82f, cx + botHalf, h * 0.78f, cx + botHalf, h)
+            lineTo(cx - botHalf, h)
+            cubicTo(cx - botHalf, h * 0.78f, cx - waistHalf, h * 0.82f, cx - waistHalf, h * 0.58f)
+            cubicTo(cx - waistHalf, h * 0.35f, cx - topHalf, h * 0.45f, cx - topHalf, 0f)
+            close()
+        }
+        return Outline.Generic(path)
+    }
+}
+private fun seg61(p: Float, a: Float, b: Float): Float = ((p - a) / (b - a)).coerceIn(0f, 1f) // [62v61] 分段进度
+@Composable
+fun InterestNav(
+    backdrop: Backdrop,
+    config: LiquidGlassConfig,
+    modifier: Modifier = Modifier,
+    onDrama: () -> Unit,
+    onMusic: () -> Unit,
+    onLive: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    var selected by remember { mutableIntStateOf(0) }
+    var dragAcc by remember { mutableFloatStateOf(0f) }
+    var dragBase by remember { mutableIntStateOf(0) } // [62v61] 拖动起点项
+    var hlPos by remember { mutableFloatStateOf(0f) } // [62v61] mask连续位置dp
+    var hlJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) } // [62v61]
+    var stretch by remember { mutableFloatStateOf(0f) } // [62v61] 橡皮筋最多28
+    var fingerY by remember { mutableFloatStateOf(0f) } // [62v61] 手指y dp(卡内坐标)
+    val btnInteraction = remember { MutableInteractionSource() } // [62v61]
+    val btnPressed by btnInteraction.collectIsPressedAsState() // [62v61]
+    val btnScale by animateFloatAsState(if (btnPressed) 0.85f else 1f, spring(dampingRatio = 0.5f, stiffness = 300f), label = "interestPress") // [62v61] 按压缩0.85
+    val sepProgress = remember { Animatable(0f) } // [62v61] 分离单进度:0同形重叠,0.45颈拉长,0.9断开,1到位
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(
+        alpha = if (config.navbarEnabled) 0.4f * config.containerAlphaScale else 1f
+    )
+    val accent = MaterialTheme.colorScheme.primary
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val labels = listOf("短剧", "音乐", "直播")
+    val actions = listOf(onDrama, onMusic, onLive)
+    val p = sepProgress.value // [62v61]
+    val neckQ = 1f - seg61(p, 0.45f, 0.9f) // [62v61] 颈宽因子:粗->细->0断开
+    val neckAlpha = (neckQ / 0.15f).coerceIn(0f, 1f) // [62v61] 捏断前淡出不生硬
+    val sdf61 = Build.VERSION.SDK_INT >= 33 && isRuntimeShaderSupported() && config.navbarEnabled // [62v61] 安卓13+真融合,12以下降级分离
+    val sdfShader = remember { if (Build.VERSION.SDK_INT >= 33 && isRuntimeShaderSupported()) RuntimeShader(InterestSdfAgsl) else null } // [62v61]
+    val itemAlpha = seg61(p, 0.5f, 0.9f) // [62v61] 分离后段三项才淡入,blob期不露字
+    // [62v61] 卡底轨迹:207同形重叠->151过圆顶连体升起->138颈拉长断开->136到位间隙15
+    val cardBottomY = when {
+        p < 0.45f -> 207f - 56f * seg61(p, 0f, 0.45f)
+        p < 0.9f -> 151f - 13f * seg61(p, 0.45f, 0.9f)
+        else -> 138f - 2f * ((p - 0.9f) / 0.1f) // 过冲p>1上弹回落
+    }
+    val cardShiftY = cardBottomY - 136f // [62v61]
+    // [62v61] 同形缩放:0.583x0.412圆角48即56圆,先拉长后变宽,颈拉期微拉伸收窄
+    val cardScaleY = 0.412f + 0.588f * seg61(p, 0f, 0.45f) +
+        0.06f * seg61(p, 0.45f, 0.7f) - 0.06f * seg61(p, 0.7f, 0.95f)
+    val cardScaleX = 0.583f + 0.417f * seg61(p, 0.1f, 0.6f) -
+        0.04f * seg61(p, 0.45f, 0.7f) + 0.04f * seg61(p, 0.7f, 0.95f)
+    val cardRadius = 48f - 24f * seg61(p, 0f, 0.6f) // [62v61] 圆->卡圆角24
+    fun toggle61() {
+        open = !open
+        // [62v61] 单弹簧阻尼0.45:展开分离断开,收起颈重连吸回,中途反向续跑
+        scope.launch { sepProgress.animateTo(if (open) 1f else 0f, spring(dampingRatio = 0.45f, stiffness = 260f)) }
+    }
+    fun close61() {
+        if (!open) return
+        open = false
+        scope.launch { sepProgress.animateTo(0f, spring(dampingRatio = 0.45f, stiffness = 300f)) } // [62v61] 吸回稍快
+    }
+    Box(
+        modifier = modifier.then(
+            if (open) Modifier.fillMaxSize().clickable(
+                interactionSource = remember { MutableInteractionSource() }, indication = null
+            ) { close61() } else Modifier // [62v61] 点卡外收起
+        )
+    ) {
+        Box(
+            modifier = Modifier.align(Alignment.BottomEnd)
+                .width(96.dp) // [62v61] 卡宽96钮居中同中轴右侧留20
+                .height(207.dp) // [62v61] 卡136+桥15+钮56卡底高出胶囊顶15
+        ) {
+            if (cardBottomY < 151f && neckQ > 0.03f) { // [62v61] 颈绘在卡钮之下,断开后不组合
+                Box(
+                    modifier = Modifier.align(Alignment.TopCenter)
+                        .offset(y = (cardBottomY - 4f).dp) // [62v61] 颈顶埋入卡底4dp
+                        .width(96.dp)
+                        .height((159f - cardBottomY).dp) // [62v61] 颈随分离拉长,底埋圆顶4dp
+                        .graphicsLayer { alpha = neckAlpha } // [62v61] 捏断淡出
+                        .drawBackdrop(
+                            backdrop = backdrop,
+                            shape = { InterestBridgeShape(neckQ) }, // [62v61] 颈宽先粗后细到0
+                            effects = { colorControls(brightness=config.contentBrightness, contrast=config.contentContrast, saturation=config.contentSaturation); blur(config.blurDp.dp.toPx()) },
+                            highlight = { Highlight.Default },
+                            shadow = { Shadow.Default.copy(color = Color.Black.copy(alpha = 0.2f)) },
+                            onDrawSurface = { drawRect(containerColor) }
+                        )
+                        .then(if (sdf61 && sdfShader != null) Modifier.drawBehind { // [62v61] AGSL k随颈收缩
+                            sdfShader.apply {
+                                setFloatUniform("size", size.width, size.height)
+                                setFloatUniform("progress", neckQ.coerceIn(0f,1f))
+                                setFloatUniform("density", density)
+                                setColorUniform("tint", containerColor)
+                                setColorUniform("rim", Color.White.copy(alpha=0.35f))
+                            }
+                            drawRect(ShaderBrush(sdfShader.asComposeShader()))
+                        } else Modifier)
+                )
+            }
+            if (p > 0.02f) { // [62v61] blob期即组合与钮重叠
+                val hlY = hlPos // [62v61] mask手指实时驱动
+                Box(
+                    modifier = Modifier.align(Alignment.TopCenter) // [62v61] 卡钮同中轴
+                        .offset(y = cardShiftY.dp) // [62v61] 卡底轨迹分离,终态间隙15断开
+                        .width((96f - stretch * 0.25f).dp) // [62v61] 橡皮筋收窄
+                        .height((136f + stretch).dp) // [62v61] 行40x3+padding8x2
+                        .graphicsLayer {
+                            transformOrigin = TransformOrigin(0.5f, 1f) // [62v61] 锚卡底拉伸
+                            scaleX = cardScaleX
+                            scaleY = cardScaleY
+                        } // [62v61] 卡面不淡入,blob实体分离
+                        .drawBackdrop(
+                            backdrop = backdrop,
+                            shape = { RoundedCornerShape(topStart = cardRadius.dp, topEnd = cardRadius.dp, bottomStart = (cardRadius + 4f * seg61(p, 0f, 0.6f)).dp, bottomEnd = (cardRadius + 4f * seg61(p, 0f, 0.6f)).dp) }, // [62v61] 圆角48->24/28
+                            effects = {
+                                if (config.navbarEnabled) {
+                                    colorControls(
+                                        brightness = config.contentBrightness,
+                                        contrast = config.contentContrast,
+                                        saturation = config.contentSaturation,
+                                    )
+                                    blur(config.blurDp.dp.toPx())
+                                }
+                            },
+                            highlight = { Highlight.Default.copy(alpha = if (config.navbarEnabled) 1f else 0f) },
+                            shadow = { Shadow.Default.copy(color = Color.Black.copy(alpha = 0.2f)) },
+                            onDrawSurface = { drawRect(containerColor) }
+                        )
+                        .pointerInput(open) {
+                            if (!open || sepProgress.value < 0.85f) return@pointerInput // [62v61] 分离到位才可拖
+                            // [62v61] COUI mask跟手每行tick松手选手指下行橡皮筋28
+                            val density61 = density
+                            fun release61() {
+                                dragAcc = 0f
+                                selected = ((fingerY - 8f) / 40f).toInt().coerceIn(0, 2) // [62v61]
+                                hlJob = scope.launch {
+                                    Animatable(hlPos).animateTo(selected * 40f, spring(dampingRatio = 0.5f, stiffness = 300f)) { hlPos = value }
+                                }
+                                scope.launch {
+                                    Animatable(stretch).animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 300f)) { stretch = value }
+                                }
+                            }
+                            detectVerticalDragGestures(
+                                onDragStart = { offset ->
+                                    hlJob?.cancel()
+                                    dragAcc = 0f
+                                    dragBase = selected
+                                    hlPos = selected * 40f
+                                    fingerY = offset.y / density61
+                                },
+                                onDragEnd = { release61() },
+                                onDragCancel = { release61() },
+                            ) { change, amount ->
+                                change.consume()
+                                dragAcc += amount
+                                fingerY += amount / density61
+                                val raw = dragBase * 40f + dragAcc / density61 // [62v61] 1:1跟手
+                                hlPos = raw.coerceIn(0f, 80f)
+                                val over = if (raw < 0f) -raw else if (raw > 80f) raw - 80f else 0f
+                                stretch = (over * 0.35f).coerceAtMost(28f) // [62v61]
+                                val next = ((fingerY - 8f) / 40f).toInt().coerceIn(0, 2)
+                                if (next != selected) {
+                                    selected = next
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) // [62v61] 每行tick
+                                }
+                            }
+                        }
+                ) {
+                  Box(Modifier.fillMaxSize().graphicsLayer { alpha = itemAlpha }) { // [62v61] 三项后段淡入
+                    Box(
+                        modifier = Modifier.align(Alignment.TopCenter)
+                            .offset(y = (hlY + 8f).dp) // [62v61] mask行高40上padding8
+                            .size(width = 80.dp, height = 40.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(accent.copy(alpha = 0.18f))
+                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(vertical = 8.dp)) { // [62v61]
+                        labels.forEachIndexed { i, label ->
+                            val itemScale by animateFloatAsState(
+                                targetValue = if (i == selected) 1.18f else 1f,
+                                animationSpec = spring(dampingRatio = 0.5f, stiffness = 300f),
+                                label = "interestScale",
+                            )
+                            Box(
+                                modifier = Modifier.size(width = 96.dp, height = 40.dp) // [62v61] 行高40
+                                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = p > 0.85f) { // [62v61] 到位才可点
+                                        selected = i
+                                        hlPos = i * 40f // [62v61]
+                                        close61()
+                                        actions[i]()
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    label,
+                                    fontSize = 15.sp, // [62v61] 标题15sp
+                                    color = if (i == selected) accent else onSurface,
+                                    fontWeight = if (i == selected) FontWeight.Bold else FontWeight.Normal,
+                                    modifier = Modifier.graphicsLayer { scaleX = itemScale; scaleY = itemScale },
+                                )
+                            }
+                        }
+                    }
+                  }
+                }
+            }
+            Box(
+                modifier = Modifier.align(Alignment.BottomCenter).size(56.dp) // [62v61] 钮居中左移20与卡同中轴正圆完整
+                    .drawBackdrop(
+                        backdrop = backdrop,
+                        shape = { CircleShape }, // [62v61] 正圆完整桥只接圆顶不盖圆面
+                        effects = {
+                            if (config.navbarEnabled) {
+                                colorControls(
+                                    brightness = config.contentBrightness,
+                                    contrast = config.contentContrast,
+                                    saturation = config.contentSaturation,
+                                )
+                                blur(config.blurDp.dp.toPx())
+                            }
+                        },
+                        highlight = { Highlight.Default.copy(alpha = if (config.navbarEnabled) 1f else 0f) },
+                        shadow = { Shadow.Default.copy(color = Color.Black.copy(alpha = 0.2f)) },
+                        onDrawSurface = { drawRect(containerColor) }
+                    )
+                    .semantics { contentDescription = "兴趣"; role = Role.Button }
+                    .graphicsLayer { scaleX = btnScale; scaleY = btnScale } // [62v61] 按压缩0.85
+                    .clickable(interactionSource = btnInteraction, indication = null) { toggle61() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("兴趣", color = if (open) accent else onSurface, fontSize = 15.sp) // [62v61]
+            }
+        }
+    }
+}"""
+if "// [62v60] 中心对齐水滴" not in n61: die61("v60尾段锚点缺失")
+start61=n61.index("// [62v60] 中心对齐水滴")
+n61=n61[:start61]+tail61
+n61=n61.replace("package com.github.avbox.osc.ui.navbar // [62v55][62v56][62v57][62v58][62v59][62v60]",
+                "package com.github.avbox.osc.ui.navbar // [62v55][62v56][62v57][62v58][62v59][62v60][62v61]",1)
+for need61 in ("sepProgress","neckQ","dampingRatio = 0.45f","cardBottomY < 151f","159f - cardBottomY","0.583f","neckAlpha"):
+    if need61 not in n61: die61("产物缺失 "+need61)
+if "bridgeProgress" in n61 or "cardProgress" in n61 or "delay(40)" in n61: die61("v60双进度未删净")
+if n61.count("{")!=n61.count("}") or n61.count("(")!=n61.count(")"): die61("括号不平衡 InterestNav")
+if any(l.lstrip().startswith("#") for l in n61.splitlines()): die61("Kotlin产物#行 InterestNav")
+if any(l.startswith(":") for l in n61.splitlines()): die61("Kotlin产物冒号行 InterestNav")
+NAV61.write_text(n61,encoding="utf-8",newline="\n")
+print("[62v61] OK")
+PY62V61
