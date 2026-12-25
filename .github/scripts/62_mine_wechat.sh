@@ -8033,20 +8033,20 @@ if "[62v56]" in s56 and "[62v56]" in n56:
     print("[62v56] 已应用，跳过"); sys.exit(0)
 if "[62v56]" in s56 or "[62v56]" in n56: die56("部分命中，拒绝写入")
 if "[62v55]" not in s56 or "[62v55]" not in n56: die56("前置62v55未应用")
-FILT = 'AppTab.entries.filter { !it.name.contains("DRAMA") && !it.name.contains("MUSIC") }'
 def rep56(old, new, cnt=1):
     global s56
     if s56.count(old) != cnt: die56("锚点计数不符(%d!=%d): %s" % (s56.count(old), cnt, old[:70]))
     s56 = s56.replace(old, new)
-rep56("val pagerState = rememberPagerState(pageCount = { AppTab.entries.size })",
-      "val pagerState = rememberPagerState(pageCount = { " + FILT + ".size }) // [62v56]")
-rep56("when (AppTab.entries[page]) {", "when (" + FILT + "[page]) { // [62v56]")
-rep56("AppTab.entries.mapIndexed { index, tab -> GlassTabItem(tab.icon, tabLabels[index]) }",
-      FILT + ".map { tab -> GlassTabItem(tab.icon, tabLabels[AppTab.entries.indexOf(tab)]) } // [62v56]")
-rep56("AppTab.entries.forEachIndexed { index, tab ->",
-      FILT + ".forEachIndexed { index, tab -> // [62v56]", cnt=2)
-rep56("NavMetrics.actionSlotFor(AppTab.entries.size)",
-      "NavMetrics.actionSlotFor(" + FILT + ".size) // [62v56]", cnt=2)
+# CI真实形态:05 insert_music_filter.py 已把 pagerState/tabLabels/GlassTabItem/forEachIndexed(2)/
+# when/actionSlotFor(2) 六处统一走 visibleTabs,AppTab.entries 只剩定义里一处(49收尾断言=1)。
+# 故单点改 visibleTabs 定义过滤,pager/胶囊/surface/rail 全随之只剩4tab;
+# 枚举与 when 分支保留(SHORTDRAMA/MYMUSIC/MUSIC 分支不可达但保穷尽),selectTab 拦截变死代码无害。
+rep56("""    val visibleTabs = remember(navMusicHidden) {
+        AppTab.entries.filter { it != AppTab.MUSIC || !navMusicHidden }
+    }""",
+      """    val visibleTabs = remember(navMusicHidden) { // [62v56] 短剧/音乐收进兴趣卡,胶囊只留首页/记录/追剧/我的
+        AppTab.entries.filter { it != AppTab.MUSIC && it != AppTab.SHORTDRAMA && it != AppTab.MYMUSIC }
+    }""")
 rep56("Modifier.padding(end = 70.dp) else Modifier, // [62v55] 右侧留兴趣钮位",
       "Modifier.padding(end = 112.dp) else Modifier, // [62v55][62v56] 右侧留96卡位")
 payload56 = n56
