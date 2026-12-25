@@ -9447,3 +9447,69 @@ if any(l.startswith(":") for l in n61.splitlines()): die61("Kotlin产物冒号�
 NAV61.write_text(n61,encoding="utf-8",newline="\n")
 print("[62v61] OK")
 PY62V61
+
+# === 62 v62 分离放慢+兴趣圆玻璃质感 [62v62] ===
+python3 << 'PY62V62'
+import pathlib, sys
+def die62(m): print("[62v62] "+m, file=sys.stderr); sys.exit(1)
+NAV62=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/navbar/InterestNav.kt")
+if not NAV62.exists(): die62("缺失 "+str(NAV62))
+n62=NAV62.read_text(encoding="utf-8")
+if "[62v62]" in n62 and "stiffness = 140f" in n62:
+    print("[62v62] 已应用，跳过"); sys.exit(0)
+if "[62v62]" in n62: die62("部分命中，拒绝写入")
+if "[62v61]" not in n62: die62("前置62v61未应用")
+pairs62=[
+ ("scope.launch { sepProgress.animateTo(if (open) 1f else 0f, spring(dampingRatio = 0.45f, stiffness = 260f)) }",
+  "scope.launch { sepProgress.animateTo(if (open) 1f else 0f, spring(dampingRatio = 0.5f, stiffness = 140f)) } // [62v62] 分离放慢看得清过程"),
+ ("scope.launch { sepProgress.animateTo(0f, spring(dampingRatio = 0.45f, stiffness = 300f)) } // [62v61] 吸回稍快",
+  "scope.launch { sepProgress.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 160f)) } // [62v61][62v62] 吸回同步放慢"),
+ ("val btnScale by animateFloatAsState(if (btnPressed) 0.85f else 1f, spring(dampingRatio = 0.5f, stiffness = 300f), label = \"interestPress\") // [62v61] 按压缩0.85",
+  "val btnScale by animateFloatAsState(if (btnPressed) 0.85f else 1f, spring(dampingRatio = 0.45f, stiffness = 200f), label = \"interestPress\") // [62v61][62v62] 按压缩0.85松手回弹"),
+ ("import com.kyant.backdrop.shadow.Shadow\n",
+  "import com.kyant.backdrop.shadow.Shadow\nimport com.kyant.backdrop.effects.lens // [62v62] 兴趣圆折射CircleShape在lens白名单\nimport com.kyant.backdrop.shadow.InnerShadow // [62v62] 内阴影厚度感\nimport androidx.compose.foundation.border // [62v62] 高光描边\nimport androidx.compose.ui.graphics.Brush // [62v62] 描边渐变\n"),
+ ("""                        shape = { CircleShape }, // [62v61] 正圆完整桥只接圆顶不盖圆面
+                        effects = {
+                            if (config.navbarEnabled) {
+                                colorControls(
+                                    brightness = config.contentBrightness,
+                                    contrast = config.contentContrast,
+                                    saturation = config.contentSaturation,
+                                )
+                                blur(config.blurDp.dp.toPx())
+                            }
+                        },
+                        highlight = { Highlight.Default.copy(alpha = if (config.navbarEnabled) 1f else 0f) },
+                        shadow = { Shadow.Default.copy(color = Color.Black.copy(alpha = 0.2f)) },""",
+  """                        shape = { CircleShape }, // [62v61][62v62] 正圆完整+lens折射玻璃质感
+                        effects = {
+                            if (config.navbarEnabled) {
+                                colorControls(
+                                    brightness = config.contentBrightness,
+                                    contrast = config.contentContrast,
+                                    saturation = config.contentSaturation,
+                                )
+                                blur(config.blurDp.dp.toPx())
+                                lens(config.distortionDp.dp.toPx(), config.distortionDp.dp.toPx(), chromaticAberration = config.dispersion) // [62v62] 边缘折射同胶囊
+                            }
+                        },
+                        highlight = { Highlight.Default.copy(alpha = if (config.navbarEnabled) 1f else 0f) },
+                        shadow = { Shadow.Default.copy(color = Color.Black.copy(alpha = 0.28f)) }, // [62v62] 阴影加深立体
+                        innerShadow = { InnerShadow(radius = 8.dp, alpha = if (config.navbarEnabled) 0.35f else 0f) },"""),
+ (".semantics { contentDescription = \"兴趣\"; role = Role.Button }",
+  ".border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.08f))), CircleShape) // [62v62] 高光描边上亮下暗\n                    .semantics { contentDescription = \"兴趣\"; role = Role.Button }"),
+ ("package com.github.avbox.osc.ui.navbar // [62v55][62v56][62v57][62v58][62v59][62v60][62v61]",
+  "package com.github.avbox.osc.ui.navbar // [62v55][62v56][62v57][62v58][62v59][62v60][62v61][62v62]"),
+]
+for old62,new62 in pairs62:
+    if n62.count(old62)!=1: die62("锚点计数不符(%d!=1): "%n62.count(old62)+old62[:70])
+    n62=n62.replace(old62,new62,1)
+for need62 in ("stiffness = 140f","lens(config.distortionDp","InnerShadow(radius = 8.dp","Brush.verticalGradient","[62v62]"):
+    if need62 not in n62: die62("产物缺失 "+need62)
+if "stiffness = 260f" in n62: die62("旧刚度未删净")
+if n62.count("{")!=n62.count("}") or n62.count("(")!=n62.count(")"): die62("括号不平衡 InterestNav")
+if any(l.lstrip().startswith("#") for l in n62.splitlines()): die62("Kotlin产物#行 InterestNav")
+if any(l.startswith(":") for l in n62.splitlines()): die62("Kotlin产物冒号行 InterestNav")
+NAV62.write_text(n62,encoding="utf-8",newline="\n")
+print("[62v62] OK")
+PY62V62
