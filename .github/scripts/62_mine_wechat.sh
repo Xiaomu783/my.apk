@@ -8103,3 +8103,240 @@ MAIN56.write_text(s56, encoding="utf-8", newline="\n")
 NAV56.write_text(payload56, encoding="utf-8", newline="\n")
 print("[62v56] OK")
 PY62V56
+
+# === 62 v57 胶囊矮宽+兴趣正圆+取消压一半卡钮分离 [62v57] ===
+python3 << 'PY62V57'
+import pathlib, sys
+def die57(m): print("[62v57] "+m, file=sys.stderr); sys.exit(1)
+BASE57=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+MAIN57=BASE57/"ui/page/MainScreen.kt"; NAV57=BASE57/"ui/navbar/InterestNav.kt"
+BAR57=BASE57/"ui/navbar/FloatingNavBar.kt"; MET57=BASE57/"ui/navbar/NavMetrics.kt"
+for p in (MAIN57,NAV57,BAR57,MET57):
+    if not p.exists(): die57("缺失 "+str(p))
+s57=MAIN57.read_text(encoding="utf-8"); n57=NAV57.read_text(encoding="utf-8")
+b57=BAR57.read_text(encoding="utf-8"); m57=MET57.read_text(encoding="utf-8")
+if all("[62v57]" in x for x in (s57,n57,b57,m57)):
+    print("[62v57] 已应用，跳过"); sys.exit(0)
+if any("[62v57]" in x for x in (s57,n57,b57,m57)): die57("部分命中，拒绝写入")
+if "[62v56]" not in s57 or "[62v56]" not in n57: die57("前置62v56未应用")
+def rep57(txt,old,new,cnt=1):
+    if txt.count(old)!=cnt: die57("锚点计数不符(%d!=%d): %s"%(txt.count(old),cnt,old[:70]))
+    return txt.replace(old,new)
+# 胶囊更宽:右留白112->104(与96卡间隙16->8,不压卡)
+s57=rep57(s57,"Modifier.padding(end = 112.dp) else Modifier, // [62v55][62v56] 右侧留96卡位",
+          "Modifier.padding(end = 104.dp) else Modifier, // [62v55][62v56][62v57] 胶囊加宽右留96卡位")
+# 胶囊矮一点:64->56,内层高亮56->48;NavMetrics同步reserve/band
+b57=rep57(b57,".crossAxisSize(axis, 56.dp)",".crossAxisSize(axis, 48.dp) // [62v57]",cnt=2)
+b57=rep57(b57,".crossAxisSize(axis, 64.dp)",".crossAxisSize(axis, 56.dp) // [62v57] 胶囊56高对齐官方")
+m57=rep57(m57,"const val BAR_CROSS_DP = 64","const val BAR_CROSS_DP = 56 // [62v57] 与胶囊56高同步")
+# 取消压一半:卡独立圆角矩形96宽悬在钮正上方留10dp间隙不重叠,间隙区液桥收腰连颈;
+# 钮56正圆完整与胶囊同高;弹出弹簧右下锚定左上伸展保留
+n57=rep57(n57,"import androidx.compose.foundation.layout.Column",
+          "import androidx.compose.foundation.layout.Column\nimport androidx.compose.foundation.layout.fillMaxWidth // [62v57]\nimport androidx.compose.foundation.shape.CircleShape // [62v57]\nimport androidx.compose.foundation.shape.RoundedCornerShape // [62v57]\nimport androidx.compose.animation.core.animateFloatAsState // [62v57] 选中放大弹簧\nimport androidx.compose.foundation.background // [62v57] 高亮胶囊\nimport androidx.compose.ui.draw.clip // [62v57]\nimport androidx.compose.ui.text.font.FontWeight // [62v57] 选中字重")
+tail57 = """// [62v57] 卡钮10dp间隙+液桥连颈:卡独立圆角96悬钮上方,钮56正圆完整不压,
+// 间隙区收腰液桥随progress拉出(融合参数>2倍间距提前连桥),整体同token
+private class InterestBridgeShape(private val progress: Float) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val w = size.width
+        val h = size.height
+        val cx = w / 2f // 钮心正上方
+        val p = progress.coerceIn(0f, 1f)
+        val topHalf = w * (0.20f + 0.18f * p) // 接卡底:随弹出张开贴合
+        val waistHalf = w * (0.10f + 0.08f * p) // 桥腰收细:水滴颈
+        val botHalf = w * (0.16f + 0.14f * p) // 接钮顶:相切不压圆
+        val path = Path().apply {
+            moveTo(cx - topHalf, 0f)
+            lineTo(cx + topHalf, 0f)
+            cubicTo(cx + topHalf, h * 0.45f, cx + waistHalf, h * 0.30f, cx + waistHalf, h * 0.55f)
+            cubicTo(cx + waistHalf, h * 0.80f, cx + botHalf, h * 0.70f, cx + botHalf, h)
+            lineTo(cx - botHalf, h)
+            cubicTo(cx - botHalf, h * 0.70f, cx - waistHalf, h * 0.80f, cx - waistHalf, h * 0.55f)
+            cubicTo(cx - waistHalf, h * 0.30f, cx - topHalf, h * 0.45f, cx - topHalf, 0f)
+            close()
+        }
+        return Outline.Generic(path)
+    }
+}
+
+@Composable
+fun InterestNav(
+    backdrop: Backdrop,
+    config: LiquidGlassConfig,
+    modifier: Modifier = Modifier,
+    onDrama: () -> Unit,
+    onMusic: () -> Unit,
+    onLive: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    var selected by remember { mutableIntStateOf(0) }
+    var dragAcc by remember { mutableFloatStateOf(0f) }
+    val progress = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(
+        alpha = if (config.navbarEnabled) 0.4f * config.containerAlphaScale else 1f
+    )
+    val accent = MaterialTheme.colorScheme.primary
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val labels = listOf("短剧", "音乐", "直播")
+    val actions = listOf(onDrama, onMusic, onLive)
+    val cardH = 138f * progress.value
+    val gapH = 10f * progress.value // [62v57] 卡钮间隙随弹出长出,展开后10dp不重叠
+    Box(
+        modifier = modifier
+            .width((56f + 40f * progress.value).dp) // [62v57] 右下锚定左上伸展96宽
+            .height((56f + gapH + cardH).dp)
+            .graphicsLayer { transformOrigin = TransformOrigin(1f, 1f); val sc = 0.94f + 0.06f * progress.value; scaleX = sc; scaleY = sc }
+    ) {
+        if (progress.value > 0.05f) {
+            Box(
+                modifier = Modifier.align(Alignment.TopEnd)
+                    .fillMaxWidth()
+                    .height(cardH.dp)
+                    .drawBackdrop(
+                        backdrop = backdrop,
+                        shape = { RoundedCornerShape(24.dp) },
+                        effects = {
+                            if (config.navbarEnabled) {
+                                colorControls(
+                                    brightness = config.contentBrightness,
+                                    contrast = config.contentContrast,
+                                    saturation = config.contentSaturation,
+                                )
+                                blur(config.blurDp.dp.toPx())
+                            }
+                        },
+                        highlight = { Highlight.Default.copy(alpha = if (config.navbarEnabled) 1f else 0f) },
+                        shadow = { Shadow.Default.copy(color = Color.Black.copy(alpha = 0.2f)) },
+                        onDrawSurface = { drawRect(containerColor) }
+                    )
+                    .pointerInput(open) {
+                        if (!open) return@pointerInput
+                        detectVerticalDragGestures(
+                            onDragEnd = { dragAcc = 0f },
+                            onDragCancel = { dragAcc = 0f },
+                        ) { _, amount ->
+                            dragAcc += amount
+                            val step = 48f
+                            val next = (selected + (dragAcc / step).roundToInt()).coerceIn(0, 2)
+                            if (next != selected) {
+                                selected = next
+                                dragAcc = 0f
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                // [62v57] 选中反馈:高亮胶囊弹簧滑动+选中项放大1.18加粗accent,跨项轻触保持
+                val hlY by animateFloatAsState(
+                    targetValue = selected * 44f,
+                    animationSpec = spring(dampingRatio = 0.5f, stiffness = 300f),
+                    label = "interestHl",
+                )
+                Box(modifier = Modifier.size(width = 96.dp, height = 132.dp)) {
+                    Box(
+                        modifier = Modifier.align(Alignment.TopCenter)
+                            .offset(y = (hlY + 2f).dp)
+                            .size(width = 80.dp, height = 40.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(accent.copy(alpha = 0.18f))
+                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        labels.forEachIndexed { i, label ->
+                            val itemScale by animateFloatAsState(
+                                targetValue = if (i == selected) 1.18f else 1f,
+                                animationSpec = spring(dampingRatio = 0.5f, stiffness = 300f),
+                                label = "interestScale",
+                            )
+                            Box(
+                                modifier = Modifier.size(width = 96.dp, height = 44.dp)
+                                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                                        selected = i
+                                        open = false
+                                        scope.launch { progress.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 300f)) }
+                                        actions[i]()
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    label,
+                                    color = if (i == selected) accent else onSurface,
+                                    fontWeight = if (i == selected) FontWeight.Bold else FontWeight.Normal,
+                                    modifier = Modifier.graphicsLayer { scaleX = itemScale; scaleY = itemScale },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (progress.value > 0.05f) {
+            // [62v57] 液桥:只占10dp间隙区,上贴卡底下切钮顶,不压钮不碰胶囊
+            Box(
+                modifier = Modifier.align(Alignment.BottomEnd)
+                    .offset(y = (-56).dp)
+                    .size(width = 56.dp, height = gapH.dp)
+                    .drawBackdrop(
+                        backdrop = backdrop,
+                        shape = { InterestBridgeShape(progress.value) },
+                        effects = {
+                            if (config.navbarEnabled) {
+                                colorControls(
+                                    brightness = config.contentBrightness,
+                                    contrast = config.contentContrast,
+                                    saturation = config.contentSaturation,
+                                )
+                                blur(config.blurDp.dp.toPx())
+                            }
+                        },
+                        highlight = { Highlight.Default.copy(alpha = if (config.navbarEnabled) progress.value.coerceIn(0f, 1f) else 0f) },
+                        shadow = { Shadow.Default.copy(color = Color.Black.copy(alpha = 0f)) },
+                        onDrawSurface = { drawRect(containerColor) }
+                    )
+            )
+        }
+        Box(
+            modifier = Modifier.align(Alignment.BottomEnd).size(56.dp)
+                .semantics { contentDescription = "兴趣"; role = Role.Button }
+                .drawBackdrop(
+                    backdrop = backdrop,
+                    shape = { CircleShape },
+                    effects = {
+                        if (config.navbarEnabled) {
+                            colorControls(
+                                brightness = config.contentBrightness,
+                                contrast = config.contentContrast,
+                                saturation = config.contentSaturation,
+                            )
+                            blur(config.blurDp.dp.toPx())
+                        }
+                    },
+                    highlight = { Highlight.Default.copy(alpha = if (config.navbarEnabled) 1f else 0f) },
+                    shadow = { Shadow.Default.copy(color = Color.Black.copy(alpha = 0.2f)) },
+                    onDrawSurface = { drawRect(containerColor) }
+                )
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                    open = !open
+                    scope.launch {
+                        progress.animateTo(if (open) 1f else 0f, spring(dampingRatio = 0.5f, stiffness = 300f))
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("兴趣", color = if (open) accent else onSurface)
+        }
+    }
+}
+"""
+start57 = n57.index("// [62v55] 合并轮廓")
+n57 = n57[:start57] + tail57
+n57=n57.replace("package com.github.avbox.osc.ui.navbar // [62v55][62v56]",
+                "package com.github.avbox.osc.ui.navbar // [62v55][62v56][62v57]",1)
+for name57,txt57 in (("MainScreen",s57),("InterestNav",n57),("FloatingNavBar",b57),("NavMetrics",m57)):
+    if txt57.count("{")!=txt57.count("}") or txt57.count("(")!=txt57.count(")"): die57("括号不平衡 "+name57)
+    if any(l.lstrip().startswith("#") for l in txt57.splitlines()): die57("Kotlin产物#行 "+name57)
+MAIN57.write_text(s57,encoding="utf-8",newline="\n"); NAV57.write_text(n57,encoding="utf-8",newline="\n")
+BAR57.write_text(b57,encoding="utf-8",newline="\n"); MET57.write_text(m57,encoding="utf-8",newline="\n")
+print("[62v57] OK")
+PY62V57
