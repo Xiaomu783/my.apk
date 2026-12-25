@@ -9165,15 +9165,15 @@ float smin(float a,float b,float k){ float h=clamp(0.5+0.5*(b-a)/k,0.0,1.0); ret
 half4 main(float2 coord){
   float d=density; float w=size.x; float h=size.y;
   float cardH=136.0*d; float r=28.0*d;
-  float2 cardC=float2(w*0.5, 4.0*d-cardH*0.5); // 颈盒顶埋卡底4,卡心在颈盒上方64
+  float2 cardC=float2(w*0.5, 4.0*d-cardH*0.5);
   float dc=sdBox(coord-cardC, float2(w*0.5,cardH*0.5), 24.0*d);
   float db=length(coord-float2(w*0.5,h-4.0*d+r))-r; // 颈盒底埋圆顶4,钮心同中轴
-  float dist=smin(dc,db,(10.0+32.0*progress)*d); // k随颈变细收缩,断开不留鼓包
+  float dist=smin(dc,db,(10.0+32.0*progress)*d);
   float inside=smoothstep(1.5*d,-1.5*d,dist);
   float edge=smoothstep(3.0*d,0.0,abs(dist));
   float refr=smoothstep(14.0*d,0.0,abs(dist+7.0*d))*0.18;
   half4 col=tint*inside + rim*(edge*0.55+refr);
-  return col*clamp(progress*6.0,0.0,1.0); // 颈捏断前淡出
+  float fade=clamp(progress*6.0,0.0,1.0); return col*fade;
 }
 \"\"\"
 // [62v61] 液颈轮廓:q=1粗颈连体,q->0腰先捏细到0断开,顶埋卡底底埋圆顶,绘制在卡钮之下
@@ -9196,7 +9196,7 @@ private class InterestBridgeShape(private val p: Float) : Shape {
         return Outline.Generic(path)
     }
 }
-private fun seg61(p: Float, a: Float, b: Float): Float = ((p - a) / (b - a)).coerceIn(0f, 1f) // [62v61] 分段进度
+private fun seg61(p: Float, a: Float, b: Float): Float = if (b <= a) 0f else ((p - a) / (b - a)).coerceIn(0f, 1f) // [62v61] 分段进度
 @Composable
 fun InterestNav(
     backdrop: Backdrop,
@@ -9231,7 +9231,7 @@ fun InterestNav(
     val neckQ = 1f - seg61(p, 0.45f, 0.9f) // [62v61] 颈宽因子:粗->细->0断开
     val neckAlpha = (neckQ / 0.15f).coerceIn(0f, 1f) // [62v61] 捏断前淡出不生硬
     val sdf61 = Build.VERSION.SDK_INT >= 33 && isRuntimeShaderSupported() && config.navbarEnabled // [62v61] 安卓13+真融合,12以下降级分离
-    val sdfShader = remember { if (Build.VERSION.SDK_INT >= 33 && isRuntimeShaderSupported()) RuntimeShader(InterestSdfAgsl) else null } // [62v61]
+    val sdfShader = remember { try { if (Build.VERSION.SDK_INT >= 33 && isRuntimeShaderSupported()) RuntimeShader(InterestSdfAgsl) else null } catch (e: Throwable) { null } } // [62v61] shader编译失败降级分离版,不闪退
     val itemAlpha = seg61(p, 0.5f, 0.9f) // [62v61] 分离后段三项才淡入,blob期不露字
     // [62v61] 卡底轨迹:207同形重叠->151过圆顶连体升起->138颈拉长断开->136到位间隙15
     val cardBottomY = when {
@@ -9284,6 +9284,7 @@ fun InterestNav(
                             onDrawSurface = { drawRect(containerColor) }
                         )
                         .then(if (sdf61 && sdfShader != null) Modifier.drawBehind { // [62v61] AGSL k随颈收缩
+                          try {
                             sdfShader.apply {
                                 setFloatUniform("size", size.width, size.height)
                                 setFloatUniform("progress", neckQ.coerceIn(0f,1f))
@@ -9292,6 +9293,7 @@ fun InterestNav(
                                 setColorUniform("rim", Color.White.copy(alpha=0.35f))
                             }
                             drawRect(ShaderBrush(sdfShader.asComposeShader()))
+                          } catch (e: Throwable) { }
                         } else Modifier)
                 )
             }
