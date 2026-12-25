@@ -9877,3 +9877,80 @@ if any(l.startswith(":") for l in n63.splitlines()): die63("Kotlin产物冒号�
 NAV63.write_text(n63,encoding="utf-8",newline="\n")
 print("[62v63] OK")
 PY62V63
+
+# === 62 v64 修拖影:形状draw/layer阶段实时读sepProgress背景内容同帧 [62v64] ===
+python3 << 'PY62V64'
+import pathlib, sys
+def die64(m): print("[62v64] "+m, file=sys.stderr); sys.exit(1)
+NAV64=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/navbar/InterestNav.kt")
+if not NAV64.exists(): die64("缺失 "+str(NAV64))
+n64=NAV64.read_text(encoding="utf-8")
+if "[62v64]" in n64 and "metaball64" in n64:
+    print("[62v64] 已应用，跳过"); sys.exit(0)
+if "[62v64]" in n64: die64("部分命中，拒绝写入")
+if "[62v63]" not in n64: die64("前置62v63未应用")
+pairs64=[
+ ("""    Box(
+        modifier = modifier.then(""",
+  """    fun metaball64(): InterestMetaballShape { // [62v64] draw/layer阶段实时读sepProgress,防shape闭包捕获旧p拖影
+        val pp = sepProgress.value // [62v64] 实时进度与内容同帧
+        val bottom64 = when { // [62v64] 卡底轨迹同v63单源公式
+            pp < 0.45f -> 200f - 56f * seg63(pp, 0f, 0.45f)
+            pp < 0.9f -> 144f - 7f * seg63(pp, 0.45f, 0.9f)
+            else -> 137f - 1f * ((pp - 0.9f) / 0.1f)
+        }
+        val scaleY64 = 0.412f + 0.588f * seg63(pp, 0f, 0.45f) +
+            0.06f * seg63(pp, 0.45f, 0.7f) - 0.06f * seg63(pp, 0.7f, 0.95f) // [62v64]
+        val scaleX64 = 0.583f + 0.417f * seg63(pp, 0.1f, 0.6f) -
+            0.04f * seg63(pp, 0.45f, 0.7f) + 0.04f * seg63(pp, 0.7f, 0.95f) // [62v64]
+        return InterestMetaballShape( // [62v64]
+            gap = ((144f - bottom64).coerceIn(0f, 8f)).dp, // [62v64]
+            reach = 8.dp, // [62v64]
+            cardBottom = (bottom64 + stretch).dp, // [62v64] stretch实时读
+            cardW = ((96f - stretch * 0.25f) * scaleX64).dp, // [62v64]
+            cardH = ((136f + stretch) * scaleY64).dp, // [62v64]
+            cardRadius = (48f - 24f * seg63(pp, 0f, 0.6f)).dp, // [62v64]
+            sep = pp.coerceIn(0f, 1f), // [62v64]
+            btnScale = btnScale, // [62v64] 按压缩实时读
+        )
+    }
+    Box(
+        modifier = modifier.then("""),
+ ("""            Box(
+                modifier = Modifier.fillMaxSize()
+                    .drawBackdrop(
+                        backdrop = backdrop,
+                        shape = {
+                            InterestMetaballShape(
+                                gap = gap63.dp,
+                                reach = 8.dp,
+                                cardBottom = (cardBottomY + stretch).dp,
+                                cardW = ((96f - stretch * 0.25f) * cardScaleX).dp,
+                                cardH = ((136f + stretch) * cardScaleY).dp,
+                                cardRadius = cardRadius.dp,
+                                sep = p.coerceIn(0f, 1f),
+                                btnScale = btnScale,
+                            )
+                        },""",
+  """            Box(
+                modifier = Modifier.fillMaxSize()
+                    .graphicsLayer { clip = true; shape = metaball64() } // [62v64] layer每帧读p更新clip,背景内容同帧无拖影
+                    .drawBackdrop(
+                        backdrop = backdrop,
+                        shape = { metaball64() }, // [62v64] shape实时读p不捕获旧值"""),
+ ("package com.github.avbox.osc.ui.navbar // [62v55][62v56][62v57][62v58][62v59][62v60][62v61][62v62][62v63]",
+  "package com.github.avbox.osc.ui.navbar // [62v55][62v56][62v57][62v58][62v59][62v60][62v61][62v62][62v63][62v64]"),
+]
+for old64,new64 in pairs64:
+    if n64.count(old64)!=1: die64("锚点计数不符(%d!=1): "%n64.count(old64)+old64[:70])
+    n64=n64.replace(old64,new64,1)
+for need64 in ("metaball64","val pp = sepProgress.value","clip = true; shape = metaball64()","shape = { metaball64() }","[62v64]"):
+    if need64 not in n64: die64("产物缺失 "+need64)
+if "gap = gap63.dp" in n64: die64("旧shape闭包未删净")
+if n64.count("drawBackdrop(")!=1: die64("drawBackdrop计数不符(%d!=1)"%n64.count("drawBackdrop("))
+if n64.count("{")!=n64.count("}") or n64.count("(")!=n64.count(")"): die64("括号不平衡 InterestNav")
+if any(l.lstrip().startswith("#") for l in n64.splitlines()): die64("Kotlin产物#行 InterestNav")
+if any(l.startswith(":") for l in n64.splitlines()): die64("Kotlin产物冒号行 InterestNav")
+NAV64.write_text(n64,encoding="utf-8",newline="\n")
+print("[62v64] OK")
+PY62V64
