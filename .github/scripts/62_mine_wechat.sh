@@ -9513,3 +9513,361 @@ if any(l.startswith(":") for l in n62.splitlines()): die62("Kotlin产物冒号�
 NAV62.write_text(n62,encoding="utf-8",newline="\n")
 print("[62v62] OK")
 PY62V62
+
+# === 62 v63 Iris MetaballShape适配卡钮分离间隙8 [62v63] ===
+python3 << 'PY62V63'
+import pathlib, sys
+def die63(m): print("[62v63] "+m, file=sys.stderr); sys.exit(1)
+NAV63=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/navbar/InterestNav.kt")
+if not NAV63.exists(): die63("缺失 "+str(NAV63))
+n63=NAV63.read_text(encoding="utf-8")
+if "[62v63]" in n63 and "InterestMetaballShape" in n63:
+    print("[62v63] 已应用，跳过"); sys.exit(0)
+if "[62v63]" in n63: die63("部分命中，拒绝写入")
+if "[62v62]" not in n63: die63("前置62v62未应用")
+tail63 = """// [62v63] 兴趣卡钮分离改 Iris MetaballShape:卡从圆内分离,颈均匀变细撕开,终态间隙8挨近断开;
+// 单层背景 drawBackdrop 合并轮廓统一模糊,内容/点击层透明叠上;收起反向颈重连吸回;
+// COUI行高40padding8标题15sp,mask跟手每行tick松手选手指下行,橡皮筋28按压缩0.85选中放大1.18保持
+// [62v63] 适配自 Iris MetaballShape(Markus-Q/ColorOS-17-Jetpack-Compose iris-core,Apache-2.0):
+// 原版横向 pill+circle 的 smooth-union 距离场零线,颈厚 neck=r(1-u*u) 均匀变细,Tear=0.72 撕开尖端回缩;
+// 此处转置竖向:上卡圆角矩形+下圆钮同中轴,gap=卡底与圆顶间距,reach=撕开距离8dp;
+// 零线提取改逐行二分(竖向对称),无 shader 全安卓版本一致;合并形 GenericShape 无 lens(闪退教训)
+@Immutable
+private class InterestMetaballShape(
+    private val gap: Dp,
+    private val reach: Dp = 8.dp,
+    private val cardBottom: Dp,
+    private val cardW: Dp,
+    private val cardH: Dp,
+    private val cardRadius: Dp,
+    private val sep: Float,
+    private val btnScale: Float = 1f,
+) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val w = size.width.toDouble()
+        val h = size.height.toDouble()
+        if (w <= 0.0 || h <= 0.0) return Outline.Rectangle(Rect(0f, 0f, size.width, size.height))
+        val btnR = with(density) { 28.dp.toPx() }.toDouble() * btnScale.toDouble() // [62v63] 按压缩圆随背景
+        val reachPx = max(with(density) { reach.toPx() }.toDouble(), 1.0)
+        val gapPx = with(density) { gap.toPx() }.toDouble().coerceIn(0.0, reachPx)
+        val p = gapPx / reachPx // [62v63] 0连体,1撕开到位间隙8
+        // [62v63] 颈厚随 gap 均匀变细(Iris 公式),k 由目标颈厚反推,撕开后 k 回缩尖端拉回
+        val kTear = max(4.0 * (hypot((reachPx * Tear + 2.0 * btnR) / 2.0, MinNeck) - btnR), 0.0)
+        var k = if (p < Tear) {
+            val u = p / Tear
+            val neck = max(btnR * (1.0 - u * u), MinNeck)
+            max(4.0 * (hypot((gapPx + 2.0 * btnR) / 2.0, neck) - btnR), 0.0)
+        } else {
+            val rest = (1.0 - p) / (1.0 - Tear)
+            kTear * rest * rest * 0.98
+        }
+        // [62v63] 同形重叠期 k 渐入,关闭态是 exact 正圆不膨胀;上限防侧向鼓包
+        k = min(k * ((sep - 0.1f) / 0.35f).coerceIn(0f, 1f).toDouble(), with(density) { 36.dp.toPx() }.toDouble())
+        val field = Field(
+            cx = w / 2.0, w = w, btnR = btnR, btnCy = h - btnR,
+            cardCy = with(density) { cardBottom.toPx() }.toDouble() - with(density) { cardH.toPx() }.toDouble() / 2.0,
+            halfW = with(density) { cardW.toPx() }.toDouble() / 2.0,
+            halfH = with(density) { cardH.toPx() }.toDouble() / 2.0,
+            radius = with(density) { cardRadius.toPx() }.toDouble(),
+            k = k,
+        )
+        // [62v63] 逐行二分找零线右缘(竖向对称镜像左半),空行即撕开分两体
+        val path = Path()
+        var seg = ArrayList<DoubleArray>()
+        fun flush() {
+            if (seg.size >= 2) {
+                path.moveTo((w / 2.0).toFloat(), seg.first()[0].toFloat())
+                for (pt in seg) path.lineTo(pt[1].toFloat(), pt[0].toFloat())
+                path.lineTo((w / 2.0).toFloat(), seg.last()[0].toFloat())
+                for (i in seg.size - 1 downTo 0) path.lineTo((w - seg[i][1]).toFloat(), seg[i][0].toFloat())
+                path.close()
+            }
+            seg = ArrayList()
+        }
+        var y = 0.0
+        while (y <= h) {
+            if (field.value(w / 2.0, y) > 0.0) {
+                flush()
+            } else {
+                var lo = w / 2.0
+                var hi = w
+                repeat(24) {
+                    val m = (lo + hi) / 2.0
+                    if (field.value(m, y) <= 0.0) lo = m else hi = m
+                }
+                seg.add(doubleArrayOf(y, lo))
+            }
+            y += Step
+        }
+        flush()
+        return Outline.Generic(path)
+    }
+
+    override fun equals(other: Any?): Boolean = other is InterestMetaballShape &&
+        gap == other.gap && reach == other.reach && cardBottom == other.cardBottom &&
+        cardW == other.cardW && cardH == other.cardH && cardRadius == other.cardRadius && sep == other.sep && btnScale == other.btnScale
+
+    override fun hashCode(): Int {
+        var r = gap.hashCode()
+        r = 31 * r + reach.hashCode(); r = 31 * r + cardBottom.hashCode()
+        r = 31 * r + cardW.hashCode(); r = 31 * r + cardH.hashCode()
+        r = 31 * r + cardRadius.hashCode(); r = 31 * r + sep.hashCode(); r = 31 * r + btnScale.hashCode()
+        return r
+    }
+
+    // [62v63] 距离场:卡圆角矩形与圆钮 polynomial smooth-min(Iris Field 适配),侧向截断防鼓出容器
+    private class Field(
+        val cx: Double, val w: Double, val btnR: Double, val btnCy: Double,
+        val cardCy: Double, val halfW: Double, val halfH: Double, val radius: Double, val k: Double,
+    ) {
+        fun value(x: Double, y: Double): Double {
+            val r = min(radius, min(halfW, halfH))
+            val qx = abs(x - cx) - halfW + r
+            val qy = abs(y - cardCy) - halfH + r
+            val a = hypot(max(qx, 0.0), max(qy, 0.0)) + min(max(qx, qy), 0.0) - r
+            val b = hypot(x - cx, y - btnCy) - btnR
+            val blended = if (k < 0.01) {
+                min(a, b)
+            } else {
+                val hh = max(k - abs(a - b), 0.0) / k
+                min(a, b) - hh * hh * k / 4.0
+            }
+            return max(blended, abs(x - cx) - w / 2.0)
+        }
+    }
+
+    private companion object {
+        const val Step = 1.5 // [62v63] 零线步长 px,同 Iris
+        const val Tear = 0.72 // [62v63] 撕开点占 reach 比例,同 Iris
+        const val MinNeck = 2.0 // [62v63] 最细颈 px,同 Iris
+    }
+}
+private fun seg63(p: Float, a: Float, b: Float): Float = if (b <= a) 0f else ((p - a) / (b - a)).coerceIn(0f, 1f) // [62v63] 分段进度
+@Composable
+fun InterestNav(
+    backdrop: Backdrop,
+    config: LiquidGlassConfig,
+    modifier: Modifier = Modifier,
+    onDrama: () -> Unit,
+    onMusic: () -> Unit,
+    onLive: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    var selected by remember { mutableIntStateOf(0) }
+    var dragAcc by remember { mutableFloatStateOf(0f) }
+    var dragBase by remember { mutableIntStateOf(0) } // [62v63] 拖动起点项
+    var hlPos by remember { mutableFloatStateOf(0f) } // [62v63] mask连续位置dp
+    var hlJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) } // [62v63]
+    var stretch by remember { mutableFloatStateOf(0f) } // [62v63] 橡皮筋最多28
+    var fingerY by remember { mutableFloatStateOf(0f) } // [62v63] 手指y dp(卡内坐标)
+    val btnInteraction = remember { MutableInteractionSource() } // [62v63]
+    val btnPressed by btnInteraction.collectIsPressedAsState() // [62v63]
+    val btnScale by animateFloatAsState(if (btnPressed) 0.85f else 1f, spring(dampingRatio = 0.45f, stiffness = 200f), label = "interestPress") // [62v63] 按压缩0.85松手回弹
+    val sepProgress = remember { Animatable(0f) } // [62v63] 分离单进度:0同形重叠,颈变细撕开,1到位间隙8
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(
+        alpha = if (config.navbarEnabled) 0.4f * config.containerAlphaScale else 1f
+    )
+    val accent = MaterialTheme.colorScheme.primary
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val labels = listOf("短剧", "音乐", "直播")
+    val actions = listOf(onDrama, onMusic, onLive)
+    val p = sepProgress.value // [62v63]
+    val itemAlpha = seg63(p, 0.5f, 0.9f) // [62v63] 分离后段三项才淡入,blob期不露字
+    // [62v63] 卡底轨迹:200同形重叠->144过圆顶连体升起->137颈撕开->136到位间隙8挨近
+    val cardBottomY = when {
+        p < 0.45f -> 200f - 56f * seg63(p, 0f, 0.45f)
+        p < 0.9f -> 144f - 7f * seg63(p, 0.45f, 0.9f)
+        else -> 137f - 1f * ((p - 0.9f) / 0.1f) // 过冲p>1上弹回落
+    }
+    val cardShiftY = cardBottomY - 136f // [62v63]
+    val gap63 = (144f - cardBottomY).coerceIn(0f, 8f) // [62v63] 卡底与圆顶间距,终态8
+    // [62v63] 同形缩放:0.583x0.412圆角48即56圆,先拉长后变宽,颈拉期微拉伸收窄
+    val cardScaleY = 0.412f + 0.588f * seg63(p, 0f, 0.45f) +
+        0.06f * seg63(p, 0.45f, 0.7f) - 0.06f * seg63(p, 0.7f, 0.95f)
+    val cardScaleX = 0.583f + 0.417f * seg63(p, 0.1f, 0.6f) -
+        0.04f * seg63(p, 0.45f, 0.7f) + 0.04f * seg63(p, 0.7f, 0.95f)
+    val cardRadius = 48f - 24f * seg63(p, 0f, 0.6f) // [62v63] 圆->卡圆角24
+    fun toggle63() {
+        open = !open
+        // [62v63] 单弹簧放慢看得清分离,收起颈重连吸回,中途反向续跑
+        scope.launch { sepProgress.animateTo(if (open) 1f else 0f, spring(dampingRatio = 0.5f, stiffness = 140f)) }
+    }
+    fun close63() {
+        if (!open) return
+        open = false
+        scope.launch { sepProgress.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 160f)) } // [62v63] 吸回同步放慢
+    }
+    Box(
+        modifier = modifier.then(
+            if (open) Modifier.fillMaxSize().clickable(
+                interactionSource = remember { MutableInteractionSource() }, indication = null
+            ) { close63() } else Modifier // [62v63] 点卡外收起
+        )
+    ) {
+        Box(
+            modifier = Modifier.align(Alignment.BottomEnd)
+                .width(96.dp) // [62v63] 卡宽96钮居中同中轴右侧留20
+                .height(200.dp) // [62v63] 卡136+间隙8+钮56卡底高出胶囊顶8挨近
+        ) {
+            // [62v63] 单层合并轮廓背景:MetaballShape(gap,reach)颈变细撕开,统一模糊同导航栏token
+            Box(
+                modifier = Modifier.fillMaxSize()
+                    .drawBackdrop(
+                        backdrop = backdrop,
+                        shape = {
+                            InterestMetaballShape(
+                                gap = gap63.dp,
+                                reach = 8.dp,
+                                cardBottom = (cardBottomY + stretch).dp,
+                                cardW = ((96f - stretch * 0.25f) * cardScaleX).dp,
+                                cardH = ((136f + stretch) * cardScaleY).dp,
+                                cardRadius = cardRadius.dp,
+                                sep = p.coerceIn(0f, 1f),
+                                btnScale = btnScale,
+                            )
+                        },
+                        effects = {
+                            if (config.navbarEnabled) {
+                                colorControls(
+                                    brightness = config.contentBrightness,
+                                    contrast = config.contentContrast,
+                                    saturation = config.contentSaturation,
+                                )
+                                blur(config.blurDp.dp.toPx())
+                            }
+                        },
+                        highlight = { Highlight.Default.copy(alpha = if (config.navbarEnabled) 1f else 0f) },
+                        shadow = { Shadow.Default.copy(color = Color.Black.copy(alpha = 0.28f)) },
+                        onDrawSurface = { drawRect(containerColor) }
+                    )
+            )
+            if (p > 0.02f) { // [62v63] blob期即组合与钮重叠,内容层透明
+                val hlY = hlPos // [62v63] mask手指实时驱动
+                Box(
+                    modifier = Modifier.align(Alignment.TopCenter) // [62v63] 卡钮同中轴
+                        .offset(y = cardShiftY.dp) // [62v63] 卡底轨迹分离,终态间隙8断开
+                        .width((96f - stretch * 0.25f).dp) // [62v63] 橡皮筋收窄
+                        .height((136f + stretch).dp) // [62v63] 行40x3+padding8x2
+                        .graphicsLayer {
+                            transformOrigin = TransformOrigin(0.5f, 1f) // [62v63] 锚卡底拉伸
+                            scaleX = cardScaleX
+                            scaleY = cardScaleY
+                        }
+                        .pointerInput(open) {
+                            if (!open || sepProgress.value < 0.85f) return@pointerInput // [62v63] 分离到位才可拖
+                            val density63 = density
+                            fun release63() {
+                                dragAcc = 0f
+                                selected = ((fingerY - 8f) / 40f).toInt().coerceIn(0, 2) // [62v63]
+                                hlJob = scope.launch {
+                                    Animatable(hlPos).animateTo(selected * 40f, spring(dampingRatio = 0.5f, stiffness = 300f)) { hlPos = value }
+                                }
+                                scope.launch {
+                                    Animatable(stretch).animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 300f)) { stretch = value }
+                                }
+                            }
+                            detectVerticalDragGestures(
+                                onDragStart = { offset ->
+                                    hlJob?.cancel()
+                                    dragAcc = 0f
+                                    dragBase = selected
+                                    hlPos = selected * 40f
+                                    fingerY = offset.y / density63
+                                },
+                                onDragEnd = { release63() },
+                                onDragCancel = { release63() },
+                            ) { change, amount ->
+                                change.consume()
+                                dragAcc += amount
+                                fingerY += amount / density63
+                                val raw = dragBase * 40f + dragAcc / density63 // [62v63] 1:1跟手
+                                hlPos = raw.coerceIn(0f, 80f)
+                                val over = if (raw < 0f) -raw else if (raw > 80f) raw - 80f else 0f
+                                stretch = (over * 0.35f).coerceAtMost(28f) // [62v63]
+                                val next = ((fingerY - 8f) / 40f).toInt().coerceIn(0, 2)
+                                if (next != selected) {
+                                    selected = next
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) // [62v63] 每行tick
+                                }
+                            }
+                        }
+                ) {
+                  Box(Modifier.fillMaxSize().graphicsLayer { alpha = itemAlpha }) { // [62v63] 三项后段淡入
+                    Box(
+                        modifier = Modifier.align(Alignment.TopCenter)
+                            .offset(y = (hlY + 8f).dp) // [62v63] mask行高40上padding8
+                            .size(width = 80.dp, height = 40.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(accent.copy(alpha = 0.18f))
+                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(vertical = 8.dp)) { // [62v63]
+                        labels.forEachIndexed { i, label ->
+                            val itemScale by animateFloatAsState(
+                                targetValue = if (i == selected) 1.18f else 1f,
+                                animationSpec = spring(dampingRatio = 0.5f, stiffness = 300f),
+                                label = "interestScale",
+                            )
+                            Box(
+                                modifier = Modifier.size(width = 96.dp, height = 40.dp) // [62v63] 行高40
+                                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = p > 0.85f) { // [62v63] 到位才可点
+                                        selected = i
+                                        hlPos = i * 40f // [62v63]
+                                        close63()
+                                        actions[i]()
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    label,
+                                    fontSize = 15.sp, // [62v63] 标题15sp
+                                    color = if (i == selected) accent else onSurface,
+                                    fontWeight = if (i == selected) FontWeight.Bold else FontWeight.Normal,
+                                    modifier = Modifier.graphicsLayer { scaleX = itemScale; scaleY = itemScale },
+                                )
+                            }
+                        }
+                    }
+                  }
+                }
+            }
+            Box(
+                modifier = Modifier.align(Alignment.BottomCenter).size(56.dp) // [62v63] 钮居中与卡同中轴,点击层透明
+                    .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.55f * (1f - seg63(p, 0f, 0.5f))), Color.White.copy(alpha = 0.08f * (1f - seg63(p, 0f, 0.5f))))), CircleShape) // [62v63] 高光描边分离后淡出不留缝
+                    .semantics { contentDescription = "兴趣"; role = Role.Button }
+                    .graphicsLayer { scaleX = btnScale; scaleY = btnScale } // [62v63] 按压缩0.85
+                    .clickable(interactionSource = btnInteraction, indication = null) { toggle63() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("兴趣", color = if (open) accent else onSurface, fontSize = 15.sp) // [62v63]
+            }
+        }
+    }
+}"""
+if "// [62v61] 分离过程" not in n63: die63("v61尾段锚点缺失")
+start63=n63.index("// [62v61] 分离过程")
+n63=n63[:start63]+tail63
+pairs63=[
+ ("import androidx.compose.runtime.Composable",
+  "import androidx.compose.runtime.Immutable // [62v63] MetaballShape\nimport androidx.compose.runtime.Composable"),
+ ("import androidx.compose.ui.geometry.Size",
+  "import androidx.compose.ui.geometry.Rect // [62v63]\nimport androidx.compose.ui.geometry.Size"),
+ ("import kotlin.math.roundToInt",
+  "import kotlin.math.abs // [62v63] MetaballShape距离场\nimport kotlin.math.hypot // [62v63]\nimport kotlin.math.max // [62v63]\nimport kotlin.math.min // [62v63]\nimport kotlin.math.roundToInt"),
+ ("package com.github.avbox.osc.ui.navbar // [62v55][62v56][62v57][62v58][62v59][62v60][62v61][62v62]",
+  "package com.github.avbox.osc.ui.navbar // [62v55][62v56][62v57][62v58][62v59][62v60][62v61][62v62][62v63]"),
+]
+for old63,new63 in pairs63:
+    if n63.count(old63)!=1: die63("锚点计数不符(%d!=1): "%n63.count(old63)+old63[:70])
+    n63=n63.replace(old63,new63,1)
+for need63 in ("InterestMetaballShape","gap = gap63.dp","reach = 8.dp","Apache-2.0","Tear = 0.72","height(200.dp)"):
+    if need63 not in n63: die63("产物缺失 "+need63)
+if "InterestBridgeShape" in n63 or "InterestSdfAgsl" in n63 or "sdfShader" in n63 or "lens(config" in n63: die63("旧颈/shader/lens未删净")
+if n63.count("drawBackdrop(")!=1: die63("drawBackdrop计数不符(%d!=1)"%n63.count("drawBackdrop("))
+if n63.count("{")!=n63.count("}") or n63.count("(")!=n63.count(")"): die63("括号不平衡 InterestNav")
+if any(l.lstrip().startswith("#") for l in n63.splitlines()): die63("Kotlin产物#行 InterestNav")
+if any(l.startswith(":") for l in n63.splitlines()): die63("Kotlin产物冒号行 InterestNav")
+NAV63.write_text(n63,encoding="utf-8",newline="\n")
+print("[62v63] OK")
+PY62V63
