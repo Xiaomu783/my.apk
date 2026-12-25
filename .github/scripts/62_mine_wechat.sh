@@ -7795,3 +7795,227 @@ else:
     print("[62v54] patched "+THEME54)
 print("[62v54] OK")
 PY62V54
+
+# === 62 v55 兴趣导航:胶囊4tab+断开兴趣钮水滴小卡 [62v55] ===
+python3 << 'PY62V55'
+import pathlib, sys
+def die55(m): print("[62v55] "+m, file=sys.stderr); sys.exit(1)
+MAIN55 = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/page/MainScreen.kt")
+NAV55 = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/navbar/InterestNav.kt")
+if not MAIN55.exists(): die55("缺失 MainScreen.kt")
+s55 = MAIN55.read_text(encoding="utf-8")
+if "[62v55]" in s55 and NAV55.exists() and "[62v55]" in NAV55.read_text(encoding="utf-8"):
+    print("[62v55] 已应用，跳过"); sys.exit(0)
+if "[62v55]" in s55 or (NAV55.exists() and "[62v55]" in NAV55.read_text(encoding="utf-8")):
+    die55("部分命中，拒绝写入")
+pairs55 = [
+ ("                        actionItem = if (navLiveHidden) null else liveActionItem,\n                        onActionClick = openLive,",
+  "                        actionItem = null, // [62v55] 胶囊只装4tab\n                        onActionClick = {},"),
+ ("                    FloatingNavBar(\n                        backdrop = liquidBackdrop,",
+  "                    FloatingNavBar(\n                        modifier = if (navAxis == NavAxis.Horizontal) Modifier.padding(end = 70.dp) else Modifier, // [62v55] 右侧留兴趣钮位\n                        backdrop = liquidBackdrop,"),
+]
+for old55, new55 in pairs55:
+    if s55.count(old55) != 1: die55("锚点计数不符: " + old55[:60])
+    s55 = s55.replace(old55, new55, 1)
+anchor55 = "import com.github.avbox.osc.ui.navbar.FloatingNavBar"
+if s55.count(anchor55) != 1: die55("import锚点不符")
+s55 = s55.replace(anchor55, anchor55 + "\nimport com.github.avbox.osc.ui.navbar.InterestNav // [62v55]", 1)
+# 兴趣钮叠层:插在 FloatingNavBar 所在 Box 之后(railMode 判断前)
+rail55 = "            if (surfaceNavVisible && railMode) {"
+if s55.count(rail55) != 1: die55("rail锚点不符")
+overlay55 = """            if (!railMode) { // [62v55]
+                InterestNav(
+                    backdrop = liquidBackdrop,
+                    config = liquidGlassConfig,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .padding(end = 16.dp)
+                        .padding(bottom = NavMetrics.MARGIN_DP.dp),
+                    onDrama = { context.startActivity(Intent(context, com.github.avbox.osc.ui.DramaHomeActivity::class.java)) },
+                    onMusic = { context.startActivity(Intent(context, com.github.mytv.music.MainActivity::class.java)) },
+                    onLive = openLive,
+                )
+            }
+"""
+s55 = s55.replace(rail55, overlay55 + rail55, 1)
+payload55 = '''package com.github.avbox.osc.ui.navbar // [62v55]
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import com.github.avbox.osc.ui.theme.LiquidGlassConfig
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.colorControls
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.Shadow
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+// [62v55] 合并轮廓:上卡+下圆钮 smooth-union 近似路径,颈部提前融合
+private class InterestShape(private val progress: Float) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val w = size.width
+        val h = size.height
+        val r = w / 2f
+        val cardBottom = h - r // 压住半个钮
+        val neck = w * (0.18f + 0.30f * progress) // 融合参数>2倍间距:颈提前拉出
+        val path = Path().apply {
+            moveTo(0f, r)
+            quadraticBezierTo(0f, 0f, r, 0f)
+            quadraticBezierTo(w, 0f, w, r)
+            lineTo(w, cardBottom - neck)
+            cubicTo(w, cardBottom, w - neck * 0.2f, h - r * 1.4f, w, h - r)
+            arcTo(androidx.compose.ui.geometry.Rect(0f, h - w, w, h), 0f, 180f, false)
+            cubicTo(neck * 0.2f, h - r * 1.4f, 0f, cardBottom, 0f, cardBottom - neck)
+            close()
+        }
+        return Outline.Generic(path)
+    }
+}
+
+@Composable
+fun InterestNav(
+    backdrop: Backdrop,
+    config: LiquidGlassConfig,
+    modifier: Modifier = Modifier,
+    onDrama: () -> Unit,
+    onMusic: () -> Unit,
+    onLive: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    var selected by remember { mutableIntStateOf(0) }
+    var dragAcc by remember { mutableFloatStateOf(0f) }
+    val progress = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(
+        alpha = if (config.navbarEnabled) 0.4f * config.containerAlphaScale else 1f
+    )
+    val accent = MaterialTheme.colorScheme.primary
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val labels = listOf("短剧", "音乐", "直播")
+    val actions = listOf(onDrama, onMusic, onLive)
+    val cardH = 144f * progress.value
+    Box(
+        modifier = modifier
+            .width(58.dp)
+            .height((58f + cardH).dp)
+            .semantics { contentDescription = "兴趣"; role = Role.Button }
+            .drawBackdrop(
+                backdrop = backdrop,
+                shape = { InterestShape(progress.value) },
+                effects = {
+                    if (config.navbarEnabled) {
+                        colorControls(
+                            brightness = config.contentBrightness,
+                            contrast = config.contentContrast,
+                            saturation = config.contentSaturation,
+                        )
+                        blur(config.blurDp.dp.toPx())
+                        // lens 只认圆角类形状,GenericShape 会闪退,合并形降级无折射
+                    }
+                },
+                highlight = { Highlight.Default.copy(alpha = if (config.navbarEnabled) 1f else 0f) },
+                shadow = { Shadow.Default.copy(color = Color.Black.copy(alpha = 0.2f)) },
+                onDrawSurface = { drawRect(containerColor) }
+            )
+            .pointerInput(open) {
+                if (!open) return@pointerInput
+                detectVerticalDragGestures(
+                    onDragEnd = { dragAcc = 0f },
+                    onDragCancel = { dragAcc = 0f },
+                ) { _, amount ->
+                    dragAcc += amount
+                    val step = 48f
+                    val next = (selected + (dragAcc / step).roundToInt()).coerceIn(0, 2)
+                    if (next != selected) {
+                        selected = next
+                        dragAcc = 0f
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                }
+            }
+    ) {
+        if (progress.value > 0.05f) {
+            Column(
+                modifier = Modifier.align(Alignment.TopCenter).offset(y = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                labels.forEachIndexed { i, label ->
+                    Box(
+                        modifier = Modifier.size(width = 58.dp, height = 44.dp)
+                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                                selected = i
+                                open = false
+                                scope.launch { progress.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 300f)) }
+                                actions[i]()
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(label, color = if (i == selected) accent else onSurface)
+                    }
+                }
+            }
+        }
+        Box(
+            modifier = Modifier.align(Alignment.BottomCenter).size(58.dp)
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                    open = !open
+                    scope.launch {
+                        progress.animateTo(if (open) 1f else 0f, spring(dampingRatio = 0.5f, stiffness = 300f))
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("兴趣", color = if (open) accent else onSurface)
+        }
+    }
+}
+'''
+for name55, txt55 in (("MainScreen", s55), ("InterestNav", payload55)):
+    if txt55.count("{") != txt55.count("}") or txt55.count("(") != txt55.count(")"):
+        die55("括号不平衡 " + name55)
+    if any(l55.lstrip().startswith("#") for l55 in txt55.splitlines()):
+        die55("Kotlin产物#行 " + name55)
+MAIN55.write_text(s55, encoding="utf-8", newline="\n")
+NAV55.write_text(payload55, encoding="utf-8", newline="\n")
+print("[62v55] OK")
+PY62V55
