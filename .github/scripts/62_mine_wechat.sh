@@ -8340,3 +8340,201 @@ MAIN57.write_text(s57,encoding="utf-8",newline="\n"); NAV57.write_text(n57,encod
 BAR57.write_text(b57,encoding="utf-8",newline="\n"); MET57.write_text(m57,encoding="utf-8",newline="\n")
 print("[62v57] OK")
 PY62V57
+
+# === 62 v58 兴趣钮单形morph长成卡删液桥 [62v58] ===
+python3 << 'PY62V58'
+import pathlib, sys
+def die58(m): print("[62v58] "+m, file=sys.stderr); sys.exit(1)
+NAV58=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/navbar/InterestNav.kt")
+if not NAV58.exists(): die58("缺失 InterestNav.kt")
+n58=NAV58.read_text(encoding="utf-8")
+if "[62v58]" in n58:
+    print("[62v58] 已应用，跳过"); sys.exit(0)
+if "[62v57]" not in n58: die58("前置62v57未应用")
+def rep58(old,new):
+    global n58
+    if n58.count(old)!=1: die58("锚点计数不符(%d!=1): %s"%(n58.count(old),old[:70]))
+    n58=n58.replace(old,new,1)
+rep58("import androidx.compose.foundation.layout.fillMaxWidth // [62v57]",
+      "import androidx.compose.foundation.layout.fillMaxWidth // [62v57]\nimport androidx.compose.foundation.layout.fillMaxSize // [62v58] 点卡外收起遮罩\nimport androidx.compose.foundation.layout.padding // [62v58] COUI上下padding8\nimport androidx.compose.foundation.interaction.collectIsPressedAsState // [62v58] 按压缩0.85\nimport androidx.compose.ui.unit.sp // [62v58] COUI标题15sp")
+tail58 = """// [62v58] 单形morph:56正圆随progress宽56->96高56->192圆角28->24右下锚定左上长,
+// 删液桥/卡钮分离,单形drawBackdrop同token,三项淡入,收起缩回圆
+// COUI:行高40上下padding8标题15sp卡宽96,mask跟手每行tick松手选手指下行,
+// 整卡橡皮筋最多28dp拉伸收窄松手弹簧回弹,按压小件缩0.85
+@Composable
+fun InterestNav(
+    backdrop: Backdrop,
+    config: LiquidGlassConfig,
+    modifier: Modifier = Modifier,
+    onDrama: () -> Unit,
+    onMusic: () -> Unit,
+    onLive: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    var selected by remember { mutableIntStateOf(0) }
+    var dragAcc by remember { mutableFloatStateOf(0f) }
+    var dragBase by remember { mutableIntStateOf(0) } // [62v58] 拖动起点项
+    var hlPos by remember { mutableFloatStateOf(0f) } // [62v58] 高亮mask连续位置dp手指实时驱动
+    var hlJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) } // [62v58] 松手吸附动画
+    var stretch by remember { mutableFloatStateOf(0f) } // [62v58] COUI整卡橡皮筋拉伸dp最多28
+    var fingerY by remember { mutableFloatStateOf(0f) } // [62v58] 手指y dp松手选手指下行
+    val btnInteraction = remember { MutableInteractionSource() } // [62v58] 按压小件
+    val btnPressed by btnInteraction.collectIsPressedAsState() // [62v58]
+    val btnScale by animateFloatAsState(if (btnPressed) 0.85f else 1f, spring(dampingRatio = 0.5f, stiffness = 300f), label = "interestPress") // [62v58] COUI按压缩0.85
+    val progress = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(
+        alpha = if (config.navbarEnabled) 0.4f * config.containerAlphaScale else 1f
+    )
+    val accent = MaterialTheme.colorScheme.primary
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val labels = listOf("短剧", "音乐", "直播")
+    val actions = listOf(onDrama, onMusic, onLive)
+    val p = progress.value
+    val itemAlpha = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f) // [62v58] 三项随progress淡入
+    fun toggle58() {
+        open = !open
+        scope.launch { progress.animateTo(if (open) 1f else 0f, spring(dampingRatio = 0.5f, stiffness = 300f)) }
+    }
+    fun close58() {
+        if (!open) return
+        open = false
+        scope.launch { progress.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 300f)) }
+    }
+    Box(
+        modifier = modifier.then(
+            if (open) Modifier.fillMaxSize().clickable(
+                interactionSource = remember { MutableInteractionSource() }, indication = null
+            ) { close58() } else Modifier // [62v58] 点卡外收起
+        )
+    ) {
+        Box(
+            modifier = Modifier.align(Alignment.BottomEnd)
+                .width((56f + 40f * p - stretch * 0.25f).dp) // [62v58] 宽56->96卡宽96橡皮筋拉伸收窄
+                .height((56f + 136f * p + stretch).dp) // [62v58] 高56->192行40x3+padding8x2+钮56橡皮筋最多+28
+                .drawBackdrop(
+                    backdrop = backdrop,
+                    shape = { RoundedCornerShape((28f - 4f * p).dp) }, // [62v58] 圆角28->24单形
+                    effects = {
+                        if (config.navbarEnabled) {
+                            colorControls(
+                                brightness = config.contentBrightness,
+                                contrast = config.contentContrast,
+                                saturation = config.contentSaturation,
+                            )
+                            blur(config.blurDp.dp.toPx())
+                        }
+                    },
+                    highlight = { Highlight.Default.copy(alpha = if (config.navbarEnabled) 1f else 0f) },
+                    shadow = { Shadow.Default.copy(color = Color.Black.copy(alpha = 0.2f)) },
+                    onDrawSurface = { drawRect(containerColor) }
+                )
+                .pointerInput(open) {
+                    if (!open) return@pointerInput
+                    // [62v58] COUI:高亮mask跟手滑动每跨一行haptic tick松手选手指下行
+                    // 整卡橡皮筋越界拉伸最多28dp收窄松手弹簧回弹
+                    val density58 = density
+                    fun release58() {
+                        dragAcc = 0f
+                        selected = ((fingerY - 8f) / 40f).toInt().coerceIn(0, 2) // [62v58] 松手选手指下行行高40上padding8
+                        hlJob = scope.launch {
+                            Animatable(hlPos).animateTo(selected * 40f, spring(dampingRatio = 0.5f, stiffness = 300f)) { hlPos = value }
+                        }
+                        scope.launch {
+                            Animatable(stretch).animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 300f)) { stretch = value }
+                        }
+                    }
+                    detectVerticalDragGestures(
+                        onDragStart = { offset ->
+                            hlJob?.cancel()
+                            dragAcc = 0f
+                            dragBase = selected
+                            hlPos = selected * 40f
+                            fingerY = offset.y / density58
+                        },
+                        onDragEnd = { release58() },
+                        onDragCancel = { release58() },
+                    ) { change, amount ->
+                        change.consume()
+                        dragAcc += amount
+                        fingerY += amount / density58
+                        val raw = dragBase * 40f + dragAcc / density58 // [62v58] mask1:1跟手dp
+                        hlPos = raw.coerceIn(0f, 80f)
+                        val over = if (raw < 0f) -raw else if (raw > 80f) raw - 80f else 0f
+                        stretch = (over * 0.35f).coerceAtMost(28f) // [62v58] 橡皮筋最多28dp
+                        val next = ((fingerY - 8f) / 40f).toInt().coerceIn(0, 2)
+                        if (next != selected) {
+                            selected = next
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) // [62v58] 每行tick
+                        }
+                    }
+                }
+        ) {
+            if (p > 0.05f) {
+                val hlY = hlPos // [62v58] mask位置手指实时驱动无弹簧滞后
+                Box(
+                    modifier = Modifier.align(Alignment.TopCenter)
+                        .size(width = 96.dp, height = 136.dp) // [62v58] COUI行40x3+上下padding8x2卡宽96
+                        .graphicsLayer { alpha = itemAlpha }
+                ) {
+                    Box(
+                        modifier = Modifier.align(Alignment.TopCenter)
+                            .offset(y = (hlY + 8f).dp) // [62v58] mask行高40上padding8
+                            .size(width = 80.dp, height = 40.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(accent.copy(alpha = 0.18f))
+                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(vertical = 8.dp)) { // [62v58] COUI上下padding8
+                        labels.forEachIndexed { i, label ->
+                            val itemScale by animateFloatAsState(
+                                targetValue = if (i == selected) 1.18f else 1f,
+                                animationSpec = spring(dampingRatio = 0.5f, stiffness = 300f),
+                                label = "interestScale",
+                            )
+                            Box(
+                                modifier = Modifier.size(width = 96.dp, height = 40.dp) // [62v58] COUI行高40
+                                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                                        selected = i
+                                        hlPos = i * 40f // [62v58] 点击同步高亮行高40
+                                        close58()
+                                        actions[i]()
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    label,
+                                    fontSize = 15.sp, // [62v58] COUI标题15sp
+                                    color = if (i == selected) accent else onSurface,
+                                    fontWeight = if (i == selected) FontWeight.Bold else FontWeight.Normal,
+                                    modifier = Modifier.graphicsLayer { scaleX = itemScale; scaleY = itemScale },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier.align(Alignment.BottomEnd).size(56.dp)
+                    .semantics { contentDescription = "兴趣"; role = Role.Button }
+                    .graphicsLayer { scaleX = btnScale; scaleY = btnScale } // [62v58] 按压小件缩0.85
+                    .clickable(interactionSource = btnInteraction, indication = null) { toggle58() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("兴趣", color = if (open) accent else onSurface, fontSize = 15.sp) // [62v58] COUI标题15sp
+            }
+        }
+    }
+}
+"""
+if "// [62v57] 卡钮10dp间隙" not in n58: die58("v57尾段锚点缺失")
+start58 = n58.index("// [62v57] 卡钮10dp间隙")
+n58 = n58[:start58] + tail58
+n58=n58.replace("package com.github.avbox.osc.ui.navbar // [62v55][62v56][62v57]",
+                "package com.github.avbox.osc.ui.navbar // [62v55][62v56][62v57][62v58]",1)
+if "InterestBridgeShape" in n58 or "gapH" in n58: die58("液桥未删净")
+if n58.count("{")!=n58.count("}") or n58.count("(")!=n58.count(")"): die58("括号不平衡 InterestNav")
+if any(l.lstrip().startswith("#") for l in n58.splitlines()): die58("Kotlin产物#行 InterestNav")
+NAV58.write_text(n58,encoding="utf-8",newline="\n")
+print("[62v58] OK")
+PY62V58
