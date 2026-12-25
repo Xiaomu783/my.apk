@@ -8019,3 +8019,87 @@ MAIN55.write_text(s55, encoding="utf-8", newline="\n")
 NAV55.write_text(payload55, encoding="utf-8", newline="\n")
 print("[62v55] OK")
 PY62V55
+
+# === 62 v56 兴趣卡加宽上移收腰+胶囊删短剧音乐tab [62v56] ===
+python3 << 'PY62V56'
+import pathlib, sys
+def die56(m): print("[62v56] "+m, file=sys.stderr); sys.exit(1)
+MAIN56 = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/page/MainScreen.kt")
+NAV56 = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/navbar/InterestNav.kt")
+if not MAIN56.exists() or not NAV56.exists(): die56("缺失目标文件")
+s56 = MAIN56.read_text(encoding="utf-8")
+n56 = NAV56.read_text(encoding="utf-8")
+if "[62v56]" in s56 and "[62v56]" in n56:
+    print("[62v56] 已应用，跳过"); sys.exit(0)
+if "[62v56]" in s56 or "[62v56]" in n56: die56("部分命中，拒绝写入")
+if "[62v55]" not in s56 or "[62v55]" not in n56: die56("前置62v55未应用")
+FILT = 'AppTab.entries.filter { !it.name.contains("DRAMA") && !it.name.contains("MUSIC") }'
+def rep56(old, new, cnt=1):
+    global s56
+    if s56.count(old) != cnt: die56("锚点计数不符(%d!=%d): %s" % (s56.count(old), cnt, old[:70]))
+    s56 = s56.replace(old, new)
+rep56("val pagerState = rememberPagerState(pageCount = { AppTab.entries.size })",
+      "val pagerState = rememberPagerState(pageCount = { " + FILT + ".size }) // [62v56]")
+rep56("when (AppTab.entries[page]) {", "when (" + FILT + "[page]) { // [62v56]")
+rep56("AppTab.entries.mapIndexed { index, tab -> GlassTabItem(tab.icon, tabLabels[index]) }",
+      FILT + ".map { tab -> GlassTabItem(tab.icon, tabLabels[AppTab.entries.indexOf(tab)]) } // [62v56]")
+rep56("AppTab.entries.forEachIndexed { index, tab ->",
+      FILT + ".forEachIndexed { index, tab -> // [62v56]", cnt=2)
+rep56("NavMetrics.actionSlotFor(AppTab.entries.size)",
+      "NavMetrics.actionSlotFor(" + FILT + ".size) // [62v56]", cnt=2)
+rep56("Modifier.padding(end = 70.dp) else Modifier, // [62v55] 右侧留兴趣钮位",
+      "Modifier.padding(end = 112.dp) else Modifier, // [62v55][62v56] 右侧留96卡位")
+payload56 = n56
+def nrep56(old, new):
+    global payload56
+    if payload56.count(old) != 1: die56("InterestNav锚点不符: " + old[:70])
+    payload56 = payload56.replace(old, new, 1)
+old_shape = payload56[payload56.index("private class InterestShape"):payload56.index("@Composable")]
+new_shape = """private class InterestShape(private val progress: Float) : Shape { // [62v56]
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val w = size.width
+        val h = size.height
+        val btn = with(density) { 58.dp.toPx() }
+        val r = btn / 2f
+        val rx = r * (1f + 0.18f * progress) // [62v56] 剩下半钮水滴横拉椭圆化1->1.18
+        val cx = w - rx
+        val cardBottom = h - r
+        val waistY = cardBottom - with(density) { (10f + 22f * progress).dp.toPx() }
+        val waistHalf = with(density) { (26f - 9f * progress).dp.toPx() }
+        val cr = with(density) { 26.dp.toPx() }
+        val path = Path().apply {
+            moveTo(0f, cr)
+            quadraticBezierTo(0f, 0f, cr, 0f)
+            lineTo(w - cr, 0f)
+            quadraticBezierTo(w, 0f, w, cr)
+            lineTo(w, waistY)
+            cubicTo(w, cardBottom, cx + waistHalf, waistY + (cardBottom - waistY) * 0.4f, cx + waistHalf, cardBottom)
+            cubicTo(cx + waistHalf, h - r * 0.6f, cx + rx, h - r * 0.9f, cx + rx, h - r) // [62v56] 颈平滑接椭圆钮
+            arcTo(androidx.compose.ui.geometry.Rect(cx - rx, h - btn, cx + rx, h), 0f, 180f, false) // [62v56]
+            cubicTo(cx - rx, h - r * 0.9f, cx - waistHalf, h - r * 0.6f, cx - waistHalf, cardBottom) // [62v56]
+            cubicTo(cx - waistHalf, waistY + (cardBottom - waistY) * 0.4f, 0f, cardBottom, 0f, waistY)
+            close()
+        }
+        return Outline.Generic(path)
+    }
+}
+
+"""
+payload56 = payload56.replace(old_shape, new_shape, 1)
+nrep56("val cardH = 144f * progress.value", "val cardH = 138f * progress.value // [62v56] 弹簧过冲上冲回落")
+nrep56("import androidx.compose.ui.graphics.Shape", "import androidx.compose.ui.graphics.Shape\nimport androidx.compose.ui.graphics.TransformOrigin // [62v56]\nimport androidx.compose.ui.graphics.graphicsLayer // [62v56]")
+# 右下锚定左上伸展:宽58->96随progress长,父级BottomEnd锚右缘故向左长;高向上长;transformOrigin右下
+nrep56(".width(58.dp)", ".width((58f + 38f * progress.value).dp) // [62v56] 右下锚定左上伸展96宽\n            .graphicsLayer { transformOrigin = TransformOrigin(1f, 1f); val sc = 0.94f + 0.06f * progress.value; scaleX = sc; scaleY = sc } // [62v56]")
+nrep56("Modifier.size(width = 58.dp, height = 44.dp)", "Modifier.size(width = 96.dp, height = 44.dp) // [62v56]")
+nrep56("Modifier.align(Alignment.BottomCenter).size(58.dp)", "Modifier.align(Alignment.BottomEnd).size(58.dp) // [62v56] 钮右对齐")
+payload56 = payload56.replace("package com.github.avbox.osc.ui.navbar // [62v55]",
+                              "package com.github.avbox.osc.ui.navbar // [62v55][62v56]", 1)
+for name56, txt56 in (("MainScreen", s56), ("InterestNav", payload56)):
+    if txt56.count("{") != txt56.count("}") or txt56.count("(") != txt56.count(")"):
+        die56("括号不平衡 " + name56)
+    if any(l56.lstrip().startswith("#") for l56 in txt56.splitlines()):
+        die56("Kotlin产物#行 " + name56)
+MAIN56.write_text(s56, encoding="utf-8", newline="\n")
+NAV56.write_text(payload56, encoding="utf-8", newline="\n")
+print("[62v56] OK")
+PY62V56
