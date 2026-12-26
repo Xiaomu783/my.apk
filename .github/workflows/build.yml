@@ -154,6 +154,9 @@ jobs:
         run: bash .github/scripts/61_watch_stats.sh
       - name: 62 我的页微信列表版
         run: bash .github/scripts/62_mine_wechat.sh
+      - name: 64 阅读区
+        run: bash .github/scripts/64_reading.sh
+
       - name: 63 JS源首页超时
         run: bash .github/scripts/63_js_home_timeout.sh
       - name: 缓存 Gradle 依赖
