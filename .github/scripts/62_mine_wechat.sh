@@ -10423,3 +10423,23 @@ MAIN72.write_text(s72,encoding="utf-8",newline="\n")
 NAV72.write_text(n72,encoding="utf-8",newline="\n")
 print("[62v72] OK")
 PY62V72
+# === 62 v73 修v72行尾注释吞remember闭合括号 [62v73] ===
+python3 << 'PY62V73'
+import pathlib, sys
+def die73(m): print("[62v73] "+m, file=sys.stderr); sys.exit(1)
+NAV73=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/navbar/InterestNav.kt")
+if not NAV73.exists(): die73("缺失 InterestNav.kt")
+n73=NAV73.read_text(encoding="utf-8")
+if "[62v73]" in n73:
+    print("[62v73] 已应用，跳过"); sys.exit(0)
+if "[62v72]" not in n73: die73("前置62v72未应用")
+old73="val itemInteractions66 = remember { List(4) { MutableInteractionSource() } // [62v72] 四项 }"
+if n73.count(old73)!=1: die73("锚点计数不符(%d!=1)"%n73.count(old73))
+n73=n73.replace(old73,"val itemInteractions66 = remember { List(4) { MutableInteractionSource() } } // [62v72][62v73] 四项",1)
+# 注释吞闭合扫描:行尾注释前括号须平衡到该行(粗检全文件括号平衡+无注释后闭合符)
+if n73.count("{")!=n73.count("}") or n73.count("(")!=n73.count(")"): die73("括号不平衡")
+if "// [62v72] 四项 }" in n73: die73("注释吞闭合未修净")
+if "itemInteractions66[i]" not in n73: die73("itemInteractions66使用点缺失")
+NAV73.write_text(n73,encoding="utf-8",newline="\n")
+print("[62v73] OK")
+PY62V73
