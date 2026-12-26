@@ -10295,7 +10295,7 @@ MAIN70=BASE70/"ui/page/MainScreen.kt"; NAV70=BASE70/"ui/navbar/InterestNav.kt"
 for p70 in (MAIN70,NAV70):
     if not p70.exists(): die70("缺失 "+str(p70))
 s70=MAIN70.read_text(encoding="utf-8"); n70=NAV70.read_text(encoding="utf-8")
-if "[62v70]" in s70 and "[62v70]" in n70 and "padding(end = 112.dp)" in s70:
+if "[62v70]" in s70 and "[62v70]" in n70 and ("padding(end = 112.dp)" in s70 or "[62v71]" in s70):
     print("[62v70] 已应用，跳过"); sys.exit(0)
 if "[62v70]" in s70 or "[62v70]" in n70: die70("部分命中，拒绝写入")
 if "[62v69]" not in n70: die70("前置62v69未应用")
@@ -10321,3 +10321,42 @@ MAIN70.write_text(s70,encoding="utf-8",newline="\n")
 NAV70.write_text(n70,encoding="utf-8",newline="\n")
 print("[62v70] OK")
 PY62V70
+
+# === 62 v71 底部整体居中:胶囊+兴趣圆整组右移10左右边距26相等 [62v71] ===
+python3 << 'PY62V71'
+import pathlib, sys
+def die71(m): print("[62v71] "+m, file=sys.stderr); sys.exit(1)
+BASE71=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+MAIN71=BASE71/"ui/page/MainScreen.kt"; NAV71=BASE71/"ui/navbar/InterestNav.kt"
+for p71 in (MAIN71,NAV71):
+    if not p71.exists(): die71("缺失 "+str(p71))
+s71=MAIN71.read_text(encoding="utf-8"); n71=NAV71.read_text(encoding="utf-8")
+if "[62v71]" in s71 and "[62v71]" in n71 and "padding(start = 10.dp, end = 102.dp)" in s71:
+    print("[62v71] 已应用，跳过"); sys.exit(0)
+if "[62v71]" in s71 or "[62v71]" in n71: die71("部分命中，拒绝写入")
+if "[62v70]" not in n71: die71("前置62v70未应用")
+# 几何:胶囊左缘16,兴趣容器96宽padding(end=16)圆居中,圆右缘距屏右16+20=36
+# 整组左偏(36-16)/2=10;胶囊start+10/end-10(宽不变右移10),兴趣end16->6右移10
+# 结果左缘26圆右缘距屏右26居中,卡左缘与胶囊间距16不变,间隙8/reach12不动
+old71a="Modifier.padding(end = 112.dp) else Modifier, // [62v55][62v56][62v57][62v60][62v70] 胶囊右移8卡距16"
+if s71.count(old71a)!=1: die71("胶囊留白锚点计数不符(%d!=1)"%s71.count(old71a))
+s71=s71.replace(old71a,"Modifier.padding(start = 10.dp, end = 102.dp) else Modifier, // [62v55][62v56][62v57][62v60][62v70][62v71] 整组右移10居中",1)
+old71b=".align(Alignment.BottomEnd)\n                        .windowInsetsPadding(WindowInsets.navigationBars)\n                        .padding(end = 16.dp)"
+if s71.count(old71b)!=1: die71("兴趣钮锚点计数不符(%d!=1)"%s71.count(old71b))
+s71=s71.replace(old71b,".align(Alignment.BottomEnd)\n                        .windowInsetsPadding(WindowInsets.navigationBars)\n                        .padding(end = 6.dp) // [62v71] 整组右移10居中",1)
+oldpkg71="package com.github.avbox.osc.ui.navbar // [62v55][62v56][62v57][62v58][62v59][62v60][62v61][62v62][62v63][62v64][62v65][62v66][62v67][62v68][62v69][62v70]"
+if n71.count(oldpkg71)!=1: die71("包头标记锚点计数不符")
+n71=n71.replace(oldpkg71,oldpkg71+"[62v71]",1)
+for need71 in ("padding(start = 10.dp, end = 102.dp)","padding(end = 6.dp)","[62v71]"):
+    if need71 not in s71: die71("MainScreen产物缺失 "+need71)
+if "padding(end = 112.dp)" in s71: die71("旧右留白112未删净")
+if "[62v71]" not in n71 or "reach = 12.dp" not in n71: die71("InterestNav产物异常")
+if s71.count("InterestNav(")!=1: die71("InterestNav调用点计数不符")
+for name71,txt71 in (("MainScreen",s71),("InterestNav",n71)):
+    if txt71.count("{")!=txt71.count("}") or txt71.count("(")!=txt71.count(")"): die71("括号不平衡 "+name71)
+    if any(l.lstrip().startswith("#") for l in txt71.splitlines()): die71("Kotlin产物#行 "+name71)
+    if any(l.startswith(":") for l in txt71.splitlines()): die71("Kotlin产物冒号行 "+name71)
+MAIN71.write_text(s71,encoding="utf-8",newline="\n")
+NAV71.write_text(n71,encoding="utf-8",newline="\n")
+print("[62v71] OK")
+PY62V71
