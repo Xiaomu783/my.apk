@@ -10140,3 +10140,48 @@ if any(l.startswith(":") for l in n65.splitlines()): die65("Kotlin产物冒号�
 NAV65.write_text(n65,encoding="utf-8",newline="\n")
 print("[62v65] OK")
 PY62V65
+
+# === 62 v66 修VerifyError:去modifier默认值+remember提出条件循环 [62v66] ===
+python3 << 'PY62V66'
+import pathlib, sys
+def die66(m): print("[62v66] "+m, file=sys.stderr); sys.exit(1)
+NAV66=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/navbar/InterestNav.kt")
+MAIN66=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/page/MainScreen.kt")
+if not NAV66.exists() or not MAIN66.exists(): die66("缺失目标文件")
+n66=NAV66.read_text(encoding="utf-8"); s66=MAIN66.read_text(encoding="utf-8")
+if "[62v66]" in n66 and "overlayInteraction66" in n66:
+    print("[62v66] 已应用，跳过"); sys.exit(0)
+if "[62v66]" in n66: die66("部分命中，拒绝写入")
+if "[62v65]" not in n66: die66("前置62v65未应用")
+# 调用点核对:MainScreen 本就命名传 modifier,去默认值不改调用点
+if s66.count("InterestNav(")!=1 or "modifier = Modifier" not in s66: die66("MainScreen调用点与预期不符")
+pairs66=[
+ # 真因:modifier 默认值夹在必填 lambda(onDrama/onMusic/onLive)之前,Compose 生成
+ # $default 掩码序言,VerifyError 0x66 register v0 Function0 expected Integer 即此段;
+ # 去默认值消 $default 合成,参数顺序与调用点不变
+ ("    modifier: Modifier = Modifier,\n    onDrama: () -> Unit,",
+  "    modifier: Modifier, // [62v66] 去默认值消$default序言VerifyError,调用点本就传modifier\n    onDrama: () -> Unit,"),
+ # remember 提出条件分支:open 开关时 slot 数不变
+ ("    val btnInteraction = remember { MutableInteractionSource() } // [62v63]",
+  "    val btnInteraction = remember { MutableInteractionSource() } // [62v63]\n    val overlayInteraction66 = remember { MutableInteractionSource() } // [62v66] 点卡外收起,提出条件分支\n    val itemInteractions66 = remember { List(3) { MutableInteractionSource() } } // [62v66] 三项点击,提出循环"),
+ ("                interactionSource = remember { MutableInteractionSource() }, indication = null",
+  "                interactionSource = overlayInteraction66, indication = null // [62v66]"),
+ ("                                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = p > 0.85f) { // [62v63] 到位才可点",
+  "                                    .clickable(interactionSource = itemInteractions66[i], indication = null, enabled = p > 0.85f) { // [62v63][62v66] 到位才可点"),
+ ("package com.github.avbox.osc.ui.navbar // [62v55][62v56][62v57][62v58][62v59][62v60][62v61][62v62][62v63][62v64][62v65]",
+  "package com.github.avbox.osc.ui.navbar // [62v55][62v56][62v57][62v58][62v59][62v60][62v61][62v62][62v63][62v64][62v65][62v66]"),
+]
+for old66,new66 in pairs66:
+    if n66.count(old66)!=1: die66("锚点计数不符(%d!=1): "%n66.count(old66)+old66[:70])
+    n66=n66.replace(old66,new66,1)
+for need66 in ("modifier: Modifier, // [62v66]","overlayInteraction66","itemInteractions66[i]","[62v66]"):
+    if need66 not in n66: die66("产物缺失 "+need66)
+if "modifier: Modifier = Modifier" in n66: die66("modifier默认值未删净")
+if "interactionSource = remember" in n66: die66("条件/循环内remember未提出")
+if n66.count("drawBackdrop(")!=1: die66("drawBackdrop计数不符(%d!=1)"%n66.count("drawBackdrop("))
+if n66.count("{")!=n66.count("}") or n66.count("(")!=n66.count(")"): die66("括号不平衡 InterestNav")
+if any(l.lstrip().startswith("#") for l in n66.splitlines()): die66("Kotlin产物#行 InterestNav")
+if any(l.startswith(":") for l in n66.splitlines()): die66("Kotlin产物冒号行 InterestNav")
+NAV66.write_text(n66,encoding="utf-8",newline="\n")
+print("[62v66] OK")
+PY62V66
