@@ -268,13 +268,13 @@ jobs:
           echo "----- build.log 尾部 50 行 -----"
           tail -n 50 build.log
       - name: 重命名 APK
-        if: success() && (inputs.build_type || 'debug') != 'release'
+        if: success() && inputs.build_type == 'release'
         run: |
           cd avbox
-          APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -1)
+          APK=$(find app/build/outputs/apk/release -name "*.apk" | head -1)
           cp "$APK" "../harbox_${{ inputs.version }}.apk"
       - name: 发布到 Releases
-        if: success() && (inputs.build_type || 'debug') != 'release'
+        if: success() && inputs.build_type == 'release'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.version }}
@@ -334,3 +334,11 @@ jobs:
             metadata.txt
           if-no-files-found: error
           retention-days: 90
+      - name: 上传 debug 实验 artifact
+        if: success() && (inputs.build_type || 'debug') != 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-${{ github.run_number }}
+          path: avbox/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
