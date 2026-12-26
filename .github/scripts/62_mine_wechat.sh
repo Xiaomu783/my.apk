@@ -10185,3 +10185,40 @@ if any(l.startswith(":") for l in n66.splitlines()): die66("Kotlin产物冒号�
 NAV66.write_text(n66,encoding="utf-8",newline="\n")
 print("[62v66] OK")
 PY62V66
+
+# === 62 v67 修终态断开:reach8=终态间隙致p=1必撕开,改reach16终态留颈+exact只在p>=1 [62v67] ===
+python3 << 'PY62V67'
+import pathlib, sys
+def die67(m): print("[62v67] "+m, file=sys.stderr); sys.exit(1)
+NAV67=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/navbar/InterestNav.kt")
+if not NAV67.exists(): die67("缺失 "+str(NAV67))
+n67=NAV67.read_text(encoding="utf-8")
+if "[62v67]" in n67 and "reach = 16.dp" in n67:
+    print("[62v67] 已应用，跳过"); sys.exit(0)
+if "[62v67]" in n67: die67("部分命中，拒绝写入")
+if "[62v66]" not in n67: die67("前置62v66未应用")
+# 真因:Iris reach=撕开距离(原版24)须大于终态gap;我们reach=8=终态间隙8,p=gap/reach=1
+# q=p^0.6=1>Tear0.72,k回缩到0,且v65 sep>=1走exact两体,终态必然断开(设计上撕完)
+# 修:reach16,终态p=0.5 q=0.66<Tear,颈厚公式留颈连接;exact两体只在p>=1(真撕完)才走
+pairs67=[
+ ("    private val reach: Dp = 8.dp,",
+  "    private val reach: Dp = 16.dp, // [62v67] reach须大于终态间隙8,终态p=0.5留颈连接"),
+ ("            reach = 8.dp, // [62v64]",
+  "            reach = 16.dp, // [62v64][62v67] 终态间隙8<reach16,卡圆留颈不断开"),
+ ("        if (sep >= 1f) return exact65(w, h, btnR, cardBottomPx, cardWPx, cardHPx, radiusPx, onlyCircle = false) // [62v65]",
+  "        if (p >= 1.0) return exact65(w, h, btnR, cardBottomPx, cardWPx, cardHPx, radiusPx, onlyCircle = false) // [62v65][62v67] exact两体只在真撕完,终态走合并轮廓留颈"),
+ ("package com.github.avbox.osc.ui.navbar // [62v55][62v56][62v57][62v58][62v59][62v60][62v61][62v62][62v63][62v64][62v65][62v66]",
+  "package com.github.avbox.osc.ui.navbar // [62v55][62v56][62v57][62v58][62v59][62v60][62v61][62v62][62v63][62v64][62v65][62v66][62v67]"),
+]
+for old67,new67 in pairs67:
+    if n67.count(old67)!=1: die67("锚点计数不符(%d!=1): "%n67.count(old67)+old67[:70])
+    n67=n67.replace(old67,new67,1)
+for need67 in ("reach = 16.dp","reach: Dp = 16.dp","if (p >= 1.0) return exact65","[62v67]"):
+    if need67 not in n67: die67("产物缺失 "+need67)
+if "reach = 8.dp" in n67 or "sep >= 1f" in n67: die67("旧reach/exact未删净")
+if n67.count("drawBackdrop(")!=1: die67("drawBackdrop计数不符")
+if n67.count("{")!=n67.count("}") or n67.count("(")!=n67.count(")"): die67("括号不平衡")
+if any(l.lstrip().startswith("#") for l in n67.splitlines()): die67("Kotlin产物#行")
+NAV67.write_text(n67,encoding="utf-8",newline="\n")
+print("[62v67] OK")
+PY62V67
