@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Checkout 本仓库
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: 克隆源码（从自己的 Fork，钉死 commit）
         env:
           AVBOX_SHA: a6da734ed2b14e9eb290e90bd5d7bddf29f23c58
