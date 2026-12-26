@@ -59,7 +59,7 @@ cur=act.read_text(encoding="utf-8")
 if "[64v2]" in cur and "bqquge.org" in cur:
     print("[64v2] 已应用，跳过"); sys.exit(0)
 if "[64v1]" not in cur: die2("前置64v1未应用")
-payload=''''package com.github.avbox.osc.ui.reading // [64v1][64v2]
+payload='''package com.github.avbox.osc.ui.reading // [64v1][64v2]
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -156,7 +156,7 @@ private fun parseDetail64(html: String): Detail64 {
     val author = doc.select(".booktxt p a").firstOrNull { it.text().contains("作者") }
         ?.text()?.substringAfter("作者：")?.trim() ?: ""
     val cover = doc.selectFirst(".bookdetail > img")?.attr("src") ?: ""
-    val intro = doc.select(".des p").joinToString("\n") { it.text().trim() }
+    val intro = doc.select(".des p").joinToString("\\n") { it.text().trim() }
     val seen = HashSet<String>()
     val chapters = ArrayList<Pair<String, String>>()
     doc.select(".newest h3 a").forEach { a ->
@@ -177,7 +177,7 @@ private fun parseContent64(html: String): Pair<String, String?> {
         .filter { it.isNotEmpty() && it != h1 && !h1.endsWith(it.removePrefix("第").trim()) }
     val next = doc.select(".prenext a").firstOrNull { it.text().contains("下一页") }
         ?.attr("href")?.let { abs64(it) }
-    return paras.joinToString("\n\n") to next
+    return paras.joinToString("\\n\\n") to next
 }
 
 class ReadingHomeActivity : ComponentActivity() {
@@ -243,7 +243,7 @@ private fun ReadingRoot64() {
         scope.launch {
             try {
                 val (text, next) = parseContent64(fetch64(url))
-                content = if (append) content + "\n\n" + text else text
+                content = if (append) content + "\\n\\n" + text else text
                 nextPage = next
                 if (content.isBlank()) error = "正文为空，源站可能改版"
             } catch (e: Exception) { error = "正文加载失败：" + (e.message ?: "网络错误") }
@@ -427,3 +427,43 @@ if any(l.lstrip().startswith("#") for l in cur.splitlines()): die3("Kotlin产物
 act.write_text(cur,encoding="utf-8",newline="\n")
 print("[64v3] OK")
 PY64V3
+
+# === 64 v4 修载荷转义:首行多余单引号+Kotlin字符串内\n被Python展开 [64v4] ===
+python3 << 'PY64V4'
+import pathlib, sys
+def die4(m): print("[64v4] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die4("缺失ReadingHomeActivity,先跑64v1/v2/v3")
+cur=act.read_text(encoding="utf-8")
+broken4=[
+ ('joinToString("\n") {','joinToString("\\n") {'),
+ ('joinToString("\n\n") to next','joinToString("\\n\\n") to next'),
+ ('content + "\n\n" + text','content + "\\n\\n" + text'),
+]
+hits4=sum(cur.count(old4) for old4,_ in broken4)
+quote4=cur.startswith("'package ")
+if "[64v4]" in cur:
+    if hits4==0 and not quote4 and cur.startswith("package ") and cur.count("\\n")==5:
+        print("[64v4] 已应用，跳过"); sys.exit(0)
+    die4("部分命中，拒绝写入")
+if "[64v3]" not in cur: die4("前置64v3未应用")
+if not ((hits4==0 and not quote4) or (hits4==3 and quote4)):
+    die4("转义坏形计数异常 hits=%d quote=%s"%(hits4,quote4))
+if quote4: cur=cur[1:]
+for old4,new4 in broken4:
+    cur=cur.replace(old4,new4)
+oldpkg4="package com.github.avbox.osc.ui.reading // [64v1][64v2][64v3]"
+if cur.count(oldpkg4)!=1: die4("包头锚点不符")
+cur=cur.replace(oldpkg4,oldpkg4+"[64v4]",1)
+if not cur.startswith("package "): die4("产物首行非package")
+if sum(cur.count(old4) for old4,_ in broken4)!=0: die4("断行字符串残留")
+if cur.count("\\n")!=5: die4("Kotlin换行转义应5处,实际%d"%cur.count("\\n"))
+import re as re4
+if len(re4.findall(r"\d\.dp",cur))!=3: die4("dp字面量应只剩token定义3处")
+for need4 in ("[64v4]","ReadingPageSpacing64","parseContent64"):
+    if need4 not in cur: die4("产物缺失 "+need4)
+if cur.count("{")!=cur.count("}") or cur.count("(")!=cur.count(")"): die4("括号不平衡")
+if any(l.lstrip().startswith("#") for l in cur.splitlines()): die4("Kotlin产物#行")
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v4] OK")
+PY64V4
