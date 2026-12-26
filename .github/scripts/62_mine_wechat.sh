@@ -10360,3 +10360,66 @@ MAIN71.write_text(s71,encoding="utf-8",newline="\n")
 NAV71.write_text(n71,encoding="utf-8",newline="\n")
 print("[62v71] OK")
 PY62V71
+
+# === 62 v72 M0兴趣卡四项小说漫画卡176容器240 [62v72] ===
+python3 << 'PY62V72'
+import pathlib, sys
+def die72(m): print("[62v72] "+m, file=sys.stderr); sys.exit(1)
+BASE72=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+MAIN72=BASE72/"ui/page/MainScreen.kt"; NAV72=BASE72/"ui/navbar/InterestNav.kt"
+for f72 in (MAIN72,NAV72):
+    if not f72.exists(): die72("缺失 "+str(f72))
+s72=MAIN72.read_text(encoding="utf-8"); n72=NAV72.read_text(encoding="utf-8")
+if "[62v72]" in s72 and "[62v72]" in n72 and "小说漫画" in n72:
+    print("[62v72] 已应用，跳过"); sys.exit(0)
+if "[62v72]" in s72 or "[62v72]" in n72: die72("部分命中，拒绝写入")
+if "[62v71]" not in n72: die72("前置62v71未应用")
+pairs72=[
+ ("    onLive: () -> Unit,\n) {",
+  "    onLive: () -> Unit,\n    onReading: () -> Unit, // [62v72] 第四项小说漫画无默认值\n) {"),
+ ('    val labels = listOf("短剧", "音乐", "直播")',
+  '    val labels = listOf("短剧", "音乐", "直播", "小说漫画") // [62v72] 四项顺序锁定'),
+ ("    val actions = listOf(onDrama, onMusic, onLive)",
+  "    val actions = listOf(onDrama, onMusic, onLive, onReading) // [62v72]"),
+ ("List(3) { MutableInteractionSource() }","List(4) { MutableInteractionSource() } // [62v72] 四项"),
+]
+for old72,new72 in pairs72:
+    if n72.count(old72)!=1: die72("锚点计数不符(%d!=1): "%n72.count(old72)+old72[:70])
+    n72=n72.replace(old72,new72,1)
+# 几何176/240:轨迹整体+40,多处同形替换计数断言
+geo72=[
+ ("200f - 56f * seg63(","240f - 56f * seg63("),
+ ("144f - 7f * seg63(","184f - 7f * seg63("),
+ ("137f - 1f * (","177f - 1f * ("),
+ ("cardBottomY - 136f","cardBottomY - 176f"),
+ ("(144f - cardBottomY)","(184f - cardBottomY)"),
+ ("((144f - bottom64)","((184f - bottom64)"),
+ (".height(200.dp)",".height(240.dp)"),
+ ("(136f + stretch)","(176f + stretch)"),
+ ("0.412f + 0.588f","0.318f + 0.682f"),
+]
+for old72,new72 in geo72:
+    c72=n72.count(old72)
+    if c72<1: die72("几何锚点缺失 "+old72)
+    n72=n72.replace(old72,new72)
+# 拖动范围三项->四项
+for old72,new72 in [("coerceIn(0, 2)","coerceIn(0, 3)"),("coerceIn(0f, 80f)","coerceIn(0f, 120f)"),("raw > 80f","raw > 120f"),("raw - 80f","raw - 120f")]:
+    if n72.count(old72)<1: die72("拖动锚点缺失 "+old72)
+    n72=n72.replace(old72,new72)
+oldpkg72="package com.github.avbox.osc.ui.navbar // [62v55][62v56][62v57][62v58][62v59][62v60][62v61][62v62][62v63][62v64][62v65][62v66][62v67][62v68][62v69][62v70][62v71]"
+if n72.count(oldpkg72)!=1: die72("包头锚点不符")
+n72=n72.replace(oldpkg72,oldpkg72+"[62v72]",1)
+oldcall72="                    onLive = openLive,\n                )"
+if s72.count(oldcall72)!=1: die72("MainScreen调用锚点不符")
+s72=s72.replace(oldcall72,"                    onLive = openLive,\n                    onReading = { context.startActivity(Intent(context, com.github.avbox.osc.ui.reading.ReadingHomeActivity::class.java)) }, // [62v72] 小说漫画入口\n                )",1)
+for need72 in ("小说漫画","onReading","height(240.dp)","[62v72]"):
+    if need72 not in n72: die72("产物缺失 "+need72)
+if "onReading" not in s72: die72("MainScreen接线缺失")
+if n72.count("drawBackdrop(")!=1: die72("drawBackdrop计数不符")
+for name72,txt72 in (("MainScreen",s72),("InterestNav",n72)):
+    if txt72.count("{")!=txt72.count("}") or txt72.count("(")!=txt72.count(")"): die72("括号不平衡 "+name72)
+    if any(l.lstrip().startswith("#") for l in txt72.splitlines()): die72("Kotlin产物#行 "+name72)
+MAIN72.write_text(s72,encoding="utf-8",newline="\n")
+NAV72.write_text(n72,encoding="utf-8",newline="\n")
+print("[62v72] OK")
+PY62V72
