@@ -10230,7 +10230,7 @@ def die68(m): print("[62v68] "+m, file=sys.stderr); sys.exit(1)
 NAV68=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/navbar/InterestNav.kt")
 if not NAV68.exists(): die68("缺失 "+str(NAV68))
 n68=NAV68.read_text(encoding="utf-8")
-if "[62v68]" in n68 and "reach = 13.dp" in n68:
+if "[62v68]" in n68 and ("reach = 13.dp" in n68 or "[62v69]" in n68):
     print("[62v68] 已应用，跳过"); sys.exit(0)
 if "[62v68]" in n68: die68("部分命中，拒绝写入")
 if "[62v67]" not in n68: die68("前置62v67未应用")
@@ -10253,3 +10253,71 @@ if n68.count("{")!=n68.count("}") or n68.count("(")!=n68.count(")"): die68("括�
 NAV68.write_text(n68,encoding="utf-8",newline="\n")
 print("[62v68] OK")
 PY62V68
+
+# === 62 v69 reach13->12 撕开约7.0终态8断得干净下拉重连 [62v69] ===
+python3 << 'PY62V69'
+import pathlib, sys
+def die69(m): print("[62v69] "+m, file=sys.stderr); sys.exit(1)
+NAV69=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/navbar/InterestNav.kt")
+if not NAV69.exists(): die69("缺失 "+str(NAV69))
+n69=NAV69.read_text(encoding="utf-8")
+if "[62v69]" in n69 and "reach = 12.dp" in n69:
+    print("[62v69] 已应用，跳过"); sys.exit(0)
+if "[62v69]" in n69: die69("部分命中，拒绝写入")
+if "[62v68]" not in n69: die69("前置62v68未应用")
+pairs69=[
+ ("    private val reach: Dp = 13.dp, // [62v67][62v68] 撕开约7.6终态8断开下拉重连",
+  "    private val reach: Dp = 12.dp, // [62v67][62v68][62v69] 撕开约7.0终态8断得干净下拉重连"),
+ ("            reach = 13.dp, // [62v64][62v67][62v68] 终态8断开下拉<7.6重连",
+  "            reach = 12.dp, // [62v64][62v67][62v68][62v69] 终态8断开下拉<7.0重连"),
+ ("package com.github.avbox.osc.ui.navbar // [62v55][62v56][62v57][62v58][62v59][62v60][62v61][62v62][62v63][62v64][62v65][62v66][62v67][62v68]",
+  "package com.github.avbox.osc.ui.navbar // [62v55][62v56][62v57][62v58][62v59][62v60][62v61][62v62][62v63][62v64][62v65][62v66][62v67][62v68][62v69]"),
+]
+for old69,new69 in pairs69:
+    if n69.count(old69)!=1: die69("锚点计数不符(%d!=1): "%n69.count(old69)+old69[:70])
+    n69=n69.replace(old69,new69,1)
+for need69 in ("reach = 12.dp","reach: Dp = 12.dp","[62v69]"):
+    if need69 not in n69: die69("产物缺失 "+need69)
+if "reach = 13.dp" in n69: die69("旧reach未删净")
+if n69.count("drawBackdrop(")!=1: die69("drawBackdrop计数不符")
+if n69.count("{")!=n69.count("}") or n69.count("(")!=n69.count(")"): die69("括号不平衡")
+if any(l.lstrip().startswith("#") for l in n69.splitlines()): die69("Kotlin产物#行")
+NAV69.write_text(n69,encoding="utf-8",newline="\n")
+print("[62v69] OK")
+PY62V69
+
+# === 62 v70 胶囊右移8:右留白120->112左缘16不动卡距24->16 [62v70] ===
+python3 << 'PY62V70'
+import pathlib, sys
+def die70(m): print("[62v70] "+m, file=sys.stderr); sys.exit(1)
+BASE70=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc")
+MAIN70=BASE70/"ui/page/MainScreen.kt"; NAV70=BASE70/"ui/navbar/InterestNav.kt"
+for p70 in (MAIN70,NAV70):
+    if not p70.exists(): die70("缺失 "+str(p70))
+s70=MAIN70.read_text(encoding="utf-8"); n70=NAV70.read_text(encoding="utf-8")
+if "[62v70]" in s70 and "[62v70]" in n70 and "padding(end = 112.dp)" in s70:
+    print("[62v70] 已应用，跳过"); sys.exit(0)
+if "[62v70]" in s70 or "[62v70]" in n70: die70("部分命中，拒绝写入")
+if "[62v69]" not in n70: die70("前置62v69未应用")
+# 几何:外层Box horizontal16,胶囊modifier padding(end=120)右缘距屏右136;
+# 兴趣容器宽96 padding(end=16)卡左缘距屏右112,卡左缘离胶囊右缘24,偏空不协调
+# 修:右留白120->112,胶囊右缘右移8(左缘16不动,宽+8),卡距24->16,兴趣钮/卡位不动
+old70="Modifier.padding(end = 120.dp) else Modifier, // [62v55][62v56][62v57][62v60] 卡左缘离胶囊8dp"
+if s70.count(old70)!=1: die70("胶囊右留白锚点计数不符(%d!=1)"%s70.count(old70))
+s70=s70.replace(old70,"Modifier.padding(end = 112.dp) else Modifier, // [62v55][62v56][62v57][62v60][62v70] 胶囊右移8卡距16",1)
+oldpkg70="package com.github.avbox.osc.ui.navbar // [62v55][62v56][62v57][62v58][62v59][62v60][62v61][62v62][62v63][62v64][62v65][62v66][62v67][62v68][62v69]"
+if n70.count(oldpkg70)!=1: die70("包头标记锚点计数不符")
+n70=n70.replace(oldpkg70,oldpkg70+"[62v70]",1)
+for need70 in ("padding(end = 112.dp)","[62v70]"):
+    if need70 not in s70: die70("MainScreen产物缺失 "+need70)
+if "padding(end = 120.dp)" in s70: die70("旧右留白120未删净")
+if "[62v70]" not in n70 or "reach = 12.dp" not in n70: die70("InterestNav产物异常")
+if s70.count("InterestNav(")!=1: die70("InterestNav调用点计数不符")
+for name70,txt70 in (("MainScreen",s70),("InterestNav",n70)):
+    if txt70.count("{")!=txt70.count("}") or txt70.count("(")!=txt70.count(")"): die70("括号不平衡 "+name70)
+    if any(l.lstrip().startswith("#") for l in txt70.splitlines()): die70("Kotlin产物#行 "+name70)
+    if any(l.startswith(":") for l in txt70.splitlines()): die70("Kotlin产物冒号行 "+name70)
+MAIN70.write_text(s70,encoding="utf-8",newline="\n")
+NAV70.write_text(n70,encoding="utf-8",newline="\n")
+print("[62v70] OK")
+PY62V70
