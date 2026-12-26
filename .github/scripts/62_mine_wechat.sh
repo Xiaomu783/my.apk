@@ -10193,7 +10193,7 @@ def die67(m): print("[62v67] "+m, file=sys.stderr); sys.exit(1)
 NAV67=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/navbar/InterestNav.kt")
 if not NAV67.exists(): die67("缺失 "+str(NAV67))
 n67=NAV67.read_text(encoding="utf-8")
-if "[62v67]" in n67 and "reach = 16.dp" in n67:
+if "[62v67]" in n67 and ("reach = 16.dp" in n67 or "[62v68]" in n67):
     print("[62v67] 已应用，跳过"); sys.exit(0)
 if "[62v67]" in n67: die67("部分命中，拒绝写入")
 if "[62v66]" not in n67: die67("前置62v66未应用")
@@ -10222,3 +10222,34 @@ if any(l.lstrip().startswith("#") for l in n67.splitlines()): die67("Kotlin产�
 NAV67.write_text(n67,encoding="utf-8",newline="\n")
 print("[62v67] OK")
 PY62V67
+
+# === 62 v68 reach16->13 撕开约7.6终态8断开下拉重连 [62v68] ===
+python3 << 'PY62V68'
+import pathlib, sys
+def die68(m): print("[62v68] "+m, file=sys.stderr); sys.exit(1)
+NAV68=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/navbar/InterestNav.kt")
+if not NAV68.exists(): die68("缺失 "+str(NAV68))
+n68=NAV68.read_text(encoding="utf-8")
+if "[62v68]" in n68 and "reach = 13.dp" in n68:
+    print("[62v68] 已应用，跳过"); sys.exit(0)
+if "[62v68]" in n68: die68("部分命中，拒绝写入")
+if "[62v67]" not in n68: die68("前置62v67未应用")
+pairs68=[
+ ("    private val reach: Dp = 16.dp, // [62v67] reach须大于终态间隙8,终态p=0.5留颈连接",
+  "    private val reach: Dp = 13.dp, // [62v67][62v68] 撕开约7.6终态8断开下拉重连"),
+ ("            reach = 16.dp, // [62v64][62v67] 终态间隙8<reach16,卡圆留颈不断开",
+  "            reach = 13.dp, // [62v64][62v67][62v68] 终态8断开下拉<7.6重连"),
+ ("package com.github.avbox.osc.ui.navbar // [62v55][62v56][62v57][62v58][62v59][62v60][62v61][62v62][62v63][62v64][62v65][62v66][62v67]",
+  "package com.github.avbox.osc.ui.navbar // [62v55][62v56][62v57][62v58][62v59][62v60][62v61][62v62][62v63][62v64][62v65][62v66][62v67][62v68]"),
+]
+for old68,new68 in pairs68:
+    if n68.count(old68)!=1: die68("锚点计数不符(%d!=1): "%n68.count(old68)+old68[:70])
+    n68=n68.replace(old68,new68,1)
+for need68 in ("reach = 13.dp","reach: Dp = 13.dp","[62v68]"):
+    if need68 not in n68: die68("产物缺失 "+need68)
+if "reach = 16.dp" in n68: die68("旧reach未删净")
+if n68.count("drawBackdrop(")!=1: die68("drawBackdrop计数不符")
+if n68.count("{")!=n68.count("}") or n68.count("(")!=n68.count(")"): die68("括号不平衡")
+NAV68.write_text(n68,encoding="utf-8",newline="\n")
+print("[62v68] OK")
+PY62V68
