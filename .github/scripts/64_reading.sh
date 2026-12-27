@@ -9217,3 +9217,490 @@ if cur.count("(") != cur.count(")"): die35("圆括号不平衡")
 act.write_text(cur,encoding="utf-8",newline="\n")
 print("[64v35] OK")
 PY64V35
+
+# === 64 v36 LibriVox在线听书最小验证 [64v36] ===
+python3 << 'PY64V36'
+import pathlib, sys, re
+def die36(m): print("[64v36] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die36("缺失ReadingHomeActivity,先跑64v1-v35")
+cur=act.read_text(encoding="utf-8")
+if "[64v36]" in cur and "ReadingAudio36" in cur:
+    print("[64v36] 已应用，跳过"); sys.exit(0)
+if "[64v35]" not in cur: die36("前置64v35未应用")
+if "[64v36]" in cur or "ReadingAudio36" in cur: die36("部分命中，拒绝写入")
+def rep(old,new,cnt=1):
+    global cur
+    if cur.count(old)!=cnt: die36("锚点计数不符(%d!=%d): "%(cur.count(old),cnt)+old[:90])
+    cur=cur.replace(old,new,cnt)
+
+rep("[64v34][64v35]\n", "[64v34][64v35][64v36]\n")
+rep('" · v35"', '" · v36"')
+rep("import androidx.compose.foundation.text.selection.SelectionContainer\n",
+    "import androidx.compose.foundation.text.selection.SelectionContainer\n"
+    "import androidx.lifecycle.Lifecycle\n"
+    "import androidx.lifecycle.LifecycleEventObserver\n"
+    "import androidx.lifecycle.compose.LocalLifecycleOwner\n"
+    "import androidx.media3.common.MediaItem\n"
+    "import androidx.media3.common.PlaybackException\n"
+    "import androidx.media3.common.Player\n"
+    "import androidx.media3.exoplayer.ExoPlayer\n"
+    "import kotlinx.coroutines.async\n"
+    "import kotlinx.coroutines.awaitAll\n"
+    "import kotlinx.coroutines.coroutineScope\n"
+    "import kotlinx.coroutines.sync.Semaphore\n"
+    "import kotlinx.coroutines.sync.withPermit\n"
+    "import org.json.JSONObject\n")
+
+rep("// [64v35] ReadingHighlight35 划线:整段粒度保存章段偏移摘录,长按选字复制走SelectionContainer",
+r'''// [64v36] ReadingAudio36 在线听书:来源可替换独立模块,LibriVox为首个验证来源(中文书目不足,非最终书库)
+private data class AudioChapter64(val title: String, val url: String, val seconds: Long)
+private data class AudioBook64(val id: String, val title: String, val author: String,
+    val desc: String, val cover: String, val total: String, val chapters: List<AudioChapter64>)
+private interface AudioBookSource64 {
+    suspend fun list(): Pair<List<AudioBook64>, Int>
+    suspend fun detail(id: String): AudioBook64
+}
+private object LibriVoxSource64 : AudioBookSource64 {
+    // 中文书目初始清单,2026-12-28全量扫目录实测28本;接口无语言筛选,刷新入口重拉每本详情
+    val seedIds64 = listOf("6123","9414","6026","14135","1952","1800","15726","6224",
+        "441","584","1266","2018","6886","871","6940","2070","2073","14648","15343",
+        "20249","2291","2135","5140","5613","5659","6044","13410","13982")
+    private fun getJson64(url: String): JSONObject {
+        val req = Request.Builder().url(url)
+            .header("User-Agent", "HarBox/64v36 (LibriVox audiobook)").build()
+        http64.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw Exception("HTTP " + resp.code)
+            return JSONObject(resp.body?.string() ?: throw Exception("空响应"))
+        }
+    }
+    private fun parseBook64(o: JSONObject, withChapters: Boolean): AudioBook64 {
+        val authors = o.optJSONArray("authors")
+        val author = if (authors != null && authors.length() > 0) {
+            val a = authors.optJSONObject(0)
+            ((a?.optString("first_name") ?: "") + " " +
+                (a?.optString("last_name") ?: "")).trim()
+        } else ""
+        val secs = o.optJSONArray("sections")
+        val chapters = if (withChapters && secs != null) (0 until secs.length()).mapNotNull { i ->
+            val s = secs.optJSONObject(i) ?: return@mapNotNull null
+            val u = s.optString("listen_url")
+            if (u.isBlank()) null else AudioChapter64(
+                s.optString("title").ifBlank { "第" + (i + 1) + "章" }, u,
+                s.optString("playtime").toLongOrNull() ?: 0L)
+        } else emptyList()
+        return AudioBook64(o.optString("id"), o.optString("title"), author,
+            o.optString("description").replace(Regex("<[^>]+>"), "").trim(),
+            o.optString("coverart_thumbnail"), o.optString("totaltime"), chapters)
+    }
+    override suspend fun list(): Pair<List<AudioBook64>, Int> = coroutineScope {
+        val sem = Semaphore(4)
+        val results = seedIds64.map { id -> async(Dispatchers.IO) {
+            sem.withPermit { try {
+                val books = getJson64("https://librivox.org/api/feed/audiobooks/?id=" + id +
+                    "&format=json&coverart=1").optJSONArray("books")
+                books?.optJSONObject(0)?.let { parseBook64(it, false) }
+            } catch (e: Exception) { null } }
+        } }.awaitAll()
+        Pair(results.filterNotNull(), results.count { it == null })
+    }
+    override suspend fun detail(id: String): AudioBook64 = withContext(Dispatchers.IO) {
+        val books = getJson64("https://librivox.org/api/feed/audiobooks/?id=" + id +
+            "&format=json&extended=1&coverart=1").optJSONArray("books")
+        val o = books?.optJSONObject(0) ?: throw Exception("书目不存在")
+        val book = parseBook64(o, true)
+        if (book.chapters.isEmpty()) throw Exception("该书暂无可播章节")
+        book
+    }
+}
+private fun fmtAudioTime64(ms: Long): String {
+    val s = (ms / 1000).coerceAtLeast(0)
+    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s % 3600 / 60, s % 60)
+        else "%d:%02d".format(s / 60, s % 60)
+}
+
+// [64v35] ReadingHighlight35 划线:整段粒度保存章段偏移摘录,长按选字复制走SelectionContainer''')
+
+rep("    var highlightMsg64 by remember { mutableStateOf(\"\") }\n",
+    "    var highlightMsg64 by remember { mutableStateOf(\"\") }\n"
+    "    var audioOn64 by remember { mutableStateOf(false) } // [64v36] ReadingAudio36 听书分段\n"
+    "    var audioBooks64 by remember { mutableStateOf<List<AudioBook64>>(emptyList()) }\n"
+    "    var audioLoading64 by remember { mutableStateOf(false) }\n"
+    "    var audioError64 by remember { mutableStateOf<String?>(null) }\n"
+    "    var audioFailCount64 by remember { mutableStateOf(0) }\n"
+    "    var audioDetail64 by remember { mutableStateOf<AudioBook64?>(null) }\n"
+    "    var audioChapter64 by remember { mutableStateOf(-1) }\n"
+    "    var audioPlaying64 by remember { mutableStateOf(false) }\n"
+    "    var audioPos64 by remember { mutableStateOf(0L) }\n"
+    "    var audioDur64 by remember { mutableStateOf(0L) }\n"
+    "    var audioPlayer64 by remember { mutableStateOf<ExoPlayer?>(null) }\n"
+    "    var audioPendingSeek64 by remember { mutableStateOf(-1L) }\n"
+    "    var audioFinished64 by remember { mutableStateOf(false) }\n")
+
+rep("    // [64v27] ReadingAuditFix27 回发现页",
+r'''    // [64v36] ReadingAudio36 听书函数:生命周期离开详情/切分段/退出即保存并释放,不做后台播放
+    fun saveAudioProgress64() {
+        val book = audioDetail64 ?: return
+        val p = audioPlayer64 ?: return
+        if (audioChapter64 < 0) return
+        prefs.edit().putInt("audioChapter:" + book.id, audioChapter64)
+            .putLong("audioPos:" + book.id, p.currentPosition.coerceAtLeast(0)).apply()
+    }
+    fun stopAudio64() {
+        saveAudioProgress64()
+        audioPlayer64?.let { it.pause(); it.release() }
+        audioPlayer64 = null; audioPlaying64 = false; audioPendingSeek64 = -1L
+    }
+    fun loadAudioList64() {
+        if (audioLoading64) return
+        audioLoading64 = true; audioError64 = null
+        scope.launch {
+            try {
+                val (list, fails) = LibriVoxSource64.list()
+                audioBooks64 = list; audioFailCount64 = fails
+                if (list.isEmpty()) audioError64 = "书目加载失败，检查网络后重试"
+            } catch (e: Exception) {
+                if (audioBooks64.isEmpty()) audioError64 = "书目加载失败：" + (e.message ?: "网络错误")
+            }
+            audioLoading64 = false
+        }
+    }
+    fun playAudioChapter64(index: Int, seekMs: Long) {
+        val book = audioDetail64 ?: return
+        val chapter = book.chapters.getOrNull(index) ?: return
+        saveAudioProgress64()
+        audioChapter64 = index; audioFinished64 = false; audioError64 = null
+        audioPos64 = seekMs.coerceAtLeast(0); audioDur64 = chapter.seconds * 1000
+        val player = audioPlayer64 ?: ExoPlayer.Builder(context).build().also { created ->
+            created.addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (state == Player.STATE_READY) {
+                        val dur = created.duration
+                        if (dur > 0) audioDur64 = dur
+                        val pending = audioPendingSeek64
+                        if (pending >= 0) {
+                            audioPendingSeek64 = -1L
+                            if (dur <= 0 || pending < dur - 3000) created.seekTo(pending)
+                            else audioPos64 = 0L
+                        }
+                    } else if (state == Player.STATE_ENDED) {
+                        val b = audioDetail64
+                        if (b != null && audioChapter64 in 0 until b.chapters.lastIndex) {
+                            playAudioChapter64(audioChapter64 + 1, 0L)
+                        } else {
+                            audioPlaying64 = false; audioFinished64 = true
+                            if (b != null) prefs.edit()
+                                .putInt("audioChapter:" + b.id, 0)
+                                .putLong("audioPos:" + b.id, 0L).apply()
+                        }
+                    }
+                }
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    audioPlaying64 = isPlaying
+                    if (!isPlaying) saveAudioProgress64()
+                }
+                override fun onPlayerError(error: PlaybackException) {
+                    audioPlaying64 = false
+                    audioError64 = "播放失败：" + (error.message ?: "音频地址不可达")
+                }
+            })
+            audioPlayer64 = created
+        }
+        audioPendingSeek64 = seekMs.coerceAtLeast(0)
+        player.setMediaItem(MediaItem.fromUri(chapter.url))
+        player.prepare(); player.play()
+    }
+    fun openAudioBook64(book: AudioBook64) {
+        stopAudio64(); audioDetail64 = null; audioChapter64 = -1
+        audioError64 = null; audioLoading64 = true; screen = "audioDetail"
+        scope.launch {
+            try {
+                val full = LibriVoxSource64.detail(book.id)
+                audioDetail64 = full
+                val savedCh = prefs.getInt("audioChapter:" + full.id, 0)
+                audioChapter64 = savedCh.coerceIn(0, full.chapters.lastIndex)
+                audioPos64 = prefs.getLong("audioPos:" + full.id, 0L).coerceAtLeast(0)
+                audioDur64 = full.chapters[audioChapter64].seconds * 1000
+                if (audioDur64 > 0 && audioPos64 >= audioDur64 - 3000) audioPos64 = 0L
+            } catch (e: Exception) {
+                audioError64 = "详情加载失败：" + (e.message ?: "网络错误")
+            }
+            audioLoading64 = false
+        }
+    }
+    // [64v27] ReadingAuditFix27 回发现页''')
+
+rep("    fun returnHome64() {\n        job?.cancel();",
+    "    fun returnHome64() {\n        stopAudio64() // [64v36] 离开详情停播释放\n        job?.cancel();")
+
+rep("    DisposableEffect(Unit) {\n        onDispose {\n            readingVolumeKey64 = null",
+r'''    val lifecycleOwner64 = LocalLifecycleOwner.current // [64v36] ReadingAudio36
+    DisposableEffect(lifecycleOwner64) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                saveAudioProgress64(); audioPlayer64?.pause()
+            }
+        }
+        lifecycleOwner64.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner64.lifecycle.removeObserver(observer) }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            stopAudio64() // [64v36] 退出阅读页释放播放器
+            readingVolumeKey64 = null''')
+
+rep("    // [64v30] 状态行:时间+电量真实值,阅读页每20秒刷新",
+r'''    LaunchedEffect(audioPlaying64) { // [64v36] ReadingAudio36 播放位置与定期保存
+        var tick = 0
+        while (audioPlaying64) {
+            audioPlayer64?.let { p ->
+                audioPos64 = p.currentPosition.coerceAtLeast(0)
+                if (p.duration > 0) audioDur64 = p.duration
+            }
+            tick++; if (tick % 5 == 0) saveAudioProgress64()
+            delay(1000L)
+        }
+    }
+    // [64v30] 状态行:时间+电量真实值,阅读页每20秒刷新''')
+
+rep('            screen == "detail" -> returnHome64()',
+    '            screen == "audioDetail" -> { stopAudio64(); screen = "home" } // [64v36]\n'
+    '            screen == "detail" -> returnHome64()')
+
+rep('                    "detail" -> detail?.title ?: "详情"',
+    '                    "detail" -> detail?.title ?: "详情"\n'
+    '                    "audioDetail" -> audioDetail64?.title ?: "听书" // [64v36]')
+
+rep('                // [64v29] ReadingComicReader29 漫画独立阅读页',
+r'''                screen == "audioDetail" -> Column(modifier = Modifier.fillMaxSize()
+                    .padding(horizontal = ReadingPageSpacing64)) { // [64v36] ReadingAudio36
+                    val book64 = audioDetail64
+                    if (audioLoading64 && book64 == null) {
+                        Spacer(modifier = Modifier.height(ReadingErrorSpacing64))
+                        CircularProgressIndicator()
+                        Text("正在加载章节…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else if (book64 == null) {
+                        Spacer(modifier = Modifier.height(ReadingErrorSpacing64))
+                        Text(audioError64 ?: "详情加载失败",
+                            color = MaterialTheme.colorScheme.error)
+                        Button(onClick = { screen = "home" }) { Text("回书目") }
+                    } else {
+                        Row(modifier = Modifier.padding(vertical = ReadingContentSpacing64)) {
+                            if (book64.cover.isNotBlank()) AsyncImage(model = book64.cover,
+                                contentDescription = book64.title,
+                                modifier = Modifier.width(ReadingThumbWidth64)
+                                    .aspectRatio(ReadingCoverAspectRatio64)
+                                    .clip(RoundedCornerShape(ReadingCoverCorner64))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                contentScale = ContentScale.Crop)
+                            Column(modifier = Modifier.padding(start = ReadingContentSpacing64)) {
+                                Text(book64.title, style = MaterialTheme.typography.titleMedium)
+                                if (book64.author.isNotBlank()) Text(book64.author,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall)
+                                Text(book64.chapters.size.toString() + "章 · " + book64.total +
+                                    " · LibriVox 公版录音",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall)
+                                if (audioChapter64 >= 0) Text(
+                                    "上次听到第" + (audioChapter64 + 1) + "章 " +
+                                        fmtAudioTime64(audioPos64),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        if (book64.desc.isNotBlank()) Text(book64.desc, maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall)
+                        if (audioError64 != null) Text(audioError64 ?: "",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall)
+                        if (audioFinished64) Text("已播完最后一章，再点播放从头听",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall)
+                        Slider(value = if (audioDur64 > 0)
+                                (audioPos64.toFloat() / audioDur64).coerceIn(0f, 1f) else 0f,
+                            onValueChange = { frac ->
+                                if (audioDur64 > 0) audioPos64 = (frac * audioDur64).toLong()
+                            },
+                            onValueChangeFinished = {
+                                val target = audioPos64
+                                if (audioPlayer64 != null && audioChapter64 >= 0)
+                                    audioPlayer64?.seekTo(target)
+                                else if (audioChapter64 >= 0)
+                                    playAudioChapter64(audioChapter64, target)
+                                saveAudioProgress64()
+                            },
+                            modifier = Modifier.fillMaxWidth())
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()) {
+                            Text(fmtAudioTime64(audioPos64) + " / " +
+                                fmtAudioTime64(audioDur64),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f))
+                            TextButton(onClick = {
+                                if (audioChapter64 > 0)
+                                    playAudioChapter64(audioChapter64 - 1, 0L)
+                            }, enabled = audioChapter64 > 0,
+                                modifier = Modifier.height(ReadingTouchMin64)) {
+                                Text("上一章") }
+                            Button(onClick = {
+                                val p = audioPlayer64
+                                when {
+                                    audioFinished64 -> playAudioChapter64(0, 0L)
+                                    p != null && audioPlaying64 -> p.pause()
+                                    p != null && audioChapter64 >= 0 -> p.play()
+                                    audioChapter64 >= 0 ->
+                                        playAudioChapter64(audioChapter64, audioPos64)
+                                }
+                            }, modifier = Modifier.height(ReadingTouchMin64)) {
+                                Text(if (audioPlaying64) "暂停" else "播放") }
+                            TextButton(onClick = {
+                                if (audioChapter64 in 0 until book64.chapters.lastIndex)
+                                    playAudioChapter64(audioChapter64 + 1, 0L)
+                            }, enabled = audioChapter64 in 0 until book64.chapters.lastIndex,
+                                modifier = Modifier.height(ReadingTouchMin64)) {
+                                Text("下一章") }
+                        }
+                        Text("离开本页即暂停并保存进度，本版不支持后台播放",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall)
+                        LazyColumn(modifier = Modifier.fillMaxSize()) {
+                            itemsIndexed(book64.chapters,
+                                key = { i, c -> i.toString() + c.url }) { i, c ->
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .heightIn(min = ReadingTouchMin64)
+                                        .clickable { playAudioChapter64(i, 0L) }
+                                        .padding(vertical = ReadingCompactSpacing64)) {
+                                    Text((i + 1).toString() + ". " + c.title,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        color = if (i == audioChapter64)
+                                            MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f))
+                                    Text(fmtAudioTime64(c.seconds * 1000),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant)
+                            }
+                        }
+                    }
+                }
+                // [64v29] ReadingComicReader29 漫画独立阅读页''')
+
+rep('listOf("小说" to false, "漫画" to true).forEach { (label, isComic) ->',
+    'listOf("小说" to false, "漫画" to true, "听书" to null).forEach { (label, isComic) -> // [64v36]')
+rep("color = if (comic == isComic) MaterialTheme.colorScheme.primaryContainer",
+    "color = if ((isComic == null && audioOn64) || (isComic != null && !audioOn64 && comic == isComic)) MaterialTheme.colorScheme.primaryContainer // [64v36]")
+rep(r'''                                        .clickable {
+                                            if (comic != isComic) {
+                                                if (isComic) loadComicCategory(
+                                                    comicCatName64, comicCatPath64)
+                                                else loadCategory(catName, catPath)
+                                            }
+                                        }) {''',
+r'''                                        .clickable { // [64v36] 切分段停播释放
+                                            if (isComic == null) {
+                                                if (!audioOn64) { audioOn64 = true
+                                                    if (audioBooks64.isEmpty()) loadAudioList64() }
+                                            } else {
+                                                if (audioOn64) { stopAudio64(); audioOn64 = false }
+                                                if (comic != isComic) {
+                                                    if (isComic) loadComicCategory(
+                                                        comicCatName64, comicCatPath64)
+                                                    else loadCategory(catName, catPath)
+                                                }
+                                            }
+                                        }) {''')
+rep("color = if (comic == isComic) MaterialTheme.colorScheme.onPrimaryContainer",
+    "color = if ((isComic == null && audioOn64) || (isComic != null && !audioOn64 && comic == isComic)) MaterialTheme.colorScheme.onPrimaryContainer // [64v36]")
+
+rep("if (comic) LazyRow(", "if (comic && !audioOn64) LazyRow( // [64v36]")
+rep("if (!comic) LazyRow(", "if (!comic && !audioOn64) LazyRow( // [64v36]")
+rep("if (searching) LazyColumn(", "if (searching && !audioOn64) LazyColumn( // [64v36]")
+rep("} else Column(modifier = Modifier.fillMaxSize()) {",
+r'''} else if (audioOn64) Column(modifier = Modifier.fillMaxSize()) { // [64v36] ReadingAudio36 书目
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(horizontal = ReadingPageSpacing64,
+                                    vertical = ReadingContentSpacing64)) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("中文有声书 · LibriVox",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold)
+                                Text("公版真人朗读，中文书目较少，验证用来源 · v36",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                            TextButton(onClick = { loadAudioList64() },
+                                enabled = !audioLoading64,
+                                modifier = Modifier.height(ReadingTouchMin64)) {
+                                Text(if (audioLoading64) "刷新中" else "刷新") }
+                        }
+                        if (audioFailCount64 > 0) Text(
+                            audioFailCount64.toString() + " 本加载失败，其余可正常听，点刷新重试",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = ReadingPageSpacing64))
+                        if (audioLoading64 && audioBooks64.isEmpty()) Column(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            Spacer(modifier = Modifier.height(ReadingErrorSpacing64))
+                            CircularProgressIndicator()
+                            Text("正在加载中文书目…",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else if (audioBooks64.isEmpty()) Column(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            Spacer(modifier = Modifier.height(ReadingErrorSpacing64))
+                            Text(audioError64 ?: "暂无书目",
+                                color = MaterialTheme.colorScheme.error)
+                            Button(onClick = { loadAudioList64() }) { Text("重试") }
+                        } else LazyColumn(modifier = Modifier.fillMaxSize()
+                            .padding(horizontal = ReadingPageSpacing64)) {
+                            items(audioBooks64, key = { it.id }) { book ->
+                                Row(modifier = Modifier.fillMaxWidth()
+                                    .clickable { openAudioBook64(book) }
+                                    .padding(vertical = ReadingContentSpacing64)) {
+                                    if (book.cover.isNotBlank()) AsyncImage(model = book.cover,
+                                        contentDescription = book.title,
+                                        modifier = Modifier.width(ReadingThumbWidth64)
+                                            .aspectRatio(ReadingCoverAspectRatio64)
+                                            .clip(RoundedCornerShape(ReadingCoverCorner64))
+                                            .background(
+                                                MaterialTheme.colorScheme.surfaceContainerHigh),
+                                        contentScale = ContentScale.Crop)
+                                    Column(modifier = Modifier.padding(
+                                        start = ReadingContentSpacing64)) {
+                                        Text(book.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(listOf(book.author, book.total)
+                                            .filter { it.isNotBlank() }.joinToString(" · "),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant)
+                            }
+                        }
+                    } else Column(modifier = Modifier.fillMaxSize()) {''')
+
+for need36 in ("[64v36]","ReadingAudio36","AudioBookSource64","LibriVoxSource64",
+    "playAudioChapter64","stopAudio64","audioDetail","v36"):
+    if need36 not in cur: die36("终态缺失:"+need36)
+if "TextToSpeech" in cur: die36("TTS残留")
+if re.search(r"(?m)^\s*#", cur): die36("Kotlin产物出现#行")
+dp_literals = re.findall(r"\b\d+(?:\.\d+)?\.dp\b", cur)
+if len(dp_literals) > 3: die36("dp字面量超token定义:"+str(dp_literals))
+if cur.count("{") != cur.count("}"): die36("括号不平衡")
+if cur.count("(") != cur.count(")"): die36("圆括号不平衡")
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v36] OK")
+PY64V36
