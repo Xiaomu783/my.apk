@@ -1403,3 +1403,42 @@ for l in cur.splitlines():
 act.write_text(cur,encoding="utf-8",newline="\n")
 print("[64v8] OK")
 PY64V8
+
+# === 64 v9 分类pill显式高度常显+版本判别标记 [64v9] ===
+python3 << 'PY64V9'
+import pathlib, re, sys
+def die9(m): print("[64v9] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die9("缺失ReadingHomeActivity,先跑64v1-v8")
+cur=act.read_text(encoding="utf-8")
+if "[64v9]" in cur and "ReadingCatsBar64" in cur:
+    print("[64v9] 已应用，跳过"); sys.exit(0)
+if "[64v9]" in cur or "ReadingCatsBar64" in cur: die9("部分命中，拒绝写入")
+if "[64v8]" not in cur: die9("前置64v8未应用")
+pairs9=[
+ ("package com.github.avbox.osc.ui.reading // [64v1][64v2][64v3][64v4][64v5][64v6][64v7][64v8]",
+  "package com.github.avbox.osc.ui.reading // [64v1][64v2][64v3][64v4][64v5][64v6][64v7][64v8][64v9]",1),
+ ("""                    if (!comic && !searching) LazyRow(
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = ReadingPageSpacing64, vertical = ReadingCompactSpacing64),""",
+  """                    // [64v9] ReadingCatsBar64 分类行常显(搜索态也不藏)+显式高度,防LazyRow在Column里被压没
+                    if (!comic) LazyRow(
+                        modifier = Modifier.fillMaxWidth().height(ReadingTouchMin64)
+                            .padding(horizontal = ReadingPageSpacing64, vertical = ReadingCompactSpacing64),""",1),
+ ("""                            Text(books.size.toString() + "部 · bqquge.org", color = MaterialTheme.colorScheme.onSurfaceVariant,""",
+  """                            Text(books.size.toString() + "部 · bqquge.org · v9", color = MaterialTheme.colorScheme.onSurfaceVariant,""",1),
+]
+for old9,new9,cnt9 in pairs9:
+    if cur.count(old9)!=cnt9: die9("锚点计数不符(%d!=%d): "%(cur.count(old9),cnt9)+old9[:70])
+    cur=cur.replace(old9,new9)
+for need9 in ("[64v9]","ReadingCatsBar64","height(ReadingTouchMin64)","bqquge.org · v9"):
+    if need9 not in cur: die9("产物缺失 "+need9)
+if "if (!comic && !searching) LazyRow" in cur: die9("旧pill隐藏条件残留")
+if len(re.findall(r"\d\.dp",cur))!=3: die9("dp字面量应只剩token定义3处,实际%d"%len(re.findall(r"\d\.dp",cur)))
+if cur.count("{")!=cur.count("}") or cur.count("(")!=cur.count(")"): die9("括号不平衡")
+if any(l.lstrip().startswith("#") for l in cur.splitlines()): die9("Kotlin产物#行")
+for l in cur.splitlines():
+    if not l.lstrip().startswith("//") and "//" in l and ("}" in l.split("//",1)[1] or ")" in l.split("//",1)[1]): die9("注释吞闭合: "+l[:80])
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v9] OK")
+PY64V9
