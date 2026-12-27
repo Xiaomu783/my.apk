@@ -2962,3 +2962,363 @@ for l in cur.splitlines():
 act.write_text(cur,encoding="utf-8",newline="\n")
 print("[64v18] OK")
 PY64V18
+
+# === 64 v19 阅读页单色:工具栏/设置/目录跟阅读背景,进度不截断,背景行全显,正文不被工具栏压 [64v19] ===
+python3 << 'PY64V19'
+import pathlib, re, sys
+def die19(m): print("[64v19] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die19("缺失ReadingHomeActivity,先跑64v1-v18")
+cur=act.read_text(encoding="utf-8")
+if "[64v19]" in cur and "ReadingMonoColor64" in cur:
+    print("[64v19] 已应用，跳过"); sys.exit(0)
+if "[64v18]" not in cur: die19("前置64v18未应用")
+if "[64v19]" in cur or "ReadingMonoColor64" in cur: die19("部分命中，拒绝写入")
+
+def rep(old,new,cnt=1):
+    global cur
+    if cur.count(old)!=cnt: die19("锚点计数不符(%d!=%d): "%(cur.count(old),cnt)+old[:80])
+    cur=cur.replace(old,new)
+
+rep("package com.github.avbox.osc.ui.reading // [64v1][64v2][64v3][64v4][64v5][64v6][64v7][64v8][64v9][64v10][64v11][64v12][64v13][64v14][64v15][64v16][64v17][64v18]",
+    "package com.github.avbox.osc.ui.reading // [64v1][64v2][64v3][64v4][64v5][64v6][64v7][64v8][64v9][64v10][64v11][64v12][64v13][64v14][64v15][64v16][64v17][64v18][64v19]")
+
+# import:PaddingValues(contentPadding/按钮内边距)+SliderDefaults(滑杆跟阅读色);删横滑两 import(背景行改等分全显)
+rep("import androidx.compose.foundation.horizontalScroll\n", "")
+rep("import androidx.compose.foundation.layout.Arrangement\n",
+    "import androidx.compose.foundation.layout.Arrangement\nimport androidx.compose.foundation.layout.PaddingValues\n")
+rep("import androidx.compose.foundation.rememberScrollState\n", "")
+rep("import androidx.compose.material3.Button\n",
+    "import androidx.compose.material3.Button\nimport androidx.compose.material3.ButtonDefaults\n")
+rep("import androidx.compose.material3.Slider\n",
+    "import androidx.compose.material3.Slider\nimport androidx.compose.material3.SliderDefaults\n")
+rep("    val bgRowScroll64 = rememberScrollState() // [64v17] 背景行横滑状态提出条件分支\n", "")
+
+# 派生色单源:次要字fg75%(四预设对比度>=4.76),禁用fg45%,分界线fg14%,选中底fg10%
+rep(r'''    val readerError64 = if (bg.fg != null) readerFg else MaterialTheme.colorScheme.error''',
+    r'''    val readerError64 = if (bg.fg != null) readerFg else MaterialTheme.colorScheme.error
+    // [64v19] ReadingMonoColor64 阅读页单色派生:工具栏/设置/目录全跟readerBg+readerFg,不再两套颜色
+    val readerMuted64 = readerFg.copy(alpha = 0.75f)
+    val readerDisabled64 = readerFg.copy(alpha = 0.45f)
+    val readerLine64 = readerFg.copy(alpha = 0.14f)
+    val readerSelBg64 = readerFg.copy(alpha = 0.10f)''')
+
+# 正文恒留工具栏高度内边距:显形不压首行,显隐不跳动(代价收起时上下各留一条同色空带)
+rep(r'''                    } else LazyColumn(state = readerState, modifier = Modifier.fillMaxSize()
+                        .clickable(interactionSource = readerTapSource64, indication = null) { barsOn = !barsOn }
+                        .padding(horizontal = if (wideMargin) ReadingReaderMarginWide64 else ReadingPageSpacing64)) {''',
+    r'''                    } else LazyColumn(state = readerState,
+                        contentPadding = PaddingValues(
+                            top = ReadingTouchMin64 + ReadingCompactSpacing64,
+                            bottom = ReadingTouchMin64 + ReadingCompactSpacing64),
+                        modifier = Modifier.fillMaxSize()
+                        .clickable(interactionSource = readerTapSource64, indication = null) { barsOn = !barsOn }
+                        .padding(horizontal = if (wideMargin) ReadingReaderMarginWide64 else ReadingPageSpacing64)) {''')
+
+# 上工具栏跟阅读色+底细线
+rep(r'''                        Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = ReadingCompactSpacing64)) {
+                                IconButton(onClick = { job?.cancel(); loading = false; loadingMore = false; error = null; screen = "detail" }) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回目录")
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(detail?.title ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.titleSmall)
+                                    Text(chapterTitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }''',
+    r'''                        Surface(color = readerBg, contentColor = readerFg, modifier = Modifier.fillMaxWidth()) {
+                            Column {
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = ReadingCompactSpacing64)) {
+                                    IconButton(onClick = { job?.cancel(); loading = false; loadingMore = false; error = null; screen = "detail" }) {
+                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回目录",
+                                            tint = readerFg)
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(detail?.title ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            color = readerFg,
+                                            style = MaterialTheme.typography.titleSmall)
+                                        Text(chapterTitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            color = readerMuted64,
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                                HorizontalDivider(color = readerLine64)
+                            }
+                        }''')
+
+# 设置面板跟阅读色:标签fg,选中fg粗体+pill底,未选muted,滑杆fg
+rep(r'''                        if (setOn) Surface(color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(ReadingPageSpacing64)) {
+                                Text("字号 " + fontSp.toInt(), style = MaterialTheme.typography.labelLarge)
+                                Slider(value = fontSp.coerceIn(16f, 24f),
+                                    onValueChange = { fontSp = it.coerceIn(16f, 24f); savePrefs() },
+                                    valueRange = 16f..24f, steps = 7)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("行距", style = MaterialTheme.typography.labelLarge)
+                                    listOf("紧凑", "标准", "宽松").forEachIndexed { i, s ->
+                                        TextButton(onClick = { lineIdx = i; savePrefs() }) {
+                                            Text(s, color = if (lineIdx == i) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.horizontalScroll(bgRowScroll64)) {
+                                    Text("背景", style = MaterialTheme.typography.labelLarge)
+                                    ReadingBgs64.forEachIndexed { i, b ->
+                                        TextButton(onClick = { bgIdx = i; savePrefs() }) {
+                                            Text(b.name, color = if (bgIdx == i) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("边距", style = MaterialTheme.typography.labelLarge)
+                                    TextButton(onClick = { wideMargin = false; savePrefs() }) {
+                                        Text("窄", color = if (!wideMargin) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    TextButton(onClick = { wideMargin = true; savePrefs() }) {
+                                        Text("宽", color = if (wideMargin) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }''',
+    r'''                        if (setOn) Surface(color = readerBg, contentColor = readerFg,
+                            modifier = Modifier.fillMaxWidth()) {
+                            Column {
+                                HorizontalDivider(color = readerLine64)
+                                Column(modifier = Modifier.padding(ReadingPageSpacing64)) {
+                                Text("字号 " + fontSp.toInt(), color = readerFg,
+                                    style = MaterialTheme.typography.labelLarge)
+                                Slider(value = fontSp.coerceIn(16f, 24f),
+                                    onValueChange = { fontSp = it.coerceIn(16f, 24f); savePrefs() },
+                                    valueRange = 16f..24f, steps = 7,
+                                    colors = SliderDefaults.colors(thumbColor = readerFg,
+                                        activeTrackColor = readerFg,
+                                        inactiveTrackColor = readerLine64,
+                                        activeTickColor = readerBg,
+                                        inactiveTickColor = readerMuted64))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("行距", color = readerFg,
+                                        style = MaterialTheme.typography.labelLarge)
+                                    listOf("紧凑", "标准", "宽松").forEachIndexed { i, s ->
+                                        TextButton(onClick = { lineIdx = i; savePrefs() },
+                                            modifier = Modifier.height(ReadingTouchMin64)
+                                                .clip(CircleShape)
+                                                .background(if (lineIdx == i) readerSelBg64
+                                                    else Color.Transparent)) {
+                                            Text(s, color = if (lineIdx == i) readerFg else readerMuted64,
+                                                fontWeight = if (lineIdx == i) FontWeight.Bold
+                                                    else FontWeight.Normal)
+                                        }
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()) {
+                                    Text("背景", color = readerFg,
+                                        style = MaterialTheme.typography.labelLarge)
+                                    ReadingBgs64.forEachIndexed { i, b ->
+                                        TextButton(onClick = { bgIdx = i; savePrefs() },
+                                            contentPadding = PaddingValues(
+                                                horizontal = ReadingBaseSpacing64),
+                                            modifier = Modifier.weight(1f)
+                                                .height(ReadingTouchMin64)
+                                                .clip(CircleShape)
+                                                .background(if (bgIdx == i) readerSelBg64
+                                                    else Color.Transparent)) {
+                                            Text(b.name, maxLines = 1, softWrap = false,
+                                                color = if (bgIdx == i) readerFg else readerMuted64,
+                                                fontWeight = if (bgIdx == i) FontWeight.Bold
+                                                    else FontWeight.Normal,
+                                                style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("边距", color = readerFg,
+                                        style = MaterialTheme.typography.labelLarge)
+                                    TextButton(onClick = { wideMargin = false; savePrefs() },
+                                        modifier = Modifier.height(ReadingTouchMin64)
+                                            .clip(CircleShape)
+                                            .background(if (!wideMargin) readerSelBg64
+                                                else Color.Transparent)) {
+                                        Text("窄", color = if (!wideMargin) readerFg else readerMuted64,
+                                            fontWeight = if (!wideMargin) FontWeight.Bold
+                                                else FontWeight.Normal)
+                                    }
+                                    TextButton(onClick = { wideMargin = true; savePrefs() },
+                                        modifier = Modifier.height(ReadingTouchMin64)
+                                            .clip(CircleShape)
+                                            .background(if (wideMargin) readerSelBg64
+                                                else Color.Transparent)) {
+                                        Text("宽", color = if (wideMargin) readerFg else readerMuted64,
+                                            fontWeight = if (wideMargin) FontWeight.Bold
+                                                else FontWeight.Normal)
+                                    }
+                                }
+                                }
+                            }
+                        }''')
+
+# 下工具栏跟阅读色+顶细线,进度文案缩短不截断,禁用态fg45%
+rep(r'''                        Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = ReadingCompactSpacing64)) {
+                                IconButton(onClick = { tocOn = true }) {
+                                    Icon(Icons.AutoMirrored.Filled.List, contentDescription = "目录")
+                                }
+                                TextButton(onClick = { openChapter(chapterIdx - 1, false) },
+                                    enabled = chapterIdx > 0) { Text("上一章") }
+                                Text("第" + (chapterIdx + 1) + "/" + (detail?.chapters?.size ?: 0) +
+                                    "章 · 本章 " + progress + "% · 全书 " + bookProgress64 + "%",
+                                    modifier = Modifier.weight(1f), maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall)
+                                TextButton(onClick = { openChapter(chapterIdx + 1, false) },
+                                    enabled = detail != null && chapterIdx < (detail?.chapters?.size ?: 0) - 1) { Text("下一章") }
+                                IconButton(onClick = { setOn = !setOn }) {
+                                    Icon(Icons.Filled.Settings, contentDescription = "阅读设置")
+                                }
+                            }
+                        }''',
+    r'''                        Surface(color = readerBg, contentColor = readerFg, modifier = Modifier.fillMaxWidth()) {
+                            Column {
+                                HorizontalDivider(color = readerLine64)
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = ReadingCompactSpacing64)) {
+                                    IconButton(onClick = { tocOn = true }) {
+                                        Icon(Icons.AutoMirrored.Filled.List, contentDescription = "目录",
+                                            tint = readerFg)
+                                    }
+                                    TextButton(onClick = { openChapter(chapterIdx - 1, false) },
+                                        enabled = chapterIdx > 0,
+                                        contentPadding = PaddingValues(
+                                            horizontal = ReadingCompactSpacing64)) {
+                                        Text("上一章", maxLines = 1, softWrap = false,
+                                            color = if (chapterIdx > 0) readerFg else readerDisabled64)
+                                    }
+                                    Text((chapterIdx + 1).toString() + "/" +
+                                        (detail?.chapters?.size ?: 0) + "章 · " + progress + "%",
+                                        modifier = Modifier.weight(1f), maxLines = 1, softWrap = false,
+                                        color = readerMuted64,
+                                        style = MaterialTheme.typography.bodySmall)
+                                    TextButton(onClick = { openChapter(chapterIdx + 1, false) },
+                                        enabled = detail != null && chapterIdx < (detail?.chapters?.size ?: 0) - 1,
+                                        contentPadding = PaddingValues(
+                                            horizontal = ReadingCompactSpacing64)) {
+                                        Text("下一章", maxLines = 1, softWrap = false,
+                                            color = if (detail != null &&
+                                                chapterIdx < (detail?.chapters?.size ?: 0) - 1) readerFg
+                                                else readerDisabled64)
+                                    }
+                                    IconButton(onClick = { setOn = !setOn }) {
+                                        Icon(Icons.Filled.Settings, contentDescription = "阅读设置",
+                                            tint = readerFg)
+                                    }
+                                }
+                            }
+                        }''')
+
+# 目录抽屉跟阅读色:标题fg+细线,当前章fg粗体+pill底,其余fg
+rep(r'''                        Surface(color = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.fillMaxHeight().fillMaxWidth(0.8f)
+                                .clickable { }) {
+                            Column {
+                                Text("目录", style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.padding(ReadingPageSpacing64))
+                                LazyColumn(state = tocState, modifier = Modifier.fillMaxSize()) {
+                                    itemsIndexed(detail?.chapters ?: emptyList(),
+                                        key = { i, ch -> ch.second + ":" + i }) { i, ch ->
+                                        Text(ch.first, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            color = if (i == chapterIdx) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.onSurface,
+                                            fontWeight = if (i == chapterIdx) FontWeight.Bold else FontWeight.Normal,
+                                            modifier = Modifier.fillMaxWidth()
+                                                .height(ReadingTouchMin64)
+                                                .clickable { openChapter(i, false) }
+                                                .padding(horizontal = ReadingPageSpacing64,
+                                                    vertical = ReadingContentSpacing64))
+                                    }
+                                }
+                            }
+                        }''',
+    r'''                        Surface(color = readerBg, contentColor = readerFg,
+                            modifier = Modifier.fillMaxHeight().fillMaxWidth(0.8f)
+                                .clickable { }) {
+                            Column {
+                                Text("目录", color = readerFg,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.padding(ReadingPageSpacing64))
+                                HorizontalDivider(color = readerLine64)
+                                LazyColumn(state = tocState, modifier = Modifier.fillMaxSize()) {
+                                    itemsIndexed(detail?.chapters ?: emptyList(),
+                                        key = { i, ch -> ch.second + ":" + i }) { i, ch ->
+                                        Text(ch.first, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            color = readerFg,
+                                            fontWeight = if (i == chapterIdx) FontWeight.Bold else FontWeight.Normal,
+                                            modifier = Modifier.fillMaxWidth()
+                                                .height(ReadingTouchMin64)
+                                                .background(if (i == chapterIdx) readerSelBg64
+                                                    else Color.Transparent)
+                                                .clickable { openChapter(i, false) }
+                                                .padding(horizontal = ReadingPageSpacing64,
+                                                    vertical = ReadingContentSpacing64))
+                                    }
+                                }
+                            }
+                        }''')
+
+# 阅读页加载圈/按钮也单色:圈fg,实心钮fg底bg字,回目录fg字
+rep("                        CircularProgressIndicator()\n",
+    "                        CircularProgressIndicator(color = readerFg)\n", cnt=2)
+rep(r'''TextButton(onClick = { job?.cancel(); loading = false; loadingMore = false; error = null; screen = "detail" }) { Text("回目录") }''',
+    r'''TextButton(onClick = { job?.cancel(); loading = false; loadingMore = false; error = null; screen = "detail" }) { Text("回目录", color = readerFg) }''', cnt=2)
+for _btn in ("重试", "重试加载后续", "继续加载后续"):
+    _old = 'Button(onClick = { ' + ("openChapter(chapterIdx, false)" if _btn == "重试" else "retryReaderTail64()") + ' }) { Text("' + _btn + '") }'
+    _new = ('Button(onClick = { ' + ("openChapter(chapterIdx, false)" if _btn == "重试" else "retryReaderTail64()") +
+            ' }, colors = ButtonDefaults.buttonColors(containerColor = readerFg, contentColor = readerBg)) { Text("' + _btn + '") }')
+    rep(_old, _new)
+
+# 进度文案缩短后全书百分比不再显示,删其计算防未用变量
+rep(r'''    val bookProgress64 = if (detail == null || detail!!.chapters.isEmpty() || chapterIdx < 0) 0
+        else ((chapterIdx * 100 + progress) / detail!!.chapters.size).coerceIn(0, 100)
+''', "")
+
+rep(r'''Text(books.size.toString() + "部 · bqquge.org · v18"''',
+    r'''Text(books.size.toString() + "部 · bqquge.org · v19"''')
+
+for need19 in ("[64v19]","ReadingMonoColor64","readerMuted64","readerDisabled64",
+               "readerLine64","readerSelBg64","SliderDefaults.colors","bqquge.org · v19"):
+    if need19 not in cur: die19("产物缺失 "+need19)
+# 阅读页工具栏区不许再有主题surface两套颜色(发现/详情页surfaceContainer不在此列,按reader区段查)
+_rstart=cur.index('screen == "reader" -> Box')
+reader_seg=cur[_rstart:_rstart+cur[_rstart:].index('screen == "detail" ->')]
+if "surfaceContainer" in reader_seg: die19("阅读页仍有surfaceContainer两套颜色")
+if "colorScheme.surface," in reader_seg: die19("目录抽屉仍主题surface")
+if "colorScheme.primary" in reader_seg: die19("阅读页选中态仍主题primary")
+if "onSurfaceVariant" in reader_seg: die19("阅读页仍onSurfaceVariant")
+if "horizontalScroll" in cur or "bgRowScroll64" in cur: die19("背景行横滑残留")
+if cur.count("val paras = remember(content)")!=1: die19("paras定义应只有一处")
+if cur.index("val paras = remember(content)") > cur.index("paras.size + 1"): die19("paras定义仍在使用之后")
+for m in re.finditer(r"Surface\s*\(", cur):
+    seg=cur[m.start():m.start()+600]
+    head=seg.split(") {",1)[0]
+    if "contentAlignment" in head: die19("Surface仍带contentAlignment: "+head[:80])
+if len(re.findall(r"\d\.dp",cur))!=3: die19("dp字面量应只剩token定义3处")
+if cur.count("{")!=cur.count("}") or cur.count("(")!=cur.count(")"): die19("括号不平衡")
+if any(l.lstrip().startswith("#") for l in cur.splitlines()): die19("Kotlin产物#行")
+for l in cur.splitlines():
+    if not l.lstrip().startswith("//") and "//" in l and ("}" in l.split("//",1)[1] or ")" in l.split("//",1)[1]): die19("注释吞闭合: "+l[:80])
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v19] OK")
+PY64V19
