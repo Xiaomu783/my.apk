@@ -8882,3 +8882,47 @@ if cur.count("(") != cur.count(")"): die33("圆括号不平衡")
 act.write_text(cur,encoding="utf-8",newline="\n")
 print("[64v33] OK")
 PY64V33
+
+# === 64 v34 编译修复分页行高Float转Int [64v34] ===
+python3 << 'PY64V34'
+import pathlib, sys, re
+def die34(m): print("[64v34] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die34("缺失ReadingHomeActivity,先跑64v1-v33")
+cur=act.read_text(encoding="utf-8")
+if "[64v34]" in cur and "ReadingCompileFix34" in cur:
+    print("[64v34] 已应用，跳过"); sys.exit(0)
+if "[64v33]" not in cur: die34("前置64v33未应用")
+if "[64v34]" in cur or "ReadingCompileFix34" in cur: die34("部分命中，拒绝写入")
+def rep(old,new,cnt=1):
+    global cur
+    if cur.count(old)!=cnt: die34("锚点计数不符(%d!=%d): "%(cur.count(old),cnt)+old[:90])
+    cur=cur.replace(old,new,cnt)
+
+rep("[64v32][64v33]", "[64v32][64v33][64v34]")
+rep('" · v33"', '" · v34"')
+# ceil官方包名 kotlin.math.ceil
+rep("import java.util.concurrent.TimeUnit\n",
+    "import java.util.concurrent.TimeUnit\nimport kotlin.math.ceil\n")
+# 真因:getLineBottom/getLineTop返回Float,used/segH/paraGapPx为Int,混算赋值/plus/compareTo歧义
+rep("    var used = 0\n",
+    "    var used: Int = 0 // [64v34] ReadingCompileFix34 行高Float ceil转Int,used显式Int\n")
+rep("            val lineH = layout.getLineBottom(line) - layout.getLineTop(line)\n",
+    "            val lineH: Int = ceil(layout.getLineBottom(line) - layout.getLineTop(line)).toInt()\n")
+rep("            var segH = 0\n",
+    "            var segH: Int = 0\n")
+rep("                val h = layout.getLineBottom(line) - layout.getLineTop(line)\n",
+    "                val h: Int = ceil(layout.getLineBottom(line) - layout.getLineTop(line)).toInt()\n")
+# 终态断言:裸Float行高清零,ceil转Int恰两处,import恰一处
+if cur.count("ceil(layout.getLineBottom(line) - layout.getLineTop(line)).toInt()") != 2:
+    die34("ceil行高计数不符")
+if re.search(r"val (?:lineH|h) = layout\.getLineBottom", cur): die34("裸Float行高残留")
+if cur.count("import kotlin.math.ceil") != 1: die34("ceil import计数不符")
+for need34 in ("[64v34]","ReadingCompileFix34","var used: Int = 0","var segH: Int = 0","v34"):
+    if need34 not in cur: die34("终态缺失:"+need34)
+if re.search(r"(?m)^\s*#", cur): die34("Kotlin产物出现#行")
+if cur.count("{") != cur.count("}"): die34("括号不平衡")
+if cur.count("(") != cur.count(")"): die34("圆括号不平衡")
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v34] OK")
+PY64V34
