@@ -1073,3 +1073,333 @@ if any(l.lstrip().startswith("#") for l in cur.splitlines()): die6("Kotlin产物
 act.write_text(cur,encoding="utf-8",newline="\n")
 print("[64v6] OK")
 PY64V6
+
+# === 64 v7 修开始阅读最新章/正文无限加载/首页分类加载更多 [64v7] ===
+python3 << 'PY64V7'
+import pathlib, re, sys
+def die7(m): print("[64v7] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die7("缺失ReadingHomeActivity,先跑64v1-v6")
+cur=act.read_text(encoding="utf-8")
+if "[64v7]" in cur and "ReadingCats64" in cur:
+    print("[64v7] 已应用，跳过"); sys.exit(0)
+if "[64v7]" in cur or "ReadingCats64" in cur: die7("部分命中，拒绝写入")
+if "[64v6]" not in cur: die7("前置64v6未应用")
+pairs7=[
+ ("package com.github.avbox.osc.ui.reading // [64v1][64v2][64v3][64v4][64v5][64v6]",
+  "package com.github.avbox.osc.ui.reading // [64v1][64v2][64v3][64v4][64v5][64v6][64v7]",1),
+ ("import androidx.compose.foundation.lazy.LazyColumn",
+  "import androidx.compose.foundation.lazy.LazyColumn\nimport androidx.compose.foundation.lazy.LazyRow",1),
+ ("import androidx.compose.foundation.lazy.grid.GridCells",
+  "import androidx.compose.foundation.lazy.grid.GridCells\nimport androidx.compose.foundation.lazy.grid.GridItemSpan",1),
+ ("import androidx.compose.material3.NavigationBarItem",
+  "import androidx.compose.material3.NavigationBarItem\nimport androidx.compose.material3.OutlinedButton",1),
+ ("import kotlinx.coroutines.Dispatchers",
+  "import kotlinx.coroutines.CancellationException\nimport kotlinx.coroutines.Dispatchers\nimport kotlinx.coroutines.Job",1),
+ ("""private const val BASE64 = "https://www.bqquge.org"
+private val http64 = OkHttpClient.Builder()
+    .connectTimeout(10, TimeUnit.SECONDS)
+    .readTimeout(15, TimeUnit.SECONDS)
+    .build()""",
+  """private const val BASE64 = "https://www.bqquge.org"
+// [64v7] 分类表:名称 to 源站路径,2026-12-27逐个实测,轻小是/qing
+private val ReadingCats64 = listOf(
+    "推荐" to "", "连载" to "/lianzai", "完结" to "/wanjie", "玄幻" to "/xuanhuan",
+    "奇幻" to "/qihuan", "武侠" to "/wuxia", "仙侠" to "/xianxia", "都市" to "/dushi",
+    "军事" to "/junshi", "历史" to "/lishi", "游戏" to "/youxi", "体育" to "/tiyu",
+    "科幻" to "/kehuan", "悬疑" to "/xuanyi", "轻小" to "/qing", "穿越" to "/chuanyue",
+    "言情" to "/yanqing"
+)
+// [64v7] 整调用20秒封顶,正文不再无限加载
+private val http64 = OkHttpClient.Builder()
+    .connectTimeout(8, TimeUnit.SECONDS)
+    .readTimeout(12, TimeUnit.SECONDS)
+    .callTimeout(20, TimeUnit.SECONDS)
+    .build()""",1),
+ ("""    val seen = HashSet<String>()
+    val chapters = ArrayList<Pair<String, String>>()
+    doc.select(".newest h3 a").forEach { a ->
+        val u = abs64(a.attr("href"))
+        if (seen.add(u)) chapters.add(a.text().trim() to u)
+    }
+    val dir = doc.select(".dir li a").map { it.text().trim() to abs64(it.attr("href")) }
+        .filter { seen.add(it.second) }
+    chapters.addAll(dir.reversed())""",
+  """    val seen = HashSet<String>()
+    val chapters = ArrayList<Pair<String, String>>()
+    // [64v7] 目录源站本身正序,先放目录,最新章只补尾部去重,开始阅读才是第一章
+    val dir = doc.select(".dir li a").map { it.text().trim() to abs64(it.attr("href")) }
+        .filter { seen.add(it.second) }
+    chapters.addAll(dir)
+    doc.select(".newest h3 a").forEach { a ->
+        val u = abs64(a.attr("href"))
+        if (seen.add(u)) chapters.add(a.text().trim() to u)
+    }""",1),
+ ("""    val con = doc.selectFirst("div.con") ?: return "" to null""",
+  """    val con = doc.selectFirst("div.con") ?: doc.selectFirst("#content")
+        ?: doc.selectFirst(".content") ?: doc.selectFirst("div#chaptercontent")
+        ?: return "" to null""",1),
+ ("""    val paras = con.select("p").map { it.text().trim() }
+        .filter { it.isNotEmpty() && it != h1 && !h1.endsWith(it.removePrefix("第").trim()) }
+    val next = doc.select(".prenext a").firstOrNull { it.text().contains("下一页") }
+        ?.attr("href")?.let { abs64(it) }""",
+  """    var paras = con.select("p").map { it.text().trim() }
+        .filter { it.isNotEmpty() && it != h1 && !h1.endsWith(it.removePrefix("第").trim()) }
+    if (paras.isEmpty()) paras = con.wholeText().lines().map { it.trim() }
+        .filter { it.isNotEmpty() && it != h1 }
+    val next = (doc.select(".prenext a").firstOrNull { it.text().contains("下一页") }
+        ?: doc.select("a").firstOrNull { it.text().contains("下一页") })
+        ?.attr("href")?.let { abs64(it) }""",1),
+ ("    var searching by remember { mutableStateOf(false) }",
+  """    var searching by remember { mutableStateOf(false) }
+    var catName by remember { mutableStateOf("推荐") }
+    var catPath by remember { mutableStateOf("") }
+    var catPage by remember { mutableStateOf(0) }
+    var hasMore by remember { mutableStateOf(true) }
+    var loadingMore by remember { mutableStateOf(false) }
+    var moreError by remember { mutableStateOf<String?>(null) }
+    var job by remember { mutableStateOf<Job?>(null) }""",1),
+ ("""    fun loadHome() {
+        loading = true; error = null; searching = false
+        scope.launch {
+            try { books = parseList64(fetch64(BASE64 + "/")) }
+            catch (e: Exception) { error = "加载失败：" + (e.message ?: "网络错误") }
+            loading = false
+        }
+    }""",
+  """    fun loadCategory(name: String, path: String) {
+        catName = name; catPath = path; catPage = if (path.isEmpty()) 0 else 1
+        hasMore = true; loadingMore = false; moreError = null
+        loading = true; error = null; searching = false; screen = "home"; comic = false; tab = 1
+        job?.cancel()
+        job = scope.launch {
+            try {
+                val url = if (path.isEmpty()) BASE64 + "/" else BASE64 + path
+                val list = parseList64(fetch64(url))
+                books = list
+                if (list.isEmpty()) error = "这个分类暂时没抓到书，换个分类或重试"
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { error = "加载失败：" + (e.message ?: "网络错误") }
+            loading = false
+        }
+    }
+    fun loadHome() { loadCategory(catName, catPath) }
+    fun loadMore() {
+        if (loading || loadingMore || searching || comic || !hasMore) return
+        val path = if (catPath.isEmpty()) "/lianzai" else catPath
+        val next = catPage + 1
+        loadingMore = true; moreError = null
+        job = scope.launch {
+            try {
+                val url = if (next <= 1) BASE64 + path else BASE64 + path + "/" + next
+                val list = parseList64(fetch64(url)).filter { b -> books.none { it.url == b.url } }
+                if (list.isEmpty()) hasMore = false
+                else { books = books + list; catPage = next }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { moreError = "加载更多失败，点重试" }
+            loadingMore = false
+        }
+    }""",1),
+ ("""        loading = true; error = null; screen = "home"; searching = true; comic = false; tab = 1
+        scope.launch {""",
+  """        loading = true; error = null; screen = "home"; searching = true; comic = false; tab = 1
+        job?.cancel()
+        job = scope.launch {""",1),
+ ("""            } catch (e: Exception) { error = "搜索失败：" + (e.message ?: "网络错误") }""",
+  """            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { error = "搜索失败：" + (e.message ?: "网络错误") }""",1),
+ ("""        loading = true; error = null; screen = "detail"; introOpen = false; descOrder = false
+        scope.launch {""",
+  """        loading = true; error = null; screen = "detail"; introOpen = false; descOrder = false
+        job?.cancel()
+        job = scope.launch {""",1),
+ ("""            catch (e: Exception) { error = "详情加载失败：" + (e.message ?: "网络错误") }""",
+  """            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { error = "详情加载失败：" + (e.message ?: "网络错误") }""",1),
+ ("""        val url = if (append) (nextPage ?: return) else ch.second
+        scope.launch {""",
+  """        val url = if (append) (nextPage ?: return) else ch.second
+        job?.cancel()
+        job = scope.launch {""",1),
+ ("""            } catch (e: Exception) { error = "正文加载失败：" + (e.message ?: "网络错误") }""",
+  """            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { error = "正文加载失败：" + (e.message ?: "网络错误") }""",1),
+ ("""                if (screen != "home") IconButton(onClick = { screen = "home" }) {""",
+  """                if (screen != "home") IconButton(onClick = { job?.cancel(); loading = false; error = null; screen = "home" }) {""",1),
+ ("""                    if (loading) CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                    else if (error != null) Column(modifier = Modifier.align(Alignment.Center)
+                        .padding(ReadingErrorSpacing64), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(error ?: "", color = MaterialTheme.colorScheme.error)
+                        Button(onClick = { screen = "detail" }) { Text("回目录") }
+                    } else LazyColumn""",
+  """                    if (loading) Column(modifier = Modifier.align(Alignment.Center),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator()
+                        Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                        Text("正在加载正文…", color = readerFg)
+                        TextButton(onClick = { job?.cancel(); loading = false; error = null; screen = "detail" }) { Text("回目录") }
+                    }
+                    else if (error != null) Column(modifier = Modifier.align(Alignment.Center)
+                        .padding(ReadingErrorSpacing64), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(error ?: "", color = MaterialTheme.colorScheme.error)
+                        Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                        Row(horizontalArrangement = Arrangement.spacedBy(ReadingContentSpacing64)) {
+                            Button(onClick = { openChapter(chapterIdx, content.isNotBlank()) }) { Text("重试") }
+                            TextButton(onClick = { job?.cancel(); loading = false; error = null; screen = "detail" }) { Text("回目录") }
+                        }
+                    } else LazyColumn""",1),
+ ("""                                IconButton(onClick = { screen = "detail" }) {""",
+  """                                IconButton(onClick = { job?.cancel(); loading = false; error = null; screen = "detail" }) {""",1),
+ ("""                            Button(onClick = { if (d.chapters.isNotEmpty()) openChapter(0, false) },
+                                modifier = Modifier.fillMaxWidth()) { Text("开始阅读") }""",
+  """                            Row(horizontalArrangement = Arrangement.spacedBy(ReadingContentSpacing64)) {
+                                Button(onClick = { if (d.chapters.isNotEmpty()) openChapter(0, false) },
+                                    modifier = Modifier.weight(1f)) { Text("开始阅读") }
+                                OutlinedButton(onClick = { if (d.chapters.isNotEmpty()) openChapter(d.chapters.lastIndex, false) }) { Text("最新章") }
+                            }""",1),
+ ("""                    if (comic) Column(modifier = Modifier.fillMaxSize(),""",
+  """                    if (!comic && !searching) LazyRow(
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = ReadingPageSpacing64, vertical = ReadingCompactSpacing64),
+                        horizontalArrangement = Arrangement.spacedBy(ReadingCompactSpacing64)) {
+                        items(ReadingCats64) { (name, path) ->
+                            Surface(shape = CircleShape,
+                                color = if (catName == name) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.clickable { loadCategory(name, path) }) {
+                                Text(name, modifier = Modifier.padding(
+                                    horizontal = ReadingContentSpacing64, vertical = ReadingCompactSpacing64),
+                                    color = if (catName == name) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    if (comic) Column(modifier = Modifier.fillMaxSize(),""",1),
+ ("""                            Text("热门推荐", style = MaterialTheme.typography.titleMedium,""",
+  """                            Text(if (catName == "推荐") "热门推荐" else catName + "小说", style = MaterialTheme.typography.titleMedium,""",1),
+ ("""                            Text("bqquge.org", color = MaterialTheme.colorScheme.onSurfaceVariant,""",
+  """                            Text(books.size.toString() + "部 · bqquge.org", color = MaterialTheme.colorScheme.onSurfaceVariant,""",1),
+ ("""                                    Text(book.author, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }""",
+  """                                    Text(book.author, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            item(span = { GridItemSpan(3) }) {
+                                if (loadingMore) Text("加载中…",
+                                    modifier = Modifier.padding(ReadingContentSpacing64),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                else if (moreError != null) Button(onClick = { loadMore() },
+                                    modifier = Modifier.fillMaxWidth()) { Text(moreError ?: "重试") }
+                                else if (hasMore) Button(onClick = { loadMore() },
+                                    modifier = Modifier.fillMaxWidth()) { Text("加载更多") }
+                                else Text("没有更多了",
+                                    modifier = Modifier.padding(ReadingContentSpacing64),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }""",1),
+]
+for old7,new7,cnt7 in pairs7:
+    if cur.count(old7)!=cnt7: die7("锚点计数不符(%d!=%d): "%(cur.count(old7),cnt7)+old7[:70])
+    cur=cur.replace(old7,new7)
+for need7 in ("[64v7]","ReadingCats64","callTimeout","loadMore","chapters.addAll(dir)","GridItemSpan"):
+    if need7 not in cur: die7("产物缺失 "+need7)
+if "dir.reversed()" in cur: die7("旧倒序目录残留")
+if len(re.findall(r"\d\.dp",cur))!=3: die7("dp字面量应只剩token定义3处,实际%d"%len(re.findall(r"\d\.dp",cur)))
+if cur.count("{")!=cur.count("}") or cur.count("(")!=cur.count(")"): die7("括号不平衡")
+if any(l.lstrip().startswith("#") for l in cur.splitlines()): die7("Kotlin产物#行")
+for l in cur.splitlines():
+    if not l.lstrip().startswith("//") and "//" in l and ("}" in l.split("//",1)[1] or ")" in l.split("//",1)[1]): die7("注释吞闭合: "+l[:80])
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v7] OK")
+PY64V7
+
+# === 64 v8 修loadMore取消卡死加载中/整页重复误判没有更多 [64v8] ===
+python3 << 'PY64V8'
+import pathlib, re, sys
+def die8(m): print("[64v8] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die8("缺失ReadingHomeActivity,先跑64v1-v7")
+cur=act.read_text(encoding="utf-8")
+if "[64v8]" in cur and "dupMorePages" in cur:
+    print("[64v8] 已应用，跳过"); sys.exit(0)
+if "[64v8]" in cur or "dupMorePages" in cur: die8("部分命中，拒绝写入")
+if "[64v7]" not in cur: die8("前置64v7未应用")
+pairs8=[
+ ("package com.github.avbox.osc.ui.reading // [64v1][64v2][64v3][64v4][64v5][64v6][64v7]",
+  "package com.github.avbox.osc.ui.reading // [64v1][64v2][64v3][64v4][64v5][64v6][64v7][64v8]",1),
+ ("import kotlinx.coroutines.Job",
+  "import kotlinx.coroutines.Job\nimport kotlinx.coroutines.ensureActive",1),
+ ("    var loadingMore by remember { mutableStateOf(false) }",
+  """    var loadingMore by remember { mutableStateOf(false) }
+    var dupMorePages by remember { mutableStateOf(0) }""",1),
+ ("        hasMore = true; loadingMore = false; moreError = null",
+  "        hasMore = true; loadingMore = false; moreError = null; dupMorePages = 0",1),
+ ("""    fun loadMore() {
+        if (loading || loadingMore || searching || comic || !hasMore) return
+        val path = if (catPath.isEmpty()) "/lianzai" else catPath
+        val next = catPage + 1
+        loadingMore = true; moreError = null
+        job = scope.launch {
+            try {
+                val url = if (next <= 1) BASE64 + path else BASE64 + path + "/" + next
+                val list = parseList64(fetch64(url)).filter { b -> books.none { it.url == b.url } }
+                if (list.isEmpty()) hasMore = false
+                else { books = books + list; catPage = next }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { moreError = "加载更多失败，点重试" }
+            loadingMore = false
+        }
+    }""",
+  """    fun loadMore() {
+        if (loading || loadingMore || searching || comic || !hasMore) return
+        val path = if (catPath.isEmpty()) "/lianzai" else catPath
+        val next = catPage + 1
+        loadingMore = true; moreError = null
+        val myJob = scope.launch {
+            try {
+                val url = if (next <= 1) BASE64 + path else BASE64 + path + "/" + next
+                val raw = parseList64(fetch64(url))
+                ensureActive()
+                val list = raw.filter { b -> books.none { it.url == b.url } }
+                if (raw.isEmpty()) hasMore = false
+                else if (list.isEmpty()) {
+                    catPage = next; dupMorePages += 1
+                    if (dupMorePages >= 3) hasMore = false
+                } else { books = books + list; catPage = next; dupMorePages = 0 }
+            } catch (e: CancellationException) {
+                if (job === coroutineContext[Job]) loadingMore = false
+                throw e
+            }
+            catch (e: Exception) { moreError = "加载更多失败，点重试" }
+            if (job === coroutineContext[Job]) loadingMore = false
+        }
+        job = myJob
+    }""",1),
+ ("        job?.cancel()\n        job = scope.launch {",
+  "        job?.cancel(); loadingMore = false\n        job = scope.launch {",4),
+ ("job?.cancel(); loading = false; error = null;",
+  "job?.cancel(); loading = false; loadingMore = false; error = null;",4),
+]
+for old8,new8,cnt8 in pairs8:
+    if cur.count(old8)!=cnt8: die8("锚点计数不符(%d!=%d): "%(cur.count(old8),cnt8)+old8[:70])
+    cur=cur.replace(old8,new8)
+for need8 in ("[64v8]","dupMorePages","ensureActive()","raw.isEmpty()","job === coroutineContext[Job]"):
+    if need8 not in cur: die8("产物缺失 "+need8)
+if "if (list.isEmpty()) hasMore = false" in cur: die8("整页重复误判旧逻辑残留")
+if cur.count("loadingMore = false")<8: die8("取消复位点不足")
+if len(re.findall(r"\d\.dp",cur))!=3: die8("dp字面量应只剩token定义3处,实际%d"%len(re.findall(r"\d\.dp",cur)))
+if cur.count("{")!=cur.count("}") or cur.count("(")!=cur.count(")"): die8("括号不平衡")
+if any(l.lstrip().startswith("#") for l in cur.splitlines()): die8("Kotlin产物#行")
+for l in cur.splitlines():
+    if not l.lstrip().startswith("//") and "//" in l and ("}" in l.split("//",1)[1] or ")" in l.split("//",1)[1]): die8("注释吞闭合: "+l[:80])
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v8] OK")
+PY64V8
