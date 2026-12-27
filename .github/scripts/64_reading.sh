@@ -4300,3 +4300,141 @@ if cur.count("{")!=cur.count("}"): die21("括号不平衡")
 act.write_text(cur,encoding="utf-8",newline="\n")
 print("[64v21] OK")
 PY64V21
+
+# === 64 v22 书更新时间:列表相对时间+详情时间戳,详情/书架/列表显示 [64v22] ===
+python3 << 'PY64V22'
+import pathlib, re, sys
+def die22(m): print("[64v22] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die22("缺失ReadingHomeActivity,先跑64v1-v21")
+cur=act.read_text(encoding="utf-8")
+if "[64v22]" in cur and "ReadingUpdated64" in cur:
+    print("[64v22] 已应用，跳过"); sys.exit(0)
+if "[64v21]" not in cur: die22("前置64v21未应用")
+if "[64v22]" in cur or "ReadingUpdated64" in cur: die22("部分命中，拒绝写入")
+
+def rep(old,new,cnt=1):
+    global cur
+    if cur.count(old)!=cnt: die22("锚点计数不符(%d!=%d): "%(cur.count(old),cnt)+old[:80])
+    cur=cur.replace(old,new)
+
+rep("[64v20][64v21]", "[64v20][64v21][64v22]")
+rep("bqquge.org · v21", "bqquge.org · v22")
+
+# ---- 模型:Book/Detail/Shelf/ShelfCheck 带更新时间(默认空,旧构造点不破) ----
+rep(r'''private data class Book64(val title: String, val author: String, val cover: String, val url: String)
+private data class Detail64(val title: String, val author: String, val cover: String, val intro: String, val chapters: List<Pair<String, String>>)''',
+r'''// [64v22] ReadingUpdated64 书更新时间:列表相对时间(6小时前/昨天/12-25),详情完整时间戳;缺失为空不显假时间
+private data class Book64(val title: String, val author: String, val cover: String, val url: String,
+    val updated: String = "")
+private data class Detail64(val title: String, val author: String, val cover: String, val intro: String,
+    val chapters: List<Pair<String, String>>, val updated: String = "")
+private fun fmtUpdated64(raw: String): String {
+    val s = raw.trim()
+    if (s.isEmpty()) return ""
+    val date = Regex("""\d{4}-\d{2}-\d{2}""").find(s)?.value
+    return "更新 " + (date ?: s)
+}''')
+rep(r'''private data class Shelf64(val url: String, val title: String, val author: String, val cover: String,
+    val total: Int, val lastRead: Long, val added: Long, val checked: Long, val newChapters: Int)''',
+r'''private data class Shelf64(val url: String, val title: String, val author: String, val cover: String,
+    val total: Int, val lastRead: Long, val added: Long, val checked: Long, val newChapters: Int,
+    val updated: String = "")''')
+rep(r'''private data class ShelfCheck64(val url: String, val total: Int, val adult: Boolean, val ok: Boolean)''',
+r'''private data class ShelfCheck64(val url: String, val total: Int, val adult: Boolean, val ok: Boolean,
+    val updated: String = "")''')
+
+# ---- 书架持久化:第10字段更新时间,旧9字段记录兼容读 ----
+rep(r'''    listOf(e.url, cleanField64(e.title), cleanField64(e.author), e.cover, e.total.toString(),
+        e.lastRead.toString(), e.added.toString(), e.checked.toString(),
+        e.newChapters.toString()).joinToString("\u0001")''',
+r'''    listOf(e.url, cleanField64(e.title), cleanField64(e.author), e.cover, e.total.toString(),
+        e.lastRead.toString(), e.added.toString(), e.checked.toString(),
+        e.newChapters.toString(), cleanField64(e.updated)).joinToString("\u0001")''')
+rep(r'''            if (f.size != 9 || f[0].isEmpty()) null
+            else Shelf64(f[0], f[1], f[2], f[3], f[4].toIntOrNull() ?: 0,
+                f[5].toLongOrNull() ?: 0L, f[6].toLongOrNull() ?: 0L,
+                f[7].toLongOrNull() ?: 0L, f[8].toIntOrNull() ?: 0)''',
+r'''            if ((f.size != 9 && f.size != 10) || f[0].isEmpty()) null
+            else Shelf64(f[0], f[1], f[2], f[3], f[4].toIntOrNull() ?: 0,
+                f[5].toLongOrNull() ?: 0L, f[6].toLongOrNull() ?: 0L,
+                f[7].toLongOrNull() ?: 0L, f[8].toIntOrNull() ?: 0,
+                if (f.size == 10) f[9] else "")''')
+
+# ---- 解析:列表取最新章节行相对时间,详情取更新时间戳 ----
+rep(r'''        val coverImg = item.selectFirst("img")
+        val cover = abs64(coverImg?.attr("data-src")?.ifBlank { coverImg.attr("src") } ?: "")
+        Book64(title, author, cover, abs64(a.attr("href")))''',
+r'''        val coverImg = item.selectFirst("img")
+        val cover = abs64(coverImg?.attr("data-src")?.ifBlank { coverImg.attr("src") } ?: "")
+        val updated = item.selectFirst(".itemtxt ul li i")?.text()?.trim() ?: ""
+        Book64(title, author, cover, abs64(a.attr("href")), updated)''')
+rep(r'''    val intro = doc.select(".des p").joinToString("\n") { it.text().trim() }''',
+r'''    val intro = doc.select(".des p").joinToString("\n") { it.text().trim() }
+    val updated = doc.select(".booktxt p").firstOrNull { it.text().trim().startsWith("更新") }
+        ?.text()?.substringAfter("更新")?.trim()?.trimStart(':', '：', ' ')?.trim() ?: ""''')
+rep(r'''    return Detail64(title, author, cover, intro, chapters)''',
+r'''    return Detail64(title, author, cover, intro, chapters, updated)''')
+
+# ---- 书架写入/刷新更新时间 ----
+rep(r'''            saveShelf64(shelf64 + Shelf64(currentBookUrl, d.title, d.author, d.cover,
+                d.chapters.size, prefs.getLong("time:" + currentBookUrl, 0L), now, now, 0))''',
+r'''            saveShelf64(shelf64 + Shelf64(currentBookUrl, d.title, d.author, d.cover,
+                d.chapters.size, prefs.getLong("time:" + currentBookUrl, 0L), now, now, 0,
+                d.updated))''')
+rep(r'''                if (it.url == currentBookUrl) it.copy(lastRead = now, total = d.chapters.size)''',
+r'''                if (it.url == currentBookUrl) it.copy(lastRead = now, total = d.chapters.size,
+                    updated = d.updated.ifBlank { it.updated })''')
+rep(r'''                                if (adultDetail64(d)) ShelfCheck64(entry.url, 0, true, true)
+                                else ShelfCheck64(entry.url, d.chapters.size, false, true)''',
+r'''                                if (adultDetail64(d)) ShelfCheck64(entry.url, 0, true, true)
+                                else ShelfCheck64(entry.url, d.chapters.size, false, true,
+                                    d.updated)''')
+rep(r'''                            entry.copy(total = r.total, checked = doneAt, newChapters = fresh)''',
+r'''                            entry.copy(total = r.total, checked = doneAt, newChapters = fresh,
+                                updated = r.updated.ifBlank { entry.updated })''')
+
+# ---- 显示:详情作者下/书架副行/搜索行/发现卡,无字段不占位 ----
+rep(r'''                                    Text(d.author, color = MaterialTheme.colorScheme.onSurfaceVariant)''',
+r'''                                    Text(d.author, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (d.updated.isNotBlank()) Text(fmtUpdated64(d.updated),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall)''')
+rep(r'''                                    Text((if (readIdx >= 0) "读到第" + (readIdx + 1) + "章"
+                                        else "未开始") + " · 共" + entry.total + "章 · " +
+                                        fmtTime64(entry.lastRead),''',
+r'''                                    Text((if (readIdx >= 0) "读到第" + (readIdx + 1) + "章"
+                                        else "未开始") + " · 共" + entry.total + "章 · " +
+                                        fmtTime64(entry.lastRead) +
+                                        if (entry.updated.isNotBlank())
+                                            " · " + fmtUpdated64(entry.updated) else "",''')
+rep(r'''                                    Text(book.author, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall)''',
+r'''                                    Text(book.author, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall)
+                                    if (book.updated.isNotBlank()) Text(fmtUpdated64(book.updated),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall)''')
+rep(r'''                                    Text(book.author, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall)''',
+r'''                                    Text(book.author, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall)
+                                    if (book.updated.isNotBlank()) Text(fmtUpdated64(book.updated),
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall)''')
+
+# 断言
+for need22 in ("[64v22]","ReadingUpdated64","fmtUpdated64","bqquge.org · v22"):
+    if need22 not in cur: die22("终态缺失:"+need22)
+if cur.count("fmtUpdated64(")!=5: die22("fmtUpdated64定义+四处显示计数不符")
+if cur.count("contentAlignment")>2: die22("contentAlignment只许Box内2处")
+if re.search(r"(?m)^\s*#", cur): die22("Kotlin产物出现#行")
+dp_literals = re.findall(r"\b\d+(?:\.\d+)?\.dp\b", cur)
+if len(dp_literals)>3: die22("dp字面量超token定义:"+str(dp_literals))
+if cur.count("{")!=cur.count("}"): die22("括号不平衡")
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v22] OK")
+PY64V22
