@@ -2062,3 +2062,40 @@ for l in cur.splitlines():
 act.write_text(cur,encoding="utf-8",newline="\n")
 print("[64v14] OK")
 PY64V14
+
+# === 64 v15 修takeLast编译红 [64v15] ===
+python3 << 'PY64V15'
+import pathlib, re, sys
+def die15(m): print("[64v15] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die15("缺失ReadingHomeActivity,先跑64v1-v14")
+cur=act.read_text(encoding="utf-8")
+if "[64v15]" in cur and "ReadingCacheTrim64" in cur:
+    print("[64v15] 已应用，跳过"); sys.exit(0)
+if "[64v15]" in cur or "ReadingCacheTrim64" in cur: die15("部分命中，拒绝写入")
+if "[64v14]" not in cur: die15("前置64v14未应用")
+pairs15=[
+ ("package com.github.avbox.osc.ui.reading // [64v1][64v2][64v3][64v4][64v5][64v6][64v7][64v8][64v9][64v10][64v11][64v12][64v13][64v14]",
+  "package com.github.avbox.osc.ui.reading // [64v1][64v2][64v3][64v4][64v5][64v6][64v7][64v8][64v9][64v10][64v11][64v12][64v13][64v14][64v15]",1),
+ ("""                    else chapterCache64 = (chapterCache64 + (idx to full)).entries.takeLast(8)""",
+  """                    else chapterCache64 = (chapterCache64 + (idx to full)).entries.toList().takeLast(8) // [64v15] ReadingCacheTrim64 Map.entries是Set无takeLast,先toList再取末8章""",1),
+ ("""                            .entries.takeLast(8).associate { it.key to it.value }""",
+  """                            .entries.toList().takeLast(8).associate { it.key to it.value }""",1),
+ ("""                            Text(books.size.toString() + "部 · bqquge.org · v14", color = MaterialTheme.colorScheme.onSurfaceVariant,""",
+  """                            Text(books.size.toString() + "部 · bqquge.org · v15", color = MaterialTheme.colorScheme.onSurfaceVariant,""",1),
+]
+for old15,new15,cnt15 in pairs15:
+    if cur.count(old15)!=cnt15: die15("锚点计数不符(%d!=%d): "%(cur.count(old15),cnt15)+old15[:70])
+    cur=cur.replace(old15,new15)
+for need15 in ("[64v15]","ReadingCacheTrim64","bqquge.org · v15"):
+    if need15 not in cur: die15("产物缺失 "+need15)
+if cur.count(".entries.toList().takeLast(8)")!=2: die15("toList().takeLast(8)应2处,实际%d"%cur.count(".entries.toList().takeLast(8)"))
+if ".entries.takeLast" in cur: die15("entries.takeLast残留,Set无此方法必编译红")
+if len(re.findall(r"\d\.dp",cur))!=3: die15("dp字面量应只剩token定义3处,实际%d"%len(re.findall(r"\d\.dp",cur)))
+if cur.count("{")!=cur.count("}") or cur.count("(")!=cur.count(")"): die15("括号不平衡")
+if any(l.lstrip().startswith("#") for l in cur.splitlines()): die15("Kotlin产物#行")
+for l in cur.splitlines():
+    if not l.lstrip().startswith("//") and "//" in l and ("}" in l.split("//",1)[1] or ")" in l.split("//",1)[1]): die15("注释吞闭合: "+l[:80])
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v15] OK")
+PY64V15
