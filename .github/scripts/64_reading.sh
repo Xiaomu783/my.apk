@@ -2854,3 +2854,111 @@ act.write_text(cur,encoding="utf-8",newline="\n")
 man.write_text(manifest,encoding="utf-8",newline="\n")
 print("[64v17] OK")
 PY64V17
+
+# === 64 v18 编译红修复:paras作用域+Surface误带contentAlignment [64v18] ===
+python3 << 'PY64V18'
+import pathlib, re, sys
+def die18(m): print("[64v18] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die18("缺失ReadingHomeActivity,先跑64v1-v17")
+cur=act.read_text(encoding="utf-8")
+if "[64v18]" in cur and "ReadingCompileFix64" in cur:
+    print("[64v18] 已应用，跳过"); sys.exit(0)
+if "[64v17]" not in cur: die18("前置64v17未应用")
+if "[64v18]" in cur or "ReadingCompileFix64" in cur: die18("部分命中，拒绝写入")
+
+def rep(old,new,cnt=1):
+    global cur
+    if cur.count(old)!=cnt: die18("锚点计数不符(%d!=%d): "%(cur.count(old),cnt)+old[:80])
+    cur=cur.replace(old,new)
+
+rep("package com.github.avbox.osc.ui.reading // [64v1][64v2][64v3][64v4][64v5][64v6][64v7][64v8][64v9][64v10][64v11][64v12][64v13][64v14][64v15][64v16][64v17]",
+    "package com.github.avbox.osc.ui.reading // [64v1][64v2][64v3][64v4][64v5][64v6][64v7][64v8][64v9][64v10][64v11][64v12][64v13][64v14][64v15][64v16][64v17][64v18]")
+
+# paras定义在使用它的续读LaunchedEffect之前:原定义在688行,effect在655行先用,本地val未声明即引用
+rep(r'''    LaunchedEffect(tocOn) {''',
+    r'''    // [64v18] ReadingCompileFix64 paras定义提前到使用它的effect之前,原688行定义删除防重复
+    val paras = remember(content) { content.split("\n\n").filter { it.isNotBlank() } }
+    LaunchedEffect(tocOn) {''')
+rep(r'''    val lineHeight = when (lineIdx) { 0 -> 1.5f; 2 -> 2.0f; else -> 1.75f }
+    val paras = remember(content) { content.split("\n\n").filter { it.isNotBlank() } }
+''',
+    r'''    val lineHeight = when (lineIdx) { 0 -> 1.5f; 2 -> 2.0f; else -> 1.75f }
+''')
+
+# Surface没有contentAlignment参数(那是Box的):去参数,内包Box居中,视觉不变
+rep(r'''                                Surface(shape = CircleShape,
+                                    color = if (comic == isComic) MaterialTheme.colorScheme.primaryContainer
+                                        else Color.Transparent,
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.height(ReadingTouchMin64)
+                                        .clickable { comic = isComic }) {
+                                    Text(label, modifier = Modifier.padding(
+                                        horizontal = ReadingErrorSpacing64),
+                                        color = if (comic == isComic) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                                }''',
+    r'''                                Surface(shape = CircleShape,
+                                    color = if (comic == isComic) MaterialTheme.colorScheme.primaryContainer
+                                        else Color.Transparent,
+                                    modifier = Modifier.height(ReadingTouchMin64)
+                                        .clickable { comic = isComic }) {
+                                    Box(modifier = Modifier.fillMaxHeight(),
+                                        contentAlignment = Alignment.Center) {
+                                        Text(label, modifier = Modifier.padding(
+                                            horizontal = ReadingErrorSpacing64),
+                                            color = if (comic == isComic) MaterialTheme.colorScheme.onPrimaryContainer
+                                                else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }''')
+rep(r'''                            Surface(shape = CircleShape,
+                                color = if (catName == name) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.height(ReadingTouchMin64)
+                                    .clickable { loadCategory(name, path) }) {
+                                Text(name, maxLines = 1, softWrap = false,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    modifier = Modifier.padding(
+                                    horizontal = ReadingContentSpacing64),
+                                    color = if (catName == name) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurfaceVariant)
+                            }''',
+    r'''                            Surface(shape = CircleShape,
+                                color = if (catName == name) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.height(ReadingTouchMin64)
+                                    .clickable { loadCategory(name, path) }) {
+                                Box(modifier = Modifier.fillMaxHeight(),
+                                    contentAlignment = Alignment.Center) {
+                                    Text(name, maxLines = 1, softWrap = false,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        modifier = Modifier.padding(
+                                        horizontal = ReadingContentSpacing64),
+                                        color = if (catName == name) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }''')
+
+rep(r'''Text(books.size.toString() + "部 · bqquge.org · v17"''',
+    r'''Text(books.size.toString() + "部 · bqquge.org · v18"''')
+
+for need18 in ("[64v18]","ReadingCompileFix64","bqquge.org · v18"):
+    if need18 not in cur: die18("产物缺失 "+need18)
+if cur.count("val paras = remember(content)")!=1: die18("paras定义应只有一处")
+if cur.index("val paras = remember(content)") > cur.index("paras.size + 1"): die18("paras定义仍在使用之后")
+if cur.count("contentAlignment")!=2: die18("contentAlignment应只剩Box内2处,实际%d"%cur.count("contentAlignment"))
+if cur.count("contentAlignment = Alignment.Center")!=2: die18("Box居中应2处")
+# Surface参数全扫:contentAlignment不许出现在Surface参数区
+for m in re.finditer(r"Surface\s*\(", cur):
+    seg=cur[m.start():m.start()+600]
+    head=seg.split(") {",1)[0]
+    if "contentAlignment" in head: die18("Surface仍带contentAlignment: "+head[:80])
+if len(re.findall(r"\d\.dp",cur))!=3: die18("dp字面量应只剩token定义3处")
+if cur.count("{")!=cur.count("}") or cur.count("(")!=cur.count(")"): die18("括号不平衡")
+if any(l.lstrip().startswith("#") for l in cur.splitlines()): die18("Kotlin产物#行")
+for l in cur.splitlines():
+    if not l.lstrip().startswith("//") and "//" in l and ("}" in l.split("//",1)[1] or ")" in l.split("//",1)[1]): die18("注释吞闭合: "+l[:80])
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v18] OK")
+PY64V18
