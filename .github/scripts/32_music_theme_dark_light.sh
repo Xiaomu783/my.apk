@@ -1128,21 +1128,28 @@ echo "=== 32 v25 完成 ==="
 echo "=== 32 v26: 原版覆盖 MainActivity ==="
 
 MPATH="app/src/main/java/com/github/avbox/osc/ui/MainActivity.kt"
-URL="https://raw.githubusercontent.com/Xiaomu783/AVBox/a6da734ed2b14e9eb290e90bd5d7bddf29f23c58/app/src/main/java/com/github/avbox/osc/ui/MainActivity.kt"
-
-if curl -sL "$URL" -o /tmp/MainActivity_avbox.kt; then
-    ORIG_SIZE=$(wc -c < /tmp/MainActivity_avbox.kt)
-    # 验证下载的是 Kotlin 文件（包含 package）
-    if grep -q "^package " /tmp/MainActivity_avbox.kt; then
-        cp /tmp/MainActivity_avbox.kt "$MPATH"
-        echo "已用 AVBox 原版覆盖 ($ORIG_SIZE 字符)"
-        echo "MARK: [32v26] done"
-    else
-        echo "错误: 下载的内容不是有效的 Kotlin 文件"
-        exit 1
-    fi
-else
-    echo "错误: 下载失败"
+# [32v173] 下载重试+镜像兜底:raw 抖动(2026-12-27 CI 两连红)时换 jsDelivr/statically,内容同 SHA 逐字节一致
+DL_OK=0
+for URL in \
+  "https://raw.githubusercontent.com/Xiaomu783/AVBox/a6da734ed2b14e9eb290e90bd5d7bddf29f23c58/app/src/main/java/com/github/avbox/osc/ui/MainActivity.kt" \
+  "https://cdn.jsdelivr.net/gh/Xiaomu783/AVBox@a6da734ed2b14e9eb290e90bd5d7bddf29f23c58/app/src/main/java/com/github/avbox/osc/ui/MainActivity.kt" \
+  "https://cdn.statically.io/gh/Xiaomu783/AVBox/a6da734ed2b14e9eb290e90bd5d7bddf29f23c58/app/src/main/java/com/github/avbox/osc/ui/MainActivity.kt"; do
+    for TRY in 1 2 3; do
+        HTTP_CODE=$(curl -sL --connect-timeout 10 --max-time 20 -w "%{http_code}" "$URL" -o /tmp/MainActivity_avbox.kt || echo "000")
+        ORIG_SIZE=$(wc -c < /tmp/MainActivity_avbox.kt 2>/dev/null || echo 0)
+        if [ "$HTTP_CODE" = "200" ] && grep -q "^package " /tmp/MainActivity_avbox.kt; then
+            cp /tmp/MainActivity_avbox.kt "$MPATH"
+            echo "已用 AVBox 原版覆盖 ($ORIG_SIZE 字符, $URL, 第 $TRY 次)"
+            echo "MARK: [32v26] done"
+            DL_OK=1
+            break 2
+        fi
+        echo "下载未过验证: HTTP=$HTTP_CODE 大小=$ORIG_SIZE 首行=$(head -c 80 /tmp/MainActivity_avbox.kt 2>/dev/null) ($URL 第 $TRY 次)"
+        sleep 3
+    done
+done
+if [ "$DL_OK" != "1" ]; then
+    echo "错误: 三源各重试 3 次仍下载不到有效的 Kotlin 文件"
     exit 1
 fi
 
