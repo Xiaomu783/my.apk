@@ -3872,3 +3872,431 @@ if len(dp_literals)>3: die20("dp字面量超token定义:"+str(dp_literals))
 act.write_text(cur,encoding="utf-8",newline="\n")
 print("[64v20] OK")
 PY64V20
+
+# === 64 v21 自检修复:pending残留/append拦截态/详情收窄/词表分级 [64v21] ===
+python3 << 'PY64V21'
+import pathlib, re, sys
+def die21(m): print("[64v21] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die21("缺失ReadingHomeActivity,先跑64v1-v20")
+cur=act.read_text(encoding="utf-8")
+if "[64v21]" in cur and "ReadingAuditFix21" in cur:
+    print("[64v21] 已应用，跳过"); sys.exit(0)
+if "[64v20]" not in cur: die21("前置64v20未应用")
+if "[64v21]" in cur or "ReadingAuditFix21" in cur: die21("部分命中，拒绝写入")
+
+def rep(old,new,cnt=1):
+    global cur
+    if cur.count(old)!=cnt: die21("锚点计数不符(%d!=%d): "%(cur.count(old),cnt)+old[:80])
+    cur=cur.replace(old,new)
+
+rep("[64v19][64v20]", "[64v19][64v20][64v21]")
+rep("bqquge.org · v20", "bqquge.org · v21")
+
+# ---- 词表:归一化(大小写/空格)+繁体同义词+语境词降弱词 ----
+rep(r'''private val AdultStrong64 = listOf(''',
+r'''// [64v21] ReadingAuditFix21 匹配归一化:小写+去空格,高h/18 禁等变体同拦
+private fun normAdult64(text: String): String =
+    text.lowercase().replace(Regex("[\\s　]+"), "")
+private val AdultStrong64 = listOf(''')
+rep(r'''    "黄文", "肉文", "高H", "限H", "18禁", "成人小说", "性爱", "做爱", "性交", "口交",
+    "肛交", "自慰", "手淫", "乱伦", "强奸", "轮奸", "迷奸", "春药", "催情", "裸聊",
+    "援交", "嫖娼", "卖淫", "AV女优", "荡妇", "骚货", "精液", "阴茎", "阴道", "龟头",
+    "阴蒂", "调教", "艳情小说", "欲女", "母子乱", "父女乱", "兄妹乱", "姐弟乱")''',
+r'''    "黄文", "肉文", "高H", "限H", "18禁", "成人小说", "性爱", "做爱", "性交", "口交",
+    "肛交", "自慰", "手淫", "乱伦", "轮奸", "迷奸", "春药", "催情", "裸聊",
+    "援交", "嫖娼", "卖淫", "AV女优", "荡妇", "骚货", "精液", "阴茎", "阴道", "龟头",
+    "阴蒂", "艳情小说", "母子乱", "父女乱", "兄妹乱", "姐弟乱",
+    "淫亂", "亂倫", "輪姦", "迷姦", "春藥", "賣淫", "蕩婦", "騷貨", "陰莖", "陰道",
+    "龜頭", "陰蒂", "艷情小說", "成人小說", "性愛", "做愛", "母子亂", "父女亂",
+    "兄妹亂", "姐弟亂", "床戏", "床戲", "成人片", "黄片", "黃片", "里番", "工口", "H漫")''')
+rep(r'''    "后宫", "双修", "合欢", "采补", "房中", "春宫", "风月", "香艳", "乳房", "下体")''',
+r'''    "后宫", "双修", "合欢", "采补", "房中", "春宫", "风月", "香艳", "乳房", "下体",
+    "调教", "欲女", "强奸", "調教", "慾女", "強姦", "透视", "透視", "情欲", "情慾",
+    "肉欲", "肉慾", "艳遇", "艷遇", "偷情")''')
+rep(r'''private fun adultStrongHit64(text: String): Boolean = AdultStrong64.any { text.contains(it) }
+private fun adultWeakCount64(text: String): Int = AdultWeak64.count { text.contains(it) }''',
+r'''private val AdultStrongNorm64 = AdultStrong64.map { normAdult64(it) }
+private val AdultWeakNorm64 = AdultWeak64.map { normAdult64(it) }
+private val AdultExplicitNorm64 = AdultExplicit64.map { normAdult64(it) }
+private fun adultStrongHit64(text: String): Boolean {
+    val n = normAdult64(text); return AdultStrongNorm64.any { n.contains(it) }
+}
+private fun adultWeakCount64(text: String): Int {
+    val n = normAdult64(text); return AdultWeakNorm64.count { n.contains(it) }
+}''')
+# 详情收窄:只看书名/作者/简介组合,章名只拦该章,不整书拦
+rep(r'''private fun adultDetail64(d: Detail64): Boolean =
+    adultBook64(d.title, d.author) || adultStrongHit64(d.intro) ||
+        adultWeakCount64(d.intro) >= 6 || d.chapters.any { adultChapter64(it.first) }
+private fun adultContent64(text: String): Boolean =
+    AdultExplicit64.count { text.contains(it) } >= 2 ||
+        AdultStrong64.count { text.contains(it) } >= 4''',
+r'''private fun adultDetail64(d: Detail64): Boolean =
+    adultBook64(d.title, d.author) || adultWeakCount64(d.intro) >= 6 ||
+        (adultStrongHit64(d.intro) && adultWeakCount64(d.intro) >= 3)
+private fun adultContent64(text: String): Boolean {
+    val n = normAdult64(text)
+    return AdultExplicitNorm64.count { n.contains(it) } >= 2 ||
+        AdultStrongNorm64.count { n.contains(it) } >= 4
+}''')
+
+# ---- 解码去重防撞key;历史不因章名静默删(行内掩码显示) ----
+rep(r'''        }.filterNot { adultBook64(it.title, it.author) }
+            .sortedWith(compareByDescending<Shelf64> { it.lastRead }.thenByDescending { it.added })''',
+r'''        }.filterNot { adultBook64(it.title, it.author) }.distinctBy { it.url }
+            .sortedWith(compareByDescending<Shelf64> { it.lastRead }.thenByDescending { it.added })''')
+rep(r'''        }.filterNot { adultBook64(it.title, it.author) || adultChapter64(it.chapterTitle) }
+            .sortedByDescending { it.time }.take(100)''',
+r'''        }.filterNot { adultBook64(it.title, it.author) }
+            .sortedByDescending { it.time }.distinctBy { it.url }.take(100)''')
+
+# ---- 状态:pending带书URL+append拦截态 ----
+rep(r'''    var pendingChapter64 by remember { mutableStateOf(-1) } // [64v20] 历史点进直接续读''',
+r'''    var pendingChapter64 by remember { mutableStateOf(-1) } // [64v20] 历史点进直接续读
+    var pendingUrl64 by remember { mutableStateOf("") } // [64v21] pending带书URL校验,防残留跳别书
+    var readerBlocked64 by remember { mutableStateOf<String?>(null) } // [64v21] append拦截可见提示态
+    var readerBlockedIdx64 by remember { mutableStateOf(-1) } // [64v21] 已拦章防自动续章反复触发''')
+
+# ---- 进度清理:书架保护集不计入50上限 ----
+rep(r'''        if (urls.size <= 50) return
+        val sorted = urls.sortedByDescending {
+            if (it == keepUrl || shelf64.any { s -> s.url == it }) Long.MAX_VALUE
+            else prefs.getLong("time:" + it, 0L)
+        }
+        val ed = prefs.edit()
+        sorted.drop(50).forEach {''',
+r'''        val protected64 = shelf64.map { it.url }.toSet() + keepUrl
+        val others = urls.filterNot { it in protected64 }
+            .sortedByDescending { prefs.getLong("time:" + it, 0L) }
+        if (others.size <= 50) return
+        val ed = prefs.edit()
+        others.drop(50).forEach {''')
+
+# ---- 更新检查标志finally复位 ----
+rep(r'''            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { }
+            shelfChecking64 = false''',
+r'''            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { }
+            finally { shelfChecking64 = false }''')
+
+# ---- pending清理:切分类/搜索/返回 ----
+rep(r'''    fun loadCategory(name: String, path: String) {
+        catName = name;''',
+r'''    fun loadCategory(name: String, path: String) {
+        pendingChapter64 = -1; pendingUrl64 = ""
+        catName = name;''')
+rep(r'''        if (adultQuery64(query.trim())) {
+            books = emptyList(); loading = false; screen = "home"; searching = true''',
+r'''        if (adultQuery64(query.trim())) {
+            job?.cancel(); loadingMore = false
+            pendingChapter64 = -1; pendingUrl64 = ""
+            books = emptyList(); loading = false; screen = "home"; searching = true''')
+rep(r'''        loading = true; error = null; screen = "home"; searching = true; comic = false; tab = 1
+        job?.cancel(); loadingMore = false''',
+r'''        pendingChapter64 = -1; pendingUrl64 = ""
+        loading = true; error = null; screen = "home"; searching = true; comic = false; tab = 1
+        job?.cancel(); loadingMore = false''')
+
+# ---- openBook:入口清pending,拦截取消旧Job且只移书架不删历史,失败清pending ----
+rep(r'''    fun openBook(book: Book64) {
+        currentBookUrl = book.url; currentBook64 = book; detailFromSearch64 = searching''',
+r'''    fun openBook(book: Book64) {
+        pendingChapter64 = -1; pendingUrl64 = ""
+        currentBookUrl = book.url; currentBook64 = book; detailFromSearch64 = searching''')
+rep(r'''        if (adultBook64(book.title, book.author)) {
+            detail = null; loading = false; error = null; blocked64 = true
+            pendingChapter64 = -1; screen = "detail"
+            return
+        }''',
+r'''        if (adultBook64(book.title, book.author)) {
+            job?.cancel(); loadingMore = false
+            saveShelf64(shelf64.filterNot { it.url == book.url })
+            detail = null; loading = false; error = null; blocked64 = true
+            screen = "detail"
+            return
+        }''')
+rep(r'''                if (adultDetail64(d)) {
+                    detail = null; blocked64 = true; pendingChapter64 = -1
+                    saveShelf64(shelf64.filterNot { it.url == book.url })
+                    saveHistory64(history64.filterNot { it.url == book.url })
+                } else detail = d''',
+r'''                if (adultDetail64(d)) {
+                    detail = null; blocked64 = true
+                    saveShelf64(shelf64.filterNot { it.url == book.url })
+                } else detail = d''')
+rep(r'''            catch (e: Exception) { error = "详情加载失败：" + (e.message ?: "网络错误") }''',
+r'''            catch (e: Exception) {
+                pendingChapter64 = -1; pendingUrl64 = ""
+                error = "详情加载失败：" + (e.message ?: "网络错误")
+            }''')
+
+# ---- 预载查成人:章名先拦,内容命中不入缓存 ----
+rep(r'''        val nCh = d.chapters.getOrNull(nIdx) ?: return
+        if (chapterCache64[nIdx] != null) return''',
+r'''        val nCh = d.chapters.getOrNull(nIdx) ?: return
+        if (adultChapter64(nCh.first)) return
+        if (chapterCache64[nIdx] != null) return''')
+rep(r'''                val (t, nx) = parseContent64(fetch64(u))
+                currentCoroutineContext().ensureActive()''',
+r'''                val (t, nx) = parseContent64(fetch64(u))
+                currentCoroutineContext().ensureActive()
+                if (adultContent64(t)) return''')
+
+# ---- openChapter:append/手动下一章拦截统一态,不推进不清已读 ----
+rep(r'''    fun openChapter(idx: Int, append: Boolean) {
+        val d = detail ?: return
+        val ch = d.chapters.getOrNull(idx) ?: return
+        if (adultChapter64(ch.first)) {
+            chapterIdx = idx; chapterTitle = ch.first; content = ""; chapterText64 = ""
+            loading = false; error = "内容已被拦截"; screen = "reader"
+            tocOn = false; setOn = false; barsOn = true
+            return
+        }
+        if (append && appending64) return // [64v17] 续章单飞防重入''',
+r'''    fun openChapter(idx: Int, append: Boolean) {
+        val d = detail ?: return
+        val ch = d.chapters.getOrNull(idx) ?: return
+        if (append && appending64) return // [64v17] 续章单飞防重入
+        val prevContent64 = content; val prevChapterIdx64 = chapterIdx
+        val prevTitle64 = chapterTitle; val prevStarts64 = chapterStarts64
+        val prevBase64 = appendBaseParas64; val prevText64 = chapterText64
+        if (adultChapter64(ch.first)) {
+            job?.cancel(); loading = false; loadingMore = false; appending64 = false
+            tocOn = false; setOn = false; screen = "reader"; barsOn = true
+            readerBlockedIdx64 = idx; readerScrolled64 = false
+            if (prevContent64.isNotBlank()) {
+                readerBlocked64 = "下一章内容已被拦截，已停在本章"; error = null
+            } else {
+                chapterIdx = idx; chapterTitle = ch.first; content = ""; chapterText64 = ""
+                error = "内容已被拦截"; readerBlocked64 = null
+            }
+            return
+        }
+        readerBlocked64 = null; readerBlockedIdx64 = -1''')
+rep(r'''                if (cached != null && adultContent64(cached)) {
+                    chapterCache64 = chapterCache64 - idx
+                    content = ""; chapterText64 = ""; error = "内容已被拦截"
+                } else if (cached != null) {''',
+r'''                if (cached != null && adultContent64(cached)) {
+                    chapterCache64 = chapterCache64 - idx
+                    if (prevContent64.isNotBlank()) {
+                        content = prevContent64; chapterIdx = prevChapterIdx64
+                        chapterTitle = prevTitle64; chapterStarts64 = prevStarts64
+                        appendBaseParas64 = prevBase64; chapterText64 = prevText64
+                        readerBlocked64 = "下一章内容已被拦截，已停在本章"
+                        readerBlockedIdx64 = idx; readerScrolled64 = false
+                        error = null; nextPage = null; readerTruncated64 = false
+                    } else { content = ""; chapterText64 = ""; error = "内容已被拦截" }
+                } else if (cached != null) {''')
+rep(r'''                if (error == null && content.isNotBlank()) recordHistory64(idx, ch.first)''',
+r'''                if (error == null && readerBlocked64 == null && content.isNotBlank())
+                    recordHistory64(idx, ch.first)''')
+rep(r'''                if (!append && currentBookUrl.isNotEmpty() && error == null) {''',
+r'''                if (!append && currentBookUrl.isNotEmpty() && error == null &&
+                    readerBlocked64 == null) {''')
+rep(r'''                if (error == null) preloadNext64(idx)''',
+r'''                if (error == null && readerBlocked64 == null) preloadNext64(idx)''')
+rep(r'''                if (e.message == "内容已被拦截") {
+                    content = ""; chapterText64 = ""; error = "内容已被拦截"
+                }''',
+r'''                if (e.message == "内容已被拦截") {
+                    if (prevContent64.isNotBlank()) {
+                        content = prevContent64; chapterIdx = prevChapterIdx64
+                        chapterTitle = prevTitle64; chapterStarts64 = prevStarts64
+                        appendBaseParas64 = prevBase64; chapterText64 = prevText64
+                        readerBlocked64 = "下一章内容已被拦截，已停在本章"
+                        readerBlockedIdx64 = idx; readerScrolled64 = false
+                        error = null; nextPage = null; readerTruncated64 = false
+                    } else { content = ""; chapterText64 = ""; error = "内容已被拦截" }
+                }''')
+
+# ---- 尾部重试:visited跨批真防环+每页查成人不入缓存 ----
+rep(r'''            try {
+                var url: String? = start
+                val visited = HashSet<String>()
+                while (url != null && visited.add(url)) {
+                    val (text, next) = parseContent64(fetch64(url))
+                    ensureActive()
+                    if (text.isNotBlank()) {
+                        content = content + "\n\n" + text
+                        chapterText64 = if (chapterText64.isEmpty()) text
+                            else chapterText64 + "\n\n" + text
+                    }
+                    nextPage = next; url = next
+                    if (visited.size >= 30) break
+                }
+                readerVisited64 = visited
+                if (url != null) readerTruncated64 = true
+                loading = false
+                // [64v17] 尾部补齐成功入缓存并预载下一章;仍截断不入缓存
+                if (url == null && chapterText64.isNotBlank() && chapterIdx >= 0) {
+                    chapterCache64 = cachePut64(chapterCache64, chapterIdx, chapterText64, chapterIdx)
+                    preloadNext64(chapterIdx)
+                }
+            } catch (e: CancellationException) { throw e }''',
+r'''            try {
+                var url: String? = start
+                val visited = HashSet(readerVisited64)
+                var blockedTail64 = false
+                while (url != null && url !in visited && visited.size < 30) {
+                    visited.add(url)
+                    val (text, next) = parseContent64(fetch64(url))
+                    ensureActive()
+                    if (adultContent64(text)) { blockedTail64 = true; break }
+                    if (text.isNotBlank()) {
+                        content = content + "\n\n" + text
+                        chapterText64 = if (chapterText64.isEmpty()) text
+                            else chapterText64 + "\n\n" + text
+                    }
+                    nextPage = next; url = next
+                }
+                readerVisited64 = visited
+                loading = false
+                when {
+                    blockedTail64 -> {
+                        readerBlocked64 = "本章后续内容已被拦截"
+                        readerBlockedIdx64 = chapterIdx; readerScrolled64 = false
+                        readerTruncated64 = false; nextPage = url
+                    }
+                    url != null && url in visited -> {
+                        readerTailError = "分页链异常，已停止加载后续"
+                        readerTruncated64 = false; nextPage = null
+                    }
+                    url != null -> readerTruncated64 = true
+                    chapterText64.isNotBlank() && chapterIdx >= 0 -> {
+                        chapterCache64 = cachePut64(chapterCache64, chapterIdx,
+                            chapterText64, chapterIdx)
+                        preloadNext64(chapterIdx)
+                    }
+                }
+            } catch (e: CancellationException) { throw e }''')
+
+# ---- pending effect带URL校验 ----
+rep(r'''    LaunchedEffect(detail, pendingChapter64, screen) {
+        val d = detail
+        if (d != null && pendingChapter64 >= 0 && screen == "detail" && !loading) {
+            val target = pendingChapter64.coerceIn(0, (d.chapters.size - 1).coerceAtLeast(0))
+            pendingChapter64 = -1
+            if (d.chapters.isNotEmpty()) openChapter(target, false)
+        }
+    }''',
+r'''    LaunchedEffect(detail, pendingChapter64, pendingUrl64, currentBookUrl, screen) {
+        val d = detail
+        if (d != null && pendingChapter64 >= 0 && pendingUrl64 == currentBookUrl &&
+            screen == "detail" && !loading) {
+            val target = pendingChapter64.coerceIn(0, (d.chapters.size - 1).coerceAtLeast(0))
+            pendingChapter64 = -1; pendingUrl64 = ""
+            if (d.chapters.isNotEmpty()) openChapter(target, false)
+        }
+    }''')
+
+# ---- 自动续章不跳过已拦章 ----
+rep(r'''    LaunchedEffect(readerState, paras.size, loading, screen, chapterIdx, readerTailError,
+        readerTruncated64, appending64) {''',
+r'''    LaunchedEffect(readerState, paras.size, loading, screen, chapterIdx, readerTailError,
+        readerTruncated64, appending64, readerBlocked64, readerBlockedIdx64) {''')
+rep(r'''            if (screen == "reader" && !loading && !appending64 && readerTailError == null &&
+                !readerTruncated64 && d != null && paras.size >= 8 && readerScrolled64 &&''',
+r'''            if (screen == "reader" && !loading && !appending64 && readerTailError == null &&
+                readerBlocked64 == null && chapterIdx + 1 != readerBlockedIdx64 &&
+                !readerTruncated64 && d != null && paras.size >= 8 && readerScrolled64 &&''')
+
+# ---- 返回清pending(BackHandler/顶栏/拦截页返回) ----
+rep(r'''            screen == "detail" -> {
+                job?.cancel(); loading = false; loadingMore = false; error = null
+                screen = "home"; searching = detailFromSearch64
+            }''',
+r'''            screen == "detail" -> {
+                job?.cancel(); loading = false; loadingMore = false; error = null
+                pendingChapter64 = -1; pendingUrl64 = ""
+                screen = "home"; searching = detailFromSearch64
+            }''')
+rep(r'''                if (screen != "home") IconButton(onClick = {
+                    job?.cancel(); loading = false; loadingMore = false; error = null
+                    screen = "home"; searching = detailFromSearch64
+                }) {''',
+r'''                if (screen != "home") IconButton(onClick = {
+                    job?.cancel(); loading = false; loadingMore = false; error = null
+                    pendingChapter64 = -1; pendingUrl64 = ""
+                    screen = "home"; searching = detailFromSearch64
+                }) {''')
+rep(r'''                        Text("这本书命中成人内容拦截规则，不显示封面和简介",''',
+r'''                        Text("这本书命中成人内容拦截规则，不显示封面和简介；已从书架移除，历史记录保留，可在历史页删除",''')
+rep(r'''                        Button(onClick = {
+                            blocked64 = false; screen = "home"; searching = detailFromSearch64
+                        }) { Text("返回") }''',
+r'''                        Button(onClick = {
+                            blocked64 = false; pendingChapter64 = -1; pendingUrl64 = ""
+                            screen = "home"; searching = detailFromSearch64
+                        }) { Text("返回") }''')
+
+# ---- 阅读页拦截横幅+尾部提示 ----
+rep(r'''                            when {
+                                readerTailError != null -> Column(''',
+r'''                            when {
+                                readerBlocked64 != null -> Text(readerBlocked64 ?: "",
+                                    color = readerError64,
+                                    modifier = Modifier.padding(ReadingPageSpacing64))
+                                readerTailError != null -> Column(''')
+rep(r'''                    AnimatedVisibility(visible = barsOn,''',
+r'''                    if (readerBlocked64 != null) Surface(color = readerBg,
+                        contentColor = readerFg,
+                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                            .padding(start = ReadingPageSpacing64, end = ReadingPageSpacing64,
+                                bottom = ReadingTouchMin64 + ReadingPageSpacing64)) {
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = ReadingContentSpacing64)) {
+                            Text(readerBlocked64 ?: "", color = readerError64,
+                                modifier = Modifier.weight(1f))
+                            TextButton(onClick = { readerBlocked64 = null },
+                                modifier = Modifier.height(ReadingTouchMin64)) {
+                                Text("知道了", color = readerFg)
+                            }
+                        }
+                    }
+                    AnimatedVisibility(visible = barsOn,''')
+
+# ---- 书架行长书名不挤更新标记 ----
+rep(r'''                                            modifier = Modifier.weight(1f, fill = false))''',
+r'''                                            modifier = Modifier.weight(1f))''')
+rep(r'''                                            Text(" 更新" + entry.newChapters + "章",
+                                                color = MaterialTheme.colorScheme.error,
+                                                style = MaterialTheme.typography.bodySmall)''',
+r'''                                            Text(" 更新" + entry.newChapters + "章", maxLines = 1,
+                                                softWrap = false,
+                                                color = MaterialTheme.colorScheme.error,
+                                                style = MaterialTheme.typography.bodySmall)''')
+
+# ---- 历史点击先openBook后置pending;成人章名掩码 ----
+rep(r'''                                    .clickable {
+                                        pendingChapter64 = entry.chapterIdx
+                                        openBook(Book64(entry.title, entry.author,
+                                            entry.cover, entry.url))
+                                    }''',
+r'''                                    .clickable {
+                                        openBook(Book64(entry.title, entry.author,
+                                            entry.cover, entry.url))
+                                        pendingChapter64 = entry.chapterIdx
+                                        pendingUrl64 = entry.url
+                                    }''')
+rep(r'''                                    Text(entry.chapterTitle, maxLines = 1,''',
+r'''                                    Text(if (adultChapter64(entry.chapterTitle))
+                                        "该章已被拦截" else entry.chapterTitle, maxLines = 1,''')
+
+# 断言
+for need21 in ("[64v21]","ReadingAuditFix21","pendingUrl64","readerBlocked64",
+               "normAdult64","finally { shelfChecking64 = false }",
+               "下一章内容已被拦截，已停在本章","bqquge.org · v21"):
+    if need21 not in cur: die21("终态缺失:"+need21)
+if "d.chapters.any { adultChapter64" in cur: die21("详情仍整书拦章名")
+if cur.count("distinctBy { it.url }")!=3: die21("解码去重计数不符")
+if cur.count("contentAlignment")>2: die21("contentAlignment只许Box内2处")
+if re.search(r"(?m)^\s*#", cur): die21("Kotlin产物出现#行")
+dp_literals = re.findall(r"\b\d+(?:\.\d+)?\.dp\b", cur)
+if len(dp_literals)>3: die21("dp字面量超token定义:"+str(dp_literals))
+if cur.count("{")!=cur.count("}"): die21("括号不平衡")
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v21] OK")
+PY64V21
