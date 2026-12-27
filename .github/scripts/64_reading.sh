@@ -8026,3 +8026,859 @@ if cur.count("(") != cur.count(")"): die32("圆括号不平衡")
 act.write_text(cur,encoding="utf-8",newline="\n")
 print("[64v32] OK")
 PY64V32
+
+# === 64 v33 小说二批分页书签搜索字体+漫画音量键裁白边 [64v33] ===
+python3 << 'PY64V33'
+import pathlib, sys, re
+def die33(m): print("[64v33] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die33("缺失ReadingHomeActivity,先跑64v1-v32")
+cur=act.read_text(encoding="utf-8")
+if "[64v33]" in cur and "ReadingNovelBatch33" in cur:
+    print("[64v33] 已应用，跳过"); sys.exit(0)
+if "[64v32]" not in cur: die33("前置64v32未应用")
+if "[64v33]" in cur or "ReadingNovelBatch33" in cur: die33("部分命中，拒绝写入")
+def rep(old,new,cnt=1):
+    global cur
+    if cur.count(old)!=cnt: die33("锚点计数不符(%d!=%d): "%(cur.count(old),cnt)+old[:90])
+    cur=cur.replace(old,new,cnt)
+
+rep("[64v31][64v32]", "[64v31][64v32][64v33]")
+rep('" · v32"', '" · v33"')
+# imports(官方包名:Compose ui.text/ui.unit/ui.platform/material3,Coil3 request/size/transform)
+rep("import android.app.Activity\n",
+    "import android.app.Activity\nimport android.graphics.Bitmap\n")
+rep("import androidx.compose.material3.OutlinedButton\n",
+    "import androidx.compose.material3.OutlinedButton\nimport androidx.compose.material3.OutlinedTextField\n")
+rep("import androidx.compose.ui.platform.LocalContext\n",
+    "import androidx.compose.ui.platform.LocalConfiguration\nimport androidx.compose.ui.platform.LocalContext\nimport androidx.compose.ui.platform.LocalDensity\n")
+rep("import androidx.compose.ui.text.TextStyle\n",
+    "import androidx.compose.ui.text.TextMeasurer\nimport androidx.compose.ui.text.TextStyle\nimport androidx.compose.ui.text.rememberTextMeasurer\n")
+rep("import androidx.compose.ui.text.font.FontWeight\n",
+    "import androidx.compose.ui.text.font.FontFamily\nimport androidx.compose.ui.text.font.FontWeight\n")
+rep("import androidx.compose.ui.unit.IntSize\n",
+    "import androidx.compose.ui.unit.Constraints\nimport androidx.compose.ui.unit.IntSize\n")
+rep("import coil3.compose.AsyncImage\n",
+    "import coil3.compose.AsyncImage\nimport coil3.request.ImageRequest\nimport coil3.request.transformations\nimport coil3.size.Size\nimport coil3.transform.Transformation\n")
+
+# 顶层:分页段/书签/搜索命中/逐行填页/裁白边
+rep("// [64v30] ReadingNovelReader30 音量键滚屏handler,阅读页注册,非阅读页为null走系统音量\n",
+r'''// [64v33] ReadingNovelBatch33 小说二批:分页逐行填页/书签/书内搜索/字体,漫画音量键翻页/裁白边
+private data class NovelPageSeg64(val para: Int, val text: String, val title: Boolean)
+private data class NovelBookmark64(val chapter: Int, val para: Int, val title: String,
+    val snippet: String, val time: Long)
+private data class NovelSearchHit64(val chapter: Int, val para: Int, val title: String,
+    val snippet: String)
+// [64v33] 书签持久化:章|段|章名|摘录|时间,字段清洗分隔符,损坏行跳过
+private fun encodeBookmarks64(list: List<NovelBookmark64>): String =
+    list.joinToString("\n") { b ->
+        listOf(b.chapter.toString(), b.para.toString(),
+            b.title.replace("|", " ").replace("\n", " "),
+            b.snippet.replace("|", " ").replace("\n", " "),
+            b.time.toString()).joinToString("|")
+    }
+private fun decodeBookmarks64(raw: String?): List<NovelBookmark64> =
+    raw.orEmpty().lines().mapNotNull { line ->
+        val f = line.split("|")
+        if (f.size != 5) null else try {
+            NovelBookmark64(f[0].toInt(), f[1].toInt(), f[2], f[3], f[4].toLong())
+        } catch (e: Exception) { null }
+    }.filter { it.chapter >= 0 && it.para >= 0 }
+// [64v33] 分页逐行测量填页:TextMeasurer实测每行高,段落可跨页拆分,章分隔标题大字
+private fun paginateNovel64(paras: List<String>, measurer: TextMeasurer,
+    widthPx: Int, heightPx: Int, fontSp: Float, lineHeightMult: Float,
+    paraGapPx: Int, indent: Boolean, justify: Boolean,
+    fontFamily: FontFamily): List<List<NovelPageSeg64>> {
+    if (paras.isEmpty() || widthPx <= 0 || heightPx <= 0) return emptyList()
+    val pages = ArrayList<List<NovelPageSeg64>>()
+    var page = ArrayList<NovelPageSeg64>()
+    var used = 0
+    fun flush() { if (page.isNotEmpty()) { pages.add(page); page = ArrayList() }; used = 0 }
+    paras.forEachIndexed { idx, raw ->
+        val isTitle = raw.startsWith("◆ ")
+        val body = if (isTitle) raw.removePrefix("◆ ") else raw
+        val text = if (!isTitle && indent) "　　" + body else body
+        val style = TextStyle(fontSize = (if (isTitle) fontSp + 4f else fontSp).sp,
+            lineHeight = ((if (isTitle) fontSp + 4f else fontSp) * lineHeightMult).sp,
+            fontWeight = if (isTitle) FontWeight.Bold else FontWeight.Normal,
+            fontFamily = fontFamily,
+            textAlign = if (justify && !isTitle) TextAlign.Justify else TextAlign.Start)
+        val layout = measurer.measure(text, style,
+            constraints = Constraints(maxWidth = widthPx))
+        var line = 0
+        while (line < layout.lineCount) {
+            val lineH = layout.getLineBottom(line) - layout.getLineTop(line)
+            val gap = if (line == layout.lineCount - 1) paraGapPx else 0
+            if (used > 0 && used + lineH + gap > heightPx) flush()
+            val startLine = line
+            var segH = 0
+            while (line < layout.lineCount) {
+                val h = layout.getLineBottom(line) - layout.getLineTop(line)
+                val g = if (line == layout.lineCount - 1) paraGapPx else 0
+                if (used + segH + h + g > heightPx && line > startLine) break
+                segH += h + g; line += 1
+                if (used + segH >= heightPx) break
+            }
+            if (line == startLine) line += 1
+            val segText = text.substring(layout.getLineStart(startLine),
+                layout.getLineEnd(line - 1)).trimEnd()
+            if (segText.isNotBlank()) page.add(NovelPageSeg64(idx, segText, isTitle))
+            used += segH
+            if (used >= heightPx) flush()
+        }
+    }
+    flush()
+    return pages
+}
+// [64v33] 漫画裁白边:Coil Transformation扫四边非白边界,异常/裁太狠回原图
+private class ComicCropWhite64 : Transformation() {
+    override val cacheKey: String = "reading64-crop-white-v33"
+    override suspend fun transform(input: Bitmap, size: Size): Bitmap {
+        return try {
+            val w = input.width; val h = input.height
+            if (w < 16 || h < 16) return input
+            val stepX = (w / 200).coerceAtLeast(1)
+            val stepY = (h / 200).coerceAtLeast(1)
+            fun nonWhite(px: Int): Boolean {
+                val r = (px shr 16) and 0xFF; val g = (px shr 8) and 0xFF
+                val b = px and 0xFF; val a = (px ushr 24) and 0xFF
+                return a > 16 && (r < 242 || g < 242 || b < 242)
+            }
+            var left = w; var right = -1; var top = h; var bottom = -1
+            var y = 0
+            while (y < h) {
+                var x = 0
+                while (x < w) {
+                    if (nonWhite(input.getPixel(x, y))) {
+                        if (x < left) left = x
+                        if (x > right) right = x
+                        if (y < top) top = y
+                        if (y > bottom) bottom = y
+                    }
+                    x += stepX
+                }
+                y += stepY
+            }
+            if (right < 0 || bottom < 0) return input
+            left = (left - stepX).coerceAtLeast(0); top = (top - stepY).coerceAtLeast(0)
+            right = (right + stepX).coerceAtMost(w - 1)
+            bottom = (bottom + stepY).coerceAtMost(h - 1)
+            val cw = right - left + 1; val ch = bottom - top + 1
+            if (cw < w / 3 || ch < h / 3) return input
+            if (cw >= w - 2 && ch >= h - 2) return input
+            Bitmap.createBitmap(input, left, top, cw, ch)
+        } catch (e: Exception) { input }
+    }
+}
+private fun comicImageModel64(context: Context, url: String, crop: Boolean): Any =
+    if (!crop) url else ImageRequest.Builder(context).data(url)
+        .transformations(ComicCropWhite64()).build()
+
+// [64v30] ReadingNovelReader30 音量键滚屏handler,阅读页注册,非阅读页为null走系统音量
+''')
+
+# 状态
+rep("    var justify64 by remember { mutableStateOf(prefs.getBoolean(\"justify\", false)) }\n",
+    "    var justify64 by remember { mutableStateOf(prefs.getBoolean(\"justify\", false)) }\n"
+    "    // [64v33] ReadingNovelBatch33 分页/字体/书签/搜索/裁白边状态\n"
+    "    var novelPaged64 by remember { mutableStateOf(prefs.getBoolean(\"novelpaged\", false)) }\n"
+    "    var novelPage64 by remember { mutableStateOf(0) }\n"
+    "    var novelPendingPara64 by remember { mutableStateOf(-1) }\n"
+    "    var novelPendingLast64 by remember { mutableStateOf(false) }\n"
+    "    var novelDragX64 by remember { mutableStateOf(0f) }\n"
+    "    var fontIdx64 by remember { mutableStateOf(prefs.getInt(\"fontfamily\", 0).coerceIn(0, 2)) }\n"
+    "    var bookmarks64 by remember { mutableStateOf<List<NovelBookmark64>>(emptyList()) }\n"
+    "    var bookmarkOn64 by remember { mutableStateOf(false) }\n"
+    "    var novelSearchOn64 by remember { mutableStateOf(false) }\n"
+    "    var novelSearchQuery64 by remember { mutableStateOf(\"\") }\n"
+    "    var novelSearchHits64 by remember { mutableStateOf<List<NovelSearchHit64>>(emptyList()) }\n"
+    "    var novelSearchMsg64 by remember { mutableStateOf(\"\") }\n"
+    "    var comicCrop64 by remember { mutableStateOf(prefs.getBoolean(\"comiccrop\", false)) }\n")
+rep(".putBoolean(\"indent\", indent64).putBoolean(\"justify\", justify64).apply()",
+    ".putBoolean(\"indent\", indent64).putBoolean(\"justify\", justify64)\n"
+    "            .putBoolean(\"novelpaged\", novelPaged64).putInt(\"fontfamily\", fontIdx64)\n"
+    "            .putBoolean(\"comiccrop\", comicCrop64).apply()")
+
+# openChapter记录待定位段(分页续读/书签搜索跳段)
+rep("        val targetPos64 = if (!append && idx == savedChapterIdx64) savedPos64 else 0\n"
+    "        if (!append) {\n"
+    "            chapterIdx = idx; chapterTitle = ch.first; content = \"\"; appendBaseParas64 = 0\n",
+    "        val targetPos64 = if (!append && idx == savedChapterIdx64) savedPos64 else 0\n"
+    "        if (!append) {\n"
+    "            novelPendingPara64 = targetPos64; novelPage64 = 0 // [64v33] 分页加载完落续读段所在页\n"
+    "            chapterIdx = idx; chapterTitle = ch.first; content = \"\"; appendBaseParas64 = 0\n")
+
+# 书签/搜索/跳转函数(openChapter之后,防局部前向引用)
+rep("\n    LaunchedEffect(Unit) {\n        saveShelf64(shelf64); saveHistory64(history64)",
+r'''
+    // [64v33] ReadingNovelBatch33 书签存取/书内搜索(缓存章+当前章+章名)/跳章段
+    fun saveBookmarks64(list: List<NovelBookmark64>) {
+        bookmarks64 = list.sortedByDescending { it.time }.take(200)
+        if (currentBookUrl.isNotEmpty()) prefs.edit()
+            .putString("bookmarks:" + currentBookUrl, encodeBookmarks64(bookmarks64)).apply()
+    }
+    fun jumpNovel64(chapter: Int, para: Int) {
+        bookmarkOn64 = false; novelSearchOn64 = false
+        val entry64 = chapterStarts64.lastOrNull { it.first == chapter }
+        if (entry64 != null && content.isNotBlank()) {
+            val sep64 = if (chapterStarts64.indexOf(entry64) > 0) 1 else 0
+            val global64 = entry64.second + sep64 + para.coerceAtLeast(0)
+            if (novelPaged64) novelPendingPara64 = global64
+            else readerScrollTarget64 = global64
+            barsOn = false
+        } else {
+            savedChapterIdx64 = chapter; savedPos64 = para.coerceAtLeast(0)
+            openChapter(chapter, false)
+        }
+    }
+    fun runNovelSearch64() {
+        val q64 = novelSearchQuery64.trim()
+        novelSearchHits64 = emptyList()
+        if (q64.isEmpty()) { novelSearchMsg64 = "输入关键词搜索已缓存章节与章名"; return }
+        if (adultQuery64(q64)) { novelSearchMsg64 = "搜索词已被拦截"; return }
+        val d = detail ?: return
+        val hits64 = ArrayList<NovelSearchHit64>()
+        fun scan64(chapter: Int, title: String, paras64: List<String>) {
+            if (adultChapter64(title)) return
+            paras64.forEachIndexed { pi, p ->
+                if (hits64.size >= 100) return
+                val at64 = p.indexOf(q64)
+                if (at64 >= 0) hits64.add(NovelSearchHit64(chapter, pi,
+                    safeLatest64(title),
+                    p.substring((at64 - 18).coerceAtLeast(0),
+                        (at64 + q64.length + 30).coerceAtMost(p.length))))
+            }
+        }
+        val loadedChapters64 = chapterStarts64.map { it.first }.toSet()
+        chapterStarts64.forEachIndexed { i, entry64 ->
+            val sep64 = if (i > 0) 1 else 0
+            val end64 = chapterStarts64.getOrNull(i + 1)?.second
+                ?: content.split("\n\n").filter { it.isNotBlank() }.size
+            val slice64 = content.split("\n\n").filter { it.isNotBlank() }
+                .drop(entry64.second + sep64).take((end64 - entry64.second - sep64)
+                    .coerceAtLeast(0))
+            scan64(entry64.first,
+                d.chapters.getOrNull(entry64.first)?.first ?: "", slice64)
+        }
+        chapterCache64.entries.sortedBy { it.key }.forEach { (idx64, text64) ->
+            if (idx64 !in loadedChapters64) scan64(idx64,
+                d.chapters.getOrNull(idx64)?.first ?: "",
+                text64.split("\n\n").filter { it.isNotBlank() })
+        }
+        d.chapters.forEachIndexed { i, ch ->
+            if (hits64.size < 100 && ch.first.contains(q64) && !adultChapter64(ch.first))
+                hits64.add(NovelSearchHit64(i, 0, safeLatest64(ch.first), "章名命中"))
+        }
+        novelSearchHits64 = hits64
+        novelSearchMsg64 = if (hits64.isEmpty())
+            "已缓存章节与章名无命中；全书抓取搜索未做，未缓存章节搜不到"
+            else "命中 " + hits64.size + " 处（已缓存章节+章名，全书抓取未做）"
+    }
+
+    LaunchedEffect(Unit) {
+        saveShelf64(shelf64); saveHistory64(history64)''')
+
+# 分页计算(paras之后)+待定位/位置落盘/书签加载
+rep("    val paras = remember(content) { content.split(\"\\n\\n\").filter { it.isNotBlank() } }\n",
+r'''    val paras = remember(content) { content.split("\n\n").filter { it.isNotBlank() } }
+    // [64v33] ReadingNovelBatch33 分页计算:屏幕尺寸估算页宽高,排版参数变重排
+    val novelFontFamily64 = when (fontIdx64) {
+        1 -> FontFamily.Serif; 2 -> FontFamily.SansSerif; else -> FontFamily.Default
+    }
+    val novelMeasurer64 = rememberTextMeasurer()
+    val novelDensity64 = LocalDensity.current
+    val novelConfig64 = LocalConfiguration.current
+    val novelLineMult64 = when (lineIdx) { 0 -> 1.5f; 2 -> 2.0f; else -> 1.75f }
+    val novelPages64 = remember(paras, fontSp, lineIdx, paraGapIdx64, indent64,
+        justify64, fontIdx64, wideMargin, novelConfig64.screenWidthDp,
+        novelConfig64.screenHeightDp) {
+        val marginDp64 = if (wideMargin) 20 else 16
+        val widthPx64 = ((novelConfig64.screenWidthDp - marginDp64 * 2) *
+            novelDensity64.density).toInt().coerceAtLeast(1)
+        val heightPx64 = ((novelConfig64.screenHeightDp - 184) *
+            novelDensity64.density).toInt().coerceAtLeast(1)
+        val gapPx64 = (when (paraGapIdx64) { 0 -> 8; 2 -> 24; else -> 12 } *
+            novelDensity64.density).toInt()
+        paginateNovel64(paras, novelMeasurer64, widthPx64, heightPx64, fontSp,
+            novelLineMult64, gapPx64, indent64, justify64, novelFontFamily64)
+    }
+    val novelPageFirstPara64 = novelPages64
+        .getOrNull(novelPage64.coerceIn(0, (novelPages64.size - 1).coerceAtLeast(0)))
+        ?.firstOrNull()?.para ?: 0
+    // [64v33] 分页待定位:整章加载完落续读/书签/搜索段所在页;翻回上一章落末页
+    LaunchedEffect(novelPages64, loading, novelPendingPara64, novelPendingLast64, screen) {
+        if (screen == "reader" && novelPaged64 && !loading && novelPages64.isNotEmpty()) {
+            when {
+                novelPendingLast64 -> {
+                    novelPage64 = novelPages64.lastIndex; novelPendingLast64 = false
+                }
+                novelPendingPara64 >= 0 -> {
+                    val at64 = novelPages64.indexOfLast { page64 ->
+                        (page64.firstOrNull()?.para ?: 0) <= novelPendingPara64 }
+                    novelPage64 = at64.coerceAtLeast(0); novelPendingPara64 = -1
+                }
+                else -> novelPage64 = novelPage64
+                    .coerceIn(0, novelPages64.lastIndex.coerceAtLeast(0))
+            }
+        }
+    }
+    // [64v33] 分页位置落盘:按页首段映射可见章与章内段
+    LaunchedEffect(novelPage64, novelPages64, screen, novelPaged64, loading) {
+        if (screen == "reader" && novelPaged64 && !loading &&
+            novelPages64.isNotEmpty() && currentBookUrl.isNotEmpty() && chapterIdx >= 0) {
+            val posPara64 = novelPageFirstPara64
+            val visIdx64 = chapterStarts64.indexOfLast { it.second <= posPara64 }
+            val visible64 = chapterStarts64.getOrNull(visIdx64) ?: (chapterIdx to 0)
+            val sep64 = if (visIdx64 > 0) 1 else 0
+            val rel64 = (posPara64 - visible64.second - sep64).coerceAtLeast(0)
+            savedChapterIdx64 = visible64.first; savedPos64 = rel64
+            prefs.edit().putInt("chapter:" + currentBookUrl, visible64.first)
+                .putInt("pos:" + currentBookUrl, rel64)
+                .putLong("time:" + currentBookUrl, System.currentTimeMillis()).apply()
+        }
+    }
+    // [64v33] 换书加载书签,清搜索结果
+    LaunchedEffect(currentBookUrl) {
+        bookmarks64 = decodeBookmarks64(prefs.getString("bookmarks:" + currentBookUrl, ""))
+        novelSearchHits64 = emptyList(); novelSearchMsg64 = ""
+    }
+    // [64v33] 小说翻页:页内翻/章末下一章/章首上一章末页;模式切换位置对应
+    fun novelTurnPage64(dir: Int) {
+        val d = detail ?: return
+        if (loading || novelPages64.isEmpty()) return
+        novelPage64 = novelPage64.coerceIn(0, novelPages64.lastIndex)
+        when {
+            dir > 0 && novelPage64 < novelPages64.lastIndex -> novelPage64 += 1
+            dir > 0 && chapterIdx < d.chapters.lastIndex ->
+                openChapter(chapterIdx + 1, false)
+            dir < 0 && novelPage64 > 0 -> novelPage64 -= 1
+            dir < 0 && chapterIdx > 0 -> {
+                novelPendingLast64 = true; openChapter(chapterIdx - 1, false)
+            }
+        }
+    }
+    fun setNovelPaged64(paged: Boolean) {
+        if (paged == novelPaged64) return
+        if (paged) {
+            val posPara64 = (readerState.firstVisibleItemIndex - 1).coerceAtLeast(0)
+            novelPendingPara64 = posPara64
+        } else {
+            readerScrollTarget64 = novelPageFirstPara64
+        }
+        novelPaged64 = paged; savePrefs()
+    }
+''')
+
+# 自动滚动/续章/位置持久化:分页时停用滚动口径
+rep("        while (autoScroll64 && screen == \"reader\" && !barsOn && !tocOn && !setOn &&\n",
+    "        while (autoScroll64 && !novelPaged64 && screen == \"reader\" && !barsOn && !tocOn && !setOn &&\n")
+rep("            if ((screen == \"reader\" || (screen == \"comicReader\" && comicMode64 == 0)) &&\n"
+    "                !loading && !appending64 && readerTailError == null &&",
+    "            if (((screen == \"reader\" && !novelPaged64) ||\n"
+    "                (screen == \"comicReader\" && comicMode64 == 0)) &&\n"
+    "                !loading && !appending64 && readerTailError == null &&")
+rep("            if ((screen == \"reader\" || (screen == \"comicReader\" && comicMode64 == 0)) &&\n"
+    "                !loading && readerScrollTarget64 < 0 &&",
+    "            if (((screen == \"reader\" && !novelPaged64) ||\n"
+    "                (screen == \"comicReader\" && comicMode64 == 0)) &&\n"
+    "                !loading && readerScrollTarget64 < 0 &&")
+
+# 音量键:小说分页翻页/漫画翻页模式翻页,滚动口径不变
+rep(r'''        readingVolumeKey64 = { dir64, repeat64 ->
+            if (volumeKey64 && screen == "reader" && !barsOn && !tocOn && !setOn &&
+                !loading) {
+                if (!repeat64) scope.launch {
+                    val page64 = readerState.layoutInfo.viewportSize.height * 0.9f
+                    readerState.scrollBy(dir64 * page64)
+                }
+                true
+            } else false
+        }''',
+r'''        readingVolumeKey64 = { dir64, repeat64 ->
+            // [64v33] 音量键:小说分页/漫画翻页模式翻页,滚动模式滚屏;长按只消费,加载不劫持
+            when {
+                !volumeKey64 || loading || repeat64 &&
+                    !(screen == "reader" || screen == "comicReader") -> false
+                screen == "reader" && novelPaged64 && !barsOn && !tocOn && !setOn &&
+                    !bookmarkOn64 && !novelSearchOn64 -> {
+                    if (!repeat64) novelTurnPage64(dir64); true
+                }
+                screen == "comicReader" && comicMode64 != 0 && !comicBarsOn64 &&
+                    !comicTocOn64 && !comicSetOn64 -> {
+                    if (!repeat64) comicTurnPage64(dir64); true
+                }
+                screen == "reader" && !barsOn && !tocOn && !setOn -> {
+                    if (!repeat64) scope.launch {
+                        val page64 = readerState.layoutInfo.viewportSize.height * 0.9f
+                        readerState.scrollBy(dir64 * page64)
+                    }
+                    true
+                }
+                else -> false
+            }
+        }''')
+
+# 可见位置/进度:分页按页首段与页码
+rep("    val visiblePosPara64 = (readerState.firstVisibleItemIndex - 1).coerceAtLeast(0)\n",
+    "    val visiblePosPara64 = if (screen == \"reader\" && novelPaged64) novelPageFirstPara64\n"
+    "        else (readerState.firstVisibleItemIndex - 1).coerceAtLeast(0)\n")
+rep(r'''    val progressFraction64 = when {
+        readerTotal64 == 0 -> 0f''',
+r'''    val progressFraction64 = when {
+        screen == "reader" && novelPaged64 && novelPages64.size > 1 ->
+            novelPage64.coerceIn(0, novelPages64.lastIndex).toFloat() /
+                novelPages64.lastIndex
+        readerTotal64 == 0 -> 0f''')
+
+# 返回层级:书签/搜索面板先关
+rep("    BackHandler(enabled = screen != \"home\" || searching || tocOn || setOn ||\n"
+    "        comicTocOn64 || comicSetOn64 || tab != 1) {\n"
+    "        when {\n",
+    "    BackHandler(enabled = screen != \"home\" || searching || tocOn || setOn ||\n"
+    "        comicTocOn64 || comicSetOn64 || bookmarkOn64 || novelSearchOn64 || tab != 1) {\n"
+    "        when {\n"
+    "            bookmarkOn64 -> bookmarkOn64 = false\n"
+    "            novelSearchOn64 -> novelSearchOn64 = false\n")
+
+# 漫画图片裁白边模型(滚动+翻页)
+rep("                                    AsyncImage(model = img,\n",
+    "                                    AsyncImage(model = comicImageModel64(context, img, comicCrop64),\n")
+rep("                            AsyncImage(model = pageImg64,\n",
+    "                            AsyncImage(model = comicImageModel64(context, pageImg64, comicCrop64),\n")
+# 漫画设置裁白边开关
+rep("                                        if (comicMode64 == 0) Text(\n",
+r'''                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text("裁白边", color = readerFg,
+                                                style = MaterialTheme.typography.labelLarge)
+                                            listOf(true to "开", false to "关").forEach { (v, s) ->
+                                                TextButton(onClick = { comicCrop64 = v; savePrefs() },
+                                                    modifier = Modifier.height(ReadingTouchMin64)
+                                                        .widthIn(min = ReadingTouchMin64)
+                                                        .clip(CircleShape)
+                                                        .background(if (comicCrop64 == v) readerSelBg64
+                                                            else Color.Transparent)) {
+                                                    Text(s, color = if (comicCrop64 == v) readerFg
+                                                        else readerMuted64,
+                                                        fontWeight = if (comicCrop64 == v)
+                                                            FontWeight.Bold else FontWeight.Normal)
+                                                }
+                                            }
+                                        }
+                                        if (comicMode64 == 0) Text(
+''')
+
+# 小说分页渲染分支(滚动LazyColumn之前)
+rep(r'''                    } else LazyColumn(state = readerState,
+                        contentPadding = PaddingValues(
+                            top = ReadingTouchMin64 + ReadingCompactSpacing64,
+                            bottom = ReadingTouchMin64 + ReadingCompactSpacing64),
+                        modifier = Modifier.fillMaxSize()
+                        .clickable(interactionSource = readerTapSource64, indication = null) { barsOn = !barsOn }''',
+r'''                    } else if (novelPaged64) Box(modifier = Modifier.fillMaxSize()
+                        // [64v33] 分页点按分区:左右翻页中间呼工具栏;横滑翻页
+                        .pointerInput(novelPages64.size) {
+                            detectTapGestures(onTap = { offset ->
+                                if (tocOn || setOn || bookmarkOn64 || novelSearchOn64)
+                                    return@detectTapGestures
+                                val third64 = size.width / 3f
+                                when {
+                                    offset.x < third64 -> novelTurnPage64(-1)
+                                    offset.x > third64 * 2 -> novelTurnPage64(1)
+                                    else -> barsOn = !barsOn
+                                }
+                            })
+                        }
+                        .pointerInput(novelPages64.size) {
+                            detectHorizontalDragGestures(
+                                onDragEnd = {
+                                    val dir64 = when {
+                                        tocOn || setOn || bookmarkOn64 ||
+                                            novelSearchOn64 -> 0
+                                        novelDragX64 < -80f -> 1
+                                        novelDragX64 > 80f -> -1
+                                        else -> 0
+                                    }
+                                    novelDragX64 = 0f
+                                    if (dir64 != 0) novelTurnPage64(dir64)
+                                },
+                                onDragCancel = { novelDragX64 = 0f }
+                            ) { change, dragAmount ->
+                                change.consume(); novelDragX64 += dragAmount
+                            }
+                        }) {
+                        val pageSegs64 = novelPages64.getOrNull(
+                            novelPage64.coerceIn(0,
+                                (novelPages64.size - 1).coerceAtLeast(0)))
+                            ?: emptyList()
+                        Column(modifier = Modifier.fillMaxSize()
+                            .padding(top = ReadingTouchMin64 + ReadingCompactSpacing64,
+                                bottom = ReadingTouchMin64 + ReadingCompactSpacing64,
+                                start = if (wideMargin) ReadingReaderMarginWide64
+                                    else ReadingPageSpacing64,
+                                end = if (wideMargin) ReadingReaderMarginWide64
+                                    else ReadingPageSpacing64)) {
+                            if (novelPage64 == 0) Text(safeLatest64(chapterTitle),
+                                color = readerFg, fontWeight = FontWeight.Bold,
+                                fontFamily = novelFontFamily64,
+                                fontSize = (fontSp + 4f).sp,
+                                modifier = Modifier.padding(
+                                    vertical = ReadingErrorSpacing64))
+                            pageSegs64.forEach { seg64 ->
+                                Text(if (seg64.title) safeLatest64(seg64.text)
+                                        else seg64.text,
+                                    color = readerFg,
+                                    fontFamily = novelFontFamily64,
+                                    fontWeight = if (seg64.title) FontWeight.Bold
+                                        else FontWeight.Normal,
+                                    fontSize = (if (seg64.title) fontSp + 4f
+                                        else fontSp).sp,
+                                    lineHeight = ((if (seg64.title) fontSp + 4f
+                                        else fontSp) * novelLineMult64).sp,
+                                    textAlign = if (justify64 && !seg64.title)
+                                        TextAlign.Justify else TextAlign.Start,
+                                    modifier = Modifier.padding(bottom =
+                                        when (paraGapIdx64) {
+                                            0 -> ReadingCompactSpacing64
+                                            2 -> ReadingErrorSpacing64
+                                            else -> ReadingContentSpacing64
+                                        }))
+                            }
+                        }
+                        if (!barsOn && novelPages64.isNotEmpty()) Text(
+                            (novelPage64.coerceIn(0, novelPages64.lastIndex) + 1)
+                                .toString() + "/" + novelPages64.size + "页",
+                            color = readerMuted64,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.align(Alignment.BottomEnd)
+                                .padding(end = ReadingPageSpacing64,
+                                    bottom = ReadingCompactSpacing64))
+                    } else LazyColumn(state = readerState,
+                        contentPadding = PaddingValues(
+                            top = ReadingTouchMin64 + ReadingCompactSpacing64,
+                            bottom = ReadingTouchMin64 + ReadingCompactSpacing64),
+                        modifier = Modifier.fillMaxSize()
+                        .clickable(interactionSource = readerTapSource64, indication = null) { barsOn = !barsOn }''')
+
+# 字体应用:滚动正文+预览卡
+rep("                            else Text((if (indent64) \"　　\" else \"\") + p,\n"
+    "                                color = readerFg, fontSize = fontSp.sp,\n",
+    "                            else Text((if (indent64) \"　　\" else \"\") + p,\n"
+    "                                color = readerFg, fontSize = fontSp.sp,\n"
+    "                                fontFamily = novelFontFamily64,\n", cnt=1)
+# 预览卡两处同形,批量替换
+old_preview = "                                            color = readerFg, fontSize = fontSp.sp,\n"
+if cur.count(old_preview) != 2: die33("预览卡锚点计数不符:%d"%cur.count(old_preview))
+cur = cur.replace(old_preview,
+    "                                            color = readerFg, fontSize = fontSp.sp,\n"
+    "                                            fontFamily = novelFontFamily64,\n")
+
+# 设置:阅读模式+字体行(速度行之前)
+rep(r'''                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("速度", color = readerFg,''',
+r'''                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("阅读模式", color = readerFg,
+                                        style = MaterialTheme.typography.labelLarge)
+                                    listOf(false to "滚动", true to "分页").forEach { (v, s) ->
+                                        TextButton(onClick = { setNovelPaged64(v) },
+                                            modifier = Modifier.height(ReadingTouchMin64)
+                                                .widthIn(min = ReadingTouchMin64)
+                                                .clip(CircleShape)
+                                                .background(if (novelPaged64 == v) readerSelBg64
+                                                    else Color.Transparent)) {
+                                            Text(s, color = if (novelPaged64 == v) readerFg
+                                                else readerMuted64,
+                                                fontWeight = if (novelPaged64 == v)
+                                                    FontWeight.Bold else FontWeight.Normal)
+                                        }
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("字体", color = readerFg,
+                                        style = MaterialTheme.typography.labelLarge)
+                                    listOf("系统", "衬线", "无衬线")
+                                        .forEachIndexed { i, s ->
+                                        TextButton(onClick = { fontIdx64 = i; savePrefs() },
+                                            modifier = Modifier.height(ReadingTouchMin64)
+                                                .widthIn(min = ReadingTouchMin64)
+                                                .clip(CircleShape)
+                                                .background(if (fontIdx64 == i) readerSelBg64
+                                                    else Color.Transparent)) {
+                                            Text(s, color = if (fontIdx64 == i) readerFg
+                                                else readerMuted64,
+                                                fontWeight = if (fontIdx64 == i)
+                                                    FontWeight.Bold else FontWeight.Normal)
+                                        }
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("速度", color = readerFg,''')
+
+# 底栏加书签/搜索入口(设置钮之前)
+rep(r'''                                    IconButton(onClick = { setOn = !setOn }) {
+                                        Icon(Icons.Filled.Settings, contentDescription = "阅读设置",''',
+r'''                                    TextButton(onClick = { bookmarkOn64 = true },
+                                        contentPadding = PaddingValues(
+                                            horizontal = ReadingCompactSpacing64),
+                                        modifier = Modifier.height(ReadingTouchMin64)) {
+                                        Text("书签", maxLines = 1, softWrap = false,
+                                            color = readerFg)
+                                    }
+                                    TextButton(onClick = { novelSearchOn64 = true },
+                                        contentPadding = PaddingValues(
+                                            horizontal = ReadingCompactSpacing64),
+                                        modifier = Modifier.height(ReadingTouchMin64)) {
+                                        Text("搜索", maxLines = 1, softWrap = false,
+                                            color = readerFg)
+                                    }
+                                    IconButton(onClick = { setOn = !setOn }) {
+                                        Icon(Icons.Filled.Settings, contentDescription = "阅读设置",''')
+
+# 书签/搜索面板(目录抽屉之后)
+rep(r'''                }
+                screen == "detail" -> {
+                    val d = detail
+                    if (blocked64)''',
+r'''                    if (bookmarkOn64) Box(modifier = Modifier.fillMaxSize()
+                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.4f))
+                        .clickable { bookmarkOn64 = false }) {
+                        Surface(color = readerBg, contentColor = readerFg,
+                            modifier = Modifier.fillMaxHeight().fillMaxWidth(0.85f)
+                                .clickable { }) {
+                            Column {
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(
+                                        horizontal = ReadingPageSpacing64)) {
+                                    Text("书签", color = readerFg,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        modifier = Modifier.weight(1f))
+                                    TextButton(onClick = {
+                                        val snippet64 = paras.getOrNull(
+                                            visibleStart64 + visibleSep64 + visibleRel64)
+                                            ?.take(60) ?: ""
+                                        saveBookmarks64(bookmarks64 +
+                                            NovelBookmark64(visibleChapterIdx64,
+                                                visibleRel64,
+                                                safeLatest64(visibleTitle64), snippet64,
+                                                System.currentTimeMillis()))
+                                    }, modifier = Modifier.height(ReadingTouchMin64)) {
+                                        Text("添加当前", color = readerFg)
+                                    }
+                                }
+                                HorizontalDivider(color = readerLine64)
+                                if (bookmarks64.isEmpty()) Text("暂无书签",
+                                    color = readerMuted64,
+                                    modifier = Modifier.padding(ReadingPageSpacing64))
+                                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                                    itemsIndexed(bookmarks64,
+                                        key = { i, b -> b.time.toString() + ":" + i }) { _, b ->
+                                        Row(verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth()
+                                                .heightIn(min = ReadingTouchMin64)
+                                                .clickable { jumpNovel64(b.chapter, b.para) }
+                                                .padding(horizontal = ReadingPageSpacing64,
+                                                    vertical = ReadingCompactSpacing64)) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(safeLatest64(b.title), maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    color = readerFg)
+                                                Text(b.snippet, maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    color = readerMuted64,
+                                                    style = MaterialTheme.typography.bodySmall)
+                                            }
+                                            TextButton(onClick = {
+                                                saveBookmarks64(bookmarks64 - b)
+                                            }, modifier = Modifier.height(ReadingTouchMin64)) {
+                                                Text("删除", color = readerFg)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (novelSearchOn64) Box(modifier = Modifier.fillMaxSize()
+                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.4f))
+                        .clickable { novelSearchOn64 = false }) {
+                        Surface(color = readerBg, contentColor = readerFg,
+                            modifier = Modifier.fillMaxHeight().fillMaxWidth(0.85f)
+                                .clickable { }) {
+                            Column {
+                                Text("书内搜索", color = readerFg,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.padding(ReadingPageSpacing64))
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(
+                                        horizontal = ReadingPageSpacing64)) {
+                                    OutlinedTextField(value = novelSearchQuery64,
+                                        onValueChange = { novelSearchQuery64 = it },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f))
+                                    TextButton(onClick = { runNovelSearch64() },
+                                        modifier = Modifier.height(ReadingTouchMin64)) {
+                                        Text("搜索", color = readerFg)
+                                    }
+                                }
+                                if (novelSearchMsg64.isNotEmpty()) Text(novelSearchMsg64,
+                                    color = readerMuted64,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(ReadingPageSpacing64))
+                                HorizontalDivider(color = readerLine64)
+                                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                                    itemsIndexed(novelSearchHits64,
+                                        key = { i, h -> h.chapter.toString() + ":" +
+                                            h.para + ":" + i }) { _, h ->
+                                        Column(modifier = Modifier.fillMaxWidth()
+                                            .heightIn(min = ReadingTouchMin64)
+                                            .clickable { jumpNovel64(h.chapter, h.para) }
+                                            .padding(horizontal = ReadingPageSpacing64,
+                                                vertical = ReadingCompactSpacing64)) {
+                                            Text(safeLatest64(h.title), maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                color = readerFg)
+                                            Text(h.snippet, maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                color = readerMuted64,
+                                                style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                screen == "detail" -> {
+                    val d = detail
+                    if (blocked64)''')
+
+
+# 进度拖动分页落页码
+rep(r'''                                            if (f64 >= 0f && paras.isNotEmpty()) {
+                                                val target64 = visibleStart64 + visibleSep64 +
+                                                    (f64 * (visibleCount64 - 1) + 0.5f).toInt()
+                                                scope.launch {
+                                                    readerState.scrollToItem(
+                                                        (target64 + 1).coerceIn(
+                                                            0, paras.size))
+                                                }
+                                            }''',
+r'''                                            if (f64 >= 0f && novelPaged64 &&
+                                                novelPages64.isNotEmpty()) {
+                                                // [64v33] 分页拖进度落页码,不滚LazyColumn
+                                                novelPage64 = (f64 *
+                                                    novelPages64.lastIndex + 0.5f).toInt()
+                                                    .coerceIn(0, novelPages64.lastIndex)
+                                            } else if (f64 >= 0f && paras.isNotEmpty()) {
+                                                val target64 = visibleStart64 + visibleSep64 +
+                                                    (f64 * (visibleCount64 - 1) + 0.5f).toInt()
+                                                scope.launch {
+                                                    readerState.scrollToItem(
+                                                        (target64 + 1).coerceIn(
+                                                            0, paras.size))
+                                                }
+                                            }''')
+
+# 终态断言:import白名单更新+计数+括号
+import_whitelist33 = {
+ "android.app.Activity","android.content.Context","android.content.Intent",
+ "android.content.IntentFilter","android.content.SharedPreferences","android.graphics.Bitmap",
+ "android.graphics.Rect","android.provider.Settings","android.os.BatteryManager",
+ "android.os.Build","android.os.Bundle","android.view.KeyEvent","android.view.WindowManager",
+ "androidx.activity.ComponentActivity","androidx.activity.compose.BackHandler",
+ "androidx.activity.compose.setContent","androidx.compose.animation.AnimatedVisibility",
+ "androidx.compose.animation.fadeIn","androidx.compose.animation.fadeOut",
+ "androidx.compose.animation.slideInVertically","androidx.compose.animation.slideOutVertically",
+ "androidx.compose.foundation.background","androidx.compose.foundation.clickable",
+ "androidx.compose.foundation.gestures.detectHorizontalDragGestures",
+ "androidx.compose.foundation.gestures.detectTapGestures",
+ "androidx.compose.foundation.gestures.detectTransformGestures",
+ "androidx.compose.foundation.gestures.detectVerticalDragGestures",
+ "androidx.compose.foundation.gestures.rememberTransformableState",
+ "androidx.compose.foundation.gestures.scrollBy",
+ "androidx.compose.foundation.gestures.transformable",
+ "androidx.compose.foundation.interaction.MutableInteractionSource",
+ "androidx.compose.foundation.layout.Arrangement","androidx.compose.foundation.layout.PaddingValues",
+ "androidx.compose.foundation.layout.Box","androidx.compose.foundation.layout.Column",
+ "androidx.compose.foundation.layout.Row","androidx.compose.foundation.layout.Spacer",
+ "androidx.compose.foundation.layout.aspectRatio","androidx.compose.foundation.layout.fillMaxHeight",
+ "androidx.compose.foundation.layout.fillMaxSize","androidx.compose.foundation.layout.fillMaxWidth",
+ "androidx.compose.foundation.layout.height","androidx.compose.foundation.layout.heightIn",
+ "androidx.compose.foundation.layout.padding","androidx.compose.foundation.layout.size",
+ "androidx.compose.foundation.layout.width","androidx.compose.foundation.layout.widthIn",
+ "androidx.compose.foundation.lazy.LazyColumn","androidx.compose.foundation.rememberScrollState",
+ "androidx.compose.foundation.verticalScroll","androidx.compose.foundation.lazy.LazyRow",
+ "androidx.compose.foundation.lazy.grid.GridCells","androidx.compose.foundation.lazy.grid.GridItemSpan",
+ "androidx.compose.foundation.lazy.grid.LazyVerticalGrid",
+ "androidx.compose.foundation.lazy.grid.rememberLazyGridState",
+ "androidx.compose.foundation.lazy.grid.items","androidx.compose.foundation.lazy.items",
+ "androidx.compose.foundation.lazy.itemsIndexed",
+ "androidx.compose.foundation.lazy.rememberLazyListState",
+ "androidx.compose.foundation.shape.CircleShape",
+ "androidx.compose.foundation.shape.RoundedCornerShape",
+ "androidx.compose.foundation.text.BasicTextField",
+ "androidx.compose.foundation.text.KeyboardActions",
+ "androidx.compose.foundation.text.KeyboardOptions","androidx.compose.material.icons.Icons",
+ "androidx.compose.material.icons.automirrored.filled.ArrowBack",
+ "androidx.compose.material.icons.automirrored.filled.List",
+ "androidx.compose.material.icons.filled.Book","androidx.compose.material.icons.filled.Close",
+ "androidx.compose.material.icons.filled.Explore","androidx.compose.material.icons.filled.History",
+ "androidx.compose.material.icons.filled.Search","androidx.compose.material.icons.filled.Settings",
+ "androidx.compose.material3.AlertDialog","androidx.compose.material3.Button",
+ "androidx.compose.material3.ButtonDefaults","androidx.compose.material3.CircularProgressIndicator",
+ "androidx.compose.material3.ExperimentalMaterial3Api",
+ "androidx.compose.material3.HorizontalDivider","androidx.compose.material3.Icon",
+ "androidx.compose.material3.IconButton","androidx.compose.material3.LinearProgressIndicator",
+ "androidx.compose.material3.MaterialTheme","androidx.compose.material3.NavigationBar",
+ "androidx.compose.material3.NavigationBarItem","androidx.compose.material3.OutlinedButton",
+ "androidx.compose.material3.OutlinedTextField","androidx.compose.material3.Scaffold",
+ "androidx.compose.material3.Slider","androidx.compose.material3.SliderDefaults",
+ "androidx.compose.material3.Surface","androidx.compose.material3.Text",
+ "androidx.compose.material3.TextButton","androidx.compose.material3.TopAppBar",
+ "androidx.compose.runtime.Composable","androidx.compose.runtime.DisposableEffect",
+ "androidx.compose.runtime.LaunchedEffect","androidx.compose.runtime.SideEffect",
+ "androidx.compose.runtime.getValue","androidx.compose.runtime.mutableStateOf",
+ "androidx.compose.runtime.remember","androidx.compose.runtime.rememberCoroutineScope",
+ "androidx.compose.runtime.snapshotFlow","androidx.compose.runtime.setValue",
+ "androidx.compose.ui.Alignment","androidx.compose.ui.Modifier",
+ "androidx.compose.ui.draw.clip","androidx.compose.ui.graphics.graphicsLayer",
+ "androidx.compose.ui.input.pointer.pointerInput","androidx.compose.ui.layout.onSizeChanged",
+ "androidx.compose.ui.unit.Constraints","androidx.compose.ui.unit.IntSize",
+ "androidx.compose.ui.graphics.Color","androidx.compose.ui.graphics.SolidColor",
+ "androidx.compose.ui.graphics.luminance","androidx.compose.ui.layout.ContentScale",
+ "androidx.compose.ui.platform.LocalConfiguration","androidx.compose.ui.platform.LocalContext",
+ "androidx.compose.ui.platform.LocalDensity","androidx.compose.ui.platform.LocalView",
+ "androidx.compose.ui.text.TextMeasurer","androidx.compose.ui.text.TextStyle",
+ "androidx.compose.ui.text.rememberTextMeasurer",
+ "androidx.compose.ui.text.font.FontFamily","androidx.compose.ui.text.font.FontWeight",
+ "androidx.compose.ui.text.input.ImeAction","androidx.compose.ui.text.style.TextAlign",
+ "androidx.compose.ui.text.style.TextOverflow","androidx.compose.ui.unit.dp",
+ "androidx.compose.ui.unit.sp","androidx.core.view.WindowCompat","coil3.compose.AsyncImage",
+ "coil3.request.ImageRequest","coil3.request.transformations","coil3.size.Size",
+ "coil3.transform.Transformation","com.github.avbox.osc.ui.theme.AVBoxTheme",
+ "com.github.avbox.osc.ui.theme.enableTransparentEdgeToEdge","java.net.URLEncoder",
+ "java.text.SimpleDateFormat","java.util.Calendar","java.util.Date","java.util.Locale",
+ "java.util.concurrent.TimeUnit","kotlinx.coroutines.CancellationException",
+ "kotlinx.coroutines.currentCoroutineContext","kotlinx.coroutines.Dispatchers",
+ "kotlinx.coroutines.Job","kotlinx.coroutines.async","kotlinx.coroutines.awaitAll",
+ "kotlinx.coroutines.ensureActive","kotlinx.coroutines.delay","kotlinx.coroutines.launch",
+ "kotlinx.coroutines.sync.Semaphore","kotlinx.coroutines.sync.withPermit",
+ "kotlinx.coroutines.withContext","okhttp3.OkHttpClient","okhttp3.Request","org.jsoup.Jsoup",
+}
+found33 = re.findall(r"(?m)^import (\S+)$", cur)
+if len(found33) != len(set(found33)): die33("import重复")
+unknown33 = [x for x in found33 if x not in import_whitelist33]
+if unknown33: die33("import不在白名单(先核官方包名再加):"+str(unknown33))
+missing33 = [x for x in import_whitelist33 if x not in found33]
+if missing33: die33("import白名单缺失:"+str(missing33))
+for need33 in ("[64v33]","ReadingNovelBatch33","paginateNovel64","rememberTextMeasurer",
+    "encodeBookmarks64","runNovelSearch64","ComicCropWhite64","comicTurnPage64(dir64)",
+    "novelTurnPage64","fontIdx64","v33"):
+    if need33 not in cur: die33("终态缺失:"+need33)
+if re.search(r"(?m)^\s*#", cur): die33("Kotlin产物出现#行")
+dp_literals = re.findall(r"\b\d+(?:\.\d+)?\.dp\b", cur)
+if len(dp_literals) > 3: die33("dp字面量超token定义:"+str(dp_literals))
+if cur.count("{") != cur.count("}"): die33("括号不平衡")
+if cur.count("(") != cur.count(")"): die33("圆括号不平衡")
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v33] OK")
+PY64V33
