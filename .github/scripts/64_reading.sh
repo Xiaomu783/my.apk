@@ -5334,3 +5334,176 @@ if cur.count("{")!=cur.count("}"): die25("括号不平衡")
 act.write_text(cur,encoding="utf-8",newline="\n")
 print("[64v25] OK")
 PY64V25
+
+# === 64 v26 漫画字段全拉:推荐/最新上架/地区/状态/全类别,列表最新章,详情类别,作者作品 [64v26] ===
+python3 << 'PY64V26'
+import pathlib, re, sys
+def die26(m): print("[64v26] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die26("缺失ReadingHomeActivity,先跑64v1-v25")
+cur=act.read_text(encoding="utf-8")
+if "[64v26]" in cur and "ReadingComicMeta64" in cur:
+    print("[64v26] 已应用，跳过"); sys.exit(0)
+if "[64v25]" not in cur: die26("前置64v25未应用")
+if "[64v26]" in cur or "ReadingComicMeta64" in cur: die26("部分命中，拒绝写入")
+
+def rep(old,new,cnt=1):
+    global cur
+    if cur.count(old)!=cnt: die26("锚点计数不符(%d!=%d): "%(cur.count(old),cnt)+old[:90])
+    cur=cur.replace(old,new)
+
+rep("[64v24][64v25]", "[64v24][64v25][64v26]")
+rep('" · v25"', '" · v26"')
+
+# ---- 分类表全拉:推荐(首页)/最新上架/地区/状态/站内全类别,成人后宫整类不进 ----
+rep(r'''private val ReadingComicCats64 = listOf(
+    "全部" to "/classify", "热血" to "/classify?type=rexie", "玄幻" to "/classify?type=xuanhuan",
+    "武侠" to "/classify?type=wuxia", "都市" to "/classify?type=dushi", "恋爱" to "/classify?type=lianai",
+    "悬疑" to "/classify?type=xuanyi", "奇幻" to "/classify?type=qihuan", "穿越" to "/classify?type=chuanyue",
+    "异能" to "/classify?type=yineng", "古风" to "/classify?type=gufeng", "搞笑" to "/classify?type=gaoxiao",
+    "韩漫" to "/classify?region=kr", "完结" to "/classify?state=pub"
+)''',
+r'''// [64v26] ReadingComicMeta64 漫画字段全拉:推荐/最新上架/地区/状态/全类别,后宫不进
+private val ReadingComicCats64 = listOf(
+    "推荐" to "/", "最新上架" to "/list/new", "全部" to "/classify",
+    "国漫" to "/classify?region=cn", "日漫" to "/classify?region=jp",
+    "韩漫" to "/classify?region=kr", "欧美" to "/classify?region=en",
+    "连载中" to "/classify?state=serial", "完结" to "/classify?state=pub",
+    "热血" to "/classify?type=rexie", "玄幻" to "/classify?type=xuanhuan",
+    "武侠" to "/classify?type=wuxia", "都市" to "/classify?type=dushi",
+    "恋爱" to "/classify?type=lianai", "纯爱" to "/classify?type=chunai",
+    "悬疑" to "/classify?type=xuanyi", "奇幻" to "/classify?type=qihuan",
+    "穿越" to "/classify?type=chuanyue", "异能" to "/classify?type=yineng",
+    "古风" to "/classify?type=gufeng", "搞笑" to "/classify?type=gaoxiao",
+    "剧情" to "/classify?type=juqing", "科幻" to "/classify?type=kehuan",
+    "冒险" to "/classify?type=mouxian", "推理" to "/classify?type=tuili",
+    "格斗" to "/classify?type=gedou", "战争" to "/classify?type=zhanzheng",
+    "大女主" to "/classify?type=danuzhu", "总裁" to "/classify?type=zongcai",
+    "日常" to "/classify?type=richang", "少年" to "/classify?type=shaonian",
+    "其它" to "/classify?type=qita"
+)
+// [64v26] 状态/地区筛选语义:完结/连载/地区pill下卡片状态类别由筛选口径给出,不编造
+private fun comicHints64(path: String): Pair<String, String> = when {
+    path.contains("state=pub") -> "已完结" to ""
+    path.contains("state=serial") -> "连载中" to ""
+    path.contains("region=cn") -> "" to "国漫"
+    path.contains("region=jp") -> "" to "日漫"
+    path.contains("region=kr") -> "" to "韩漫"
+    path.contains("region=en") -> "" to "欧美"
+    else -> "" to ""
+}''')
+
+# ---- 列表解析:首页卡small.tags是更新至最新章,分类/搜索卡是作者,分开拉 ----
+rep(r'''// [64v25] ReadingComic64 漫画列表:封面amp-img首图,作者small.tags,类别tabs;成人拦截
+private fun parseComicList64(html: String): List<Book64> {
+    val doc = Jsoup.parse(html)
+    return doc.select("div.comics-card").mapNotNull { item ->
+        val a = item.selectFirst("a.comics-card__poster") ?: return@mapNotNull null
+        val title = a.attr("title").trim().ifEmpty {
+            item.selectFirst(".comics-card__title")?.text()?.trim() ?: "" }
+        if (title.isEmpty()) return@mapNotNull null
+        val href = a.attr("href").trim()
+        val url = if (href.startsWith("http")) href else COMIC_BASE64 + href
+        val cover = item.selectFirst("amp-img")?.attr("src")?.trim() ?: ""
+        val author = item.selectFirst("small.tags")?.text()?.trim() ?: ""
+        val category = item.select(".tabs .tab").joinToString(" ") { it.text().trim() }
+        Book64(title, author, cover, url, "", "", category, "", "", "comic")
+    }.distinctBy { it.url }.filterNot { adultBook64(it.title, it.author) }
+}''',
+r'''// [64v25] ReadingComic64 漫画列表:封面amp-img首图,作者small.tags,类别tabs;成人拦截
+// [64v26] ReadingComicMeta64 首页推荐卡small.tags为更新至最新章,分类/搜索卡为作者
+private fun parseComicList64(html: String, statusHint: String = "",
+    categoryHint: String = ""): List<Book64> {
+    val doc = Jsoup.parse(html)
+    return doc.select("div.comics-card").mapNotNull { item ->
+        val a = item.selectFirst("a.comics-card__poster") ?: return@mapNotNull null
+        val title = a.attr("title").trim().ifEmpty {
+            item.selectFirst(".comics-card__title")?.text()?.trim() ?: "" }
+        if (title.isEmpty()) return@mapNotNull null
+        val href = a.attr("href").trim()
+        val url = if (href.startsWith("http")) href else COMIC_BASE64 + href
+        val cover = item.selectFirst("amp-img")?.attr("src")?.trim() ?: ""
+        val small = item.selectFirst("small.tags")?.text()?.trim() ?: ""
+        val latest = if (small.startsWith("更新至"))
+            small.removePrefix("更新至").trim() else ""
+        val author = if (latest.isEmpty()) small else ""
+        val tabs = item.select(".tabs .tab").map { it.text().trim() }
+            .filter { it.isNotEmpty() }
+        val category = (if (categoryHint.isNotEmpty() && categoryHint !in tabs)
+            listOf(categoryHint) + tabs else tabs).joinToString(" ")
+        Book64(title, author, cover, url, "", statusHint, category, "", latest, "comic")
+    }.distinctBy { it.url }.filterNot { adultBook64(it.title, it.author) }
+}''')
+
+# ---- 详情解析:tag-list地区+类别,状态兜底,最新章兜底目录尾 ----
+rep(r'''    val status = doc.selectFirst("meta[property=og:novel:status]")?.attr("content")?.trim() ?: ""''',
+r'''    val tags64 = doc.select(".tag-list .tag").map { it.text().trim() }
+        .filter { it.isNotEmpty() }
+    // [64v26] ReadingComicMeta64 详情类别:tag-list地区+类型,状态tag不混入类别
+    val status = (doc.selectFirst("meta[property=og:novel:status]")
+        ?.attr("content")?.trim() ?: "").ifBlank {
+        tags64.firstOrNull { it.contains("连载") || it.contains("完结") } ?: "" }
+    val category = tags64.filterNot {
+        it.contains("连载") || it.contains("完结") }.joinToString(" ").ifBlank {
+        (doc.selectFirst("meta[property=og:novel:category]")
+            ?.attr("content")?.trim() ?: "").replace(",", " ") }''')
+rep(r'''    return Detail64(title, author, cover, intro, chapters, updated, status, "", "",
+        latest, "comic")''',
+r'''    return Detail64(title, author, cover, intro, chapters, updated, status, category, "",
+        latest.ifBlank { chapters.lastOrNull()?.first ?: "" }, "comic")''')
+
+# ---- 分类加载:推荐首页无分页不假装更多,hints透传首屏与加载更多 ----
+rep(r'''        comicHasMore64 = true; loadingMore = false; moreError = null''',
+r'''        comicHasMore64 = path != "/"; loadingMore = false; moreError = null''')
+rep(r'''                val list = parseComicList64(fetchComic64(COMIC_BASE64 + path))''',
+r'''                val hints64 = comicHints64(path)
+                val list = parseComicList64(fetchComic64(COMIC_BASE64 + path),
+                    hints64.first, hints64.second)''')
+rep(r'''                val raw = parseComicList64(fetchComic64(
+                    COMIC_BASE64 + comicCatPath64 + sep + "page=" + next))''',
+r'''                val hints64 = comicHints64(comicCatPath64)
+                val raw = parseComicList64(fetchComic64(
+                    COMIC_BASE64 + comicCatPath64 + sep + "page=" + next),
+                    hints64.first, hints64.second)''')
+
+# ---- 发现标题:地区/最新上架不拼漫画后缀 ----
+rep(r'''                            Text(if (comic) comicCatName64 + "漫画"''',
+r'''                            Text(if (comic) when (comicCatName64) {
+                                "最新上架", "国漫", "日漫", "韩漫", "欧美" -> comicCatName64
+                                else -> comicCatName64 + "漫画"
+                            }''')
+
+# ---- 网格卡:漫画带类别,小说口径不动 ----
+rep(r'''                                    Text(metaLine64(book.author, book.status), maxLines = 1,''',
+r'''                                    Text(metaLine64(book.author, book.status,
+                                        if (book.kind == "comic") book.category else ""),
+                                        maxLines = 1,''')
+
+# ---- 详情作者可点:漫画作者名搜索出同作者作品,小说不动 ----
+rep(r'''                                    Text(d.author, color = MaterialTheme.colorScheme.onSurfaceVariant)''',
+r'''                                    if (d.kind == "comic" && d.author.isNotBlank())
+                                        Text(d.author + " ›",
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(ReadingCoverCorner64))
+                                                .clickable {
+                                                    query = d.author; comic = true; search()
+                                                }
+                                                .padding(vertical = ReadingBaseSpacing64))
+                                    else Text(d.author,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)''')
+
+# 断言
+for need26 in ("[64v26]","ReadingComicMeta64","comicHints64","更新至","/list/new",
+               "state=serial","region=cn","tag-list","v26"):
+    if need26 not in cur: die26("终态缺失:"+need26)
+if "hougong" in cur: die26("成人分类后宫进了pill")
+if cur.count("safeLatest64(")!=5: die26("safeLatest64定义+四处显示计数不符:%d"%cur.count("safeLatest64("))
+if cur.count("contentAlignment")>3: die26("contentAlignment只许Box内3处")
+if re.search(r"(?m)^\s*#", cur): die26("Kotlin产物出现#行")
+dp_literals = re.findall(r"\b\d+(?:\.\d+)?\.dp\b", cur)
+if len(dp_literals)>3: die26("dp字面量超token定义:"+str(dp_literals))
+if cur.count("{")!=cur.count("}"): die26("括号不平衡")
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v26] OK")
+PY64V26
