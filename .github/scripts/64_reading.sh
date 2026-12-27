@@ -1964,3 +1964,101 @@ for l in cur.splitlines():
 act.write_text(cur,encoding="utf-8",newline="\n")
 print("[64v13] OK")
 PY64V13
+
+# === 64 v14 小说页状态栏看不清 [64v14] ===
+python3 << 'PY64V14'
+import pathlib, re, sys
+def die14(m): print("[64v14] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die14("缺失ReadingHomeActivity,先跑64v1-v13")
+cur=act.read_text(encoding="utf-8")
+if "[64v14]" in cur and "ReadingStatusBar64" in cur:
+    print("[64v14] 已应用，跳过"); sys.exit(0)
+if "[64v14]" in cur or "ReadingStatusBar64" in cur: die14("部分命中，拒绝写入")
+if "[64v13]" not in cur: die14("前置64v13未应用")
+pairs14=[
+ ("package com.github.avbox.osc.ui.reading // [64v1][64v2][64v3][64v4][64v5][64v6][64v7][64v8][64v9][64v10][64v11][64v12][64v13]",
+  "package com.github.avbox.osc.ui.reading // [64v1][64v2][64v3][64v4][64v5][64v6][64v7][64v8][64v9][64v10][64v11][64v12][64v13][64v14]",1),
+ ("import android.content.Context\nimport android.graphics.Rect",
+  "import android.app.Activity\nimport android.content.Context\nimport android.graphics.Rect",1),
+ ("import androidx.compose.foundation.layout.height\nimport androidx.compose.foundation.layout.padding",
+  "import androidx.compose.foundation.layout.height\nimport androidx.compose.foundation.layout.navigationBarsPadding\nimport androidx.compose.foundation.layout.padding",1),
+ ("import androidx.compose.foundation.layout.size\nimport androidx.compose.foundation.layout.width",
+  "import androidx.compose.foundation.layout.size\nimport androidx.compose.foundation.layout.statusBarsPadding\nimport androidx.compose.foundation.layout.width",1),
+ ("import androidx.compose.runtime.LaunchedEffect\nimport androidx.compose.runtime.getValue",
+  "import androidx.compose.runtime.LaunchedEffect\nimport androidx.compose.runtime.SideEffect\nimport androidx.compose.runtime.getValue",1),
+ ("import androidx.compose.ui.graphics.Color\nimport androidx.compose.ui.graphics.SolidColor",
+  "import androidx.compose.ui.graphics.Color\nimport androidx.compose.ui.graphics.SolidColor\nimport androidx.compose.ui.graphics.luminance",1),
+ ("import androidx.compose.ui.platform.LocalContext\nimport androidx.compose.ui.text.TextStyle",
+  "import androidx.compose.ui.platform.LocalContext\nimport androidx.compose.ui.platform.LocalView\nimport androidx.compose.ui.text.TextStyle",1),
+ ("import androidx.compose.ui.unit.sp\nimport coil3.compose.AsyncImage",
+  "import androidx.compose.ui.unit.sp\nimport androidx.core.view.WindowCompat\nimport coil3.compose.AsyncImage\nimport com.github.avbox.osc.ui.theme.AVBoxTheme\nimport com.github.avbox.osc.ui.theme.enableTransparentEdgeToEdge",1),
+ ("""        super.onCreate(savedInstanceState)
+        setContent {
+            MaterialTheme {""",
+  """        super.onCreate(savedInstanceState)
+        enableTransparentEdgeToEdge() // [64v14] ReadingStatusBar64 与主体页同口径:透明状态栏,内容底色延伸到栏后
+        setContent {
+            AVBoxTheme {""",1),
+ ("""    val readerFg = bg.fg ?: MaterialTheme.colorScheme.onBackground
+""",
+  """    val readerFg = bg.fg ?: MaterialTheme.colorScheme.onBackground
+    // [64v14] ReadingStatusBar64 状态栏/导航栏图标跟实际底色走:阅读工具栏显形跟surfaceContainer,阅读跟背景预设,其余跟主题背景;浅底深图标,深底浅图标
+    val statusBg64 = when {
+        screen == "reader" && barsOn -> MaterialTheme.colorScheme.surfaceContainer
+        screen == "reader" -> readerBg
+        else -> MaterialTheme.colorScheme.background
+    }
+    val barsView64 = LocalView.current
+    SideEffect {
+        val activity = barsView64.context as? Activity
+        if (activity != null) {
+            WindowCompat.getInsetsController(activity.window, barsView64).apply {
+                isAppearanceLightStatusBars = statusBg64.luminance() > 0.5f
+                isAppearanceLightNavigationBars = statusBg64.luminance() > 0.5f
+            }
+        }
+    }
+""",1),
+ ("""                    } else LazyColumn(state = readerState, modifier = Modifier.fillMaxSize()
+                        .clickable { barsOn = !barsOn }""",
+  """                    } else LazyColumn(state = readerState, modifier = Modifier.fillMaxSize()
+                        .statusBarsPadding().navigationBarsPadding()
+                        .clickable { barsOn = !barsOn }""",1),
+ ("""                        Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = ReadingCompactSpacing64)) {
+                                IconButton(onClick = { job?.cancel(); loading = false; loadingMore = false; error = null; screen = "detail" }) {""",
+  """                        Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.statusBarsPadding().padding(horizontal = ReadingCompactSpacing64)) {
+                                IconButton(onClick = { job?.cancel(); loading = false; loadingMore = false; error = null; screen = "detail" }) {""",1),
+ ("""                        Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = ReadingCompactSpacing64)) {
+                                IconButton(onClick = { tocOn = true }) {""",
+  """                        Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.navigationBarsPadding().padding(horizontal = ReadingCompactSpacing64)) {
+                                IconButton(onClick = { tocOn = true }) {""",1),
+ ("""                            Column {
+                                Text("目录", style = MaterialTheme.typography.titleMedium,""",
+  """                            Column(modifier = Modifier.statusBarsPadding().navigationBarsPadding()) {
+                                Text("目录", style = MaterialTheme.typography.titleMedium,""",1),
+ ("""                            Text(books.size.toString() + "部 · bqquge.org · v13", color = MaterialTheme.colorScheme.onSurfaceVariant,""",
+  """                            Text(books.size.toString() + "部 · bqquge.org · v14", color = MaterialTheme.colorScheme.onSurfaceVariant,""",1),
+]
+for old14,new14,cnt14 in pairs14:
+    if cur.count(old14)!=cnt14: die14("锚点计数不符(%d!=%d): "%(cur.count(old14),cnt14)+old14[:70])
+    cur=cur.replace(old14,new14)
+for need14 in ("[64v14]","ReadingStatusBar64","AVBoxTheme {","enableTransparentEdgeToEdge()","isAppearanceLightStatusBars = statusBg64.luminance()","statusBarsPadding()","navigationBarsPadding()","bqquge.org · v14"):
+    if need14 not in cur: die14("产物缺失 "+need14)
+if "            MaterialTheme {" in cur: die14("裸MaterialTheme残留,状态栏图标无人管理")
+if len(re.findall(r"\d\.dp",cur))!=3: die14("dp字面量应只剩token定义3处,实际%d"%len(re.findall(r"\d\.dp",cur)))
+if cur.count("{")!=cur.count("}") or cur.count("(")!=cur.count(")"): die14("括号不平衡")
+if any(l.lstrip().startswith("#") for l in cur.splitlines()): die14("Kotlin产物#行")
+for l in cur.splitlines():
+    if not l.lstrip().startswith("//") and "//" in l and ("}" in l.split("//",1)[1] or ")" in l.split("//",1)[1]): die14("注释吞闭合: "+l[:80])
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v14] OK")
+PY64V14
