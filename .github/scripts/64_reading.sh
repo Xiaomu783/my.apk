@@ -4655,3 +4655,127 @@ if cur.count("{")!=cur.count("}"): die23("括号不平衡")
 act.write_text(cur,encoding="utf-8",newline="\n")
 print("[64v23] OK")
 PY64V23
+
+# === 64 v24 切分类不刷全屏+分段pill矩形阴影:保留旧书单+头部,顶部细进度 [64v24] ===
+python3 << 'PY64V24'
+import pathlib, re, sys
+def die24(m): print("[64v24] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die24("缺失ReadingHomeActivity,先跑64v1-v23")
+cur=act.read_text(encoding="utf-8")
+if "[64v24]" in cur and "ReadingKeepList64" in cur:
+    print("[64v24] 已应用，跳过"); sys.exit(0)
+if "[64v23]" not in cur: die24("前置64v23未应用")
+if "[64v24]" in cur or "ReadingKeepList64" in cur: die24("部分命中，拒绝写入")
+
+def rep(old,new,cnt=1):
+    global cur
+    if cur.count(old)!=cnt: die24("锚点计数不符(%d!=%d): "%(cur.count(old),cnt)+old[:80])
+    cur=cur.replace(old,new)
+
+rep("[64v20][64v21][64v22][64v23]", "[64v20][64v21][64v22][64v23][64v24]")
+rep("bqquge.org · v23", "bqquge.org · v24")
+rep("import androidx.compose.material3.IconButton",
+    "import androidx.compose.material3.IconButton\nimport androidx.compose.material3.LinearProgressIndicator")
+
+# ---- 状态:首次加载完成标记,骨架只许首次无数据 ----
+rep(r'''    var dupMorePages by remember { mutableStateOf(0) }''',
+r'''    var homeLoadedOnce64 by remember { mutableStateOf(false) } // [64v24] ReadingKeepList64 首次加载完成标记,骨架只许首次无数据
+    var dupMorePages by remember { mutableStateOf(0) }''')
+
+# ---- 分类/搜索成功整表替换并置标记;失败不碰books,旧表保留 ----
+rep(r'''                books = list
+                if (list.isEmpty()) error = "这个分类暂时没抓到书，换个分类或重试"''',
+r'''                books = list; homeLoadedOnce64 = true // [64v24] 成功才整表替换,失败保留旧书单
+                if (list.isEmpty()) error = "这个分类暂时没抓到书，换个分类或重试"''')
+rep(r'''                books = list
+                if (list.isEmpty()) error = "没搜到《" + query.trim() + "》，换个书名试试"''',
+r'''                books = list; homeLoadedOnce64 = true // [64v24] 搜索成功才整表替换,失败保留旧结果
+                if (list.isEmpty()) error = "没搜到《" + query.trim() + "》，换个书名试试"''')
+
+# ---- 成人搜索词拦截不清空旧表,横幅明说 ----
+rep(r'''            books = emptyList(); loading = false; screen = "home"; searching = true''',
+r'''            loading = false; screen = "home"; searching = true // [64v24] 拦截保留旧结果,横幅明说''')
+
+# ---- 根分支:骨架只首次无数据(详情加载照旧),error整页只详情 ----
+rep(r'''                loading && screen != "reader" -> LazyVerticalGrid(columns = GridCells.Fixed(3),''',
+r'''                // [64v24] ReadingKeepList64 骨架只首次无数据;切分类/搜索保留旧书单与全部头部
+                loading && (screen == "detail" ||
+                    (screen == "home" && books.isEmpty() && !homeLoadedOnce64)) ->
+                    LazyVerticalGrid(columns = GridCells.Fixed(3),''')
+rep(r'''                error != null && screen != "reader" -> Column(''',
+r'''                error != null && screen == "detail" -> Column(''')
+
+# ---- 发现页顶部细进度(恒占位不跳)+错误横幅可重试,旧表在下保留 ----
+rep(r'''                else -> Column(modifier = Modifier.fillMaxSize()) {
+                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh,''',
+r'''                else -> Column(modifier = Modifier.fillMaxSize()) {
+                    // [64v24] ReadingKeepList64 顶部细进度恒占位,切分类/搜索/加载更多不刷全屏
+                    Box(modifier = Modifier.fillMaxWidth().height(ReadingBaseSpacing64)) {
+                        if (loading || loadingMore) LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth().height(ReadingBaseSpacing64),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+                    }
+                    if (error != null && screen == "home") Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = ReadingPageSpacing64)) {
+                        Text(error ?: "", color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f))
+                        TextButton(onClick = { if (searching) search() else loadHome() },
+                            modifier = Modifier.height(ReadingTouchMin64)) { Text("重试") }
+                    }
+                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh,''')
+
+# ---- 分段/分类pill矩形阴影:Surface的clickable在modifier外层,水波纹状态层不被胶囊圆角裁剪呈矩形 ----
+# 修法:零阴影+clickable前clip(CircleShape)裁状态层;容器同口径clip;同类仅此两处pill(行/抽屉本矩形,按钮内部已裁)
+rep(r'''                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.padding(horizontal = ReadingPageSpacing64)) {''',
+r'''                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shadowElevation = ReadingBaseSpacing64 * 0, // [64v24] ReadingKeepList64 分段容器零阴影
+                        modifier = Modifier.padding(horizontal = ReadingPageSpacing64)
+                            .clip(CircleShape)) {''')
+rep(r'''                                Surface(shape = CircleShape,
+                                    color = if (comic == isComic) MaterialTheme.colorScheme.primaryContainer
+                                        else Color.Transparent,
+                                    modifier = Modifier.height(ReadingTouchMin64)
+                                        .clickable { comic = isComic }) {''',
+r'''                                Surface(shape = CircleShape,
+                                    color = if (comic == isComic) MaterialTheme.colorScheme.primaryContainer
+                                        else Color.Transparent,
+                                    shadowElevation = ReadingBaseSpacing64 * 0,
+                                    modifier = Modifier.height(ReadingTouchMin64)
+                                        .clip(CircleShape) // [64v24] 状态层裁成胶囊,无矩形阴影
+                                        .clickable { comic = isComic }) {''')
+rep(r'''                            Surface(shape = CircleShape,
+                                color = if (catName == name) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.height(ReadingTouchMin64)
+                                    .clickable { loadCategory(name, path) }) {''',
+r'''                            Surface(shape = CircleShape,
+                                color = if (catName == name) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shadowElevation = ReadingBaseSpacing64 * 0,
+                                modifier = Modifier.height(ReadingTouchMin64)
+                                    .clip(CircleShape) // [64v24] 分类pill同口径裁状态层
+                                    .clickable { loadCategory(name, path) }) {''')
+
+# 断言
+for need24 in ("[64v24]","ReadingKeepList64","homeLoadedOnce64","LinearProgressIndicator",
+               "bqquge.org · v24"):
+    if need24 not in cur: die24("终态缺失:"+need24)
+if 'loading && screen != "reader"' in cur: die24("旧整页骨架分支残留")
+if 'error != null && screen != "reader"' in cur: die24("旧整页error分支残留")
+if cur.count("homeLoadedOnce64 = true")!=2: die24("成功置标记须分类+搜索两处")
+if cur.count("shadowElevation = ReadingBaseSpacing64 * 0")!=3: die24("分段容器/分段pill/分类pill零阴影须3处")
+if cur.count(".clip(CircleShape)")!=9: die24("clip胶囊计数不符(原6+容器/两pill)")
+if cur.count("contentAlignment")>2: die24("contentAlignment只许Box内2处")
+if re.search(r"(?m)^\s*#", cur): die24("Kotlin产物出现#行")
+dp_literals = re.findall(r"\b\d+(?:\.\d+)?\.dp\b", cur)
+if len(dp_literals)>3: die24("dp字面量超token定义:"+str(dp_literals))
+if cur.count("{")!=cur.count("}"): die24("括号不平衡")
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v24] OK")
+PY64V24
