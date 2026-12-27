@@ -3322,3 +3322,553 @@ for l in cur.splitlines():
 act.write_text(cur,encoding="utf-8",newline="\n")
 print("[64v19] OK")
 PY64V19
+
+# === 64 v20 书架+历史+更新红点+成人拦截全链路 [64v20] ===
+python3 << 'PY64V20'
+import pathlib, re, sys
+def die20(m): print("[64v20] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die20("缺失ReadingHomeActivity,先跑64v1-v19")
+cur=act.read_text(encoding="utf-8")
+if "[64v20]" in cur and "ReadingShelfHistory64" in cur:
+    print("[64v20] 已应用，跳过"); sys.exit(0)
+if "[64v19]" not in cur: die20("前置64v19未应用")
+if "[64v20]" in cur or "ReadingShelfHistory64" in cur: die20("部分命中，拒绝写入")
+
+def rep(old,new,cnt=1):
+    global cur
+    if cur.count(old)!=cnt: die20("锚点计数不符(%d!=%d): "%(cur.count(old),cnt)+old[:80])
+    cur=cur.replace(old,new)
+
+rep("[64v18][64v19]", "[64v18][64v19][64v20]")
+rep("bqquge.org · v19", "bqquge.org · v20")
+
+# imports
+rep("import android.content.Context\n",
+    "import android.content.Context\nimport android.content.SharedPreferences\n")
+rep("import androidx.compose.material3.Button\n",
+    "import androidx.compose.material3.AlertDialog\nimport androidx.compose.material3.Button\n")
+rep("import java.net.URLEncoder\n",
+    "import java.net.URLEncoder\nimport java.text.SimpleDateFormat\nimport java.util.Calendar\nimport java.util.Date\nimport java.util.Locale\n")
+rep("import kotlinx.coroutines.Job\n",
+    "import kotlinx.coroutines.Job\nimport kotlinx.coroutines.async\nimport kotlinx.coroutines.awaitAll\n")
+rep("import kotlinx.coroutines.launch\n",
+    "import kotlinx.coroutines.launch\nimport kotlinx.coroutines.sync.Semaphore\nimport kotlinx.coroutines.sync.withPermit\n")
+
+# 顶层:书架/历史模型+持久化编解码+成人拦截词表与判定+时间格式
+rep(r'''private data class Detail64(val title: String, val author: String, val cover: String, val intro: String, val chapters: List<Pair<String, String>>)''',
+r'''private data class Detail64(val title: String, val author: String, val cover: String, val intro: String, val chapters: List<Pair<String, String>>)
+
+// [64v20] ReadingShelfHistory64 书架/历史/更新红点/成人拦截
+private data class Shelf64(val url: String, val title: String, val author: String, val cover: String,
+    val total: Int, val lastRead: Long, val added: Long, val checked: Long, val newChapters: Int)
+private data class History64(val url: String, val title: String, val author: String, val cover: String,
+    val chapterIdx: Int, val chapterTitle: String, val time: Long)
+private data class ShelfCheck64(val url: String, val total: Int, val adult: Boolean, val ok: Boolean)
+
+// 成人拦截多信号:强词直接拦,弱词组合才拦,防误杀正常言情/玄幻
+private val AdultStrong64 = listOf(
+    "色情", "情色", "淫乱", "淫妻", "淫母", "淫姐", "淫妹", "淫女", "淫荡", "淫水",
+    "黄文", "肉文", "高H", "限H", "18禁", "成人小说", "性爱", "做爱", "性交", "口交",
+    "肛交", "自慰", "手淫", "乱伦", "强奸", "轮奸", "迷奸", "春药", "催情", "裸聊",
+    "援交", "嫖娼", "卖淫", "AV女优", "荡妇", "骚货", "精液", "阴茎", "阴道", "龟头",
+    "阴蒂", "调教", "艳情小说", "欲女", "母子乱", "父女乱", "兄妹乱", "姐弟乱")
+private val AdultExplicit64 = listOf(
+    "性交", "口交", "肛交", "自慰", "手淫", "阴茎", "阴道", "龟头", "阴蒂", "精液",
+    "淫水", "做爱", "性爱")
+private val AdultWeak64 = listOf(
+    "暧昧", "诱惑", "欲望", "激情", "热吻", "缠绵", "同居", "床上", "性感", "美女",
+    "校花", "总裁", "宠妻", "娇妻", "少妇", "熟女", "丝袜", "制服", "秘书", "女仆",
+    "后宫", "双修", "合欢", "采补", "房中", "春宫", "风月", "香艳", "乳房", "下体")
+private fun adultStrongHit64(text: String): Boolean = AdultStrong64.any { text.contains(it) }
+private fun adultWeakCount64(text: String): Int = AdultWeak64.count { text.contains(it) }
+private fun adultBook64(title: String, author: String): Boolean =
+    adultStrongHit64(title) || adultStrongHit64(author) || adultWeakCount64(title) >= 3
+private fun adultQuery64(query: String): Boolean =
+    adultStrongHit64(query) || adultWeakCount64(query) >= 2
+private fun adultChapter64(chapterTitle: String): Boolean =
+    adultStrongHit64(chapterTitle) || adultWeakCount64(chapterTitle) >= 3
+private fun adultDetail64(d: Detail64): Boolean =
+    adultBook64(d.title, d.author) || adultStrongHit64(d.intro) ||
+        adultWeakCount64(d.intro) >= 6 || d.chapters.any { adultChapter64(it.first) }
+private fun adultContent64(text: String): Boolean =
+    AdultExplicit64.count { text.contains(it) } >= 2 ||
+        AdultStrong64.count { text.contains(it) } >= 4
+
+private fun cleanField64(s: String): String =
+    s.replace("\u0001", " ").replace("\u0002", " ").replace("\n", " ").trim()
+private fun encodeShelf64(list: List<Shelf64>): String = list.joinToString("\u0002") { e ->
+    listOf(e.url, cleanField64(e.title), cleanField64(e.author), e.cover, e.total.toString(),
+        e.lastRead.toString(), e.added.toString(), e.checked.toString(),
+        e.newChapters.toString()).joinToString("\u0001")
+}
+private fun decodeShelf64(raw: String?): List<Shelf64> {
+    if (raw.isNullOrEmpty()) return emptyList()
+    return try {
+        raw.split("\u0002").mapNotNull { rec ->
+            val f = rec.split("\u0001")
+            if (f.size != 9 || f[0].isEmpty()) null
+            else Shelf64(f[0], f[1], f[2], f[3], f[4].toIntOrNull() ?: 0,
+                f[5].toLongOrNull() ?: 0L, f[6].toLongOrNull() ?: 0L,
+                f[7].toLongOrNull() ?: 0L, f[8].toIntOrNull() ?: 0)
+        }.filterNot { adultBook64(it.title, it.author) }
+            .sortedWith(compareByDescending<Shelf64> { it.lastRead }.thenByDescending { it.added })
+    } catch (e: Exception) { emptyList() }
+}
+private fun encodeHistory64(list: List<History64>): String = list.joinToString("\u0002") { e ->
+    listOf(e.url, cleanField64(e.title), cleanField64(e.author), e.cover,
+        e.chapterIdx.toString(), cleanField64(e.chapterTitle),
+        e.time.toString()).joinToString("\u0001")
+}
+private fun decodeHistory64(raw: String?): List<History64> {
+    if (raw.isNullOrEmpty()) return emptyList()
+    return try {
+        raw.split("\u0002").mapNotNull { rec ->
+            val f = rec.split("\u0001")
+            if (f.size != 7 || f[0].isEmpty()) null
+            else History64(f[0], f[1], f[2], f[3], f[4].toIntOrNull() ?: 0, f[5],
+                f[6].toLongOrNull() ?: 0L)
+        }.filterNot { adultBook64(it.title, it.author) || adultChapter64(it.chapterTitle) }
+            .sortedByDescending { it.time }.take(100)
+    } catch (e: Exception) { emptyList() }
+}
+private fun loadShelf64(prefs: SharedPreferences): List<Shelf64> =
+    try { decodeShelf64(prefs.getString("shelf64", "")) } catch (e: Exception) { emptyList() }
+private fun loadHistory64(prefs: SharedPreferences): List<History64> =
+    try { decodeHistory64(prefs.getString("history64", "")) } catch (e: Exception) { emptyList() }
+private fun fmtTime64(ts: Long): String {
+    if (ts <= 0L) return "未阅读"
+    val now = Calendar.getInstance()
+    val cal = Calendar.getInstance().apply { timeInMillis = ts }
+    val sameDay = now.get(Calendar.YEAR) == cal.get(Calendar.YEAR) &&
+        now.get(Calendar.DAY_OF_YEAR) == cal.get(Calendar.DAY_OF_YEAR)
+    val fmt = SimpleDateFormat(if (sameDay) "HH:mm" else "MM-dd HH:mm", Locale.CHINA)
+    return (if (sameDay) "今天 " else "") + fmt.format(Date(ts))
+}''')
+
+# 列表解析全过滤成人书(分类/发现/搜索共用此入口)
+rep(r'''        Book64(title, author, cover, abs64(a.attr("href")))
+    }.distinctBy { it.url }''',
+r'''        Book64(title, author, cover, abs64(a.attr("href")))
+    }.distinctBy { it.url }.filterNot { adultBook64(it.title, it.author) } // [64v20] 列表成人拦截''')
+
+# 状态
+rep(r'''    var detailFromSearch64 by remember { mutableStateOf(false) } // [64v17] 返回回来源''',
+r'''    var detailFromSearch64 by remember { mutableStateOf(false) } // [64v17] 返回回来源
+    var shelf64 by remember { mutableStateOf(loadShelf64(prefs)) } // [64v20] 书架,存量成人已过滤
+    var history64 by remember { mutableStateOf(loadHistory64(prefs)) } // [64v20] 历史,存量成人已过滤
+    var blocked64 by remember { mutableStateOf(false) } // [64v20] 详情成人拦截明说
+    var pendingChapter64 by remember { mutableStateOf(-1) } // [64v20] 历史点进直接续读
+    var clearHistoryAsk64 by remember { mutableStateOf(false) } // [64v20] 清空历史二次确认
+    var shelfChecking64 by remember { mutableStateOf(false) } // [64v20] 更新检查单飞''')
+
+# 书架/历史存取+更新检查函数(插在loadCategory前)
+rep(r'''    fun loadCategory(name: String, path: String) {''',
+r'''    fun saveShelf64(list: List<Shelf64>) {
+        val sorted = list.sortedWith(
+            compareByDescending<Shelf64> { it.lastRead }.thenByDescending { it.added })
+        shelf64 = sorted
+        prefs.edit().putString("shelf64", encodeShelf64(sorted)).apply()
+    }
+    fun saveHistory64(list: List<History64>) {
+        val kept = list.sortedByDescending { it.time }.take(100)
+        history64 = kept
+        prefs.edit().putString("history64", encodeHistory64(kept)).apply()
+    }
+    fun toggleShelf64() {
+        val d = detail ?: return
+        if (shelf64.any { it.url == currentBookUrl }) {
+            saveShelf64(shelf64.filterNot { it.url == currentBookUrl })
+        } else {
+            val now = System.currentTimeMillis()
+            saveShelf64(shelf64 + Shelf64(currentBookUrl, d.title, d.author, d.cover,
+                d.chapters.size, prefs.getLong("time:" + currentBookUrl, 0L), now, now, 0))
+        }
+    }
+    fun recordHistory64(idx: Int, chTitle: String) {
+        val d = detail ?: return
+        if (currentBookUrl.isEmpty() || adultBook64(d.title, d.author) ||
+            adultChapter64(chTitle)) return
+        val now = System.currentTimeMillis()
+        saveHistory64(listOf(History64(currentBookUrl, d.title, d.author, d.cover,
+            idx, chTitle, now)) + history64.filterNot { it.url == currentBookUrl })
+        if (shelf64.any { it.url == currentBookUrl }) {
+            saveShelf64(shelf64.map {
+                if (it.url == currentBookUrl) it.copy(lastRead = now, total = d.chapters.size)
+                else it
+            })
+        }
+    }
+    // [64v20] 书架更新检查:同书6小时节流,并发上限3,失败静默不假报,章数变多才标更新
+    fun checkShelfUpdates64() {
+        if (shelfChecking64) return
+        val now = System.currentTimeMillis()
+        val due = shelf64.filter { now - it.checked >= 6L * 60L * 60L * 1000L }
+        if (due.isEmpty()) return
+        shelfChecking64 = true
+        scope.launch {
+            try {
+                val sem = Semaphore(3)
+                val results = due.map { entry ->
+                    async {
+                        sem.withPermit {
+                            try {
+                                val d = parseDetail64(fetch64(entry.url))
+                                ensureActive()
+                                if (adultDetail64(d)) ShelfCheck64(entry.url, 0, true, true)
+                                else ShelfCheck64(entry.url, d.chapters.size, false, true)
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { ShelfCheck64(entry.url, 0, false, false) }
+                        }
+                    }
+                }.awaitAll()
+                ensureActive()
+                val byUrl = results.associateBy { it.url }
+                val doneAt = System.currentTimeMillis()
+                saveShelf64(shelf64.mapNotNull { entry ->
+                    val r = byUrl[entry.url] ?: return@mapNotNull entry
+                    when {
+                        r.adult -> null
+                        r.ok -> {
+                            val baseline = entry.total - entry.newChapters
+                            val fresh = if (baseline > 0) (r.total - baseline).coerceAtLeast(0) else 0
+                            entry.copy(total = r.total, checked = doneAt, newChapters = fresh)
+                        }
+                        else -> entry.copy(checked = doneAt - 5L * 60L * 60L * 1000L)
+                    }
+                })
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { }
+            shelfChecking64 = false
+        }
+    }
+    fun loadCategory(name: String, path: String) {''')
+
+# 进书架触发节流检查;存量清理落盘
+rep(r'''    LaunchedEffect(Unit) { loadHome() }''',
+r'''    LaunchedEffect(Unit) {
+        saveShelf64(shelf64); saveHistory64(history64) // [64v20] 存量成人过滤后落盘清理
+        loadHome()
+    }
+    LaunchedEffect(tab, screen) {
+        if (tab == 0 && screen == "home") checkShelfUpdates64()
+    }
+    LaunchedEffect(detail, pendingChapter64, screen) {
+        val d = detail
+        if (d != null && pendingChapter64 >= 0 && screen == "detail" && !loading) {
+            val target = pendingChapter64.coerceIn(0, (d.chapters.size - 1).coerceAtLeast(0))
+            pendingChapter64 = -1
+            if (d.chapters.isNotEmpty()) openChapter(target, false)
+        }
+    }''')
+
+# 搜索词成人直接拦截明说
+rep(r'''    fun search() {
+        if (query.isBlank()) return''',
+r'''    fun search() {
+        if (query.isBlank()) return
+        if (adultQuery64(query.trim())) {
+            books = emptyList(); loading = false; screen = "home"; searching = true
+            comic = false; tab = 1; error = "搜索词已被拦截，换个书名试试"
+            return
+        }''')
+
+# openBook:成人预检+清更新标记+详情拦截
+rep(r'''    fun openBook(book: Book64) {
+        currentBookUrl = book.url; currentBook64 = book; detailFromSearch64 = searching''',
+r'''    fun openBook(book: Book64) {
+        currentBookUrl = book.url; currentBook64 = book; detailFromSearch64 = searching
+        blocked64 = false
+        if (shelf64.any { it.url == book.url && it.newChapters > 0 }) {
+            saveShelf64(shelf64.map {
+                if (it.url == book.url) it.copy(newChapters = 0) else it
+            })
+        }
+        if (adultBook64(book.title, book.author)) {
+            detail = null; loading = false; error = null; blocked64 = true
+            pendingChapter64 = -1; screen = "detail"
+            return
+        }''')
+rep(r'''                val d = parseDetail64(fetch64(book.url))
+                ensureActive() // [64v17] 旧详情晚返回不回写
+                detail = d''',
+r'''                val d = parseDetail64(fetch64(book.url))
+                ensureActive() // [64v17] 旧详情晚返回不回写
+                if (adultDetail64(d)) {
+                    detail = null; blocked64 = true; pendingChapter64 = -1
+                    saveShelf64(shelf64.filterNot { it.url == book.url })
+                    saveHistory64(history64.filterNot { it.url == book.url })
+                } else detail = d''')
+
+# openChapter:章名拦截+正文拦截+记历史
+rep(r'''    fun openChapter(idx: Int, append: Boolean) {
+        val d = detail ?: return
+        val ch = d.chapters.getOrNull(idx) ?: return''',
+r'''    fun openChapter(idx: Int, append: Boolean) {
+        val d = detail ?: return
+        val ch = d.chapters.getOrNull(idx) ?: return
+        if (adultChapter64(ch.first)) {
+            chapterIdx = idx; chapterTitle = ch.first; content = ""; chapterText64 = ""
+            loading = false; error = "内容已被拦截"; screen = "reader"
+            tocOn = false; setOn = false; barsOn = true
+            return
+        }''')
+rep(r'''                val cached = chapterCache64[idx]
+                if (cached != null) {''',
+r'''                val cached = chapterCache64[idx]
+                if (cached != null && adultContent64(cached)) {
+                    chapterCache64 = chapterCache64 - idx
+                    content = ""; chapterText64 = ""; error = "内容已被拦截"
+                } else if (cached != null) {''')
+rep(r'''                        val (text, next) = parseContent64(fetch64(url))
+                        ensureActive()''',
+r'''                        val (text, next) = parseContent64(fetch64(url))
+                        ensureActive()
+                        if (adultContent64(text)) error("内容已被拦截")''')
+rep(r'''            catch (e: Exception) {
+                if (append) appending64 = false
+                if (content.isBlank()) error = "正文加载失败：" + (e.message ?: "网络错误")''',
+r'''            catch (e: Exception) {
+                if (append) appending64 = false
+                if (e.message == "内容已被拦截") {
+                    content = ""; chapterText64 = ""; error = "内容已被拦截"
+                }
+                else if (content.isBlank()) error = "正文加载失败：" + (e.message ?: "网络错误")''')
+rep(r'''                loading = false
+                if (append) appending64 = false
+                // [64v17] 加载成功后再写章节;append时可见的还是上一章,不提前写新章''',
+r'''                loading = false
+                if (append) appending64 = false
+                if (error == null && content.isNotBlank()) recordHistory64(idx, ch.first)
+                // [64v17] 加载成功后再写章节;append时可见的还是上一章,不提前写新章''')
+
+# 详情页:拦截明说+加入书架开关
+rep(r'''                screen == "detail" -> {
+                    val d = detail
+                    if (d == null) Text("无数据", modifier = Modifier.align(Alignment.Center))''',
+r'''                screen == "detail" -> {
+                    val d = detail
+                    if (blocked64) Column(modifier = Modifier.align(Alignment.Center)
+                        .padding(ReadingErrorSpacing64),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("内容已被拦截", style = MaterialTheme.typography.titleMedium)
+                        Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                        Text("这本书命中成人内容拦截规则，不显示封面和简介",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                        Button(onClick = {
+                            blocked64 = false; screen = "home"; searching = detailFromSearch64
+                        }) { Text("返回") }
+                    }
+                    else if (d == null) Text("无数据", modifier = Modifier.align(Alignment.Center))''')
+rep(r'''                                OutlinedButton(
+                                    onClick = { if (d.chapters.isNotEmpty()) openChapter(d.chapters.lastIndex, false) },
+                                    enabled = d.chapters.isNotEmpty()) { Text("最新章") }
+                            }''',
+r'''                                OutlinedButton(
+                                    onClick = { if (d.chapters.isNotEmpty()) openChapter(d.chapters.lastIndex, false) },
+                                    enabled = d.chapters.isNotEmpty()) { Text("最新章") }
+                            }
+                            Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                            OutlinedButton(onClick = { toggleShelf64() },
+                                modifier = Modifier.fillMaxWidth().height(ReadingTouchMin64)) {
+                                Text(if (shelf64.any { it.url == currentBookUrl })
+                                    "已在书架 · 点击移出" else "加入书架")
+                            }''')
+
+# 书架/历史 tab真列表替换空态
+old_tab = r'''                tab != 1 -> Column(modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(if (tab == 0) Icons.Filled.Book else Icons.Filled.History,
+                        contentDescription = null, modifier = Modifier.size(ReadingTouchMin64),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                    Text(if (tab == 0) "书架还是空的" else "还没有阅读历史",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }'''
+new_tab = r'''                tab == 0 -> Column(modifier = Modifier.fillMaxSize()) {
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = ReadingPageSpacing64, vertical = ReadingContentSpacing64)) {
+                        Text("书架", style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Text(shelf64.size.toString() + "本" +
+                            if (shelfChecking64) " · 检查更新中" else "",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (shelf64.isEmpty()) Column(modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center) {
+                        Icon(Icons.Filled.Book, contentDescription = null,
+                            modifier = Modifier.size(ReadingTouchMin64),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                        Text("书架还是空的，去发现页挑一本加入",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else LazyColumn(modifier = Modifier.fillMaxSize()
+                        .padding(horizontal = ReadingPageSpacing64)) {
+                        items(shelf64, key = { it.url }) { entry ->
+                            val readIdx = prefs.getInt("chapter:" + entry.url, -1)
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                                    .clickable {
+                                        openBook(Book64(entry.title, entry.author,
+                                            entry.cover, entry.url))
+                                    }
+                                    .padding(vertical = ReadingContentSpacing64)) {
+                                AsyncImage(model = entry.cover, contentDescription = entry.title,
+                                    modifier = Modifier.width(ReadingThumbWidth64)
+                                        .aspectRatio(ReadingCoverAspectRatio64)
+                                        .clip(RoundedCornerShape(ReadingCoverCorner64))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    contentScale = ContentScale.Crop)
+                                Column(modifier = Modifier.weight(1f)
+                                    .padding(start = ReadingContentSpacing64)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(entry.title, maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            modifier = Modifier.weight(1f, fill = false))
+                                        if (entry.newChapters > 0) {
+                                            Spacer(modifier = Modifier.width(ReadingCompactSpacing64))
+                                            Box(modifier = Modifier
+                                                .size(ReadingBaseSpacing64 * 2)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.error))
+                                            Text(" 更新" + entry.newChapters + "章",
+                                                color = MaterialTheme.colorScheme.error,
+                                                style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                    Text(entry.author, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall)
+                                    Text((if (readIdx >= 0) "读到第" + (readIdx + 1) + "章"
+                                        else "未开始") + " · 共" + entry.total + "章 · " +
+                                        fmtTime64(entry.lastRead),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
+                                TextButton(onClick = {
+                                    saveShelf64(shelf64.filterNot { it.url == entry.url })
+                                }, modifier = Modifier.height(ReadingTouchMin64)) {
+                                    Text("移出")
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                    }
+                }
+                tab == 2 -> Column(modifier = Modifier.fillMaxSize()) {
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = ReadingPageSpacing64, vertical = ReadingContentSpacing64)) {
+                        Text("历史", style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        if (history64.isNotEmpty()) TextButton(
+                            onClick = { clearHistoryAsk64 = true },
+                            modifier = Modifier.height(ReadingTouchMin64)) { Text("清空") }
+                    }
+                    if (history64.isEmpty()) Column(modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center) {
+                        Icon(Icons.Filled.History, contentDescription = null,
+                            modifier = Modifier.size(ReadingTouchMin64),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                        Text("还没有阅读历史，打开一章就会记在这里",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else LazyColumn(modifier = Modifier.fillMaxSize()
+                        .padding(horizontal = ReadingPageSpacing64)) {
+                        items(history64, key = { it.url + ":" + it.time }) { entry ->
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                                    .clickable {
+                                        pendingChapter64 = entry.chapterIdx
+                                        openBook(Book64(entry.title, entry.author,
+                                            entry.cover, entry.url))
+                                    }
+                                    .padding(vertical = ReadingContentSpacing64)) {
+                                AsyncImage(model = entry.cover, contentDescription = entry.title,
+                                    modifier = Modifier.width(ReadingThumbWidth64)
+                                        .aspectRatio(ReadingCoverAspectRatio64)
+                                        .clip(RoundedCornerShape(ReadingCoverCorner64))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    contentScale = ContentScale.Crop)
+                                Column(modifier = Modifier.weight(1f)
+                                    .padding(start = ReadingContentSpacing64)) {
+                                    Text(entry.title, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.titleSmall)
+                                    Text(entry.chapterTitle, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall)
+                                    Text(fmtTime64(entry.time),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
+                                TextButton(onClick = {
+                                    saveHistory64(history64.filterNot { it.url == entry.url })
+                                }, modifier = Modifier.height(ReadingTouchMin64)) {
+                                    Text("删除")
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                    }
+                    if (clearHistoryAsk64) AlertDialog(
+                        onDismissRequest = { clearHistoryAsk64 = false },
+                        title = { Text("清空阅读历史") },
+                        text = { Text("只删历史记录，书架和阅读进度不受影响。确定清空？") },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                saveHistory64(emptyList()); clearHistoryAsk64 = false
+                            }) { Text("清空") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { clearHistoryAsk64 = false }) { Text("取消") }
+                        })
+                }'''
+rep(old_tab, new_tab)
+
+# 书架tab更新红点
+rep(r'''                    NavigationBarItem(selected = tab == i, onClick = { tab = i },
+                        icon = { Icon(icon, contentDescription = label) },''',
+r'''                    NavigationBarItem(selected = tab == i, onClick = { tab = i },
+                        icon = {
+                            Box {
+                                Icon(icon, contentDescription = label)
+                                if (i == 0 && shelf64.any { it.newChapters > 0 }) Box(
+                                    modifier = Modifier.align(Alignment.TopEnd)
+                                        .size(ReadingBaseSpacing64 * 2).clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.error))
+                            }
+                        },''')
+
+
+rep(r'''                    pruneProgress64(currentBookUrl)
+                }
+                preloadNext64(idx)''',
+r'''                    pruneProgress64(currentBookUrl)
+                }
+                if (error == null) preloadNext64(idx)''')
+rep(r'''            if (it == keepUrl) Long.MAX_VALUE else prefs.getLong("time:" + it, 0L)''',
+r'''            if (it == keepUrl || shelf64.any { s -> s.url == it }) Long.MAX_VALUE
+            else prefs.getLong("time:" + it, 0L)''')
+
+# 断言
+for need20 in ("[64v20]","ReadingShelfHistory64","adultBook64","adultDetail64","adultContent64",
+               "checkShelfUpdates64","toggleShelf64","recordHistory64","内容已被拦截",
+               "已在书架","清空阅读历史","bqquge.org · v20"):
+    if need20 not in cur: die20("终态缺失:"+need20)
+if cur.count("private data class Shelf64")!=1: die20("Shelf64定义不唯一")
+if cur.count("contentAlignment")>2: die20("contentAlignment只许Box内2处")
+if re.search(r"(?m)^\s*#", cur): die20("Kotlin产物出现#行")
+dp_literals = re.findall(r"\b\d+(?:\.\d+)?\.dp\b", cur)
+if len(dp_literals)>3: die20("dp字面量超token定义:"+str(dp_literals))
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v20] OK")
+PY64V20
