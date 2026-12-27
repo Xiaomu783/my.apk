@@ -5860,3 +5860,63 @@ if cur.count("{")!=cur.count("}"): die27("括号不平衡")
 act.write_text(cur,encoding="utf-8",newline="\n")
 print("[64v27] OK")
 PY64V27
+
+# === 64 v28 编译修复:loadHome/returnHome64移到loadComicCategory定义后,局部函数不可前向引用 [64v28] ===
+python3 << 'PY64V28'
+import pathlib, re, sys
+def die28(m): print("[64v28] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die28("缺失ReadingHomeActivity,先跑64v1-v27")
+cur=act.read_text(encoding="utf-8")
+if "[64v28]" in cur and "ReadingCompileFix28" in cur:
+    print("[64v28] 已应用，跳过"); sys.exit(0)
+if "[64v27]" not in cur: die28("前置64v27未应用")
+if "[64v28]" in cur or "ReadingCompileFix28" in cur: die28("部分命中，拒绝写入")
+
+def rep(old,new,cnt=1):
+    global cur
+    if cur.count(old)!=cnt: die28("锚点计数不符(%d!=%d): "%(cur.count(old),cnt)+old[:90])
+    cur=cur.replace(old,new)
+
+rep("[64v26][64v27]", "[64v26][64v27][64v28]")
+rep('" · v27"', '" · v28"')
+
+# 真因:loadHome在loadComicCategory定义之前调用它,Kotlin局部函数不可前向引用
+# 修法:loadHome+returnHome64整块移到loadComicCategory之后(loadMoreComic之前),逻辑零改动
+block28 = r'''    fun loadHome() { if (comic) loadComicCategory(comicCatName64, comicCatPath64)
+        else loadCategory(catName, catPath) }
+    // [64v27] ReadingAuditFix27 回发现页:书单kind与分段不一致重载,不串表
+    fun returnHome64() {
+        job?.cancel(); loading = false; loadingMore = false; error = null
+        pendingChapter64 = -1; pendingUrl64 = ""
+        screen = "home"; searching = detailFromSearch64
+        if ((booksKind64 == "comic") != comic) loadHome()
+    }
+'''
+rep(block28, "")
+rep(r'''    fun loadMoreComic() {''',
+    "    // [64v28] ReadingCompileFix28 loadHome/returnHome64在loadComicCategory定义后,局部函数不可前向引用\n"
+    + block28 + r'''    fun loadMoreComic() {''')
+
+# 断言:定义顺序与计数,同类局部前向引用清零
+for need28 in ("[64v28]","ReadingCompileFix28","v28"):
+    if need28 not in cur: die28("终态缺失:"+need28)
+if cur.count("fun loadHome()")!=1 or cur.count("fun returnHome64()")!=1 or \
+   cur.count("fun loadComicCategory(")!=1: die28("函数定义计数不符")
+if not (cur.index("fun loadComicCategory(") < cur.index("fun loadHome()")
+        < cur.index("fun returnHome64()") < cur.index("fun loadMoreComic()")):
+    die28("定义顺序仍前向引用")
+lines28 = cur.splitlines()
+defs28 = {}
+for i28, l28 in enumerate(lines28):
+    m28 = re.match(r"^    fun (\w+)\s*\(", l28)
+    if m28: defs28.setdefault(m28.group(1), i28)
+for name28, def28 in defs28.items():
+    for i28, l28 in enumerate(lines28[:def28]):
+        if re.search(r"\b"+name28+r"\s*\(", l28) and not l28.lstrip().startswith("//"):
+            die28("局部函数前向引用残留:%s 调用行%d 定义行%d"%(name28,i28+1,def28+1))
+if re.search(r"(?m)^\s*#", cur): die28("Kotlin产物出现#行")
+if cur.count("{")!=cur.count("}"): die28("括号不平衡")
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v28] OK")
+PY64V28
