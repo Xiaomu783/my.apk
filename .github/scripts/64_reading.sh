@@ -1547,6 +1547,8 @@ def die11(m): print("[64v11] "+m, file=sys.stderr); sys.exit(1)
 act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
 if not act.exists(): die11("缺失ReadingHomeActivity,先跑64v1-v10")
 cur=act.read_text(encoding="utf-8")
+if "[64v13]" in cur:
+    print("[64v11] 已被64v13覆盖，跳过"); sys.exit(0)
 if "[64v11]" in cur and "ReadingContentDeadlock64" in cur:
     print("[64v11] 已应用，跳过"); sys.exit(0)
 if "[64v11]" in cur or "ReadingContentDeadlock64" in cur: die11("部分命中，拒绝写入")
@@ -1688,3 +1690,277 @@ for l in cur.splitlines():
 act.write_text(cur,encoding="utf-8",newline="\n")
 print("[64v12] OK")
 PY64V12
+
+# === 64 v13 R1连续阅读 [64v13] ===
+python3 << 'PY64V13'
+import pathlib, re, sys
+def die13(m): print("[64v13] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die13("缺失ReadingHomeActivity,先跑64v1-v12")
+cur=act.read_text(encoding="utf-8")
+if "[64v13]" in cur and "ReadingContinuous64" in cur:
+    print("[64v13] 已应用，跳过"); sys.exit(0)
+if "[64v13]" in cur or "ReadingContinuous64" in cur: die13("部分命中，拒绝写入")
+if "[64v12]" not in cur: die13("前置64v12未应用")
+pairs13=[
+ ("package com.github.avbox.osc.ui.reading // [64v1][64v2][64v3][64v4][64v5][64v6][64v7][64v8][64v9][64v10][64v11][64v12]",
+  "package com.github.avbox.osc.ui.reading // [64v1][64v2][64v3][64v4][64v5][64v6][64v7][64v8][64v9][64v10][64v11][64v12][64v13]",1),
+ ("""    var nextPage by remember { mutableStateOf<String?>(null) }""",
+  """    var nextPage by remember { mutableStateOf<String?>(null) }
+    var currentBookUrl by remember { mutableStateOf("") }
+    var savedChapterIdx64 by remember { mutableStateOf(-1) }
+    var savedPos64 by remember { mutableStateOf(0) }
+    var readerTailError by remember { mutableStateOf<String?>(null) }
+    var chapterCache64 by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    var appendBaseParas64 by remember { mutableStateOf(0) }""",1),
+ ("""    var readerReset64 by remember { mutableStateOf(false) }""",
+  """    var readerScrollTarget64 by remember { mutableStateOf(-1) }""",1),
+ ("""    fun openBook(book: Book64) {
+        loading = true; error = null; screen = "detail"; introOpen = false; descOrder = false""",
+  """    fun openBook(book: Book64) {
+        currentBookUrl = book.url; chapterCache64 = emptyMap(); content = ""; nextPage = null
+        savedChapterIdx64 = prefs.getInt("chapter:" + book.url, -1)
+        savedPos64 = prefs.getInt("pos:" + book.url, 0)
+        loading = true; error = null; screen = "detail"; introOpen = false; descOrder = false""",1),
+ ("""    fun openChapter(idx: Int, append: Boolean) {
+        val d = detail ?: return
+        val ch = d.chapters.getOrNull(idx) ?: return
+        loading = true; error = null; screen = "reader"; tocOn = false; setOn = false; barsOn = !append // [64v6] 进章先显工具栏再自动淡出,续接本章不打扰
+        if (!append) { chapterIdx = idx; chapterTitle = ch.first; content = ""; readerReset64 = true }
+        val url = if (append) (nextPage ?: return) else ch.second
+        job?.cancel(); loadingMore = false
+        job = scope.launch {
+            try {
+                val (text, next) = parseContent64(fetch64(url))
+                content = if (append) content + "\\n\\n" + text else text
+                nextPage = next
+                if (content.isBlank()) error = "正文为空，源站可能改版"
+                // [64v11] ReadingContentDeadlock64 加载中正文列表未组合,此处scrollToItem会挂起死锁,loading永不复位;滚动复位改到正文显示后
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { error = "正文加载失败：" + (e.message ?: "网络错误") }
+            loading = false
+        }
+    }""",
+  """    // [64v13] ReadingContinuous64 自动合并本章全部分页,章末下滑自动续下一章,预载下一章,进度持久化续读
+    fun openChapter(idx: Int, append: Boolean) {
+        val d = detail ?: return
+        val ch = d.chapters.getOrNull(idx) ?: return
+        loading = true; error = null; readerTailError = null; screen = "reader"
+        tocOn = false; setOn = false; barsOn = !append
+        if (!append) {
+            chapterIdx = idx; chapterTitle = ch.first; content = ""; appendBaseParas64 = 0
+            readerScrollTarget64 = if (idx == savedChapterIdx64) savedPos64 else 0
+        } else {
+            appendBaseParas64 = content.split("\\n\\n").filter { it.isNotBlank() }.size
+            chapterIdx = idx; chapterTitle = ch.first
+        }
+        if (currentBookUrl.isNotEmpty()) {
+            savedChapterIdx64 = idx
+            prefs.edit().putInt("chapter:" + currentBookUrl, idx).apply()
+        }
+        job?.cancel(); loadingMore = false
+        job = scope.launch {
+            try {
+                val cached = chapterCache64[idx]
+                if (cached != null) {
+                    content = if (append) content + "\\n\\n◆ " + ch.first + "\\n\\n" + cached else cached
+                    nextPage = null
+                } else {
+                    var url: String? = ch.second
+                    val visited = HashSet<String>()
+                    var first = true
+                    var full = ""
+                    while (url != null && visited.add(url)) {
+                        val (text, next) = parseContent64(fetch64(url))
+                        ensureActive()
+                        if (text.isNotBlank()) {
+                            full = if (full.isEmpty()) text else full + "\\n\\n" + text
+                            content = when {
+                                append && first -> content + "\\n\\n◆ " + ch.first + "\\n\\n" + text
+                                first -> text
+                                else -> content + "\\n\\n" + text
+                            }
+                        }
+                        first = false; nextPage = next; url = next
+                        if (visited.size >= 30) break
+                    }
+                    if (full.isBlank()) error = "正文为空，源站可能改版"
+                    else chapterCache64 = (chapterCache64 + (idx to full)).entries.takeLast(8)
+                        .associate { it.key to it.value }
+                }
+                loading = false
+                val nIdx = idx + 1
+                val nCh = d.chapters.getOrNull(nIdx)
+                if (nCh != null && chapterCache64[nIdx] == null) {
+                    try {
+                        var u: String? = nCh.second
+                        val seen = HashSet<String>()
+                        var pre = ""
+                        while (u != null && seen.add(u)) {
+                            val (t, nx) = parseContent64(fetch64(u))
+                            ensureActive()
+                            if (t.isNotBlank()) pre = if (pre.isEmpty()) t else pre + "\\n\\n" + t
+                            u = nx
+                            if (seen.size >= 30) break
+                        }
+                        if (pre.isNotBlank()) chapterCache64 = (chapterCache64 + (nIdx to pre))
+                            .entries.takeLast(8).associate { it.key to it.value }
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (content.isBlank()) error = "正文加载失败：" + (e.message ?: "网络错误")
+                else readerTailError = "本章后续加载失败：" + (e.message ?: "网络错误")
+                loading = false
+            }
+        }
+    }
+    fun retryReaderTail64() {
+        val start = nextPage ?: return
+        loading = true; readerTailError = null
+        job?.cancel(); loadingMore = false
+        job = scope.launch {
+            try {
+                var url: String? = start
+                val visited = HashSet<String>()
+                while (url != null && visited.add(url)) {
+                    val (text, next) = parseContent64(fetch64(url))
+                    ensureActive()
+                    if (text.isNotBlank()) content = content + "\\n\\n" + text
+                    nextPage = next; url = next
+                    if (visited.size >= 30) break
+                }
+                loading = false
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                readerTailError = "本章后续加载失败：" + (e.message ?: "网络错误")
+                loading = false
+            }
+        }
+    }""",1),
+ ("""    // [64v11] 正文显示后回顶部,列表已组合才滚动;只新章置位,续接本章不跳顶
+    LaunchedEffect(readerReset64, loading, screen) {
+        if (readerReset64 && screen == "reader" && !loading && content.isNotEmpty()) {
+            readerState.scrollToItem(0); readerReset64 = false
+        }
+    }""",
+  """    // [64v13] 整章合并完才滚动到续读位置,content长度入key防漏触发
+    LaunchedEffect(readerScrollTarget64, loading, screen, content.length) {
+        if (readerScrollTarget64 >= 0 && screen == "reader" && !loading && content.isNotEmpty()) {
+            readerState.scrollToItem(readerScrollTarget64); readerScrollTarget64 = -1
+        }
+    }""",1),
+ ("""    val paras = remember(content) { content.split("\\n\\n").filter { it.isNotBlank() } }
+    val progress = if (paras.isEmpty()) 0
+        else ((readerState.firstVisibleItemIndex + 1) * 100 / (paras.size + 2)).coerceIn(0, 100)""",
+  """    val paras = remember(content) { content.split("\\n\\n").filter { it.isNotBlank() } }
+    val relPos64 = (readerState.firstVisibleItemIndex - appendBaseParas64).coerceAtLeast(0)
+    val chapterParas64 = (paras.size - appendBaseParas64).coerceAtLeast(1)
+    val progress = if (paras.isEmpty()) 0
+        else ((relPos64 + 1) * 100 / (chapterParas64 + 2)).coerceIn(0, 100)
+    val bookProgress64 = if (detail == null || detail!!.chapters.isEmpty() || chapterIdx < 0) 0
+        else ((chapterIdx * 100 + progress) / detail!!.chapters.size).coerceIn(0, 100)
+    // [64v13] 下滑接近章末自动续下一章,不点按钮
+    LaunchedEffect(readerState, paras.size, loading, screen, chapterIdx, readerTailError) {
+        snapshotFlow { readerState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+            .collect { lastVisible ->
+                val d = detail
+                if (screen == "reader" && !loading && readerTailError == null && d != null &&
+                    paras.isNotEmpty() && lastVisible >= paras.size - 2 &&
+                    chapterIdx >= 0 && chapterIdx < d.chapters.lastIndex) {
+                    openChapter(chapterIdx + 1, true)
+                }
+            }
+    }
+    // [64v13] 阅读位置持久化,退出重进续读
+    LaunchedEffect(readerState, screen, chapterIdx, currentBookUrl) {
+        snapshotFlow { readerState.firstVisibleItemIndex }.collect { pos ->
+            if (screen == "reader" && currentBookUrl.isNotEmpty() && chapterIdx >= 0) {
+                val rel = (pos - appendBaseParas64).coerceAtLeast(0)
+                savedChapterIdx64 = chapterIdx; savedPos64 = rel
+                prefs.edit().putInt("chapter:" + currentBookUrl, chapterIdx)
+                    .putInt("pos:" + currentBookUrl, rel).apply()
+            }
+        }
+    }""",1),
+ ("""                    if (loading) Column(modifier = Modifier.align(Alignment.Center),""",
+  """                    if (loading && content.isBlank()) Column(modifier = Modifier.align(Alignment.Center),""",1),
+ ("""                    else if (error != null) Column(modifier = Modifier.align(Alignment.Center)""",
+  """                    else if (error != null && content.isBlank()) Column(modifier = Modifier.align(Alignment.Center)""",1),
+ ("""                            Button(onClick = { openChapter(chapterIdx, content.isNotBlank()) }) { Text("重试") }""",
+  """                            Button(onClick = { openChapter(chapterIdx, false) }) { Text("重试") }""",1),
+ ("""                        items(paras) { p ->
+                            Text("　　" + p, color = readerFg, fontSize = fontSp.sp,
+                                lineHeight = (fontSp * lineHeight).sp,
+                                modifier = Modifier.padding(bottom = ReadingContentSpacing64))
+                        }""",
+  """                        items(paras) { p ->
+                            if (p.startsWith("◆ ")) Text(p.removePrefix("◆ "), color = readerFg,
+                                fontWeight = FontWeight.Bold, fontSize = 22.sp,
+                                modifier = Modifier.padding(vertical = ReadingErrorSpacing64))
+                            else Text("　　" + p, color = readerFg, fontSize = fontSp.sp,
+                                lineHeight = (fontSp * lineHeight).sp,
+                                modifier = Modifier.padding(bottom = ReadingContentSpacing64))
+                        }""",1),
+ ("""                            Spacer(modifier = Modifier.height(ReadingPageSpacing64))
+                            if (nextPage != null) Button(onClick = { openChapter(chapterIdx, true) },
+                                modifier = Modifier.fillMaxWidth()) { Text("继续本章") }
+                            else if (detail != null && chapterIdx < (detail?.chapters?.size ?: 0) - 1)
+                                Button(onClick = { openChapter(chapterIdx + 1, false) },
+                                    modifier = Modifier.fillMaxWidth()) {
+                                    Text("下一章：" + (detail?.chapters?.getOrNull(chapterIdx + 1)?.first ?: ""))
+                                }
+                            else Text("已是最新章", color = readerFg,
+                                modifier = Modifier.padding(ReadingPageSpacing64))""",
+  """                            Spacer(modifier = Modifier.height(ReadingPageSpacing64))
+                            when {
+                                readerTailError != null -> Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(readerTailError ?: "", color = MaterialTheme.colorScheme.error)
+                                    Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                                    Button(onClick = { retryReaderTail64() }) { Text("重试加载后续") }
+                                }
+                                loading -> Row(verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(ReadingContentSpacing64)) {
+                                    CircularProgressIndicator()
+                                    Text("正在加载…", color = readerFg)
+                                }
+                                detail != null && chapterIdx >= (detail?.chapters?.size ?: 1) - 1 ->
+                                    Text("已是最新章", color = readerFg,
+                                        modifier = Modifier.padding(ReadingPageSpacing64))
+                                else -> Text("继续下滑读下一章", color = readerFg,
+                                    modifier = Modifier.padding(ReadingPageSpacing64))
+                            }""",1),
+ ("""                                Text("本章 " + progress + "%", modifier = Modifier.weight(1f),""",
+  """                                Text("第" + (chapterIdx + 1) + "/" + (detail?.chapters?.size ?: 0) +
+                                    "章 · 本章 " + progress + "% · 全书 " + bookProgress64 + "%",
+                                    modifier = Modifier.weight(1f), maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,""",1),
+ ("""                                Button(onClick = { if (d.chapters.isNotEmpty()) openChapter(0, false) },
+                                    modifier = Modifier.weight(1f)) { Text("开始阅读") }""",
+  """                                Button(onClick = {
+                                    if (d.chapters.isNotEmpty()) openChapter(
+                                        if (savedChapterIdx64 in d.chapters.indices) savedChapterIdx64 else 0, false)
+                                }, modifier = Modifier.weight(1f)) {
+                                    Text(if (savedChapterIdx64 in d.chapters.indices)
+                                        "继续阅读 第" + (savedChapterIdx64 + 1) + "章" else "开始阅读")
+                                }""",1),
+ ("""                            Text(books.size.toString() + "部 · bqquge.org · v12", color = MaterialTheme.colorScheme.onSurfaceVariant,""",
+  """                            Text(books.size.toString() + "部 · bqquge.org · v13", color = MaterialTheme.colorScheme.onSurfaceVariant,""",1),
+]
+for old13,new13,cnt13 in pairs13:
+    if cur.count(old13)!=cnt13: die13("锚点计数不符(%d!=%d): "%(cur.count(old13),cnt13)+old13[:70])
+    cur=cur.replace(old13,new13)
+for need13 in ("[64v13]","ReadingContinuous64","retryReaderTail64","chapterCache64","bookProgress64","bqquge.org · v13","继续下滑读下一章","继续阅读 第"):
+    if need13 not in cur: die13("产物缺失 "+need13)
+if "继续本章" in cur: die13("继续本章按钮残留")
+if "readerReset64" in cur: die13("readerReset64残留")
+if len(re.findall(r"\d\.dp",cur))!=3: die13("dp字面量应只剩token定义3处,实际%d"%len(re.findall(r"\d\.dp",cur)))
+if cur.count("{")!=cur.count("}") or cur.count("(")!=cur.count(")"): die13("括号不平衡")
+if any(l.lstrip().startswith("#") for l in cur.splitlines()): die13("Kotlin产物#行")
+for l in cur.splitlines():
+    if not l.lstrip().startswith("//") and "//" in l and ("}" in l.split("//",1)[1] or ")" in l.split("//",1)[1]): die13("注释吞闭合: "+l[:80])
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v13] OK")
+PY64V13
