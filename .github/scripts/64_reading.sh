@@ -8926,3 +8926,294 @@ if cur.count("(") != cur.count(")"): die34("圆括号不平衡")
 act.write_text(cur,encoding="utf-8",newline="\n")
 print("[64v34] OK")
 PY64V34
+
+# === 64 v35 划线选字 [64v35] ===
+python3 << 'PY64V35'
+import pathlib, sys, re
+def die35(m): print("[64v35] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die35("缺失ReadingHomeActivity,先跑64v1-v34")
+cur=act.read_text(encoding="utf-8")
+if "[64v35]" in cur and "ReadingHighlight35" in cur:
+    print("[64v35] 已应用，跳过"); sys.exit(0)
+if "[64v34]" not in cur: die35("前置64v34未应用")
+if "[64v35]" in cur or "ReadingHighlight35" in cur: die35("部分命中，拒绝写入")
+def rep(old,new,cnt=1):
+    global cur
+    if cur.count(old)!=cnt: die35("锚点计数不符(%d!=%d): "%(cur.count(old),cnt)+old[:90])
+    cur=cur.replace(old,new,cnt)
+
+rep("[64v33][64v34]\n", "[64v33][64v34][64v35]\n")
+rep('" · v34"', '" · v35"')
+rep("import androidx.compose.foundation.text.BasicTextField\n",
+    "import androidx.compose.foundation.text.BasicTextField\nimport androidx.compose.foundation.text.selection.SelectionContainer\n")
+
+# 顶层:划线模型+编解码(章|段|起|止|章名|摘录|时间),损坏行跳过
+rep("// [64v30] ReadingNovelReader30 音量键滚屏handler",
+r'''// [64v35] ReadingHighlight35 划线:整段粒度保存章段偏移摘录,长按选字复制走SelectionContainer
+private data class NovelHighlight64(val chapter: Int, val para: Int, val start: Int,
+    val end: Int, val title: String, val snippet: String, val time: Long)
+private fun encodeHighlights64(list: List<NovelHighlight64>): String =
+    list.joinToString("\n") { h ->
+        listOf(h.chapter.toString(), h.para.toString(), h.start.toString(),
+            h.end.toString(),
+            h.title.replace("|", " ").replace("\n", " "),
+            h.snippet.replace("|", " ").replace("\n", " "),
+            h.time.toString()).joinToString("|")
+    }
+private fun decodeHighlights64(raw: String?): List<NovelHighlight64> =
+    raw.orEmpty().lines().mapNotNull { line ->
+        val f = line.split("|")
+        if (f.size != 7) null else try {
+            NovelHighlight64(f[0].toInt(), f[1].toInt(), f[2].toInt(), f[3].toInt(),
+                f[4], f[5], f[6].toLong())
+        } catch (e: Exception) { null }
+    }.filter { it.chapter >= 0 && it.para >= 0 && it.start >= 0 && it.end >= it.start }
+
+// [64v30] ReadingNovelReader30 音量键滚屏handler''')
+
+# 状态
+rep("    var bookmarkOn64 by remember { mutableStateOf(false) }\n",
+    "    var bookmarkOn64 by remember { mutableStateOf(false) }\n"
+    "    var highlights64 by remember { mutableStateOf<List<NovelHighlight64>>(emptyList()) } // [64v35] ReadingHighlight35\n"
+    "    var highlightOn64 by remember { mutableStateOf(false) }\n"
+    "    var highlightMsg64 by remember { mutableStateOf(\"\") }\n")
+
+# 存取+添加(被拦章不保存),跳章关面板
+rep("    fun jumpNovel64(chapter: Int, para: Int) {\n        bookmarkOn64 = false; novelSearchOn64 = false\n",
+r'''    // [64v35] ReadingHighlight35 划线存取:按书存prefs上限200,被拦章不保存
+    fun saveHighlights64(list: List<NovelHighlight64>) {
+        highlights64 = list.sortedByDescending { it.time }.take(200)
+        if (currentBookUrl.isNotEmpty()) prefs.edit()
+            .putString("highlights:" + currentBookUrl,
+                encodeHighlights64(highlights64)).apply()
+    }
+    fun addHighlight64(globalPara64: Int) {
+        val d = detail ?: return
+        val text64 = content.split("\n\n").filter { it.isNotBlank() }
+            .getOrNull(globalPara64) ?: return
+        if (text64.startsWith("◆ ")) return
+        val entryIdx64 = chapterStarts64.indexOfLast { it.second <= globalPara64 }
+        val entry64 = chapterStarts64.getOrNull(entryIdx64) ?: (chapterIdx to 0)
+        val sep64 = if (entryIdx64 > 0) 1 else 0
+        val rel64 = (globalPara64 - entry64.second - sep64).coerceAtLeast(0)
+        val title64 = d.chapters.getOrNull(entry64.first)?.first ?: chapterTitle
+        if (adultChapter64(title64) || readerBlocked64 != null) {
+            highlightMsg64 = "该章已被拦截，不保存划线"; highlightOn64 = true; return
+        }
+        if (highlights64.any { it.chapter == entry64.first && it.para == rel64 }) {
+            highlightMsg64 = "这一段已经划过了"; highlightOn64 = true; return
+        }
+        saveHighlights64(highlights64 + NovelHighlight64(entry64.first, rel64, 0,
+            text64.length, safeLatest64(title64), text64.take(120),
+            System.currentTimeMillis()))
+        highlightMsg64 = "已划线，长按正文可选字复制"
+    }
+    fun jumpNovel64(chapter: Int, para: Int) {
+        bookmarkOn64 = false; novelSearchOn64 = false; highlightOn64 = false
+''')
+
+# 换书加载划线
+rep('        bookmarks64 = decodeBookmarks64(prefs.getString("bookmarks:" + currentBookUrl, ""))\n',
+    '        bookmarks64 = decodeBookmarks64(prefs.getString("bookmarks:" + currentBookUrl, ""))\n'
+    '        highlights64 = decodeHighlights64(prefs.getString("highlights:" + currentBookUrl, "")) // [64v35]\n')
+
+# 工具栏淡出:划线面板开不淡出
+rep("    LaunchedEffect(barsOn, tocOn, setOn, loading, screen, dragProgress64) {\n        if (barsOn && !tocOn && !setOn && !loading && screen == \"reader\" &&\n",
+    "    LaunchedEffect(barsOn, tocOn, setOn, loading, screen, dragProgress64, highlightOn64) {\n        if (barsOn && !tocOn && !setOn && !highlightOn64 && !loading && screen == \"reader\" &&\n")
+
+# 返回层级
+rep("        comicTocOn64 || comicSetOn64 || bookmarkOn64 || novelSearchOn64 || tab != 1) {\n",
+    "        comicTocOn64 || comicSetOn64 || bookmarkOn64 || novelSearchOn64 || highlightOn64 || tab != 1) {\n")
+rep("            bookmarkOn64 -> bookmarkOn64 = false\n",
+    "            highlightOn64 -> highlightOn64 = false\n            bookmarkOn64 -> bookmarkOn64 = false\n")
+
+# 分页点按/横滑守卫加划线面板
+rep("                                if (tocOn || setOn || bookmarkOn64 || novelSearchOn64)\n",
+    "                                if (tocOn || setOn || bookmarkOn64 || novelSearchOn64 || highlightOn64)\n")
+rep("                                        tocOn || setOn || bookmarkOn64 ||\n                                            novelSearchOn64 -> 0\n",
+    "                                        tocOn || setOn || bookmarkOn64 || highlightOn64 ||\n                                            novelSearchOn64 -> 0\n")
+
+# 分页正文:可选字+划线底色+长按划整段
+rep(r'''                            pageSegs64.forEach { seg64 ->
+                                Text(if (seg64.title) safeLatest64(seg64.text)
+                                        else seg64.text,''',
+r'''                            pageSegs64.forEach { seg64 ->
+                                val segEntryIdx64 = chapterStarts64
+                                    .indexOfLast { it.second <= seg64.para }
+                                val segEntry64 = chapterStarts64
+                                    .getOrNull(segEntryIdx64) ?: (chapterIdx to 0)
+                                val segRel64 = (seg64.para - segEntry64.second -
+                                    if (segEntryIdx64 > 0) 1 else 0).coerceAtLeast(0)
+                                val segHl64 = !seg64.title && highlights64.any {
+                                    it.chapter == segEntry64.first && it.para == segRel64 }
+                                SelectionContainer {
+                                Text(if (seg64.title) safeLatest64(seg64.text)
+                                        else seg64.text,''')
+rep(r'''                                    modifier = Modifier.padding(bottom =
+                                        when (paraGapIdx64) {
+                                            0 -> ReadingCompactSpacing64
+                                            2 -> ReadingErrorSpacing64
+                                            else -> ReadingContentSpacing64
+                                        }))
+                            }''',
+r'''                                    modifier = Modifier
+                                        .background(if (segHl64)
+                                            readerFg.copy(alpha = 0.18f)
+                                            else Color.Transparent)
+                                        .pointerInput(seg64.para) {
+                                            detectTapGestures(onLongPress = {
+                                                if (!seg64.title)
+                                                    addHighlight64(seg64.para) })
+                                        }
+                                        .padding(bottom =
+                                        when (paraGapIdx64) {
+                                            0 -> ReadingCompactSpacing64
+                                            2 -> ReadingErrorSpacing64
+                                            else -> ReadingContentSpacing64
+                                        }))
+                                }
+                            }''')
+
+# 滚动正文:可选字+划线底色+长按划整段
+rep("                        itemsIndexed(paras, key = { index, _ -> index }) { _, p ->\n",
+    "                        itemsIndexed(paras, key = { index, _ -> index }) { paraIdx64, p ->\n")
+rep(r'''                            else Text((if (indent64) "　　" else "") + p,
+                                color = readerFg, fontSize = fontSp.sp,
+                                fontFamily = novelFontFamily64,
+                                lineHeight = (fontSp * lineHeight).sp,
+                                textAlign = if (justify64) TextAlign.Justify
+                                    else TextAlign.Start,
+                                modifier = Modifier.padding(bottom = when (paraGapIdx64) {
+                                    0 -> ReadingCompactSpacing64
+                                    2 -> ReadingErrorSpacing64
+                                    else -> ReadingContentSpacing64
+                                }))''',
+r'''                            else {
+                                val paraEntryIdx64 = chapterStarts64
+                                    .indexOfLast { it.second <= paraIdx64 }
+                                val paraEntry64 = chapterStarts64
+                                    .getOrNull(paraEntryIdx64) ?: (chapterIdx to 0)
+                                val paraRel64 = (paraIdx64 - paraEntry64.second -
+                                    if (paraEntryIdx64 > 0) 1 else 0).coerceAtLeast(0)
+                                val paraHl64 = highlights64.any {
+                                    it.chapter == paraEntry64.first &&
+                                        it.para == paraRel64 }
+                                SelectionContainer {
+                                Text((if (indent64) "　　" else "") + p,
+                                color = readerFg, fontSize = fontSp.sp,
+                                fontFamily = novelFontFamily64,
+                                lineHeight = (fontSp * lineHeight).sp,
+                                textAlign = if (justify64) TextAlign.Justify
+                                    else TextAlign.Start,
+                                modifier = Modifier
+                                    .background(if (paraHl64)
+                                        readerFg.copy(alpha = 0.18f)
+                                        else Color.Transparent)
+                                    .pointerInput(paraIdx64) {
+                                        detectTapGestures(onLongPress = {
+                                            addHighlight64(paraIdx64) })
+                                    }
+                                    .padding(bottom = when (paraGapIdx64) {
+                                    0 -> ReadingCompactSpacing64
+                                    2 -> ReadingErrorSpacing64
+                                    else -> ReadingContentSpacing64
+                                }))
+                                }
+                            }''')
+
+# 底栏划线入口(书签与搜索之间)
+rep(r'''                                    TextButton(onClick = { novelSearchOn64 = true },''',
+r'''                                    TextButton(onClick = { highlightOn64 = true },
+                                        contentPadding = PaddingValues(
+                                            horizontal = ReadingCompactSpacing64),
+                                        modifier = Modifier.height(ReadingTouchMin64)) {
+                                        Text("划线", maxLines = 1, softWrap = false,
+                                            color = readerFg)
+                                    }
+                                    TextButton(onClick = { novelSearchOn64 = true },''')
+
+# 划线面板(搜索面板前插入)
+rep("                    if (novelSearchOn64) Box(modifier = Modifier.fillMaxSize()\n",
+r'''                    if (highlightOn64) Box(modifier = Modifier.fillMaxSize()
+                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.4f))
+                        .clickable { highlightOn64 = false }) {
+                        Surface(color = readerBg, contentColor = readerFg,
+                            modifier = Modifier.fillMaxHeight().fillMaxWidth(0.85f)
+                                .clickable { }) {
+                            Column {
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(
+                                        horizontal = ReadingPageSpacing64)) {
+                                    Text("划线", color = readerFg,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        modifier = Modifier.weight(1f))
+                                    TextButton(onClick = {
+                                        addHighlight64(visibleStart64 +
+                                            visibleSep64 + visibleRel64)
+                                    }, modifier = Modifier.height(ReadingTouchMin64)) {
+                                        Text("划当前段", color = readerFg)
+                                    }
+                                }
+                                Text("长按段落划整段；长按正文可选字复制",
+                                    color = readerMuted64,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(
+                                        horizontal = ReadingPageSpacing64))
+                                if (highlightMsg64.isNotEmpty()) Text(highlightMsg64,
+                                    color = readerMuted64,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(ReadingPageSpacing64))
+                                HorizontalDivider(color = readerLine64)
+                                if (highlights64.isEmpty()) Text("暂无划线",
+                                    color = readerMuted64,
+                                    modifier = Modifier.padding(ReadingPageSpacing64))
+                                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                                    itemsIndexed(highlights64,
+                                        key = { i, h -> h.time.toString() + ":" + i }) { _, h ->
+                                        Row(verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth()
+                                                .heightIn(min = ReadingTouchMin64)
+                                                .clickable { jumpNovel64(h.chapter, h.para) }
+                                                .padding(horizontal = ReadingPageSpacing64,
+                                                    vertical = ReadingCompactSpacing64)) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(safeLatest64(h.title), maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    color = readerFg)
+                                                Text(if (adultChapter64(h.title))
+                                                        "该章已被拦截" else h.snippet,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    color = readerMuted64,
+                                                    style = MaterialTheme.typography.bodySmall)
+                                            }
+                                            TextButton(onClick = {
+                                                saveHighlights64(highlights64 - h)
+                                            }, modifier = Modifier.height(ReadingTouchMin64)) {
+                                                Text("删除", color = readerFg)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (novelSearchOn64) Box(modifier = Modifier.fillMaxSize()
+''')
+
+# 终态断言
+for need35 in ("[64v35]","ReadingHighlight35","NovelHighlight64","encodeHighlights64",
+    "decodeHighlights64","addHighlight64","SelectionContainer","highlightOn64","v35"):
+    if need35 not in cur: die35("终态缺失:"+need35)
+if "TextToSpeech" in cur or "听书" in cur: die35("TTS残留")
+if cur.count("import androidx.compose.foundation.text.selection.SelectionContainer") != 1:
+    die35("SelectionContainer import计数不符")
+if re.search(r"(?m)^\s*#", cur): die35("Kotlin产物出现#行")
+dp_literals = re.findall(r"\b\d+(?:\.\d+)?\.dp\b", cur)
+if len(dp_literals) > 3: die35("dp字面量超token定义:"+str(dp_literals))
+if cur.count("{") != cur.count("}"): die35("括号不平衡")
+if cur.count("(") != cur.count(")"): die35("圆括号不平衡")
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v35] OK")
+PY64V35
