@@ -4438,3 +4438,220 @@ if cur.count("{")!=cur.count("}"): die22("括号不平衡")
 act.write_text(cur,encoding="utf-8",newline="\n")
 print("[64v22] OK")
 PY64V22
+
+# === 64 v23 状态/类别/字数/最新章名四字段 [64v23] ===
+python3 << 'PY64V23'
+import pathlib, re, sys
+def die23(m): print("[64v23] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die23("缺失ReadingHomeActivity,先跑64v1-v22")
+cur=act.read_text(encoding="utf-8")
+if "[64v23]" in cur and "ReadingMeta64" in cur:
+    print("[64v23] 已应用，跳过"); sys.exit(0)
+if "[64v22]" not in cur: die23("前置64v22未应用")
+if "[64v23]" in cur or "ReadingMeta64" in cur: die23("部分命中，拒绝写入")
+
+def rep(old,new,cnt=1):
+    global cur
+    if cur.count(old)!=cnt: die23("锚点计数不符(%d!=%d): "%(cur.count(old),cnt)+old[:80])
+    cur=cur.replace(old,new)
+
+rep("[64v20][64v21][64v22]", "[64v20][64v21][64v22][64v23]")
+rep("bqquge.org · v22", "bqquge.org · v23")
+
+# ---- 模型:四字段默认空,旧构造点不破;辅助函数 ----
+rep(r'''private data class Book64(val title: String, val author: String, val cover: String, val url: String,
+    val updated: String = "")''',
+r'''// [64v23] ReadingMeta64 状态/类别/字数/最新章名:源站现成字段,缺失为空不显假值
+private data class Book64(val title: String, val author: String, val cover: String, val url: String,
+    val updated: String = "", val status: String = "", val category: String = "",
+    val wordCount: String = "", val latestChapter: String = "")''')
+rep(r'''private data class Detail64(val title: String, val author: String, val cover: String, val intro: String,
+    val chapters: List<Pair<String, String>>, val updated: String = "")''',
+r'''private data class Detail64(val title: String, val author: String, val cover: String, val intro: String,
+    val chapters: List<Pair<String, String>>, val updated: String = "",
+    val status: String = "", val category: String = "", val wordCount: String = "",
+    val latestChapter: String = "")
+private fun metaLine64(vararg parts: String): String =
+    parts.map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" · ")
+private fun safeLatest64(name: String): String = when {
+    name.isBlank() -> ""
+    adultChapter64(name) -> "该章已被拦截"
+    else -> name.trim()
+}
+private fun isFinished64(status: String): Boolean =
+    status.contains("完结") || status.contains("完本")''')
+rep(r'''    val total: Int, val lastRead: Long, val added: Long, val checked: Long, val newChapters: Int,
+    val updated: String = "")''',
+r'''    val total: Int, val lastRead: Long, val added: Long, val checked: Long, val newChapters: Int,
+    val updated: String = "", val status: String = "", val category: String = "",
+    val wordCount: String = "", val latestChapter: String = "")''')
+rep(r'''private data class ShelfCheck64(val url: String, val total: Int, val adult: Boolean, val ok: Boolean,
+    val updated: String = "")''',
+r'''private data class ShelfCheck64(val url: String, val total: Int, val adult: Boolean, val ok: Boolean,
+    val updated: String = "", val status: String = "", val category: String = "",
+    val wordCount: String = "", val latestChapter: String = "")''')
+
+# ---- 书架持久化:11-14字段四元数据,旧9/10字段记录兼容读 ----
+rep(r'''        e.newChapters.toString(), cleanField64(e.updated)).joinToString("\u0001")''',
+r'''        e.newChapters.toString(), cleanField64(e.updated), cleanField64(e.status),
+        cleanField64(e.category), cleanField64(e.wordCount),
+        cleanField64(e.latestChapter)).joinToString("\u0001")''')
+rep(r'''            if ((f.size != 9 && f.size != 10) || f[0].isEmpty()) null''',
+r'''            if ((f.size != 9 && f.size != 10 && f.size != 14) || f[0].isEmpty()) null''')
+rep(r'''                if (f.size == 10) f[9] else "")''',
+r'''                if (f.size >= 10) f[9] else "",
+                if (f.size == 14) f[10] else "", if (f.size == 14) f[11] else "",
+                if (f.size == 14) f[12] else "", if (f.size == 14) f[13] else "")''')
+
+# ---- 解析:列表span状态/类别+首条li最新章名;详情booktxt字段+newest最新章名 ----
+rep(r'''        val updated = item.selectFirst(".itemtxt ul li i")?.text()?.trim() ?: ""
+        Book64(title, author, cover, abs64(a.attr("href")), updated)''',
+r'''        val updated = item.selectFirst(".itemtxt ul li i")?.text()?.trim() ?: ""
+        val spans = item.select(".itemtxt p span").map { it.text().trim() }
+        val status = spans.firstOrNull { it.contains("连载") || it.contains("完结") } ?: ""
+        val category = spans.firstOrNull { it != status } ?: ""
+        val latestChapter = item.selectFirst(".itemtxt ul li a")?.text()?.trim() ?: ""
+        Book64(title, author, cover, abs64(a.attr("href")), updated, status, category,
+            "", latestChapter)''')
+rep(r'''    val updated = doc.select(".booktxt p").firstOrNull { it.text().trim().startsWith("更新") }
+        ?.text()?.substringAfter("更新")?.trim()?.trimStart(':', '：', ' ')?.trim() ?: ""''',
+r'''    val bookFields = doc.select(".booktxt p").map { it.text().trim() }
+    fun field64(label: String): String = bookFields.firstOrNull { it.startsWith(label) }
+        ?.substringAfter(label)?.trim()?.trimStart(':', '：', ' ')?.trim() ?: ""
+    val updated = field64("更新")
+    val status = field64("状态")
+    val category = field64("类别")
+    val wordCount = field64("字数")
+    val latestChapter = doc.selectFirst(".newest h3 a")?.text()?.trim() ?: ""''')
+rep(r'''    return Detail64(title, author, cover, intro, chapters, updated)''',
+r'''    return Detail64(title, author, cover, intro, chapters, updated, status, category,
+        wordCount, latestChapter.ifBlank { chapters.lastOrNull()?.first ?: "" })''')
+
+# ---- 书架写入/阅读刷新/更新检查刷新;完结停检+红点清零 ----
+rep(r'''                d.updated))''',
+r'''                d.updated, d.status, d.category, d.wordCount, d.latestChapter))''')
+rep(r'''                    updated = d.updated.ifBlank { it.updated })''',
+r'''                    updated = d.updated.ifBlank { it.updated },
+                    status = d.status.ifBlank { it.status },
+                    category = d.category.ifBlank { it.category },
+                    wordCount = d.wordCount.ifBlank { it.wordCount },
+                    latestChapter = d.latestChapter.ifBlank { it.latestChapter },
+                    newChapters = if (isFinished64(d.status)) 0 else it.newChapters)''')
+rep(r'''        val due = shelf64.filter { now - it.checked >= 6L * 60L * 60L * 1000L }''',
+r'''        if (shelf64.any { isFinished64(it.status) && it.newChapters > 0 }) {
+            saveShelf64(shelf64.map {
+                if (isFinished64(it.status)) it.copy(newChapters = 0) else it
+            })
+        }
+        val due = shelf64.filter { !isFinished64(it.status) &&
+            now - it.checked >= 6L * 60L * 60L * 1000L }''')
+rep(r'''                                else ShelfCheck64(entry.url, d.chapters.size, false, true,
+                                    d.updated)''',
+r'''                                else ShelfCheck64(entry.url, d.chapters.size, false, true,
+                                    d.updated, d.status, d.category, d.wordCount,
+                                    d.latestChapter)''')
+rep(r'''                            entry.copy(total = r.total, checked = doneAt, newChapters = fresh,
+                                updated = r.updated.ifBlank { entry.updated })''',
+r'''                            entry.copy(total = r.total, checked = doneAt,
+                                newChapters = if (isFinished64(r.status)) 0 else fresh,
+                                updated = r.updated.ifBlank { entry.updated },
+                                status = r.status.ifBlank { entry.status },
+                                category = r.category.ifBlank { entry.category },
+                                wordCount = r.wordCount.ifBlank { entry.wordCount },
+                                latestChapter = r.latestChapter.ifBlank { entry.latestChapter })''')
+
+# ---- 显示:详情/书架/搜索/发现,无字段不占位,最新章名过成人掩码 ----
+rep(r'''                                    Text(d.author, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (d.updated.isNotBlank()) Text(fmtUpdated64(d.updated),''',
+r'''                                    Text(d.author, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (metaLine64(d.status, d.category, d.wordCount).isNotEmpty())
+                                        Text(metaLine64(d.status, d.category, d.wordCount),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            style = MaterialTheme.typography.bodySmall)
+                                    if (d.updated.isNotBlank()) Text(fmtUpdated64(d.updated),''')
+rep(r'''                                    if (d.updated.isNotBlank()) Text(fmtUpdated64(d.updated),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall)''',
+r'''                                    if (d.updated.isNotBlank()) Text(fmtUpdated64(d.updated),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall)
+                                    if (d.latestChapter.isNotBlank())
+                                        Text("最新 " + safeLatest64(d.latestChapter), maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            style = MaterialTheme.typography.bodySmall)''')
+rep(r'''                                    Text(entry.author, maxLines = 1,''',
+r'''                                    Text(metaLine64(entry.author, entry.status, entry.category,
+                                        entry.wordCount), maxLines = 1,''')
+rep(r'''                                            " · " + fmtUpdated64(entry.updated) else "",''',
+r'''                                            " · " + fmtUpdated64(entry.updated) else "",
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,''')
+rep(r'''                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
+                                TextButton(onClick = {
+                                    saveShelf64(shelf64.filterNot { it.url == entry.url })''',
+r'''                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall)
+                                    if (entry.latestChapter.isNotBlank())
+                                        Text("最新 " + safeLatest64(entry.latestChapter), maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            style = MaterialTheme.typography.bodySmall)
+                                }
+                                TextButton(onClick = {
+                                    saveShelf64(shelf64.filterNot { it.url == entry.url })''')
+rep(r'''                                    Text(book.author, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall)
+                                    if (book.updated.isNotBlank()) Text(fmtUpdated64(book.updated),''',
+r'''                                    Text(metaLine64(book.author, book.status, book.category),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall)
+                                    if (book.updated.isNotBlank()) Text(fmtUpdated64(book.updated),''')
+rep(r'''                                    if (book.updated.isNotBlank()) Text(fmtUpdated64(book.updated),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)''',
+r'''                                    if (book.updated.isNotBlank()) Text(fmtUpdated64(book.updated),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall)
+                                    if (book.latestChapter.isNotBlank())
+                                        Text("最新 " + safeLatest64(book.latestChapter), maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)''')
+rep(r'''                                    Text(book.author, maxLines = 1, overflow = TextOverflow.Ellipsis,''',
+r'''                                    Text(metaLine64(book.author, book.status), maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,''')
+rep(r'''                                    if (book.updated.isNotBlank()) Text(fmtUpdated64(book.updated),
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall)''',
+r'''                                    if (book.updated.isNotBlank()) Text(fmtUpdated64(book.updated),
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall)
+                                    if (book.latestChapter.isNotBlank())
+                                        Text("最新 " + safeLatest64(book.latestChapter), maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            style = MaterialTheme.typography.bodySmall)''')
+
+# 断言
+for need23 in ("[64v23]","ReadingMeta64","safeLatest64","isFinished64","bqquge.org · v23"):
+    if need23 not in cur: die23("终态缺失:"+need23)
+if cur.count("safeLatest64(")!=5: die23("safeLatest64定义+四处显示计数不符:%d"%cur.count("safeLatest64("))
+if cur.count("contentAlignment")>2: die23("contentAlignment只许Box内2处")
+if re.search(r"(?m)^\s*#", cur): die23("Kotlin产物出现#行")
+dp_literals = re.findall(r"\b\d+(?:\.\d+)?\.dp\b", cur)
+if len(dp_literals)>3: die23("dp字面量超token定义:"+str(dp_literals))
+if cur.count("{")!=cur.count("}"): die23("括号不平衡")
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v23] OK")
+PY64V23
