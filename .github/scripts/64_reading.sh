@@ -6555,3 +6555,493 @@ for name29, def29 in defs29.items():
 act.write_text(cur,encoding="utf-8",newline="\n")
 print("[64v29] OK")
 PY64V29
+
+# === 64 v30 小说阅读器一批:亮度/音量键/自动滚动/进度拖动/状态行/常亮/排版/动效/预览卡 [64v30] ===
+python3 << 'PY64V30'
+import pathlib, re, sys
+def die30(m): print("[64v30] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die30("缺失ReadingHomeActivity,先跑64v1-v29")
+cur=act.read_text(encoding="utf-8")
+if "[64v30]" in cur and "ReadingNovelReader30" in cur:
+    print("[64v30] 已应用，跳过"); sys.exit(0)
+if "[64v29]" not in cur: die30("前置64v29未应用")
+if "[64v30]" in cur or "ReadingNovelReader30" in cur: die30("部分命中，拒绝写入")
+
+def rep(old,new,cnt=1):
+    global cur
+    if cur.count(old)!=cnt: die30("锚点计数不符(%d!=%d): "%(cur.count(old),cnt)+old[:90])
+    cur=cur.replace(old,new)
+
+rep("[64v28][64v29]", "[64v28][64v29][64v30]")
+rep('" · v29"', '" · v30"')
+
+# import:亮度/电量/音量键/动效/手势/滚动/对齐
+rep("import android.content.Context\n",
+    "import android.content.Context\n"
+    "import android.content.Intent\n"
+    "import android.content.IntentFilter\n")
+rep("import android.os.Build\n",
+    "import android.os.BatteryManager\n"
+    "import android.os.Build\n")
+rep("import android.os.Bundle\n",
+    "import android.os.Bundle\n"
+    "import android.view.KeyEvent\n"
+    "import android.view.WindowManager\n")
+rep("import androidx.compose.animation.fadeOut\n",
+    "import androidx.compose.animation.fadeOut\n"
+    "import androidx.compose.animation.plus\n"
+    "import androidx.compose.animation.slideInVertically\n"
+    "import androidx.compose.animation.slideOutVertically\n")
+rep("import androidx.compose.foundation.gestures.detectTransformGestures\n",
+    "import androidx.compose.foundation.gestures.detectTransformGestures\n"
+    "import androidx.compose.foundation.gestures.detectVerticalDragGestures\n"
+    "import androidx.compose.foundation.gestures.scrollBy\n")
+rep("import androidx.compose.foundation.layout.height\n",
+    "import androidx.compose.foundation.layout.height\n"
+    "import androidx.compose.foundation.layout.heightIn\n")
+rep("import androidx.compose.foundation.lazy.LazyColumn\n",
+    "import androidx.compose.foundation.lazy.LazyColumn\n"
+    "import androidx.compose.foundation.rememberScrollState\n"
+    "import androidx.compose.foundation.verticalScroll\n")
+rep("import androidx.compose.runtime.Composable\n",
+    "import androidx.compose.runtime.Composable\n"
+    "import androidx.compose.runtime.DisposableEffect\n")
+rep("import androidx.compose.ui.text.style.TextOverflow\n",
+    "import androidx.compose.ui.text.style.TextAlign\n"
+    "import androidx.compose.ui.text.style.TextOverflow\n")
+
+# v29遗留重名修复:漫画列表分页变量与阅读页码同名comicPage64,分页改名
+rep("    var comicPage64 by remember { mutableStateOf(1) }\n",
+    "    var comicListPage64 by remember { mutableStateOf(1) } // [64v30] ReadingNovelReader30 漫画列表分页,与阅读页码comicPage64分开\n")
+rep("comicCatName64 = name; comicCatPath64 = path; comicPage64 = 1",
+    "comicCatName64 = name; comicCatPath64 = path; comicListPage64 = 1")
+rep("        val next = comicPage64 + 1\n",
+    "        val next = comicListPage64 + 1\n")
+rep("else { books = books + list; comicPage64 = next }",
+    "else { books = books + list; comicListPage64 = next }")
+
+# 音量键:Activity转发给阅读页handler,参考Grimoire/Lume规格(Apache-2.0)借法子重写
+rep("class ReadingHomeActivity : ComponentActivity() {\n",
+    "// [64v30] ReadingNovelReader30 音量键滚屏handler,阅读页注册,非阅读页为null走系统音量\n"
+    "private var readingVolumeKey64: ((Int) -> Boolean)? = null\n\n"
+    "class ReadingHomeActivity : ComponentActivity() {\n")
+rep("    // [64v12] ReadingNoSwipeBack64",
+    "    // [64v30] ReadingNovelReader30 音量键:阅读页handler消费才拦截,否则系统音量\n"
+    "    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {\n"
+    "        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||\n"
+    "            keyCode == KeyEvent.KEYCODE_VOLUME_UP) {\n"
+    "            val dir64 = if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) 1 else -1\n"
+    "            if (readingVolumeKey64?.invoke(dir64) == true) return true\n"
+    "        }\n"
+    "        return super.onKeyDown(keyCode, event)\n"
+    "    }\n\n"
+    "    // [64v12] ReadingNoSwipeBack64")
+
+# 一批状态:亮度(-1跟随系统)/音量键/自动滚动/常亮/段距/缩进/对齐/进度拖动/状态行
+rep("    var wideMargin by remember { mutableStateOf(prefs.getBoolean(\"wide\", true)) }\n",
+    "    var wideMargin by remember { mutableStateOf(prefs.getBoolean(\"wide\", true)) }\n"
+    "    // [64v30] ReadingNovelReader30 小说一批,参考Grimoire/Lume规格(Apache-2.0)借法子重写\n"
+    "    var brightness64 by remember { mutableStateOf(prefs.getFloat(\"bright\", -1f)) }\n"
+    "    var volumeKey64 by remember { mutableStateOf(prefs.getBoolean(\"volkey\", true)) }\n"
+    "    var autoScroll64 by remember { mutableStateOf(prefs.getBoolean(\"autoscroll\", false)) }\n"
+    "    var autoSpeed64 by remember { mutableStateOf(prefs.getInt(\"autospd\", 2).coerceIn(1, 5)) }\n"
+    "    var keepOn64 by remember { mutableStateOf(prefs.getBoolean(\"keepon\", false)) }\n"
+    "    var paraGapIdx64 by remember { mutableStateOf(prefs.getInt(\"paragap\", 1).coerceIn(0, 2)) }\n"
+    "    var indent64 by remember { mutableStateOf(prefs.getBoolean(\"indent\", true)) }\n"
+    "    var justify64 by remember { mutableStateOf(prefs.getBoolean(\"justify\", false)) }\n"
+    "    var dragProgress64 by remember { mutableStateOf(-1f) }\n"
+    "    var clock64 by remember { mutableStateOf(\"\") }\n"
+    "    var battery64 by remember { mutableStateOf(-1) }\n")
+rep("""    fun savePrefs() {
+        prefs.edit().putFloat("font", fontSp).putInt("line", lineIdx)
+            .putInt("bg", bgIdx).putBoolean("wide", wideMargin).apply()
+    }
+""",
+    """    fun savePrefs() {
+        prefs.edit().putFloat("font", fontSp).putInt("line", lineIdx)
+            .putInt("bg", bgIdx).putBoolean("wide", wideMargin)
+            .putFloat("bright", brightness64).putBoolean("volkey", volumeKey64)
+            .putBoolean("autoscroll", autoScroll64).putInt("autospd", autoSpeed64)
+            .putBoolean("keepon", keepOn64).putInt("paragap", paraGapIdx64)
+            .putBoolean("indent", indent64).putBoolean("justify", justify64).apply()
+    }
+""")
+
+# 效果:亮度+常亮(退出阅读恢复系统)、状态行时钟电量、自动滚动、音量键注册
+rep("    // [64v29] ReadingComicReader29 漫画工具栏独立自动淡出+目录定位+翻页位置落盘\n",
+    r'''    // [64v30] ReadingNovelReader30 亮度+常亮:只在阅读页生效,退出恢复系统亮度并清常亮
+    LaunchedEffect(screen, brightness64, keepOn64) {
+        val activity = context as? Activity
+        if (activity != null) {
+            val attrs = activity.window.attributes
+            attrs.screenBrightness =
+                if (inReader64 && brightness64 >= 0f) brightness64.coerceIn(0.05f, 1f)
+                else -1f
+            activity.window.attributes = attrs
+            if (inReader64 && keepOn64)
+                activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            else
+                activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            readingVolumeKey64 = null
+            val activity = context as? Activity
+            if (activity != null) {
+                val attrs = activity.window.attributes
+                attrs.screenBrightness = -1f
+                activity.window.attributes = attrs
+                activity.window.clearFlags(
+                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
+    // [64v30] 状态行:时间+电量真实值,阅读页每20秒刷新
+    LaunchedEffect(screen) {
+        while (inReader64) {
+            clock64 = SimpleDateFormat("HH:mm", Locale.CHINA).format(Date())
+            val intent64 = context.registerReceiver(null,
+                IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val level64 = intent64?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale64 = intent64?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+            battery64 = if (level64 >= 0 && scale64 > 0) level64 * 100 / scale64 else -1
+            delay(20000L)
+        }
+    }
+    // [64v30] 自动滚动:开关开且工具栏目录设置全关时滚,点正文呼工具栏即暂停,隐藏即继续,章末append不停
+    LaunchedEffect(autoScroll64, autoSpeed64, screen, barsOn, tocOn, setOn, loading) {
+        while (autoScroll64 && screen == "reader" && !barsOn && !tocOn && !setOn &&
+            !loading) {
+            readerState.scrollBy(autoSpeed64 * 3f)
+            delay(50L)
+        }
+    }
+    // [64v30] 音量键滚一屏:工具栏/目录/设置打开时不滚走系统音量
+    SideEffect {
+        readingVolumeKey64 = { dir64 ->
+            if (volumeKey64 && screen == "reader" && !barsOn && !tocOn && !setOn) {
+                scope.launch {
+                    val page64 = readerState.layoutInfo.viewportSize.height * 0.9f
+                    readerState.scrollBy(dir64 * page64)
+                }
+                true
+            } else false
+        }
+    }
+''' + "    // [64v29] ReadingComicReader29 漫画工具栏独立自动淡出+目录定位+翻页位置落盘\n")
+
+# 排版:段距档/缩进开关/两端对齐
+rep("""                            else Text("　　" + p, color = readerFg, fontSize = fontSp.sp,
+                                lineHeight = (fontSp * lineHeight).sp,
+                                modifier = Modifier.padding(bottom = ReadingContentSpacing64))
+""",
+    """                            else Text((if (indent64) "　　" else "") + p,
+                                color = readerFg, fontSize = fontSp.sp,
+                                lineHeight = (fontSp * lineHeight).sp,
+                                textAlign = if (justify64) TextAlign.Justify
+                                    else TextAlign.Start,
+                                modifier = Modifier.padding(bottom = when (paraGapIdx64) {
+                                    0 -> ReadingCompactSpacing64
+                                    2 -> ReadingErrorSpacing64
+                                    else -> ReadingContentSpacing64
+                                }))
+""")
+
+# 左边缘竖滑调亮度+状态行(工具栏隐藏时底部小字时间电量进度)
+rep('                    AnimatedVisibility(visible = barsOn, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) { Column(modifier = Modifier.fillMaxSize()) { // [64v6] 淡入淡出\n',
+    r'''                    // [64v30] ReadingNovelReader30 左边缘竖滑调亮度,上滑变亮下滑变暗
+                    Box(modifier = Modifier.align(Alignment.CenterStart)
+                        .width(ReadingPageSpacing64).fillMaxHeight()
+                        .pointerInput(Unit) {
+                            detectVerticalDragGestures { change, dragAmount ->
+                                change.consume()
+                                val base64 = if (brightness64 < 0f) 0.5f
+                                    else brightness64
+                                brightness64 = (base64 - dragAmount / 800f)
+                                    .coerceIn(0.05f, 1f)
+                                savePrefs()
+                            }
+                        })
+                    if (!barsOn) Text(
+                        clock64 + (if (battery64 >= 0) " · 电量" + battery64 + "%" else "") +
+                            " · " + (chapterIdx + 1) + "/" +
+                            (detail?.chapters?.size ?: 0) + "章 · " + progress + "%",
+                        color = readerMuted64,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                            .padding(bottom = ReadingCompactSpacing64))
+''' + '                    AnimatedVisibility(visible = barsOn, enter = slideInVertically { -it / 6 } + fadeIn(), exit = slideOutVertically { -it / 6 } + fadeOut(), modifier = Modifier.fillMaxSize()) { Column(modifier = Modifier.fillMaxSize()) { // [64v30] 工具栏滑入滑出\n')
+
+# 漫画工具栏同口径滑入滑出
+rep("                    AnimatedVisibility(visible = comicBarsOn64, enter = fadeIn(),\n                        exit = fadeOut(), modifier = Modifier.fillMaxSize()) {\n",
+    "                    AnimatedVisibility(visible = comicBarsOn64,\n"
+    "                        enter = slideInVertically { -it / 6 } + fadeIn(),\n"
+    "                        exit = slideOutVertically { -it / 6 } + fadeOut(),\n"
+    "                        modifier = Modifier.fillMaxSize()) { // [64v30] 漫画工具栏滑入滑出同口径\n")
+
+# 设置面板可滚动+预览卡(样张实时跟字号行距段距缩进对齐背景)
+rep("""                                Column(modifier = Modifier.padding(ReadingPageSpacing64)) {
+                                Text("字号 " + fontSp.toInt(), color = readerFg,
+""",
+    r"""                                Column(modifier = Modifier.padding(ReadingPageSpacing64)
+                                    .heightIn(max = ReadingTouchMin64 * 9)
+                                    .verticalScroll(rememberScrollState())) {
+                                // [64v30] ReadingNovelReader30 设置预览卡:样张实时跟排版参数
+                                Box(modifier = Modifier.fillMaxWidth()
+                                    .clip(RoundedCornerShape(ReadingCoverCorner64))
+                                    .background(readerSelBg64)
+                                    .padding(ReadingContentSpacing64)) {
+                                    Column {
+                                        Text((if (indent64) "　　" else "") +
+                                            "夜色漫过青石板路，他推开木门，灯火在风里轻轻晃了一下。",
+                                            color = readerFg, fontSize = fontSp.sp,
+                                            lineHeight = (fontSp * lineHeight).sp,
+                                            textAlign = if (justify64) TextAlign.Justify
+                                                else TextAlign.Start)
+                                        Spacer(modifier = Modifier.height(
+                                            when (paraGapIdx64) {
+                                                0 -> ReadingCompactSpacing64
+                                                2 -> ReadingErrorSpacing64
+                                                else -> ReadingContentSpacing64
+                                            }))
+                                        Text((if (indent64) "　　" else "") +
+                                            "远处传来更鼓声，新的一章就从这里开始。",
+                                            color = readerFg, fontSize = fontSp.sp,
+                                            lineHeight = (fontSp * lineHeight).sp,
+                                            textAlign = if (justify64) TextAlign.Justify
+                                                else TextAlign.Start)
+                                    }
+                                }
+                                Text("字号 " + fontSp.toInt(), color = readerFg,
+""")
+
+# 设置新行:亮度/段距/缩进/对齐/音量键/自动滚动+速度/常亮,插在边距行之后
+settings30 = r'''                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("亮度", color = readerFg,
+                                        style = MaterialTheme.typography.labelLarge)
+                                    TextButton(onClick = { brightness64 = -1f; savePrefs() },
+                                        modifier = Modifier.height(ReadingTouchMin64)
+                                            .clip(CircleShape)
+                                            .background(if (brightness64 < 0f) readerSelBg64
+                                                else Color.Transparent)) {
+                                        Text("跟随系统",
+                                            color = if (brightness64 < 0f) readerFg
+                                                else readerMuted64,
+                                            fontWeight = if (brightness64 < 0f)
+                                                FontWeight.Bold else FontWeight.Normal)
+                                    }
+                                    Text("左边缘竖滑也可调", color = readerMuted64,
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
+                                Slider(value = if (brightness64 < 0f) 0.5f
+                                        else brightness64.coerceIn(0.05f, 1f),
+                                    onValueChange = {
+                                        brightness64 = it.coerceIn(0.05f, 1f); savePrefs() },
+                                    valueRange = 0.05f..1f,
+                                    colors = SliderDefaults.colors(thumbColor = readerFg,
+                                        activeTrackColor = readerFg,
+                                        inactiveTrackColor = readerLine64,
+                                        activeTickColor = readerBg,
+                                        inactiveTickColor = readerMuted64))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("段距", color = readerFg,
+                                        style = MaterialTheme.typography.labelLarge)
+                                    listOf("紧凑", "标准", "宽松").forEachIndexed { i, s ->
+                                        TextButton(onClick = { paraGapIdx64 = i; savePrefs() },
+                                            modifier = Modifier.height(ReadingTouchMin64)
+                                                .clip(CircleShape)
+                                                .background(if (paraGapIdx64 == i) readerSelBg64
+                                                    else Color.Transparent)) {
+                                            Text(s, color = if (paraGapIdx64 == i) readerFg
+                                                else readerMuted64,
+                                                fontWeight = if (paraGapIdx64 == i)
+                                                    FontWeight.Bold else FontWeight.Normal)
+                                        }
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("缩进", color = readerFg,
+                                        style = MaterialTheme.typography.labelLarge)
+                                    listOf(true to "两字", false to "无").forEach { (v, s) ->
+                                        TextButton(onClick = { indent64 = v; savePrefs() },
+                                            modifier = Modifier.height(ReadingTouchMin64)
+                                                .clip(CircleShape)
+                                                .background(if (indent64 == v) readerSelBg64
+                                                    else Color.Transparent)) {
+                                            Text(s, color = if (indent64 == v) readerFg
+                                                else readerMuted64,
+                                                fontWeight = if (indent64 == v)
+                                                    FontWeight.Bold else FontWeight.Normal)
+                                        }
+                                    }
+                                    Text("对齐", color = readerFg,
+                                        style = MaterialTheme.typography.labelLarge)
+                                    listOf(false to "左对齐", true to "两端").forEach { (v, s) ->
+                                        TextButton(onClick = { justify64 = v; savePrefs() },
+                                            modifier = Modifier.height(ReadingTouchMin64)
+                                                .clip(CircleShape)
+                                                .background(if (justify64 == v) readerSelBg64
+                                                    else Color.Transparent)) {
+                                            Text(s, color = if (justify64 == v) readerFg
+                                                else readerMuted64,
+                                                fontWeight = if (justify64 == v)
+                                                    FontWeight.Bold else FontWeight.Normal)
+                                        }
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("音量键滚屏", color = readerFg,
+                                        style = MaterialTheme.typography.labelLarge)
+                                    listOf(true to "开", false to "关").forEach { (v, s) ->
+                                        TextButton(onClick = { volumeKey64 = v; savePrefs() },
+                                            modifier = Modifier.height(ReadingTouchMin64)
+                                                .clip(CircleShape)
+                                                .background(if (volumeKey64 == v) readerSelBg64
+                                                    else Color.Transparent)) {
+                                            Text(s, color = if (volumeKey64 == v) readerFg
+                                                else readerMuted64,
+                                                fontWeight = if (volumeKey64 == v)
+                                                    FontWeight.Bold else FontWeight.Normal)
+                                        }
+                                    }
+                                    Text("屏幕常亮", color = readerFg,
+                                        style = MaterialTheme.typography.labelLarge)
+                                    listOf(true to "开", false to "关").forEach { (v, s) ->
+                                        TextButton(onClick = { keepOn64 = v; savePrefs() },
+                                            modifier = Modifier.height(ReadingTouchMin64)
+                                                .clip(CircleShape)
+                                                .background(if (keepOn64 == v) readerSelBg64
+                                                    else Color.Transparent)) {
+                                            Text(s, color = if (keepOn64 == v) readerFg
+                                                else readerMuted64,
+                                                fontWeight = if (keepOn64 == v)
+                                                    FontWeight.Bold else FontWeight.Normal)
+                                        }
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("自动滚动", color = readerFg,
+                                        style = MaterialTheme.typography.labelLarge)
+                                    listOf(true to "开", false to "关").forEach { (v, s) ->
+                                        TextButton(onClick = { autoScroll64 = v; savePrefs() },
+                                            modifier = Modifier.height(ReadingTouchMin64)
+                                                .clip(CircleShape)
+                                                .background(if (autoScroll64 == v) readerSelBg64
+                                                    else Color.Transparent)) {
+                                            Text(s, color = if (autoScroll64 == v) readerFg
+                                                else readerMuted64,
+                                                fontWeight = if (autoScroll64 == v)
+                                                    FontWeight.Bold else FontWeight.Normal)
+                                        }
+                                    }
+                                    Text("速度", color = readerFg,
+                                        style = MaterialTheme.typography.labelLarge)
+                                    (1..5).forEach { sp64 ->
+                                        TextButton(onClick = { autoSpeed64 = sp64; savePrefs() },
+                                            contentPadding = PaddingValues(
+                                                horizontal = ReadingCompactSpacing64),
+                                            modifier = Modifier.height(ReadingTouchMin64)
+                                                .clip(CircleShape)
+                                                .background(if (autoSpeed64 == sp64) readerSelBg64
+                                                    else Color.Transparent)) {
+                                            Text(sp64.toString(),
+                                                color = if (autoSpeed64 == sp64) readerFg
+                                                    else readerMuted64,
+                                                fontWeight = if (autoSpeed64 == sp64)
+                                                    FontWeight.Bold else FontWeight.Normal)
+                                        }
+                                    }
+                                }
+'''
+anchor30 = """                                    TextButton(onClick = { wideMargin = true; savePrefs() },
+                                        modifier = Modifier.height(ReadingTouchMin64)
+                                            .clip(CircleShape)
+                                            .background(if (wideMargin) readerSelBg64
+                                                else Color.Transparent)) {
+                                        Text("宽", color = if (wideMargin) readerFg else readerMuted64,
+                                            fontWeight = if (wideMargin) FontWeight.Bold
+                                                else FontWeight.Normal)
+                                    }
+                                }
+"""
+rep(anchor30, anchor30 + settings30)
+
+# 进度拖动:底栏上方Slider映射段索引,拖动显百分比,松手跳转
+rep("""                        Surface(color = readerBg, contentColor = readerFg, modifier = Modifier.fillMaxWidth()) {
+                            Column {
+                                HorizontalDivider(color = readerLine64)
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = ReadingCompactSpacing64)) {
+                                    IconButton(onClick = { tocOn = true }) {
+""",
+    r"""                        Surface(color = readerBg, contentColor = readerFg, modifier = Modifier.fillMaxWidth()) {
+                            Column {
+                                HorizontalDivider(color = readerLine64)
+                                // [64v30] ReadingNovelReader30 进度拖动:Slider映射本章段索引,松手跳转
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(
+                                        horizontal = ReadingPageSpacing64)) {
+                                    Text(((if (dragProgress64 >= 0f) dragProgress64
+                                            else progress / 100f) * 100).toInt()
+                                            .toString() + "%",
+                                        color = readerMuted64,
+                                        style = MaterialTheme.typography.bodySmall)
+                                    Slider(
+                                        value = if (dragProgress64 >= 0f) dragProgress64
+                                            else progress / 100f,
+                                        onValueChange = { dragProgress64 = it },
+                                        onValueChangeFinished = {
+                                            val f64 = dragProgress64
+                                            dragProgress64 = -1f
+                                            if (f64 >= 0f && paras.isNotEmpty()) {
+                                                val target64 = appendBaseParas64 +
+                                                    (f64 * (chapterParas64 - 1)).toInt()
+                                                scope.launch {
+                                                    readerState.scrollToItem(
+                                                        (target64 + 1).coerceIn(
+                                                            0, paras.size + 1))
+                                                }
+                                            }
+                                        },
+                                        valueRange = 0f..1f,
+                                        modifier = Modifier.weight(1f)
+                                            .height(ReadingTouchMin64),
+                                        colors = SliderDefaults.colors(thumbColor = readerFg,
+                                            activeTrackColor = readerFg,
+                                            inactiveTrackColor = readerLine64,
+                                            activeTickColor = readerBg,
+                                            inactiveTickColor = readerMuted64))
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = ReadingCompactSpacing64)) {
+                                    IconButton(onClick = { tocOn = true }) {
+""")
+
+# 断言
+for need30 in ("[64v30]","ReadingNovelReader30","brightness64","volumeKey64",
+               "autoScroll64","keepOn64","paraGapIdx64","indent64","justify64",
+               "dragProgress64","clock64","battery64","slideInVertically",
+               "detectVerticalDragGestures","FLAG_KEEP_SCREEN_ON","v30"):
+    if need30 not in cur: die30("终态缺失:"+need30)
+if cur.count("var comicPage64") != 1: die30("comicPage64声明计数不符")
+if cur.count("comicListPage64") != 4: die30("comicListPage64计数不符:%d"%cur.count("comicListPage64"))
+if cur.count("safeLatest64(") != 16: die30("safeLatest64计数不符:%d"%cur.count("safeLatest64("))
+if cur.count("slideInVertically") != 3: die30("slideInVertically计数不符")
+if re.search(r"(?m)^\s*#", cur): die30("Kotlin产物出现#行")
+dp_literals = re.findall(r"\b\d+(?:\.\d+)?\.dp\b", cur)
+if len(dp_literals) > 3: die30("dp字面量超token定义:"+str(dp_literals))
+if cur.count("{") != cur.count("}"): die30("括号不平衡")
+if cur.count("(") != cur.count(")"): die30("圆括号不平衡")
+lines30 = cur.splitlines(); defs30 = {}
+for i30, l30 in enumerate(lines30):
+    m30 = re.match(r"^    fun (\w+)\s*\(", l30)
+    if m30: defs30.setdefault(m30.group(1), i30)
+for name30, def30 in defs30.items():
+    for i30, l30 in enumerate(lines30[:def30]):
+        if re.search(r"\b"+name30+r"\s*\(", l30) and not l30.lstrip().startswith("//"):
+            die30("局部函数前向引用:%s 调用行%d 定义行%d"%(name30,i30+1,def30+1))
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v30] OK")
+PY64V30
