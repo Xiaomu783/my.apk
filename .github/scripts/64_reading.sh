@@ -4779,3 +4779,558 @@ if cur.count("{")!=cur.count("}"): die24("括号不平衡")
 act.write_text(cur,encoding="utf-8",newline="\n")
 print("[64v24] OK")
 PY64V24
+
+# === 64 v25 漫画单站全链:cn.bzmanga包子漫画,分类/搜索/详情/图片阅读器,书架历史同表kind标记 [64v25] ===
+python3 << 'PY64V25'
+import pathlib, re, sys
+def die25(m): print("[64v25] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die25("缺失ReadingHomeActivity,先跑64v1-v24")
+cur=act.read_text(encoding="utf-8")
+if "[64v25]" in cur and "ReadingComic64" in cur:
+    print("[64v25] 已应用，跳过"); sys.exit(0)
+if "[64v24]" not in cur: die25("前置64v24未应用")
+if "[64v25]" in cur or "ReadingComic64" in cur: die25("部分命中，拒绝写入")
+
+def rep(old,new,cnt=1):
+    global cur
+    if cur.count(old)!=cnt: die25("锚点计数不符(%d!=%d): "%(cur.count(old),cnt)+old[:90])
+    cur=cur.replace(old,new)
+
+rep("[64v23][64v24]", "[64v23][64v24][64v25]")
+rep("bqquge.org · v24", "bqquge.org · v25")
+
+# ---- 模型kind标记:小说空串,漫画comic;书架历史同表 ----
+rep(r'''    val wordCount: String = "", val latestChapter: String = "")
+private data class Detail64''',
+r'''    val wordCount: String = "", val latestChapter: String = "", val kind: String = "")
+private data class Detail64''')
+rep(r'''    val status: String = "", val category: String = "", val wordCount: String = "",
+    val latestChapter: String = "")
+private fun metaLine64''',
+r'''    val status: String = "", val category: String = "", val wordCount: String = "",
+    val latestChapter: String = "", val kind: String = "")
+private fun metaLine64''')
+rep(r'''    val updated: String = "", val status: String = "", val category: String = "",
+    val wordCount: String = "", val latestChapter: String = "")
+private data class History64''',
+r'''    val updated: String = "", val status: String = "", val category: String = "",
+    val wordCount: String = "", val latestChapter: String = "", val kind: String = "")
+private data class History64''')
+rep(r'''    val chapterIdx: Int, val chapterTitle: String, val time: Long)''',
+r'''    val chapterIdx: Int, val chapterTitle: String, val time: Long, val kind: String = "")''')
+# 书架编解码第15字段kind,旧9/10/14兼容
+rep(r'''        cleanField64(e.category), cleanField64(e.wordCount),
+        cleanField64(e.latestChapter)).joinToString("\u0001")''',
+r'''        cleanField64(e.category), cleanField64(e.wordCount),
+        cleanField64(e.latestChapter), e.kind).joinToString("\u0001")''')
+rep(r'''            if ((f.size != 9 && f.size != 10 && f.size != 14) || f[0].isEmpty()) null''',
+r'''            if ((f.size != 9 && f.size != 10 && f.size != 14 && f.size != 15) || f[0].isEmpty()) null''')
+rep(r'''                if (f.size == 14) f[10] else "", if (f.size == 14) f[11] else "",
+                if (f.size == 14) f[12] else "", if (f.size == 14) f[13] else "")''',
+r'''                if (f.size >= 14) f[10] else "", if (f.size >= 14) f[11] else "",
+                if (f.size >= 14) f[12] else "", if (f.size >= 14) f[13] else "",
+                if (f.size == 15) f[14] else "")''')
+# 历史编解码第8字段kind,旧7兼容
+rep(r'''        e.chapterIdx.toString(), cleanField64(e.chapterTitle),
+        e.time.toString()).joinToString("\u0001")''',
+r'''        e.chapterIdx.toString(), cleanField64(e.chapterTitle),
+        e.time.toString(), e.kind).joinToString("\u0001")''')
+rep(r'''            if (f.size != 7 || f[0].isEmpty()) null
+            else History64(f[0], f[1], f[2], f[3], f[4].toIntOrNull() ?: 0, f[5],
+                f[6].toLongOrNull() ?: 0L)''',
+r'''            if ((f.size != 7 && f.size != 8) || f[0].isEmpty()) null
+            else History64(f[0], f[1], f[2], f[3], f[4].toIntOrNull() ?: 0, f[5],
+                f[6].toLongOrNull() ?: 0L, if (f.size == 8) f[7] else "")''')
+
+# ---- 漫画站常量+分类表(成人分类后宫整类不进) ----
+rep(r'''private const val BASE64 = "https://www.bqquge.org"''',
+r'''private const val BASE64 = "https://www.bqquge.org"
+// [64v25] ReadingComic64 漫画单站cn.bzmanga包子漫画,2026-12-27五页实测免登录图片直链
+private const val COMIC_BASE64 = "https://cn.bzmanga.com"
+private val ReadingComicCats64 = listOf(
+    "全部" to "/classify", "热血" to "/classify?type=rexie", "玄幻" to "/classify?type=xuanhuan",
+    "武侠" to "/classify?type=wuxia", "都市" to "/classify?type=dushi", "恋爱" to "/classify?type=lianai",
+    "悬疑" to "/classify?type=xuanyi", "奇幻" to "/classify?type=qihuan", "穿越" to "/classify?type=chuanyue",
+    "异能" to "/classify?type=yineng", "古风" to "/classify?type=gufeng", "搞笑" to "/classify?type=gaoxiao",
+    "韩漫" to "/classify?region=kr", "完结" to "/classify?state=pub"
+)''')
+
+# ---- 漫画解析:列表/详情/章节图,成人拦截同口径 ----
+rep(r'''private fun parseContent64(html: String): Pair<String, String?> {''',
+r'''// [64v25] ReadingComic64 漫画列表:封面amp-img首图,作者small.tags,类别tabs;成人拦截
+private fun parseComicList64(html: String): List<Book64> {
+    val doc = Jsoup.parse(html)
+    return doc.select("div.comics-card").mapNotNull { item ->
+        val a = item.selectFirst("a.comics-card__poster") ?: return@mapNotNull null
+        val title = a.attr("title").trim().ifEmpty {
+            item.selectFirst(".comics-card__title")?.text()?.trim() ?: "" }
+        if (title.isEmpty()) return@mapNotNull null
+        val href = a.attr("href").trim()
+        val url = if (href.startsWith("http")) href else COMIC_BASE64 + href
+        val cover = item.selectFirst("amp-img")?.attr("src")?.trim() ?: ""
+        val author = item.selectFirst("small.tags")?.text()?.trim() ?: ""
+        val category = item.select(".tabs .tab").joinToString(" ") { it.text().trim() }
+        Book64(title, author, cover, url, "", "", category, "", "", "comic")
+    }.distinctBy { it.url }.filterNot { adultBook64(it.title, it.author) }
+}
+// [64v25] 漫画详情:og状态/最新章,desc简介,chapter_slot目录去重升序,更新日期em
+private fun parseComicDetail64(html: String, pageUrl: String): Detail64 {
+    val doc = Jsoup.parse(html)
+    val title = doc.selectFirst(".comics-detail__title")?.text()?.trim()
+        ?: doc.selectFirst("meta[property=og:title]")?.attr("content")
+            ?.substringBefore("漫画 -")?.trim() ?: ""
+    val author = doc.selectFirst(".comics-detail__author")?.text()?.trim() ?: ""
+    val cover = doc.selectFirst(".comics-detail__poster amp-img")?.attr("src")?.trim()
+        ?: doc.selectFirst("meta[property=og:image]")?.attr("content")?.trim() ?: ""
+    val intro = doc.selectFirst(".comics-detail__desc")?.text()?.trim() ?: ""
+    val status = doc.selectFirst("meta[property=og:novel:status]")?.attr("content")?.trim() ?: ""
+    val latest = doc.selectFirst("meta[property=og:novel:latest_chapter_name]")
+        ?.attr("content")?.trim() ?: ""
+    val updated = Regex("""(\d{4})年(\d{1,2})月(\d{1,2})日\s*更新""").find(html)
+        ?.let { it.groupValues[1] + "-" + it.groupValues[2].padStart(2, '0') +
+            "-" + it.groupValues[3].padStart(2, '0') } ?: ""
+    val slug = pageUrl.trimEnd('/').substringAfterLast('/')
+    val bySlot = LinkedHashMap<Int, String>()
+    doc.select("a[href*=chapter_slot=]").forEach { a ->
+        val slot = Regex("""chapter_slot=(\d+)""").find(a.attr("href"))
+            ?.groupValues?.get(1)?.toIntOrNull() ?: return@forEach
+        val name = a.text().trim()
+        if (name.isNotEmpty() && name != "收藏" && !bySlot.containsKey(slot)) bySlot[slot] = name
+    }
+    val chapters = bySlot.entries.sortedBy { it.key }.map { (slot, name) ->
+        name to (COMIC_BASE64 + "/comic/chapter/" + slug + "/0_" + slot + ".html")
+    }
+    return Detail64(title, author, cover, intro, chapters, updated, status, "", "",
+        latest, "comic")
+}
+// [64v25] 章节图片直链:s1.bzcdn/bzcdn系jpg/webp,去重保序,广告图过滤
+private fun parseComicImages64(html: String): List<String> {
+    val doc = Jsoup.parse(html)
+    val seen = HashSet<String>()
+    return doc.select("img, amp-img").mapNotNull { img ->
+        val src = img.attr("src").trim().ifEmpty { img.attr("data-src").trim() }
+        if (src.startsWith("http") && (src.contains("/scomic/") || src.contains("bzcdn")) &&
+            seen.add(src)) src else null
+    }
+}
+private fun parseContent64(html: String): Pair<String, String?> {''')
+
+# ---- fetch漫画Referer ----
+rep(r'''private fun abs64(href: String): String {''',
+r'''// [64v25] 漫画页Referer走漫画站,超时口径同fetch64
+private suspend fun fetchComic64(url: String): String = withContext(Dispatchers.IO) {
+    val req = Request.Builder().url(url)
+        .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36")
+        .header("Referer", COMIC_BASE64 + "/")
+        .build()
+    http64.newCall(req).execute().use { resp ->
+        if (!resp.isSuccessful) error("HTTP " + resp.code)
+        resp.body?.string() ?: error("空响应")
+    }
+}
+private fun abs64(href: String): String {''')
+
+# ---- 状态:漫画分类/图片/缓存 ----
+rep(r'''    var appendBaseParas64 by remember { mutableStateOf(0) }''',
+r'''    var appendBaseParas64 by remember { mutableStateOf(0) }
+    var comicCatName64 by remember { mutableStateOf("全部") } // [64v25] 漫画分类
+    var comicCatPath64 by remember { mutableStateOf("/classify") }
+    var comicPage64 by remember { mutableStateOf(1) }
+    var comicHasMore64 by remember { mutableStateOf(true) }
+    var comicImages64 by remember { mutableStateOf<List<String>>(emptyList()) } // [64v25] 图片阅读器,◆为章分隔
+    var comicCache64 by remember { mutableStateOf<Map<Int, List<String>>>(emptyMap()) }
+    var comicImgRetry64 by remember { mutableStateOf(0) }''')
+
+# ---- 书架/历史kind透传 ----
+rep(r'''            saveShelf64(shelf64 + Shelf64(currentBookUrl, d.title, d.author, d.cover,
+                d.chapters.size, prefs.getLong("time:" + currentBookUrl, 0L), now, now, 0,
+                d.updated, d.status, d.category, d.wordCount, d.latestChapter))''',
+r'''            saveShelf64(shelf64 + Shelf64(currentBookUrl, d.title, d.author, d.cover,
+                d.chapters.size, prefs.getLong("time:" + currentBookUrl, 0L), now, now, 0,
+                d.updated, d.status, d.category, d.wordCount, d.latestChapter, d.kind))''')
+rep(r'''        saveHistory64(listOf(History64(currentBookUrl, d.title, d.author, d.cover,
+            idx, chTitle, now)) + history64.filterNot { it.url == currentBookUrl })''',
+r'''        saveHistory64(listOf(History64(currentBookUrl, d.title, d.author, d.cover,
+            idx, chTitle, now, d.kind)) + history64.filterNot { it.url == currentBookUrl })''')
+# 更新检查漫画分流
+rep(r'''                                val d = parseDetail64(fetch64(entry.url))''',
+r'''                                val d = if (entry.kind == "comic")
+                                    parseComicDetail64(fetchComic64(entry.url), entry.url)
+                                    else parseDetail64(fetch64(entry.url))''')
+
+# ---- 漫画分类/加载更多/搜索分流 ----
+rep(r'''    fun loadHome() { loadCategory(catName, catPath) }''',
+r'''    fun loadHome() { if (comic) loadComicCategory(comicCatName64, comicCatPath64)
+        else loadCategory(catName, catPath) }
+    // [64v25] 漫画分类:保留旧表,成功整表替换,失败横幅
+    fun loadComicCategory(name: String, path: String) {
+        pendingChapter64 = -1; pendingUrl64 = ""
+        comicCatName64 = name; comicCatPath64 = path; comicPage64 = 1
+        comicHasMore64 = true; loadingMore = false; moreError = null
+        loading = true; error = null; searching = false; screen = "home"; comic = true; tab = 1
+        homeGridState.requestScrollToItem(0)
+        job?.cancel(); loadingMore = false
+        job = scope.launch {
+            try {
+                val list = parseComicList64(fetchComic64(COMIC_BASE64 + path))
+                ensureActive()
+                books = list; homeLoadedOnce64 = true
+                if (list.isEmpty()) error = "这个分类暂时没抓到漫画，换个分类或重试"
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { error = "加载失败：" + (e.message ?: "网络错误") }
+            loading = false
+        }
+    }
+    fun loadMoreComic() {
+        if (loading || loadingMore || searching || !comic || !comicHasMore64) return
+        val next = comicPage64 + 1
+        loadingMore = true; moreError = null
+        val sep = if (comicCatPath64.contains("?")) "&" else "?"
+        val myJob = scope.launch {
+            try {
+                val raw = parseComicList64(fetchComic64(
+                    COMIC_BASE64 + comicCatPath64 + sep + "page=" + next))
+                ensureActive()
+                val list = raw.filter { b -> books.none { it.url == b.url } }
+                if (raw.isEmpty() || list.isEmpty()) comicHasMore64 = false
+                else { books = books + list; comicPage64 = next }
+            } catch (e: CancellationException) {
+                if (job === coroutineContext[Job]) loadingMore = false
+                throw e
+            }
+            catch (e: Exception) { moreError = "加载更多失败，点重试" }
+            if (job === coroutineContext[Job]) loadingMore = false
+        }
+        job = myJob
+    }''')
+# 搜索:漫画态走漫画站,不强制切小说
+rep(r'''            loading = false; screen = "home"; searching = true // [64v24] 拦截保留旧结果,横幅明说
+            comic = false; tab = 1; error = "搜索词已被拦截，换个书名试试"''',
+r'''            loading = false; screen = "home"; searching = true // [64v24] 拦截保留旧结果,横幅明说
+            tab = 1; error = "搜索词已被拦截，换个书名试试"''')
+rep(r'''        loading = true; error = null; screen = "home"; searching = true; comic = false; tab = 1
+        job?.cancel(); loadingMore = false
+        job = scope.launch {
+            try {
+                val url = BASE64 + "/so/" + URLEncoder.encode(query.trim(), "UTF-8")
+                val list = parseList64(fetch64(url))''',
+r'''        loading = true; error = null; screen = "home"; searching = true; tab = 1
+        job?.cancel(); loadingMore = false
+        val comicSearch64 = comic
+        job = scope.launch {
+            try {
+                val list = if (comicSearch64) parseComicList64(fetchComic64(
+                    COMIC_BASE64 + "/search?q=" + URLEncoder.encode(query.trim(), "UTF-8")))
+                else parseList64(fetch64(
+                    BASE64 + "/so/" + URLEncoder.encode(query.trim(), "UTF-8")))''')
+
+# ---- openBook漫画分流 ----
+rep(r'''        currentBookUrl = book.url; currentBook64 = book; detailFromSearch64 = searching''',
+r'''        currentBookUrl = book.url; currentBook64 = book; detailFromSearch64 = searching
+        comic = book.kind == "comic" // [64v25] 书架/历史进漫画同步分段''')
+rep(r'''        chapterCache64 = emptyMap(); content = ""; nextPage = null''',
+r'''        chapterCache64 = emptyMap(); comicCache64 = emptyMap(); comicImages64 = emptyList()
+        content = ""; nextPage = null''')
+rep(r'''                val d = parseDetail64(fetch64(book.url))''',
+r'''                val d = if (book.kind == "comic")
+                    parseComicDetail64(fetchComic64(book.url), book.url)
+                    else parseDetail64(fetch64(book.url))''')
+
+# ---- 图片阅读器:openChapter漫画分流,append续章,预载下一章图地址 ----
+rep(r'''    fun openChapter(idx: Int, append: Boolean) {
+        val d = detail ?: return''',
+r'''    // [64v25] 漫画章节:图片列表竖向连续,append续下一章,成人章名拦截同口径
+    fun openComicChapter(idx: Int, append: Boolean) {
+        val d = detail ?: return
+        val ch = d.chapters.getOrNull(idx) ?: return
+        if (append && appending64) return
+        if (adultChapter64(ch.first)) {
+            job?.cancel(); loading = false; appending64 = false
+            tocOn = false; setOn = false; screen = "reader"; barsOn = true
+            readerBlockedIdx64 = idx; readerScrolled64 = false
+            if (comicImages64.isNotEmpty()) {
+                readerBlocked64 = "下一章内容已被拦截，已停在本章"; error = null
+            } else {
+                chapterIdx = idx; chapterTitle = ch.first; error = "内容已被拦截"
+                readerBlocked64 = null
+            }
+            return
+        }
+        readerBlocked64 = null; readerBlockedIdx64 = -1
+        if (append) appending64 = true
+        loading = true; error = null; readerTailError = null; readerTruncated64 = false
+        screen = "reader"; tocOn = false; setOn = false; barsOn = !append
+        readerScrolled64 = false
+        val targetPos64 = if (!append && idx == savedChapterIdx64) savedPos64 else 0
+        if (!append) {
+            chapterIdx = idx; chapterTitle = ch.first; comicImages64 = emptyList()
+            content = ""; appendBaseParas64 = 0; chapterStarts64 = listOf(idx to 0)
+            readerScrollTarget64 = targetPos64
+        } else {
+            appendBaseParas64 = comicImages64.size
+            chapterIdx = idx; chapterTitle = ch.first
+            chapterStarts64 = chapterStarts64 + (idx to appendBaseParas64)
+        }
+        job?.cancel(); loadingMore = false
+        job = scope.launch {
+            try {
+                val cached = comicCache64[idx]
+                val imgs = cached ?: parseComicImages64(fetchComic64(ch.second))
+                ensureActive()
+                if (imgs.isEmpty()) error = "本章图片为空，源站可能改版"
+                else {
+                    if (cached == null) comicCache64 = comicCache64 + (idx to imgs)
+                    comicImages64 = if (append)
+                        comicImages64 + listOf("◆ " + ch.first) + imgs else imgs
+                    content = "comic"
+                }
+                loading = false
+                if (append) appending64 = false
+                if (error == null && readerBlocked64 == null && comicImages64.isNotEmpty())
+                    recordHistory64(idx, ch.first)
+                if (!append && currentBookUrl.isNotEmpty() && error == null) {
+                    savedChapterIdx64 = idx; savedPos64 = targetPos64
+                    prefs.edit().putInt("chapter:" + currentBookUrl, idx)
+                        .putInt("pos:" + currentBookUrl, targetPos64)
+                        .putLong("time:" + currentBookUrl, System.currentTimeMillis()).apply()
+                    pruneProgress64(currentBookUrl)
+                }
+                // 预载下一章图片地址入缓存,不挤当前章
+                val nCh = d.chapters.getOrNull(idx + 1)
+                if (error == null && nCh != null && !adultChapter64(nCh.first) &&
+                    comicCache64[idx + 1] == null) {
+                    try {
+                        val nImgs = parseComicImages64(fetchComic64(nCh.second))
+                        currentCoroutineContext().ensureActive()
+                        if (nImgs.isNotEmpty()) {
+                            val m = LinkedHashMap(comicCache64)
+                            m[idx + 1] = nImgs
+                            while (m.size > 4) {
+                                val victim = m.keys.firstOrNull { it != idx && it != idx + 1 }
+                                    ?: break
+                                m.remove(victim)
+                            }
+                            comicCache64 = m
+                        }
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { }
+                }
+            } catch (e: CancellationException) {
+                if (append) appending64 = false
+                throw e
+            }
+            catch (e: Exception) {
+                if (append) appending64 = false
+                if (comicImages64.isEmpty())
+                    error = "本章加载失败：" + (e.message ?: "网络错误")
+                else readerTailError = "下一章加载失败：" + (e.message ?: "网络错误")
+                loading = false
+            }
+        }
+    }
+    fun openChapter(idx: Int, append: Boolean) {
+        val d = detail ?: return
+        if (d.kind == "comic") { openComicChapter(idx, append); return }''')
+
+# ---- effects:首页加载更多漫画分流/续读滚动/自动续章/进度 ----
+rep(r'''            if (!searching && !comic && hasMore && !loadingMore && books.size > 6 &&
+                firstVisible > 0 && lastVisible >= books.size - 6) loadMore()''',
+r'''            if (!searching && books.size > 6 && !loadingMore && firstVisible > 0 &&
+                lastVisible >= books.size - 6) {
+                if (comic && comicHasMore64) loadMoreComic()
+                else if (!comic && hasMore) loadMore()
+            }''')
+rep(r'''    LaunchedEffect(homeGridState, books.size, hasMore, loadingMore, searching, comic) {''',
+r'''    LaunchedEffect(homeGridState, books.size, hasMore, comicHasMore64, loadingMore, searching, comic) {''')
+rep(r'''    LaunchedEffect(readerScrollTarget64, loading, screen, content.length) {
+        if (readerScrollTarget64 >= 0 && screen == "reader" && !loading && content.isNotEmpty()) {
+            // 标题占第0项,段落位置+1;钳制到合法范围防源站改版越界
+            val target = (readerScrollTarget64 + 1).coerceIn(0, paras.size + 1)''',
+r'''    LaunchedEffect(readerScrollTarget64, loading, screen, content.length, comicImages64.size) {
+        if (readerScrollTarget64 >= 0 && screen == "reader" && !loading &&
+            (content.isNotEmpty() || comicImages64.isNotEmpty())) {
+            // 标题占第0项,段落/图片位置+1;钳制到合法范围防源站改版越界
+            val total64 = if (detail?.kind == "comic") comicImages64.size else paras.size
+            val target = (readerScrollTarget64 + 1).coerceIn(0, total64 + 1)''')
+rep(r'''    val chapterParas64 = (paras.size - appendBaseParas64).coerceAtLeast(1)
+    val progress = if (paras.isEmpty()) 0
+        else ((relPos64 + 1) * 100 / (chapterParas64 + 2)).coerceIn(0, 100)''',
+r'''    val readerTotal64 = if (detail?.kind == "comic") comicImages64.size else paras.size
+    val chapterParas64 = (readerTotal64 - appendBaseParas64).coerceAtLeast(1)
+    val progress = if (readerTotal64 == 0) 0
+        else ((relPos64 + 1) * 100 / (chapterParas64 + 2)).coerceIn(0, 100)''')
+rep(r'''    LaunchedEffect(readerState, paras.size, loading, screen, chapterIdx, readerTailError,
+        readerTruncated64, appending64, readerBlocked64, readerBlockedIdx64) {''',
+r'''    LaunchedEffect(readerState, paras.size, comicImages64.size, loading, screen, chapterIdx,
+        readerTailError, readerTruncated64, appending64, readerBlocked64, readerBlockedIdx64) {''')
+rep(r'''            if (screen == "reader" && !loading && !appending64 && readerTailError == null &&
+                readerBlocked64 == null && chapterIdx + 1 != readerBlockedIdx64 &&
+                !readerTruncated64 && d != null && paras.size >= 8 && readerScrolled64 &&
+                lastVisible >= paras.size - 2 &&
+                chapterIdx >= 0 && chapterIdx < d.chapters.lastIndex) {''',
+r'''            val totalItems64 = if (d?.kind == "comic") comicImages64.size else paras.size
+            if (screen == "reader" && !loading && !appending64 && readerTailError == null &&
+                readerBlocked64 == null && chapterIdx + 1 != readerBlockedIdx64 &&
+                !readerTruncated64 && d != null && totalItems64 >= 4 && readerScrolled64 &&
+                lastVisible >= totalItems64 - 2 &&
+                chapterIdx >= 0 && chapterIdx < d.chapters.lastIndex) {''')
+
+# ---- UI:分段切换真加载,漫画分类pill,占位页删除复用网格 ----
+rep(r'''                                        .clickable { comic = isComic }) {''',
+r'''                                        .clickable {
+                                            if (comic != isComic) {
+                                                if (isComic) loadComicCategory(
+                                                    comicCatName64, comicCatPath64)
+                                                else loadCategory(catName, catPath)
+                                            }
+                                        }) {''')
+rep(r'''                    // [64v9] ReadingCatsBar64 分类行常显(搜索态也不藏)+显式高度,防LazyRow在Column里被压没
+                    if (!comic) LazyRow(''',
+r'''                    // [64v25] 漫画分类行,成人分类后宫不进pill
+                    if (comic) LazyRow(
+                        modifier = Modifier.fillMaxWidth().height(ReadingBaseSpacing64 * 16)
+                            .padding(horizontal = ReadingPageSpacing64, vertical = ReadingCompactSpacing64),
+                        horizontalArrangement = Arrangement.spacedBy(ReadingCompactSpacing64)) {
+                        items(ReadingComicCats64, key = { it.first }) { (name, path) ->
+                            Surface(shape = CircleShape,
+                                color = if (comicCatName64 == name && !searching)
+                                    MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shadowElevation = ReadingBaseSpacing64 * 0,
+                                modifier = Modifier.height(ReadingTouchMin64)
+                                    .clip(CircleShape)
+                                    .clickable { loadComicCategory(name, path) }) {
+                                Box(modifier = Modifier.fillMaxHeight(),
+                                    contentAlignment = Alignment.Center) {
+                                    Text(name, maxLines = 1, softWrap = false,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        modifier = Modifier.padding(
+                                        horizontal = ReadingContentSpacing64),
+                                        color = if (comicCatName64 == name && !searching)
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                    // [64v9] ReadingCatsBar64 分类行常显(搜索态也不藏)+显式高度,防LazyRow在Column里被压没
+                    if (!comic) LazyRow(''')
+rep(r'''                    if (comic) Column(modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center) {
+                        Icon(Icons.Filled.Explore, contentDescription = null,
+                            modifier = Modifier.size(ReadingTouchMin64),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                        Text("漫画下个版本来", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                        Button(onClick = { comic = false }) { Text("先看小说") }
+                    } else if (searching) LazyColumn(''',
+r'''                    if (searching) LazyColumn(''')
+rep(r'''                            Text(if (catName == "推荐") "热门推荐" else catName + "小说", style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            Text(books.size.toString() + "部 · bqquge.org · v25", color = MaterialTheme.colorScheme.onSurfaceVariant,''',
+r'''                            Text(if (comic) comicCatName64 + "漫画"
+                                else if (catName == "推荐") "热门推荐" else catName + "小说",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            Text(books.size.toString() + "部 · " +
+                                (if (comic) "cn.bzmanga.com" else "bqquge.org") + " · v25",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,''')
+rep(r'''                                else if (moreError != null) Button(onClick = { loadMore() },
+                                    modifier = Modifier.fillMaxWidth()) { Text(moreError ?: "重试") }
+                                else if (!hasMore) Text("没有更多了",''',
+r'''                                else if (moreError != null) Button(onClick = {
+                                    if (comic) loadMoreComic() else loadMore() },
+                                    modifier = Modifier.fillMaxWidth()) { Text(moreError ?: "重试") }
+                                else if (!(if (comic) comicHasMore64 else hasMore)) Text("没有更多了",''')
+# 搜索清除回当前分段
+rep(r'''                            if (query.isNotEmpty()) IconButton(onClick = { query = ""; loadHome() }) {''',
+r'''                            if (query.isNotEmpty()) IconButton(onClick = { query = ""; loadHome() }) {''')
+# 详情来源标签按kind
+rep(r'''                                            Text("bqquge.org",''',
+r'''                                            Text(if (d.kind == "comic") "cn.bzmanga.com" else "bqquge.org",''')
+# 书架/历史点击带kind,行内漫画标记
+rep(r'''                                        openBook(Book64(entry.title, entry.author,
+                                            entry.cover, entry.url))
+                                    }
+                                    .padding(vertical = ReadingContentSpacing64)) {
+                                AsyncImage(model = entry.cover, contentDescription = entry.title,
+                                    modifier = Modifier.width(ReadingThumbWidth64)
+                                        .aspectRatio(ReadingCoverAspectRatio64)
+                                        .clip(RoundedCornerShape(ReadingCoverCorner64))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    contentScale = ContentScale.Crop)
+                                Column(modifier = Modifier.weight(1f)
+                                    .padding(start = ReadingContentSpacing64)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {''',
+r'''                                        openBook(Book64(entry.title, entry.author,
+                                            entry.cover, entry.url, kind = entry.kind))
+                                    }
+                                    .padding(vertical = ReadingContentSpacing64)) {
+                                AsyncImage(model = entry.cover, contentDescription = entry.title,
+                                    modifier = Modifier.width(ReadingThumbWidth64)
+                                        .aspectRatio(ReadingCoverAspectRatio64)
+                                        .clip(RoundedCornerShape(ReadingCoverCorner64))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    contentScale = ContentScale.Crop)
+                                Column(modifier = Modifier.weight(1f)
+                                    .padding(start = ReadingContentSpacing64)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {''')
+rep(r'''                                    Text(metaLine64(entry.author, entry.status, entry.category,
+                                        entry.wordCount), maxLines = 1,''',
+r'''                                    Text(metaLine64(entry.author,
+                                        if (entry.kind == "comic") "漫画" else "",
+                                        entry.status, entry.category,
+                                        entry.wordCount), maxLines = 1,''')
+rep(r'''                                        openBook(Book64(entry.title, entry.author,
+                                            entry.cover, entry.url))
+                                        pendingChapter64 = entry.chapterIdx''',
+r'''                                        openBook(Book64(entry.title, entry.author,
+                                            entry.cover, entry.url, kind = entry.kind))
+                                        pendingChapter64 = entry.chapterIdx''')
+
+# ---- 阅读器图片分支:竖向连续图,失败占位底色,点按呼出工具栏同口径 ----
+rep(r'''                    if (loading && content.isBlank()) Column(modifier = Modifier.align(Alignment.Center),''',
+r'''                    if (loading && content.isBlank() && comicImages64.isEmpty())
+                        Column(modifier = Modifier.align(Alignment.Center),''')
+rep(r'''                        Text("正在加载正文…", color = readerFg)''',
+r'''                        Text(if (detail?.kind == "comic") "正在加载漫画…" else "正在加载正文…",
+                            color = readerFg)''')
+rep(r'''                    else if (error != null && content.isBlank()) Column(''',
+r'''                    else if (error != null && content.isBlank() && comicImages64.isEmpty()) Column(''')
+rep(r'''                        itemsIndexed(paras, key = { index, _ -> index }) { _, p ->''',
+r'''                        if (detail?.kind == "comic") itemsIndexed(comicImages64,
+                            key = { index, _ -> "img" + index + ":" + comicImgRetry64 }) { _, img ->
+                            if (img.startsWith("◆ ")) Text(img.removePrefix("◆ "),
+                                color = readerFg, fontWeight = FontWeight.Bold,
+                                fontSize = (fontSp + 4f).sp,
+                                modifier = Modifier.padding(vertical = ReadingErrorSpacing64))
+                            else AsyncImage(model = img, contentDescription = chapterTitle,
+                                modifier = Modifier.fillMaxWidth()
+                                    .background(readerSelBg64),
+                                contentScale = ContentScale.FillWidth)
+                        }
+                        itemsIndexed(paras, key = { index, _ -> index }) { _, p ->''')
+# 尾部重试:漫画尾部错误重试下一章
+rep(r'''                                    Button(onClick = { retryReaderTail64() }, colors = ButtonDefaults.buttonColors(containerColor = readerFg, contentColor = readerBg)) { Text("重试加载后续") }''',
+r'''                                    Button(onClick = {
+                                        if (detail?.kind == "comic") openChapter(chapterIdx, true)
+                                        else retryReaderTail64() },
+                                        colors = ButtonDefaults.buttonColors(containerColor = readerFg, contentColor = readerBg)) { Text("重试加载后续") }''')
+
+# 断言
+for need25 in ("[64v25]","ReadingComic64","parseComicList64","parseComicDetail64",
+               "parseComicImages64","openComicChapter","cn.bzmanga.com","v25"):
+    if need25 not in cur: die25("终态缺失:"+need25)
+if "漫画下个版本来" in cur: die25("漫画占位残留")
+if "hougong" in cur: die25("成人分类后宫进了pill")
+if cur.count("contentAlignment")>3: die25("contentAlignment只许Box内3处")
+if re.search(r"(?m)^\s*#", cur): die25("Kotlin产物出现#行")
+dp_literals = re.findall(r"\b\d+(?:\.\d+)?\.dp\b", cur)
+if len(dp_literals)>3: die25("dp字面量超token定义:"+str(dp_literals))
+if cur.count("{")!=cur.count("}"): die25("括号不平衡")
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v25] OK")
+PY64V25
