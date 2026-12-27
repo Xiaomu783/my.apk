@@ -1442,3 +1442,249 @@ for l in cur.splitlines():
 act.write_text(cur,encoding="utf-8",newline="\n")
 print("[64v9] OK")
 PY64V9
+
+# === 64 v10 分类字全+下滑自动加载+开始阅读第一章 [64v10] ===
+python3 << 'PY64V10'
+import pathlib, re, sys
+def die10(m): print("[64v10] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die10("缺失ReadingHomeActivity,先跑64v1-v9")
+cur=act.read_text(encoding="utf-8")
+if "[64v10]" in cur and "ReadingAutoLoad64" in cur:
+    print("[64v10] 已应用，跳过"); sys.exit(0)
+if "[64v10]" in cur or "ReadingAutoLoad64" in cur: die10("部分命中，拒绝写入")
+if "[64v9]" not in cur: die10("前置64v9未应用")
+pairs10=[
+ ("package com.github.avbox.osc.ui.reading // [64v1][64v2][64v3][64v4][64v5][64v6][64v7][64v8][64v9]",
+  "package com.github.avbox.osc.ui.reading // [64v1][64v2][64v3][64v4][64v5][64v6][64v7][64v8][64v9][64v10]",1),
+ ("import androidx.compose.foundation.lazy.grid.LazyVerticalGrid",
+  "import androidx.compose.foundation.lazy.grid.LazyVerticalGrid\nimport androidx.compose.foundation.lazy.grid.rememberLazyGridState",1),
+ ("import androidx.compose.runtime.rememberCoroutineScope",
+  "import androidx.compose.runtime.rememberCoroutineScope\nimport androidx.compose.runtime.snapshotFlow",1),
+ ("""    val seen = HashSet<String>()
+    val chapters = ArrayList<Pair<String, String>>()
+    // [64v7] 目录源站本身正序,先放目录,最新章只补尾部去重,开始阅读才是第一章
+    val dir = doc.select(".dir li a").map { it.text().trim() to abs64(it.attr("href")) }
+        .filter { seen.add(it.second) }
+    chapters.addAll(dir)
+    doc.select(".newest h3 a").forEach { a ->
+        val u = abs64(a.attr("href"))
+        if (seen.add(u)) chapters.add(a.text().trim() to u)
+    }""",
+  """    val seen = HashSet<String>()
+    val rawChapters = ArrayList<Pair<String, String>>()
+    val dir = doc.select(".dir li a").map { it.text().trim() to abs64(it.attr("href")) }
+        .filter { seen.add(it.second) }
+    rawChapters.addAll(dir)
+    doc.select(".newest h3 a").forEach { a ->
+        val u = abs64(a.attr("href"))
+        if (seen.add(u)) rawChapters.add(a.text().trim() to u)
+    }
+    // [64v10] ReadingChapterOrder64 按章号升序排目录,源站目录倒序或最新章混在前面时开始阅读也从第一章开始
+    val chapterNum = Regex("第\\\\s*(\\\\d+)\\\\s*章")
+    var lastNum = 0
+    val chapters = rawChapters.map { ch ->
+        val n = chapterNum.find(ch.first)?.groupValues?.get(1)?.toIntOrNull()
+        if (n != null) lastNum = n
+        (n ?: lastNum) to ch
+    }.sortedBy { it.first }.map { it.second }""",1),
+ ("    val tocState = rememberLazyListState()",
+  "    val tocState = rememberLazyListState()\n    val homeGridState = rememberLazyGridState()",1),
+ ("""    LaunchedEffect(Unit) { loadHome() }""",
+  """    LaunchedEffect(Unit) { loadHome() }
+    // [64v10] ReadingAutoLoad64 下滑接近底部自动加载下一页,不再点加载更多按钮
+    LaunchedEffect(homeGridState, books.size, hasMore, loadingMore, searching, comic) {
+        snapshotFlow { homeGridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+            .collect { lastVisible ->
+                if (!searching && !comic && hasMore && !loadingMore && books.isNotEmpty() &&
+                    lastVisible >= books.size - 6) loadMore()
+            }
+    }""",1),
+ ("""                    if (!comic) LazyRow(
+                        modifier = Modifier.fillMaxWidth().height(ReadingTouchMin64)
+                            .padding(horizontal = ReadingPageSpacing64, vertical = ReadingCompactSpacing64),""",
+  """                    if (!comic) LazyRow(
+                        modifier = Modifier.fillMaxWidth().height(ReadingBaseSpacing64 * 14)
+                            .padding(horizontal = ReadingPageSpacing64, vertical = ReadingCompactSpacing64),""",1),
+ ("""                                Text(name, modifier = Modifier.padding(
+                                    horizontal = ReadingContentSpacing64, vertical = ReadingCompactSpacing64),""",
+  """                                Text(name, maxLines = 1, softWrap = false,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    modifier = Modifier.padding(
+                                    horizontal = ReadingContentSpacing64, vertical = ReadingCompactSpacing64),""",1),
+ ("""                            Text(books.size.toString() + "部 · bqquge.org · v9", color = MaterialTheme.colorScheme.onSurfaceVariant,""",
+  """                            Text(books.size.toString() + "部 · bqquge.org · v10", color = MaterialTheme.colorScheme.onSurfaceVariant,""",1),
+ ("""                        LazyVerticalGrid(columns = GridCells.Fixed(3),
+                            modifier = Modifier.fillMaxSize()
+                                .padding(horizontal = ReadingPageSpacing64),""",
+  """                        LazyVerticalGrid(columns = GridCells.Fixed(3), state = homeGridState,
+                            modifier = Modifier.fillMaxSize()
+                                .padding(horizontal = ReadingPageSpacing64),""",1),
+ ("""                                else if (hasMore) Button(onClick = { loadMore() },
+                                    modifier = Modifier.fillMaxWidth()) { Text("加载更多") }
+                                else Text("没有更多了",""",
+  """                                else if (!hasMore) Text("没有更多了",""",1),
+]
+for old10,new10,cnt10 in pairs10:
+    if cur.count(old10)!=cnt10: die10("锚点计数不符(%d!=%d): "%(cur.count(old10),cnt10)+old10[:70])
+    cur=cur.replace(old10,new10)
+for need10 in ("[64v10]","ReadingAutoLoad64","ReadingChapterOrder64","homeGridState","snapshotFlow","softWrap = false","bqquge.org · v10","sortedBy { it.first }"):
+    if need10 not in cur: die10("产物缺失 "+need10)
+if 'Text("加载更多")' in cur: die10("加载更多按钮残留")
+if len(re.findall(r"\d\.dp",cur))!=3: die10("dp字面量应只剩token定义3处,实际%d"%len(re.findall(r"\d\.dp",cur)))
+if cur.count("{")!=cur.count("}") or cur.count("(")!=cur.count(")"): die10("括号不平衡")
+if any(l.lstrip().startswith("#") for l in cur.splitlines()): die10("Kotlin产物#行")
+for l in cur.splitlines():
+    if not l.lstrip().startswith("//") and "//" in l and ("}" in l.split("//",1)[1] or ")" in l.split("//",1)[1]): die10("注释吞闭合: "+l[:80])
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v10] OK")
+PY64V10
+
+# === 64 v11 正文死锁修复 [64v11] ===
+python3 << 'PY64V11'
+import pathlib, re, sys
+def die11(m): print("[64v11] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die11("缺失ReadingHomeActivity,先跑64v1-v10")
+cur=act.read_text(encoding="utf-8")
+if "[64v11]" in cur and "ReadingContentDeadlock64" in cur:
+    print("[64v11] 已应用，跳过"); sys.exit(0)
+if "[64v11]" in cur or "ReadingContentDeadlock64" in cur: die11("部分命中，拒绝写入")
+if "[64v10]" not in cur: die11("前置64v10未应用")
+pairs11=[
+ ("package com.github.avbox.osc.ui.reading // [64v1][64v2][64v3][64v4][64v5][64v6][64v7][64v8][64v9][64v10]",
+  "package com.github.avbox.osc.ui.reading // [64v1][64v2][64v3][64v4][64v5][64v6][64v7][64v8][64v9][64v10][64v11]",1),
+ ("""                if (content.isBlank()) error = "正文为空，源站可能改版"
+                if (!append) readerState.scrollToItem(0)""",
+  """                if (content.isBlank()) error = "正文为空，源站可能改版"
+                // [64v11] ReadingContentDeadlock64 加载中正文列表未组合,此处scrollToItem会挂起死锁,loading永不复位;滚动复位改到正文显示后""",1),
+ ("""    var barsOn by remember { mutableStateOf(false) }""",
+  """    var barsOn by remember { mutableStateOf(false) }
+    var readerReset64 by remember { mutableStateOf(false) }""",1),
+ ("""        if (!append) { chapterIdx = idx; chapterTitle = ch.first; content = "" }""",
+  """        if (!append) { chapterIdx = idx; chapterTitle = ch.first; content = ""; readerReset64 = true }""",1),
+ ("""    LaunchedEffect(tocOn) {
+        if (tocOn && chapterIdx > 0) tocState.scrollToItem(chapterIdx)
+    }""",
+  """    LaunchedEffect(tocOn) {
+        if (tocOn && chapterIdx > 0) tocState.scrollToItem(chapterIdx)
+    }
+    // [64v11] 正文显示后回顶部,列表已组合才滚动;只新章置位,续接本章不跳顶
+    LaunchedEffect(readerReset64, loading, screen) {
+        if (readerReset64 && screen == "reader" && !loading && content.isNotEmpty()) {
+            readerState.scrollToItem(0); readerReset64 = false
+        }
+    }""",1),
+ ("""                            Text(books.size.toString() + "部 · bqquge.org · v10", color = MaterialTheme.colorScheme.onSurfaceVariant,""",
+  """                            Text(books.size.toString() + "部 · bqquge.org · v11", color = MaterialTheme.colorScheme.onSurfaceVariant,""",1),
+]
+for old11,new11,cnt11 in pairs11:
+    if cur.count(old11)!=cnt11: die11("锚点计数不符(%d!=%d): "%(cur.count(old11),cnt11)+old11[:70])
+    cur=cur.replace(old11,new11)
+for need11 in ("[64v11]","ReadingContentDeadlock64","bqquge.org · v11","readerReset64 = true","LaunchedEffect(readerReset64, loading, screen)"):
+    if need11 not in cur: die11("产物缺失 "+need11)
+if "if (!append) readerState.scrollToItem(0)" in cur: die11("死锁旧行残留")
+if len(re.findall(r"\d\.dp",cur))!=3: die11("dp字面量应只剩token定义3处,实际%d"%len(re.findall(r"\d\.dp",cur)))
+if cur.count("{")!=cur.count("}") or cur.count("(")!=cur.count(")"): die11("括号不平衡")
+if any(l.lstrip().startswith("#") for l in cur.splitlines()): die11("Kotlin产物#行")
+for l in cur.splitlines():
+    if not l.lstrip().startswith("//") and "//" in l and ("}" in l.split("//",1)[1] or ")" in l.split("//",1)[1]): die11("注释吞闭合: "+l[:80])
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v11] OK")
+PY64V11
+
+# === 64 v12 禁用右划返回 [64v12] ===
+python3 << 'PY64V12'
+import pathlib, re, sys
+def die12(m): print("[64v12] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die12("缺失ReadingHomeActivity,先跑64v1-v11")
+cur=act.read_text(encoding="utf-8")
+if "[64v12]" in cur and "ReadingNoSwipeBack64" in cur:
+    print("[64v12] 已应用，跳过"); sys.exit(0)
+if "[64v12]" in cur or "ReadingNoSwipeBack64" in cur: die12("部分命中，拒绝写入")
+if "[64v11]" not in cur: die12("前置64v11未应用")
+pairs12=[
+ ("package com.github.avbox.osc.ui.reading // [64v1][64v2][64v3][64v4][64v5][64v6][64v7][64v8][64v9][64v10][64v11]",
+  "package com.github.avbox.osc.ui.reading // [64v1][64v2][64v3][64v4][64v5][64v6][64v7][64v8][64v9][64v10][64v11][64v12]",1),
+ ("import android.content.Context\nimport android.os.Bundle",
+  "import android.content.Context\nimport android.graphics.Rect\nimport android.os.Build\nimport android.os.Bundle",1),
+ ("import androidx.activity.ComponentActivity\nimport androidx.activity.compose.setContent",
+  "import androidx.activity.ComponentActivity\nimport androidx.activity.compose.BackHandler\nimport androidx.activity.compose.setContent",1),
+ ("""        setContent {
+            MaterialTheme {
+                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    ReadingRoot64()
+                }
+            }
+        }
+    }
+}""",
+  """        setContent {
+            MaterialTheme {
+                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    ReadingRoot64()
+                }
+            }
+        }
+        disableLeftEdgeBackGesture64()
+    }
+
+    // [64v12] ReadingNoSwipeBack64 左边缘全高排除系统返回手势,右划不再直接退出小说页;系统限制每块排除区高至多200dp,故分段拼满全高,布局变化时重算
+    private fun disableLeftEdgeBackGesture64() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val decor = window.decorView
+        fun applyExclusion() {
+            val density = resources.displayMetrics.density
+            val edgeWidth = (40 * density).toInt().coerceAtLeast(1)
+            val chunkHeight = (200 * density).toInt().coerceAtLeast(1)
+            val height = decor.height
+            if (height <= 0) return
+            val rects = ArrayList<Rect>()
+            var top = 0
+            while (top < height) {
+                val bottom = minOf(top + chunkHeight, height)
+                rects.add(Rect(0, top, edgeWidth, bottom))
+                top = bottom
+            }
+            decor.systemGestureExclusionRects = rects
+        }
+        decor.post { applyExclusion() }
+        decor.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyExclusion() }
+    }
+}""",1),
+ ("""    Scaffold(
+        topBar = {""",
+  """    // [64v12] 系统返回只退一层:目录/设置先关,阅读回详情,详情回首页,搜索回发现,首页才退出;配合左边缘手势排除,右划不再直接退出
+    BackHandler(enabled = screen != "home" || searching || tocOn || setOn) {
+        when {
+            tocOn -> tocOn = false
+            setOn -> setOn = false
+            screen == "reader" -> {
+                job?.cancel(); loading = false; loadingMore = false; error = null; screen = "detail"
+            }
+            searching -> { query = ""; loadHome() }
+            else -> {
+                job?.cancel(); loading = false; loadingMore = false; error = null; screen = "home"
+            }
+        }
+    }
+
+    Scaffold(
+        topBar = {""",1),
+ ("""                            Text(books.size.toString() + "部 · bqquge.org · v11", color = MaterialTheme.colorScheme.onSurfaceVariant,""",
+  """                            Text(books.size.toString() + "部 · bqquge.org · v12", color = MaterialTheme.colorScheme.onSurfaceVariant,""",1),
+]
+for old12,new12,cnt12 in pairs12:
+    if cur.count(old12)!=cnt12: die12("锚点计数不符(%d!=%d): "%(cur.count(old12),cnt12)+old12[:70])
+    cur=cur.replace(old12,new12)
+for need12 in ("[64v12]","ReadingNoSwipeBack64","systemGestureExclusionRects","BackHandler(enabled = screen","bqquge.org · v12","disableLeftEdgeBackGesture64()"):
+    if need12 not in cur: die12("产物缺失 "+need12)
+if len(re.findall(r"\d\.dp",cur))!=3: die12("dp字面量应只剩token定义3处,实际%d"%len(re.findall(r"\d\.dp",cur)))
+if cur.count("{")!=cur.count("}") or cur.count("(")!=cur.count(")"): die12("括号不平衡")
+if any(l.lstrip().startswith("#") for l in cur.splitlines()): die12("Kotlin产物#行")
+for l in cur.splitlines():
+    if not l.lstrip().startswith("//") and "//" in l and ("}" in l.split("//",1)[1] or ")" in l.split("//",1)[1]): die12("注释吞闭合: "+l[:80])
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v12] OK")
+PY64V12
