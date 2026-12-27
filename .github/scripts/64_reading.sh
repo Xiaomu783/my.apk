@@ -5920,3 +5920,638 @@ if cur.count("{")!=cur.count("}"): die28("括号不平衡")
 act.write_text(cur,encoding="utf-8",newline="\n")
 print("[64v28] OK")
 PY64V28
+
+# === 64 v29 漫画阅读页独立comicReader+三档模式+双击缩放+每部记模式 [64v29] ===
+python3 << 'PY64V29'
+import pathlib, re, sys
+def die29(m): print("[64v29] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die29("缺失ReadingHomeActivity,先跑64v1-v28")
+cur=act.read_text(encoding="utf-8")
+if "[64v29]" in cur and "ReadingComicReader29" in cur:
+    print("[64v29] 已应用，跳过"); sys.exit(0)
+if "[64v28]" not in cur: die29("前置64v28未应用")
+if "[64v29]" in cur or "ReadingComicReader29" in cur: die29("部分命中，拒绝写入")
+
+def rep(old,new,cnt=1):
+    global cur
+    if cur.count(old)!=cnt: die29("锚点计数不符(%d!=%d): "%(cur.count(old),cnt)+old[:90])
+    cur=cur.replace(old,new)
+
+rep("[64v27][64v28]", "[64v27][64v28][64v29]")
+rep('" · v28"', '" · v29"')
+
+# 手势/缩放 import
+rep("import androidx.compose.foundation.clickable\n",
+    "import androidx.compose.foundation.clickable\n"
+    "import androidx.compose.foundation.gestures.detectHorizontalDragGestures\n"
+    "import androidx.compose.foundation.gestures.detectTapGestures\n"
+    "import androidx.compose.foundation.gestures.detectTransformGestures\n")
+rep("import androidx.compose.ui.draw.clip\n",
+    "import androidx.compose.ui.draw.clip\n"
+    "import androidx.compose.ui.graphics.graphicsLayer\n")
+
+# 漫画阅读页独立状态:模式0滚动1左翻2右翻,页码/缩放/拖动/工具栏目录设置全独立
+rep("    var comicImgRetry64 by remember { mutableStateOf(0) }\n",
+    "    var comicImgRetry64 by remember { mutableStateOf(0) }\n"
+    "    // [64v29] ReadingComicReader29 漫画独立阅读页状态,与小说barsOn/tocOn/setOn分开\n"
+    "    var comicMode64 by remember { mutableStateOf(0) }\n"
+    "    var comicPage64 by remember { mutableStateOf(0) }\n"
+    "    var comicScale64 by remember { mutableStateOf(1f) }\n"
+    "    var comicPanX64 by remember { mutableStateOf(0f) }\n"
+    "    var comicPanY64 by remember { mutableStateOf(0f) }\n"
+    "    var comicDragX64 by remember { mutableStateOf(0f) }\n"
+    "    var comicScrollZoom64 by remember { mutableStateOf(1f) }\n"
+    "    var comicBarsOn64 by remember { mutableStateOf(false) }\n"
+    "    var comicTocOn64 by remember { mutableStateOf(false) }\n"
+    "    var comicSetOn64 by remember { mutableStateOf(false) }\n"
+    "    var comicPendingLast64 by remember { mutableStateOf(false) }\n")
+rep("    val homeGridState = rememberLazyGridState()\n",
+    "    val homeGridState = rememberLazyGridState()\n"
+    "    val comicTocState64 = rememberLazyListState() // [64v29] ReadingComicReader29 漫画目录独立滚动态\n"
+    "    val inReader64 = screen == \"reader\" || screen == \"comicReader\" // [64v29] 两阅读页共用状态栏/容器口径\n")
+
+# openComicChapter分流到comicReader,进书套用每部模式,页码=续读图序
+rep(r'''        if (adultChapter64(ch.first)) {
+            job?.cancel(); loading = false; appending64 = false
+            tocOn = false; setOn = false; screen = "reader"; barsOn = true''',
+r'''        if (adultChapter64(ch.first)) {
+            job?.cancel(); loading = false; appending64 = false
+            comicTocOn64 = false; comicSetOn64 = false; comicPendingLast64 = false
+            screen = "comicReader"; comicBarsOn64 = true''')
+rep(r'''        readerBlocked64 = null; readerBlockedIdx64 = -1
+        if (append) appending64 = true
+        loading = true; error = null; readerTailError = null; readerTruncated64 = false
+        screen = "reader"; tocOn = false; setOn = false; barsOn = !append
+        readerScrolled64 = false
+        val targetPos64''',
+r'''        readerBlocked64 = null; readerBlockedIdx64 = -1
+        if (append) appending64 = true
+        loading = true; error = null; readerTailError = null; readerTruncated64 = false
+        // [64v29] ReadingComicReader29 漫画进独立页,工具栏目录设置独立态
+        screen = "comicReader"; comicTocOn64 = false; comicSetOn64 = false
+        comicBarsOn64 = !append
+        readerScrolled64 = false
+        val targetPos64''')
+rep(r'''        if (!append) {
+            chapterIdx = idx; chapterTitle = ch.first; comicImages64 = emptyList()
+            content = ""; appendBaseParas64 = 0; chapterStarts64 = listOf(idx to 0)
+            readerScrollTarget64 = targetPos64''',
+r'''        if (!append) {
+            chapterIdx = idx; chapterTitle = ch.first; comicImages64 = emptyList()
+            content = ""; appendBaseParas64 = 0; chapterStarts64 = listOf(idx to 0)
+            readerScrollTarget64 = targetPos64
+            // [64v29] 每部记模式:按书URL持久化,无记录默认滚动;页码对齐续读图序
+            comicMode64 = prefs.getInt("comicMode:" + currentBookUrl, 0).coerceIn(0, 2)
+            comicPage64 = targetPos64.coerceAtLeast(0)
+            comicScale64 = 1f; comicPanX64 = 0f; comicPanY64 = 0f; comicDragX64 = 0f''')
+rep(r'''                    content = "" // [64v27] ReadingAuditFix27 去哨兵文字,漫画正文段落恒空
+                }''',
+r'''                    content = "" // [64v27] ReadingAuditFix27 去哨兵文字,漫画正文段落恒空
+                    // [64v29] 翻页翻回上一章:加载完落到末页,滚动目标同步
+                    if (comicPendingLast64) {
+                        comicPendingLast64 = false
+                        comicPage64 = imgs.lastIndex.coerceAtLeast(0)
+                        readerScrollTarget64 = comicPage64
+                    }
+                }''')
+
+# 模式切换位置不丢+翻页/跨章,插在openChapter之前(只调已定义的openComicChapter,防前向引用)
+rep("    fun openChapter(idx: Int, append: Boolean) {\n",
+r'''    // [64v29] ReadingComicReader29 模式切换:滚动->翻页裁当前章切片图序对应,翻页->滚动定位同图
+    fun setComicMode64(m: Int) {
+        if (m == comicMode64) return
+        if (m != 0 && comicMode64 == 0) {
+            val start64 = chapterStarts64.lastOrNull { it.first == chapterIdx }?.second ?: 0
+            val rel64 = (readerState.firstVisibleItemIndex - 1 - start64).coerceAtLeast(0)
+            val sep64 = comicImages64.drop(start64).take(rel64)
+                .count { it.startsWith("◆ ") }
+            val slice64 = comicImages64.drop(start64).filterNot { it.startsWith("◆ ") }
+            if (slice64.isNotEmpty()) {
+                comicImages64 = slice64; chapterStarts64 = listOf(chapterIdx to 0)
+                appendBaseParas64 = 0
+            }
+            comicPage64 = (rel64 - sep64).coerceIn(0, (slice64.size - 1).coerceAtLeast(0))
+        } else if (m == 0 && comicMode64 != 0) {
+            readerScrollTarget64 = comicPage64
+        }
+        comicMode64 = m
+        comicScale64 = 1f; comicPanX64 = 0f; comicPanY64 = 0f; comicDragX64 = 0f
+        if (currentBookUrl.isNotEmpty())
+            prefs.edit().putInt("comicMode:" + currentBookUrl, m).apply()
+    }
+    // [64v29] 翻页:dir=+1下一页/章末下一章,dir=-1上一页/章首上一章末页
+    fun comicTurnPage64(dir: Int) {
+        val d = detail ?: return
+        val pages64 = comicImages64.count { !it.startsWith("◆ ") }
+        comicScale64 = 1f; comicPanX64 = 0f; comicPanY64 = 0f; comicDragX64 = 0f
+        when {
+            dir > 0 && comicPage64 < pages64 - 1 -> comicPage64 += 1
+            dir > 0 && chapterIdx < d.chapters.lastIndex ->
+                openComicChapter(chapterIdx + 1, false)
+            dir < 0 && comicPage64 > 0 -> comicPage64 -= 1
+            dir < 0 && chapterIdx > 0 -> {
+                comicPendingLast64 = true; openComicChapter(chapterIdx - 1, false)
+            }
+        }
+    }
+    fun openChapter(idx: Int, append: Boolean) {
+''')
+
+# 共用effect分流:滚动定位/状态栏/容器/顶栏认两阅读页;续章与位置只滚动模式
+rep('readerScrollTarget64 >= 0 && screen == "reader"',
+    'readerScrollTarget64 >= 0 && inReader64')
+rep(r'''    LaunchedEffect(barsOn, tocOn, setOn, loading, screen) {
+        if (barsOn && !tocOn && !setOn && !loading && screen == "reader") {
+            delay(ReadingBarsAutoHideMs64)
+            barsOn = false
+        }
+    }''',
+r'''    LaunchedEffect(barsOn, tocOn, setOn, loading, screen) {
+        if (barsOn && !tocOn && !setOn && !loading && screen == "reader") {
+            delay(ReadingBarsAutoHideMs64)
+            barsOn = false
+        }
+    }
+    // [64v29] ReadingComicReader29 漫画工具栏独立自动淡出+目录定位+翻页位置落盘
+    LaunchedEffect(comicBarsOn64, comicTocOn64, comicSetOn64, loading, screen) {
+        if (comicBarsOn64 && !comicTocOn64 && !comicSetOn64 && !loading &&
+            screen == "comicReader") {
+            delay(ReadingBarsAutoHideMs64)
+            comicBarsOn64 = false
+        }
+    }
+    LaunchedEffect(comicTocOn64) {
+        val last = (detail?.chapters?.size ?: 1) - 1
+        if (comicTocOn64 && chapterIdx > 0 && last >= 0)
+            comicTocState64.scrollToItem(chapterIdx.coerceIn(0, last))
+    }
+    LaunchedEffect(comicPage64, screen, comicMode64, chapterIdx, loading) {
+        if (screen == "comicReader" && comicMode64 != 0 && !loading &&
+            comicImages64.isNotEmpty() && currentBookUrl.isNotEmpty() && chapterIdx >= 0) {
+            savedChapterIdx64 = chapterIdx; savedPos64 = comicPage64
+            prefs.edit().putInt("chapter:" + currentBookUrl, chapterIdx)
+                .putInt("pos:" + currentBookUrl, comicPage64)
+                .putLong("time:" + currentBookUrl, System.currentTimeMillis()).apply()
+        }
+    }''')
+rep('val statusBg64 = if (screen == "reader")',
+    'val statusBg64 = if (inReader64)')
+rep(r'''            if (screen == "reader" && !loading && !appending64 && readerTailError == null &&''',
+r'''            if ((screen == "reader" || (screen == "comicReader" && comicMode64 == 0)) &&
+                !loading && !appending64 && readerTailError == null &&''')
+rep(r'''            if (screen == "reader" && !loading && readerScrollTarget64 < 0 &&''',
+r'''            if ((screen == "reader" || (screen == "comicReader" && comicMode64 == 0)) &&
+                !loading && readerScrollTarget64 < 0 &&''')
+# 续章effect key带模式,切回滚动能重新评估章末
+rep("readerTailError, readerTruncated64, appending64, readerBlocked64, readerBlockedIdx64) {",
+    "readerTailError, readerTruncated64, appending64, readerBlocked64, readerBlockedIdx64,\n        comicMode64) {")
+rep('containerColor = if (screen == "reader")',
+    'containerColor = if (inReader64)')
+rep('if (screen != "reader") TopAppBar',
+    'if (!inReader64) TopAppBar')
+
+# 返回只退一层:漫画目录/设置先关,漫画页回详情
+rep(r'''    BackHandler(enabled = screen != "home" || searching || tocOn || setOn || tab != 1) {
+        when {
+            tocOn -> tocOn = false
+            setOn -> setOn = false
+            screen == "reader" -> {''',
+r'''    BackHandler(enabled = screen != "home" || searching || tocOn || setOn ||
+        comicTocOn64 || comicSetOn64 || tab != 1) {
+        when {
+            comicTocOn64 -> comicTocOn64 = false
+            comicSetOn64 -> comicSetOn64 = false
+            tocOn -> tocOn = false
+            setOn -> setOn = false
+            screen == "reader" || screen == "comicReader" -> {''')
+
+# 小说阅读页删漫画图片块(漫画已独立页,小说列只剩段落)
+start29 = cur.find('                        if (detail?.kind == "comic") itemsIndexed(comicImages64,')
+end29 = cur.find('                        itemsIndexed(paras,', start29)
+if start29 < 0 or end29 < 0: die29("小说页漫画块定位失败")
+cur = cur[:start29] + cur[end29:]
+
+# 漫画独立阅读页UI,插在小说reader分支之前
+comic_ui29 = r'''                // [64v29] ReadingComicReader29 漫画独立阅读页:滚动/左翻/右翻,双击缩放,独立工具栏目录设置
+                screen == "comicReader" -> Box(modifier = Modifier.fillMaxSize()
+                    .background(readerBg)) {
+                    val comicPages64 = comicImages64.filterNot { it.startsWith("◆ ") }
+                    if (loading && comicImages64.isEmpty())
+                        Column(modifier = Modifier.align(Alignment.Center),
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(color = readerFg)
+                            Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                            Text("正在加载漫画…", color = readerFg)
+                            TextButton(onClick = { job?.cancel(); loading = false
+                                loadingMore = false; error = null; screen = "detail" },
+                                modifier = Modifier.height(ReadingTouchMin64)) {
+                                Text("回目录", color = readerFg) }
+                        }
+                    else if (error != null && comicImages64.isEmpty())
+                        Column(modifier = Modifier.align(Alignment.Center)
+                            .padding(ReadingErrorSpacing64),
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(error ?: "", color = readerError64)
+                            Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                            Row(horizontalArrangement =
+                                Arrangement.spacedBy(ReadingContentSpacing64)) {
+                                Button(onClick = { openComicChapter(chapterIdx, false) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = readerFg, contentColor = readerBg)) {
+                                    Text("重试") }
+                                TextButton(onClick = { job?.cancel(); loading = false
+                                    loadingMore = false; error = null; screen = "detail" },
+                                    modifier = Modifier.height(ReadingTouchMin64)) {
+                                    Text("回目录", color = readerFg) }
+                            }
+                        }
+                    else if (comicMode64 == 0) LazyColumn(state = readerState,
+                        contentPadding = PaddingValues(
+                            top = ReadingTouchMin64 + ReadingCompactSpacing64,
+                            bottom = ReadingTouchMin64 + ReadingCompactSpacing64),
+                        modifier = Modifier.fillMaxSize()
+                            .clickable(interactionSource = readerTapSource64,
+                                indication = null) { comicBarsOn64 = !comicBarsOn64 }
+                            .padding(horizontal = ReadingPageSpacing64)) {
+                        item(key = "comic-title") {
+                            Text(safeLatest64(chapterTitle), color = readerFg,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = (fontSp + 4f).sp,
+                                modifier = Modifier.padding(vertical = ReadingErrorSpacing64))
+                        }
+                        itemsIndexed(comicImages64,
+                            key = { index, _ -> "img" + index + ":" + comicImgRetry64 }) { _, img ->
+                            if (img.startsWith("◆ ")) Text(
+                                safeLatest64(img.removePrefix("◆ ")), color = readerFg,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = (fontSp + 4f).sp,
+                                modifier = Modifier.padding(vertical = ReadingErrorSpacing64))
+                            else {
+                                var imgState64 by remember(img, comicImgRetry64) {
+                                    mutableStateOf(0) }
+                                // [64v29] 滚动双击整列同倍率缩放(1x/1.8x),设置面板可调档
+                                Box(modifier = Modifier.fillMaxWidth()
+                                    .then(if (imgState64 == 1) Modifier
+                                        else Modifier.aspectRatio(ReadingCoverAspectRatio64))
+                                    .background(readerSelBg64)
+                                    .pointerInput(Unit) {
+                                        detectTapGestures(onDoubleTap = {
+                                            comicScrollZoom64 =
+                                                if (comicScrollZoom64 > 1f) 1f else 1.8f
+                                        })
+                                    },
+                                    contentAlignment = Alignment.Center) {
+                                    AsyncImage(model = img,
+                                        contentDescription = safeLatest64(chapterTitle),
+                                        modifier = Modifier.fillMaxWidth()
+                                            .graphicsLayer(scaleX = comicScrollZoom64,
+                                                scaleY = comicScrollZoom64),
+                                        contentScale = ContentScale.FillWidth,
+                                        onSuccess = { imgState64 = 1 },
+                                        onError = { imgState64 = 2 })
+                                    if (imgState64 == 2) TextButton(
+                                        onClick = { comicImgRetry64 += 1 },
+                                        modifier = Modifier.height(ReadingTouchMin64)) {
+                                        Text("图片加载失败，点重试", color = readerFg)
+                                    }
+                                }
+                            }
+                        }
+                        item(key = "comic-tail") {
+                            Spacer(modifier = Modifier.height(ReadingPageSpacing64))
+                            when {
+                                readerBlocked64 != null -> Text(readerBlocked64 ?: "",
+                                    color = readerError64,
+                                    modifier = Modifier.padding(ReadingPageSpacing64))
+                                readerTailError != null -> Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(readerTailError ?: "", color = readerError64)
+                                    Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                                    Button(onClick = { openChapter(chapterIdx, true) },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = readerFg,
+                                            contentColor = readerBg)) {
+                                        Text("重试加载后续") }
+                                }
+                                loading -> Row(verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement =
+                                        Arrangement.spacedBy(ReadingContentSpacing64)) {
+                                    CircularProgressIndicator(color = readerFg)
+                                    Text("正在加载…", color = readerFg)
+                                }
+                                detail != null &&
+                                    chapterIdx >= (detail?.chapters?.size ?: 1) - 1 ->
+                                    Text("已是最新章", color = readerFg,
+                                        modifier = Modifier.padding(ReadingPageSpacing64))
+                                else -> Text("继续下滑读下一章", color = readerFg,
+                                    modifier = Modifier.padding(ReadingPageSpacing64))
+                            }
+                            Spacer(modifier = Modifier.height(ReadingErrorSpacing64))
+                        }
+                    }
+                    else Box(modifier = Modifier.fillMaxSize()
+                        // [64v29] 翻页点按:左/右三分区翻页(右翻模式方向互换),中间呼工具栏;双击缩放
+                        .pointerInput(comicMode64) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    if (comicScale64 > 1f) {
+                                        comicScale64 = 1f
+                                        comicPanX64 = 0f; comicPanY64 = 0f
+                                    } else comicScale64 = 2.5f
+                                },
+                                onTap = { offset ->
+                                    val third64 = size.width / 3f
+                                    when {
+                                        offset.x < third64 ->
+                                            comicTurnPage64(if (comicMode64 == 2) 1 else -1)
+                                        offset.x > third64 * 2 ->
+                                            comicTurnPage64(if (comicMode64 == 2) -1 else 1)
+                                        else -> comicBarsOn64 = !comicBarsOn64
+                                    }
+                                })
+                        }
+                        // [64v29] 放大后双指缩放+拖动看细节;未放大横滑翻页跟手
+                        .pointerInput(comicMode64, comicScale64 > 1f) {
+                            if (comicScale64 > 1f) detectTransformGestures { _, pan, zoom, _ ->
+                                comicScale64 = (comicScale64 * zoom).coerceIn(1f, 4f)
+                                comicPanX64 += pan.x; comicPanY64 += pan.y
+                                if (comicScale64 <= 1f) {
+                                    comicPanX64 = 0f; comicPanY64 = 0f
+                                }
+                            } else detectHorizontalDragGestures(
+                                onDragEnd = {
+                                    val dir64 = when {
+                                        comicDragX64 < -80f ->
+                                            if (comicMode64 == 2) -1 else 1
+                                        comicDragX64 > 80f ->
+                                            if (comicMode64 == 2) 1 else -1
+                                        else -> 0
+                                    }
+                                    comicDragX64 = 0f
+                                    if (dir64 != 0) comicTurnPage64(dir64)
+                                },
+                                onDragCancel = { comicDragX64 = 0f }
+                            ) { change, dragAmount ->
+                                change.consume(); comicDragX64 += dragAmount
+                            }
+                        },
+                        contentAlignment = Alignment.Center) {
+                        val pageImg64 = comicPages64.getOrNull(
+                            comicPage64.coerceIn(0, (comicPages64.size - 1).coerceAtLeast(0)))
+                        if (pageImg64 != null) {
+                            var imgState64 by remember(pageImg64, comicImgRetry64) {
+                                mutableStateOf(0) }
+                            AsyncImage(model = pageImg64,
+                                contentDescription = safeLatest64(chapterTitle),
+                                modifier = Modifier.fillMaxSize()
+                                    .graphicsLayer(scaleX = comicScale64,
+                                        scaleY = comicScale64,
+                                        translationX = comicPanX64 + comicDragX64,
+                                        translationY = comicPanY64),
+                                contentScale = ContentScale.Fit,
+                                onSuccess = { imgState64 = 1 },
+                                onError = { imgState64 = 2 })
+                            if (imgState64 == 2) TextButton(
+                                onClick = { comicImgRetry64 += 1 },
+                                modifier = Modifier.height(ReadingTouchMin64)) {
+                                Text("图片加载失败，点重试", color = readerFg)
+                            }
+                        }
+                        if (!comicBarsOn64 && comicPages64.isNotEmpty()) Text(
+                            (comicPage64.coerceIn(0, comicPages64.lastIndex) + 1)
+                                .toString() + "/" + comicPages64.size,
+                            color = readerMuted64,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                                .padding(bottom = ReadingCompactSpacing64))
+                    }
+                    if (readerBlocked64 != null) Surface(color = readerBg,
+                        contentColor = readerFg,
+                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                            .padding(start = ReadingPageSpacing64, end = ReadingPageSpacing64,
+                                bottom = ReadingTouchMin64 + ReadingPageSpacing64)) {
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = ReadingContentSpacing64)) {
+                            Text(readerBlocked64 ?: "", color = readerError64,
+                                modifier = Modifier.weight(1f))
+                            TextButton(onClick = { readerBlocked64 = null },
+                                modifier = Modifier.height(ReadingTouchMin64)) {
+                                Text("知道了", color = readerFg)
+                            }
+                        }
+                    }
+                    AnimatedVisibility(visible = comicBarsOn64, enter = fadeIn(),
+                        exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            Surface(color = readerBg, contentColor = readerFg,
+                                modifier = Modifier.fillMaxWidth()) {
+                                Column {
+                                    Row(verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(
+                                            horizontal = ReadingCompactSpacing64)) {
+                                        IconButton(onClick = { job?.cancel(); loading = false
+                                            loadingMore = false; error = null
+                                            screen = "detail" }) {
+                                            Icon(Icons.AutoMirrored.Filled.ArrowBack,
+                                                contentDescription = "返回目录",
+                                                tint = readerFg)
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(detail?.title ?: "", maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                color = readerFg,
+                                                style = MaterialTheme.typography.titleSmall)
+                                            Text(safeLatest64(chapterTitle), maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                color = readerMuted64,
+                                                style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                    HorizontalDivider(color = readerLine64)
+                                }
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
+                            if (comicSetOn64) Surface(color = readerBg,
+                                contentColor = readerFg,
+                                modifier = Modifier.fillMaxWidth()) {
+                                Column {
+                                    HorizontalDivider(color = readerLine64)
+                                    Column(modifier = Modifier.padding(ReadingPageSpacing64)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text("阅读模式", color = readerFg,
+                                                style = MaterialTheme.typography.labelLarge)
+                                            listOf("滚动", "左翻", "右翻")
+                                                .forEachIndexed { i, s ->
+                                                TextButton(onClick = { setComicMode64(i) },
+                                                    modifier = Modifier.height(ReadingTouchMin64)
+                                                        .clip(CircleShape)
+                                                        .background(if (comicMode64 == i)
+                                                            readerSelBg64 else Color.Transparent)) {
+                                                    Text(s, color = if (comicMode64 == i)
+                                                        readerFg else readerMuted64,
+                                                        fontWeight = if (comicMode64 == i)
+                                                            FontWeight.Bold else FontWeight.Normal)
+                                                }
+                                            }
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text("缩放", color = readerFg,
+                                                style = MaterialTheme.typography.labelLarge)
+                                            listOf(1f to "1x", 1.5f to "1.5x", 2f to "2x")
+                                                .forEach { (z, s) ->
+                                                TextButton(onClick = {
+                                                    if (comicMode64 == 0) comicScrollZoom64 = z
+                                                    else {
+                                                        comicScale64 = z
+                                                        comicPanX64 = 0f; comicPanY64 = 0f
+                                                    }
+                                                },
+                                                    modifier = Modifier.height(ReadingTouchMin64)
+                                                        .clip(CircleShape)
+                                                        .background(readerSelBg64)) {
+                                                    Text(s, color = readerFg)
+                                                }
+                                            }
+                                            Text("双击图片也可缩放", color = readerMuted64,
+                                                style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth()) {
+                                            Text("背景", color = readerFg,
+                                                style = MaterialTheme.typography.labelLarge)
+                                            ReadingBgs64.forEachIndexed { i, b ->
+                                                TextButton(onClick = { bgIdx = i; savePrefs() },
+                                                    contentPadding = PaddingValues(
+                                                        horizontal = ReadingBaseSpacing64),
+                                                    modifier = Modifier.weight(1f)
+                                                        .height(ReadingTouchMin64)
+                                                        .clip(CircleShape)
+                                                        .background(if (bgIdx == i) readerSelBg64
+                                                            else Color.Transparent)) {
+                                                    Text(b.name, maxLines = 1, softWrap = false,
+                                                        color = if (bgIdx == i) readerFg
+                                                            else readerMuted64,
+                                                        fontWeight = if (bgIdx == i)
+                                                            FontWeight.Bold else FontWeight.Normal,
+                                                        style = MaterialTheme.typography.labelMedium)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Surface(color = readerBg, contentColor = readerFg,
+                                modifier = Modifier.fillMaxWidth()) {
+                                Column {
+                                    HorizontalDivider(color = readerLine64)
+                                    Row(verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(
+                                            horizontal = ReadingCompactSpacing64)) {
+                                        IconButton(onClick = { comicTocOn64 = true }) {
+                                            Icon(Icons.AutoMirrored.Filled.List,
+                                                contentDescription = "目录", tint = readerFg)
+                                        }
+                                        TextButton(
+                                            onClick = { openComicChapter(chapterIdx - 1, false) },
+                                            enabled = chapterIdx > 0,
+                                            contentPadding = PaddingValues(
+                                                horizontal = ReadingCompactSpacing64)) {
+                                            Text("上一章", maxLines = 1, softWrap = false,
+                                                color = if (chapterIdx > 0) readerFg
+                                                    else readerDisabled64)
+                                        }
+                                        Text((chapterIdx + 1).toString() + "/" +
+                                            (detail?.chapters?.size ?: 0) + "章" +
+                                            if (comicMode64 != 0 && comicPages64.isNotEmpty())
+                                                " · " + (comicPage64.coerceIn(
+                                                    0, comicPages64.lastIndex) + 1) +
+                                                    "/" + comicPages64.size + "页"
+                                            else "",
+                                            modifier = Modifier.weight(1f), maxLines = 1,
+                                            softWrap = false, color = readerMuted64,
+                                            style = MaterialTheme.typography.bodySmall)
+                                        TextButton(
+                                            onClick = { openComicChapter(chapterIdx + 1, false) },
+                                            enabled = detail != null &&
+                                                chapterIdx < (detail?.chapters?.size ?: 0) - 1,
+                                            contentPadding = PaddingValues(
+                                                horizontal = ReadingCompactSpacing64)) {
+                                            Text("下一章", maxLines = 1, softWrap = false,
+                                                color = if (detail != null && chapterIdx <
+                                                    (detail?.chapters?.size ?: 0) - 1) readerFg
+                                                    else readerDisabled64)
+                                        }
+                                        IconButton(onClick = { comicSetOn64 = !comicSetOn64 }) {
+                                            Icon(Icons.Filled.Settings,
+                                                contentDescription = "漫画阅读设置",
+                                                tint = readerFg)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (comicTocOn64) Box(modifier = Modifier.fillMaxSize()
+                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.4f))
+                        .clickable { comicTocOn64 = false }) {
+                        Surface(color = readerBg, contentColor = readerFg,
+                            modifier = Modifier.fillMaxHeight().fillMaxWidth(0.8f)
+                                .clickable { }) {
+                            Column {
+                                Text("目录", color = readerFg,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.padding(ReadingPageSpacing64))
+                                HorizontalDivider(color = readerLine64)
+                                LazyColumn(state = comicTocState64,
+                                    modifier = Modifier.fillMaxSize()) {
+                                    itemsIndexed(detail?.chapters ?: emptyList(),
+                                        key = { i, ch -> ch.second + ":" + i }) { i, ch ->
+                                        Text(safeLatest64(ch.first), maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = readerFg,
+                                            fontWeight = if (i == chapterIdx)
+                                                FontWeight.Bold else FontWeight.Normal,
+                                            modifier = Modifier.fillMaxWidth()
+                                                .height(ReadingTouchMin64)
+                                                .background(if (i == chapterIdx) readerSelBg64
+                                                    else Color.Transparent)
+                                                .clickable { openComicChapter(i, false) }
+                                                .padding(horizontal = ReadingPageSpacing64,
+                                                    vertical = ReadingContentSpacing64))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+'''
+rep('                screen == "reader" -> Box(modifier = Modifier.fillMaxSize().background(readerBg)) {\n',
+    comic_ui29 + '                screen == "reader" -> Box(modifier = Modifier.fillMaxSize().background(readerBg)) {\n')
+
+# 断言
+for need29 in ("[64v29]","ReadingComicReader29","comicReader","setComicMode64",
+               "comicTurnPage64","comicMode:","detectTapGestures","detectTransformGestures",
+               "detectHorizontalDragGestures","v29"):
+    if need29 not in cur: die29("终态缺失:"+need29)
+if 'detail?.kind == "comic") itemsIndexed' in cur: die29("小说页漫画块残留")
+if cur.count('screen = "comicReader"') != 2: die29("comicReader分流计数不符")
+if cur.count("safeLatest64(") != 16: die29("safeLatest64计数不符:%d"%cur.count("safeLatest64("))
+if cur.count("contentAlignment") != 6: die29("contentAlignment计数不符:%d"%cur.count("contentAlignment"))
+if re.search(r"(?m)^\s*#", cur): die29("Kotlin产物出现#行")
+dp_literals = re.findall(r"\b\d+(?:\.\d+)?\.dp\b", cur)
+if len(dp_literals) > 3: die29("dp字面量超token定义:"+str(dp_literals))
+if cur.count("{") != cur.count("}"): die29("括号不平衡")
+if cur.count("(") != cur.count(")"): die29("圆括号不平衡")
+# 局部函数前向引用清零(v28同口径)
+lines29 = cur.splitlines(); defs29 = {}
+for i29, l29 in enumerate(lines29):
+    m29 = re.match(r"^    fun (\w+)\s*\(", l29)
+    if m29: defs29.setdefault(m29.group(1), i29)
+for name29, def29 in defs29.items():
+    for i29, l29 in enumerate(lines29[:def29]):
+        if re.search(r"\b"+name29+r"\s*\(", l29) and not l29.lstrip().startswith("//"):
+            die29("局部函数前向引用:%s 调用行%d 定义行%d"%(name29,i29+1,def29+1))
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v29] OK")
+PY64V29
