@@ -7832,3 +7832,197 @@ for name31, def31 in defs31.items():
 act.write_text(cur,encoding="utf-8",newline="\n")
 print("[64v31] OK")
 PY64V31
+
+# === 64 v32 编译修复:删无效import animation.plus(成员运算符无需import)+import白名单 [64v32] ===
+python3 << 'PY64V32'
+import pathlib, re, sys
+def die32(m): print("[64v32] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die32("缺失ReadingHomeActivity,先跑64v1-v31")
+cur=act.read_text(encoding="utf-8")
+if "[64v32]" in cur and "ReadingCompileFix32" in cur:
+    print("[64v32] 已应用，跳过"); sys.exit(0)
+if "[64v31]" not in cur: die32("前置64v31未应用")
+if "[64v32]" in cur or "ReadingCompileFix32" in cur: die32("部分命中，拒绝写入")
+
+def rep(old,new,cnt=1):
+    global cur
+    if cur.count(old)!=cnt: die32("锚点计数不符(%d!=%d): "%(cur.count(old),cnt)+old[:90])
+    cur=cur.replace(old,new)
+
+rep("[64v30][64v31]", "[64v30][64v31][64v32]")
+rep('" · v31"', '" · v32"')
+
+# 真因:EnterTransition/ExitTransition.plus是成员operator fun,官方示例slideInVertically{}+fadeIn()不import plus;
+# androidx.compose.animation.plus顶层符号不存在(v30误加),删之,+写法不变
+rep("import androidx.compose.animation.plus\n", "")
+rep("import androidx.compose.animation.AnimatedVisibility\n",
+    "// [64v32] ReadingCompileFix32 plus为Enter/ExitTransition成员运算符,勿import animation.plus\n"
+    "import androidx.compose.animation.AnimatedVisibility\n")
+
+# 断言:import白名单(147条逐条核官方包名)+黑名单+无重复
+import_whitelist32 = {
+ "android.app.Activity",
+ "android.content.Context",
+ "android.content.Intent",
+ "android.content.IntentFilter",
+ "android.content.SharedPreferences",
+ "android.graphics.Rect",
+ "android.provider.Settings",
+ "android.os.BatteryManager",
+ "android.os.Build",
+ "android.os.Bundle",
+ "android.view.KeyEvent",
+ "android.view.WindowManager",
+ "androidx.activity.ComponentActivity",
+ "androidx.activity.compose.BackHandler",
+ "androidx.activity.compose.setContent",
+ "androidx.compose.animation.AnimatedVisibility",
+ "androidx.compose.animation.fadeIn",
+ "androidx.compose.animation.fadeOut",
+ "androidx.compose.animation.slideInVertically",
+ "androidx.compose.animation.slideOutVertically",
+ "androidx.compose.foundation.background",
+ "androidx.compose.foundation.clickable",
+ "androidx.compose.foundation.gestures.detectHorizontalDragGestures",
+ "androidx.compose.foundation.gestures.detectTapGestures",
+ "androidx.compose.foundation.gestures.detectTransformGestures",
+ "androidx.compose.foundation.gestures.detectVerticalDragGestures",
+ "androidx.compose.foundation.gestures.rememberTransformableState",
+ "androidx.compose.foundation.gestures.scrollBy",
+ "androidx.compose.foundation.gestures.transformable",
+ "androidx.compose.foundation.interaction.MutableInteractionSource",
+ "androidx.compose.foundation.layout.Arrangement",
+ "androidx.compose.foundation.layout.PaddingValues",
+ "androidx.compose.foundation.layout.Box",
+ "androidx.compose.foundation.layout.Column",
+ "androidx.compose.foundation.layout.Row",
+ "androidx.compose.foundation.layout.Spacer",
+ "androidx.compose.foundation.layout.aspectRatio",
+ "androidx.compose.foundation.layout.fillMaxHeight",
+ "androidx.compose.foundation.layout.fillMaxSize",
+ "androidx.compose.foundation.layout.fillMaxWidth",
+ "androidx.compose.foundation.layout.height",
+ "androidx.compose.foundation.layout.heightIn",
+ "androidx.compose.foundation.layout.padding",
+ "androidx.compose.foundation.layout.size",
+ "androidx.compose.foundation.layout.width",
+ "androidx.compose.foundation.layout.widthIn",
+ "androidx.compose.foundation.lazy.LazyColumn",
+ "androidx.compose.foundation.rememberScrollState",
+ "androidx.compose.foundation.verticalScroll",
+ "androidx.compose.foundation.lazy.LazyRow",
+ "androidx.compose.foundation.lazy.grid.GridCells",
+ "androidx.compose.foundation.lazy.grid.GridItemSpan",
+ "androidx.compose.foundation.lazy.grid.LazyVerticalGrid",
+ "androidx.compose.foundation.lazy.grid.rememberLazyGridState",
+ "androidx.compose.foundation.lazy.grid.items",
+ "androidx.compose.foundation.lazy.items",
+ "androidx.compose.foundation.lazy.itemsIndexed",
+ "androidx.compose.foundation.lazy.rememberLazyListState",
+ "androidx.compose.foundation.shape.CircleShape",
+ "androidx.compose.foundation.shape.RoundedCornerShape",
+ "androidx.compose.foundation.text.BasicTextField",
+ "androidx.compose.foundation.text.KeyboardActions",
+ "androidx.compose.foundation.text.KeyboardOptions",
+ "androidx.compose.material.icons.Icons",
+ "androidx.compose.material.icons.automirrored.filled.ArrowBack",
+ "androidx.compose.material.icons.automirrored.filled.List",
+ "androidx.compose.material.icons.filled.Book",
+ "androidx.compose.material.icons.filled.Close",
+ "androidx.compose.material.icons.filled.Explore",
+ "androidx.compose.material.icons.filled.History",
+ "androidx.compose.material.icons.filled.Search",
+ "androidx.compose.material.icons.filled.Settings",
+ "androidx.compose.material3.AlertDialog",
+ "androidx.compose.material3.Button",
+ "androidx.compose.material3.ButtonDefaults",
+ "androidx.compose.material3.CircularProgressIndicator",
+ "androidx.compose.material3.ExperimentalMaterial3Api",
+ "androidx.compose.material3.HorizontalDivider",
+ "androidx.compose.material3.Icon",
+ "androidx.compose.material3.IconButton",
+ "androidx.compose.material3.LinearProgressIndicator",
+ "androidx.compose.material3.MaterialTheme",
+ "androidx.compose.material3.NavigationBar",
+ "androidx.compose.material3.NavigationBarItem",
+ "androidx.compose.material3.OutlinedButton",
+ "androidx.compose.material3.Scaffold",
+ "androidx.compose.material3.Slider",
+ "androidx.compose.material3.SliderDefaults",
+ "androidx.compose.material3.Surface",
+ "androidx.compose.material3.Text",
+ "androidx.compose.material3.TextButton",
+ "androidx.compose.material3.TopAppBar",
+ "androidx.compose.runtime.Composable",
+ "androidx.compose.runtime.DisposableEffect",
+ "androidx.compose.runtime.LaunchedEffect",
+ "androidx.compose.runtime.SideEffect",
+ "androidx.compose.runtime.getValue",
+ "androidx.compose.runtime.mutableStateOf",
+ "androidx.compose.runtime.remember",
+ "androidx.compose.runtime.rememberCoroutineScope",
+ "androidx.compose.runtime.snapshotFlow",
+ "androidx.compose.runtime.setValue",
+ "androidx.compose.ui.Alignment",
+ "androidx.compose.ui.Modifier",
+ "androidx.compose.ui.draw.clip",
+ "androidx.compose.ui.graphics.graphicsLayer",
+ "androidx.compose.ui.input.pointer.pointerInput",
+ "androidx.compose.ui.layout.onSizeChanged",
+ "androidx.compose.ui.unit.IntSize",
+ "androidx.compose.ui.graphics.Color",
+ "androidx.compose.ui.graphics.SolidColor",
+ "androidx.compose.ui.graphics.luminance",
+ "androidx.compose.ui.layout.ContentScale",
+ "androidx.compose.ui.platform.LocalContext",
+ "androidx.compose.ui.platform.LocalView",
+ "androidx.compose.ui.text.TextStyle",
+ "androidx.compose.ui.text.font.FontWeight",
+ "androidx.compose.ui.text.input.ImeAction",
+ "androidx.compose.ui.text.style.TextAlign",
+ "androidx.compose.ui.text.style.TextOverflow",
+ "androidx.compose.ui.unit.dp",
+ "androidx.compose.ui.unit.sp",
+ "androidx.core.view.WindowCompat",
+ "coil3.compose.AsyncImage",
+ "com.github.avbox.osc.ui.theme.AVBoxTheme",
+ "com.github.avbox.osc.ui.theme.enableTransparentEdgeToEdge",
+ "java.net.URLEncoder",
+ "java.text.SimpleDateFormat",
+ "java.util.Calendar",
+ "java.util.Date",
+ "java.util.Locale",
+ "java.util.concurrent.TimeUnit",
+ "kotlinx.coroutines.CancellationException",
+ "kotlinx.coroutines.currentCoroutineContext",
+ "kotlinx.coroutines.Dispatchers",
+ "kotlinx.coroutines.Job",
+ "kotlinx.coroutines.async",
+ "kotlinx.coroutines.awaitAll",
+ "kotlinx.coroutines.ensureActive",
+ "kotlinx.coroutines.delay",
+ "kotlinx.coroutines.launch",
+ "kotlinx.coroutines.sync.Semaphore",
+ "kotlinx.coroutines.sync.withPermit",
+ "kotlinx.coroutines.withContext",
+ "okhttp3.OkHttpClient",
+ "okhttp3.Request",
+ "org.jsoup.Jsoup",
+}
+import_blacklist32 = {"androidx.compose.animation.plus"}
+found32 = re.findall(r"(?m)^import (\S+)$", cur)
+if len(found32) != len(set(found32)): die32("import重复:"+str([x for x in set(found32) if found32.count(x)>1]))
+bad32 = [x for x in found32 if x in import_blacklist32]
+if bad32: die32("import黑名单命中:"+str(bad32))
+unknown32 = [x for x in found32 if x not in import_whitelist32]
+if unknown32: die32("import不在白名单(先核官方包名再加):"+str(unknown32))
+missing32 = [x for x in import_whitelist32 if x not in found32]
+if missing32: die32("import白名单缺失:"+str(missing32))
+for need32 in ("[64v32]","ReadingCompileFix32","slideInVertically { -it / 6 } + fadeIn()","v32"):
+    if need32 not in cur: die32("终态缺失:"+need32)
+if cur.count("{") != cur.count("}"): die32("括号不平衡")
+if cur.count("(") != cur.count(")"): die32("圆括号不平衡")
+act.write_text(cur,encoding="utf-8",newline="\n")
+print("[64v32] OK")
+PY64V32
