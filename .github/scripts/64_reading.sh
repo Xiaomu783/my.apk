@@ -15052,3 +15052,641 @@ rep68("[64v66][64v67]\n","[64v66][64v67][64v68]\n")
 act.write_text(s,encoding="utf-8",newline="\n")
 print("[64v68] OK")
 PY64V68
+
+# === 64 v69 翻页真双页三档真区分+真卷页+工具栏实底 [64v69] ===
+# 滑动=双页同移(旧快照出/新页入同速) 覆盖=旧快照不动新页盖入带影 仿真=位图网格卷曲(drawBitmapMesh)
+# 真因:旧版单页两段位移+透明页身,新旧文字同屏重影;工具栏fadeIn/fadeOut透正文,顶栏无状态栏边距
+python3 << 'PY64V69'
+import pathlib, sys, re
+def die69(m): print("[64v69] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die69("缺失ReadingHomeActivity,先跑前置块")
+s=act.read_text(encoding="utf-8")
+if "[64v68][64v69]" in s:
+    print("[64v69] 已应用，跳过"); sys.exit(0)
+if "[64v68]" not in s: die69("前置64v68未应用")
+def rep69(old,new,cnt=1):
+    global s
+    if s.count(old)!=cnt: die69("锚点次数%d!=%d: "%(s.count(old),cnt)+old[:70])
+    s=s.replace(old,new,cnt)
+
+# ---- imports ----
+rep69("import androidx.compose.foundation.background",
+ "import androidx.compose.foundation.Canvas // [64v69] 卷页网格\n"
+ "import androidx.compose.foundation.background\n"
+ "import androidx.compose.ui.draw.drawWithContent // [64v69] 页面位图捕获\n"
+ "import androidx.compose.ui.graphics.ImageBitmap // [64v69]\n"
+ "import androidx.compose.ui.graphics.asAndroidBitmap // [64v69]\n"
+ "import androidx.compose.ui.graphics.layer.drawLayer // [64v69]\n"
+ "import androidx.compose.ui.graphics.layer.rememberGraphicsLayer // [64v69]\n"
+ "import androidx.compose.ui.graphics.nativeCanvas // [64v69] drawBitmapMesh\n"
+ "import androidx.compose.ui.graphics.drawscope.drawIntoCanvas // [64v69]\n"
+ "import androidx.compose.foundation.layout.navigationBarsPadding // [64v69] 底栏实底避导航条\n"
+ "import androidx.compose.animation.core.FastOutSlowInEasing // [64v69] 减速缓动\n"
+ "import androidx.compose.animation.core.spring // [64v69] 回弹弹性")
+
+# ---- 卷页/快照 overlay 顶层组件:网格弯曲+背面阴影+折痕高光 ----
+curl69 = '''
+// [64v69] 真卷页:位图网格弯曲(drawBitmapMesh),折线推进/圆柱卷曲/背面变暗/折痕高光/投影
+@Composable
+private fun TurnOverlay69(bmp69: ImageBitmap, prog69: Float, dir69: Int,
+    style69: Int, widthPx69: Float) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val w69 = size.width; val h69 = size.height
+        if (w69 <= 0f || h69 <= 0f) return@Canvas
+        val ab69 = bmp69.asAndroidBitmap()
+        drawIntoCanvas { cv69 ->
+            val nc69 = cv69.nativeCanvas
+            val paint69 = android.graphics.Paint(
+                android.graphics.Paint.ANTI_ALIAS_FLAG or
+                    android.graphics.Paint.FILTER_BITMAP_FLAG)
+            if (style69 != 3) {
+                // 滑动旧页整页滑出/覆盖旧页静止/回弹滑回,均不透明位图杜绝重影
+                val dx69 = if (style69 == 2) 0f else -dir69 * prog69 * w69
+                if (style69 == 1 && prog69 > 0f) {
+                    val sh69 = android.graphics.Paint()
+                    val edge69 = dx69 + if (dir69 > 0) w69 else 0f
+                    sh69.shader = android.graphics.LinearGradient(
+                        edge69 - dir69 * w69 * 0.06f, 0f, edge69, 0f,
+                        intArrayOf(0x00000000, android.graphics.Color.argb(
+                        (0x55 * prog69).toInt(), 0, 0, 0)), null,
+                        android.graphics.Shader.TileMode.CLAMP)
+                    nc69.drawRect(minOf(edge69, edge69 - dir69 * w69 * 0.06f),
+                        0f, maxOf(edge69, edge69 - dir69 * w69 * 0.06f),
+                        h69, sh69)
+                }
+                nc69.drawBitmap(ab69, null,
+                    android.graphics.RectF(dx69, 0f, dx69 + w69, h69), paint69)
+                return@drawIntoCanvas
+            }
+            // 仿真卷曲:折线自方向侧推进,折后绕圆柱弯回,背面镜像变暗
+            val p69 = prog69.coerceIn(0f, 1f)
+            val cols69 = 36; val rows69 = 10
+            val verts69 = FloatArray((cols69 + 1) * (rows69 + 1) * 2)
+            val colors69 = IntArray((cols69 + 1) * (rows69 + 1))
+            val rad69 = maxOf(w69 * 0.16f *
+                kotlin.math.sin(kotlin.math.PI * minOf(p69 * 1.15f, 1f))
+                    .toFloat(), 1f)
+            var vi69 = 0; var ci69 = 0
+            for (r69 in 0..rows69) {
+                val y69 = h69 * r69 / rows69
+                // 折线斜置:顶部滞后,卷角感
+                val fold69 = w69 * (1f - p69 * 1.15f) +
+                    (1f - r69.toFloat() / rows69) * w69 * 0.08f * p69
+                for (c69 in 0..cols69) {
+                    val x69 = w69 * c69 / cols69
+                    val xm69 = if (dir69 > 0) x69 else w69 - x69
+                    var xo69: Float; var shade69: Float
+                    if (xm69 <= fold69) {
+                        xo69 = xm69
+                        val near69 = kotlin.math.exp(
+                            -(fold69 - xm69) / (w69 * 0.07f))
+                        shade69 = 1f - 0.28f * near69
+                    } else {
+                        val d69 = xm69 - fold69
+                        val a69 = d69 / rad69
+                        xo69 = if (a69 <= kotlin.math.PI.toFloat())
+                            fold69 + rad69 * kotlin.math.sin(a69)
+                        else fold69 - (d69 - kotlin.math.PI.toFloat() * rad69)
+                        shade69 = if (a69 <= kotlin.math.PI.toFloat() / 2f)
+                            1f - 0.35f * kotlin.math.sin(a69)
+                        else 0.78f
+                    }
+                    val bow69 = (r69.toFloat() / rows69 - 0.5f) *
+                        rad69 * 0.10f * p69
+                    verts69[vi69++] = if (dir69 > 0) xo69 else w69 - xo69
+                    val corner69 = (1f - r69.toFloat() / rows69)
+                    verts69[vi69++] = y69 + (bow69 +
+                        corner69 * corner69 * rad69 * 0.06f * p69) *
+                        if (xm69 > fold69) 1f else 0f // [64v69] 页角微卷
+                    val g69 = (shade69 * 255f).toInt().coerceIn(0, 255)
+                    colors69[ci69++] = android.graphics.Color.argb(
+                        255, g69, g69, (g69 * 0.96f).toInt())
+                }
+            }
+            // 卷曲投影落在目标页上
+            val foldMid69 = w69 * (1f - p69 * 1.15f)
+            val shPaint69 = android.graphics.Paint()
+            val shX69 = if (dir69 > 0) foldMid69 else w69 - foldMid69
+            shPaint69.shader = android.graphics.LinearGradient(
+                shX69 - dir69 * w69 * 0.16f, 0f, shX69, 0f,
+                intArrayOf(0x00000000, android.graphics.Color.argb(
+                (0x66 * kotlin.math.sin(kotlin.math.PI * p69)).toInt(),
+                0, 0, 0)), null,
+                android.graphics.Shader.TileMode.CLAMP)
+            nc69.drawRect(minOf(shX69, shX69 - dir69 * w69 * 0.16f), 0f,
+                maxOf(shX69, shX69 - dir69 * w69 * 0.16f), h69, shPaint69)
+            nc69.drawBitmapMesh(ab69, cols69, rows69, verts69, 0,
+                colors69, 0, paint69)
+            // 折痕高光
+            val hl69 = android.graphics.Paint()
+            hl69.shader = android.graphics.LinearGradient(
+                shX69 - dir69 * w69 * 0.02f, 0f,
+                shX69 + dir69 * w69 * 0.02f, 0f,
+                intArrayOf(0x00FFFFFF, 0x66FFFFFF, 0x00FFFFFF), null,
+                android.graphics.Shader.TileMode.CLAMP)
+            nc69.drawRect(minOf(shX69 - dir69 * w69 * 0.02f,
+                shX69 + dir69 * w69 * 0.02f), 0f,
+                maxOf(shX69 - dir69 * w69 * 0.02f,
+                    shX69 + dir69 * w69 * 0.02f), h69, hl69)
+        }
+    }
+}
+'''
+rep69("// [64v58] 自研圆手柄滑杆", curl69 + "// [64v58] 自研圆手柄滑杆")
+
+# ---- 状态 ----
+rep69("    var turnBusy64 by remember { mutableStateOf(false) } // [64v65] 动画中防连点",
+ "    var turnBusy64 by remember { mutableStateOf(false) } // [64v65] 动画中防连点\n"
+ "    var turnSnap69 by remember { mutableStateOf<ImageBitmap?>(null) } // [64v69] 旧页不透明快照\n"
+ "    var novelPreSnap69 by remember { mutableStateOf<ImageBitmap?>(null) } // [64v69] 小说预捕获供拖动卷曲\n"
+ "    var comicPreSnap69 by remember { mutableStateOf<ImageBitmap?>(null) } // [64v69] 漫画预捕获\n"
+ "    var turnDir69 by remember { mutableStateOf(1) } // [64v69]\n"
+ "    var turnComic69 by remember { mutableStateOf(false) } // [64v69]\n"
+ "    var turnRebound69 by remember { mutableStateOf(false) } // [64v69] 松手回弹\n"
+ "    var turnFallback69 by remember { mutableStateOf(false) } // [64v69] 捕获失败降级覆盖\n"
+ "    val turnProg69 = remember { Animatable(0f) } // [64v69] 翻页进度0..1\n"
+ "    val novelLayer69 = rememberGraphicsLayer() // [64v69] 小说页捕获层\n"
+ "    val comicLayer69 = rememberGraphicsLayer() // [64v69] 漫画页捕获层")
+
+# ---- 三档独立路径,替换旧 animateTurn65 ----
+old_anim69 = """    // [64v65] 翻页动效:滑动整页位移/覆盖新页盖入带影/仿真rotationY弯曲近似(非真卷页)
+    fun animateTurn65(dir: Int, comic: Boolean) {
+        if (turnBusy64) return
+        if (turnStyle64 == 0) {
+            if (comic) comicTurnPage64(dir) else novelTurnPage64(dir); return
+        }
+        turnBusy64 = true
+        scope.launch {
+            val w65 = 900f
+            try {
+                turnOff64.animateTo(-dir * w65, tween(180)) // [64v65] 旧页滑出
+                if (comic) comicTurnPage64(dir) else novelTurnPage64(dir)
+                turnOff64.snapTo(dir * w65) // [64v65] 新页从方向侧入
+                turnOff64.animateTo(0f, tween(220))
+            } finally { turnOff64.snapTo(0f); turnBusy64 = false }
+        }
+    }
+"""
+new_anim69 = """    // [64v69] 翻页三档独立路径:滑动双页同移/覆盖新页盖入/仿真位图卷曲,位移用真实容器宽
+    suspend fun captureTurn69(comic: Boolean): ImageBitmap? {
+        return try {
+            (if (comic) comicLayer69 else novelLayer69).toImageBitmap()
+        } catch (e69: Exception) {
+            if (comic) comicPreSnap69 else novelPreSnap69
+        }
+    }
+    fun canTurn69(dir: Int, comic: Boolean): Boolean {
+        val d69 = detail ?: return false
+        if (loading) return false
+        return if (comic) {
+            val pages69 = comicImages64.count { !it.startsWith("◆ ") }
+            pages69 > 0 && ((dir > 0 && (comicPage64 < pages69 - 1 ||
+                chapterIdx < d69.chapters.lastIndex)) ||
+                (dir < 0 && (comicPage64 > 0 || chapterIdx > 0)))
+        } else novelPages64.isNotEmpty() &&
+            ((dir > 0 && (novelPage64 < novelPages64.lastIndex ||
+                chapterIdx < d69.chapters.lastIndex)) ||
+                (dir < 0 && (novelPage64 > 0 || chapterIdx > 0)))
+    }
+    fun finishTurn69() {
+        turnSnap69 = null; turnRebound69 = false; turnFallback69 = false
+        turnBusy64 = false
+    }
+    // 滑动:旧页快照滑出与新页滑入同速同程,双页相邻不重叠
+    fun animateSlide69(dir: Int, comic: Boolean, start69: Float) {
+        turnBusy64 = true
+        scope.launch {
+            try {
+                val snap69 = captureTurn69(comic)
+                if (snap69 == null) {
+                    turnBusy64 = false
+                    animateCover69(dir, comic, start69) // [64v69] 捕获失败降级覆盖
+                    return@launch
+                }
+                turnSnap69 = snap69; turnDir69 = dir; turnComic69 = comic
+                turnRebound69 = false; turnFallback69 = false
+                turnProg69.snapTo(start69.coerceIn(0f, 0.95f))
+                if (comic) comicTurnPage64(dir) else novelTurnPage64(dir)
+                turnProg69.animateTo(1f, tween(280, easing = FastOutSlowInEasing))
+            } finally { if (turnSnap69 != null) finishTurn69() }
+        }
+    }
+    // 覆盖:旧页快照静止作底,新页整页从方向侧盖入带阴影;无快照时新页盖实底
+    fun animateCover69(dir: Int, comic: Boolean, start69: Float) {
+        if (turnBusy64) return
+        turnBusy64 = true
+        scope.launch {
+            try {
+                val snap69 = captureTurn69(comic)
+                turnSnap69 = snap69; turnDir69 = dir; turnComic69 = comic
+                turnRebound69 = false; turnFallback69 = snap69 == null
+                turnProg69.snapTo(start69.coerceIn(0f, 0.95f))
+                if (comic) comicTurnPage64(dir) else novelTurnPage64(dir)
+                turnProg69.animateTo(1f, tween(300, easing = FastOutSlowInEasing))
+            } finally { finishTurn69() }
+        }
+    }
+    // 仿真:旧页位图网格卷曲揭开目标页,折线/背面/阴影/高光见TurnOverlay69
+    fun animateCurl69(dir: Int, comic: Boolean, start69: Float) {
+        turnBusy64 = true
+        scope.launch {
+            try {
+                val snap69 = captureTurn69(comic)
+                if (snap69 == null) {
+                    turnBusy64 = false
+                    animateCover69(dir, comic, start69) // [64v69] 捕获失败降级覆盖
+                    return@launch
+                }
+                turnSnap69 = snap69; turnDir69 = dir; turnComic69 = comic
+                turnRebound69 = false; turnFallback69 = false
+                turnProg69.snapTo(start69.coerceIn(0f, 0.95f))
+                if (comic) comicTurnPage64(dir) else novelTurnPage64(dir)
+                turnProg69.animateTo(1f, tween(380, easing = FastOutSlowInEasing))
+            } finally { if (turnSnap69 != null) finishTurn69() }
+        }
+    }
+    fun animateTurn65(dir: Int, comic: Boolean, start69: Float = 0f) {
+        if (turnBusy64) return
+        if (turnStyle64 == 0 || (comic && comicScale64 > 1.01f)) {
+            if (comic) comicTurnPage64(dir) else novelTurnPage64(dir); return
+        }
+        if (!canTurn69(dir, comic)) return
+        when (turnStyle64) {
+            1 -> animateSlide69(dir, comic, start69)
+            2 -> animateCover69(dir, comic, start69)
+            else -> animateCurl69(dir, comic, start69)
+        }
+    }
+    // 松手未过阈值:快照按原档回弹(卷曲展开/滑动滑回),不切页
+    fun cancelTurn69(dir: Int, comic: Boolean, start69: Float) {
+        if (turnBusy64 || turnStyle64 == 0 || start69 <= 0.01f) return
+        val snap69 = if (comic) comicPreSnap69 else novelPreSnap69
+        if (snap69 == null) return
+        turnBusy64 = true
+        scope.launch {
+            try {
+                turnSnap69 = snap69; turnDir69 = dir; turnComic69 = comic
+                turnRebound69 = true; turnFallback69 = false
+                turnProg69.snapTo(start69.coerceIn(0f, 0.95f))
+                turnProg69.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 260f)) // [64v69] 回弹弹性
+            } finally { finishTurn69() }
+        }
+    }
+    // 预捕获当前页供拖动跟手卷曲/回弹,按屏宽捕获不超采样,失败置空降级
+    LaunchedEffect(novelPage64, screen, novelPaged64, turnStyle64, bgIdx,
+        fontSp, chapterIdx) {
+        if (turnStyle64 != 0 && screen == "reader" && novelPaged64) {
+            delay(400)
+            novelPreSnap69 = try { novelLayer69.toImageBitmap() }
+                catch (e69: Exception) { null }
+        }
+    }
+    LaunchedEffect(comicPage64, screen, comicMode64, turnStyle64,
+        chapterIdx) {
+        if (turnStyle64 != 0 && screen == "comicReader" &&
+            comicMode64 != 0) {
+            delay(400)
+            comicPreSnap69 = try { comicLayer69.toImageBitmap() }
+                catch (e69: Exception) { null }
+        }
+    }
+"""
+rep69(old_anim69, new_anim69)
+
+# ---- 拖动松手:带起始进度完成/回弹 ----
+rep69("""                                    novelDragX64 = 0f
+                                    if (dir64 != 0) animateTurn65(dir64, false) // [64v65]""",
+ """                                    val drag69 = novelDragX64; novelDragX64 = 0f
+                                    val start69 = if (novelPageBox64.width > 0)
+                                        kotlin.math.abs(drag69) /
+                                            novelPageBox64.width else 0f
+                                    if (dir64 != 0) animateTurn65(dir64, false,
+                                        start69) // [64v69] 跟手进度续动画
+                                    else if (drag69 != 0f) cancelTurn69(
+                                        if (drag69 < 0f) 1 else -1, false,
+                                        start69) // [64v69] 未过阈值回弹""")
+rep69("""                                    comicDragX64 = 0f
+                                    if (dir64 != 0) animateTurn65(dir64, true) // [64v65]""",
+ """                                    val drag69 = comicDragX64; comicDragX64 = 0f
+                                    val start69 = if (comicBoxSize64.width > 0)
+                                        kotlin.math.abs(drag69) /
+                                            comicBoxSize64.width else 0f
+                                    if (dir64 != 0) animateTurn65(dir64, true,
+                                        start69) // [64v69] 跟手进度续动画
+                                    else if (drag69 != 0f) cancelTurn69(
+                                        if (drag69 < 0f)
+                                            if (comicMode64 == 2) -1 else 1
+                                        else if (comicMode64 == 2) 1 else -1,
+                                        true, start69) // [64v69] 未过阈值回弹""")
+
+# ---- 小说页:不透明页身+捕获+三档位移 ----
+rep69("""                        Column(modifier = Modifier.fillMaxSize()
+                            .graphicsLayer { // [64v65] 跟手+动效位移,仿真弯曲近似
+                                val off65 = novelDragX64 + turnOff64.value
+                                translationX = if (turnStyle64 == 0) 0f else off65
+                                if (turnStyle64 == 3) {
+                                    rotationY = (off65 / 900f * 32f).coerceIn(-32f, 32f)
+                                    cameraDistance = 18f * density
+                                    shadowElevation = kotlin.math.abs(off65) / 40f
+                                } else if (turnStyle64 == 2) {
+                                    shadowElevation = kotlin.math.abs(off65) / 30f // [64v65] 覆盖边缘影
+                                }
+                            }
+                            .padding(top = ReadingReaderTop64, // [64v61] 全屏顶8""",
+ """                        Column(modifier = Modifier.fillMaxSize()
+                            .graphicsLayer { // [64v69] 三档位移:滑动/覆盖新页入,卷曲快照揭页
+                                val w69 = novelPageBox64.width.toFloat()
+                                val snap69 = turnSnap69 != null && !turnComic69
+                                val curlDrag69 = turnStyle64 == 3 &&
+                                    novelPreSnap69 != null &&
+                                    novelDragX64 != 0f && turnSnap69 == null
+                                translationX = when {
+                                    snap69 && !turnRebound69 &&
+                                        turnStyle64 != 3 ->
+                                        turnDir69 * (1f - turnProg69.value) * w69
+                                    turnFallback69 && !turnComic69 ->
+                                        turnDir69 * (1f - turnProg69.value) * w69
+                                    turnStyle64 == 2 && novelDragX64 != 0f ->
+                                        0f // [64v69] 覆盖拖动旧页不动
+                                    else -> effDrag69
+                                }
+                                alpha = if ((snap69 && (turnStyle64 == 3 ||
+                                    turnRebound69)) || curlDrag69) 0f else 1f
+                                shadowElevation = when { // [64v69] 阴影随进度
+                                    snap69 && turnStyle64 == 2 ->
+                                        8f + 20f * (1f - turnProg69.value)
+                                    novelDragX64 != 0f -> 18f
+                                    else -> 0f
+                                }
+                            }
+                            .drawWithContent { // [64v69] 捕获含页身底色
+                                novelLayer69.record {
+                                    this@drawWithContent.drawContent() }
+                                drawLayer(novelLayer69)
+                            }
+                            .background(readerBg) // [64v69] 页身不透明杜绝重影
+                            .padding(top = ReadingReaderTop64, // [64v61] 全屏顶8""")
+
+# 小说下层(滑动相邻页/卷曲目标页)+覆盖静止快照:插在页身Column前,复制页身渲染
+a69 = s.find("                        Column(modifier = Modifier.fillMaxSize()\n                            .graphicsLayer { // [64v69]")
+b69 = s.find("                        if (!barsOn && novelPages64.isNotEmpty()) Text(")
+if a69 < 0 or b69 < 0 or b69 <= a69: die69("小说页身切片定位失败")
+page69 = s[a69:b69]
+def under69(src, cover):
+    u = src
+    # 去掉页身 graphicsLayer+捕获,换下层位移
+    u = re.sub(r"                            \.graphicsLayer \{ // \[64v69\].*?\n                            \}\n",
+        "                            .graphicsLayer { // [64v69] 下层页位移\n"
+        "                                translationX = " +
+        ("dragDir69 * (novelPageBox64.width -\n"
+         "                                    kotlin.math.abs(effDrag69))\n"
+         "                                shadowElevation = 24f\n" if cover else
+         "if (turnStyle64 == 1) effDrag69 +\n"
+         "                                    dragDir69 * novelPageBox64.width\n"
+         "                                    else 0f\n") +
+        "                            }\n", u, count=1, flags=re.S)
+    u = re.sub(r"                            \.drawWithContent \{ // \[64v69\].*?\n                            \}\n",
+        "", u, count=1, flags=re.S)
+    u = u.replace("pageSegs64", "underSegs69")
+    u = u.replace("if (novelPage64 == 0)", "if (underPage69 == 0)")
+    # 去双击划线手势,下层不抢交互
+    u = re.sub(r"\n\s*\.pointerInput\(seg64\.para\) \{.*?\} // \[64v41\][^\n]*",
+        "", u, count=1, flags=re.S)
+    if "underSegs69" not in u or "drawWithContent" in u:
+        die69("小说下层页生成失败")
+    return u
+under_novel69 = under69(page69, False)
+cover_novel69 = under69(page69, True)
+pre69 = """                        val effDrag69 = novelDragX64 * 0.94f // [64v69] 拖动阻力
+                        val dragDir69 = if (novelDragX64 < 0f) 1 else -1
+                        val underPage69 = novelPage64 + dragDir69
+                        if (turnSnap69 != null && !turnComic69 &&
+                            turnStyle64 == 2 && !turnRebound69)
+                            TurnOverlay69(turnSnap69!!, 0f, turnDir69, 2,
+                                novelPageBox64.width.toFloat()) // [64v69] 覆盖旧页静止作底
+                        if (turnStyle64 != 2 && turnStyle64 != 0 &&
+                            novelDragX64 != 0f && turnSnap69 == null &&
+                            underPage69 in novelPages64.indices) {
+                            val underSegs69 = novelPages64[underPage69]
+""" + under_novel69 + """                        }
+"""
+s = s[:a69] + pre69 + s[a69:]
+# 小说上层:覆盖拖动目标页盖入+快照滑出/卷曲/回弹+拖动卷曲预览
+b69 = s.find("                        if (!barsOn && novelPages64.isNotEmpty()) Text(")
+if b69 < 0: die69("小说页码锚点丢失")
+post69 = """                        if (turnStyle64 == 2 && novelDragX64 != 0f &&
+                            turnSnap69 == null &&
+                            underPage69 in novelPages64.indices) {
+                            val underSegs69 = novelPages64[underPage69]
+""" + cover_novel69 + """                        }
+                        if (turnSnap69 != null && !turnComic69 &&
+                            (turnStyle64 != 2 || turnRebound69))
+                            TurnOverlay69(turnSnap69!!, turnProg69.value,
+                                turnDir69,
+                                if (turnRebound69 && turnStyle64 != 3) 1
+                                else turnStyle64,
+                                novelPageBox64.width.toFloat()) // [64v69] 旧页滑出/卷曲/回弹
+                        else if (turnStyle64 == 3 &&
+                            novelPreSnap69 != null && novelDragX64 != 0f &&
+                            turnSnap69 == null &&
+                            novelPageBox64.width > 0)
+                            TurnOverlay69(novelPreSnap69!!,
+                                kotlin.math.abs(effDrag69) /
+                                    novelPageBox64.width, dragDir69, 3,
+                                novelPageBox64.width.toFloat()) // [64v69] 拖动卷曲跟手指
+"""
+s = s[:b69] + post69 + s[b69:]
+
+# ---- 漫画页:不透明底+捕获+三档位移 ----
+rep69("""                                    modifier = Modifier.fillMaxSize()
+                                        .graphicsLayer(scaleX = comicScale64,
+                                            scaleY = comicScale64,
+                                            translationX = comicPanX64 + comicDragX64 +
+                                                if (turnStyle64 == 0) 0f else turnOff64.value, // [64v65]
+                                            translationY = comicPanY64,
+                                            rotationY = if (turnStyle64 == 3)
+                                                ((comicDragX64 + turnOff64.value) / 900f * 32f)
+                                                    .coerceIn(-32f, 32f) else 0f), // [64v65] 仿真近似""",
+ """                                    modifier = Modifier.fillMaxSize()
+                                        .graphicsLayer(scaleX = comicScale64,
+                                            scaleY = comicScale64,
+                                            translationX = comicPanX64 + when {
+                                                turnSnap69 != null &&
+                                                    turnComic69 &&
+                                                    !turnRebound69 &&
+                                                    turnStyle64 != 3 ->
+                                                    turnDir69 *
+                                                        (1f - turnProg69.value) *
+                                                        comicBoxSize64.width
+                                                turnFallback69 && turnComic69 ->
+                                                    turnDir69 *
+                                                        (1f - turnProg69.value) *
+                                                        comicBoxSize64.width
+                                                turnStyle64 == 2 &&
+                                                    comicDragX64 != 0f -> 0f
+                                                else -> effComicDrag69
+                                            }, // [64v69] 三档位移真实容器宽
+                                            translationY = comicPanY64,
+                                            alpha = if ((turnSnap69 != null &&
+                                                turnComic69 &&
+                                                (turnStyle64 == 3 ||
+                                                    turnRebound69)) ||
+                                                (turnStyle64 == 3 &&
+                                                    comicPreSnap69 != null &&
+                                                    comicDragX64 != 0f &&
+                                                    turnSnap69 == null))
+                                                0f else 1f,
+                                            shadowElevation = when {
+                                                turnSnap69 != null &&
+                                                    turnComic69 &&
+                                                    turnStyle64 == 2 ->
+                                                    8f + 20f *
+                                                        (1f - turnProg69.value)
+                                                comicDragX64 != 0f -> 18f
+                                                else -> 0f
+                                            }) // [64v69] 阴影随进度
+                                        .drawWithContent { // [64v69] 捕获含底色
+                                            comicLayer69.record {
+                                                this@drawWithContent
+                                                    .drawContent() }
+                                            drawLayer(comicLayer69)
+                                        }
+                                        .background(readerBg), // [64v69] 页身不透明""")
+# 漫画下层+覆盖静止快照,插在 pageImg64 前
+rep69("                        val pageImg64 = comicPages64.getOrNull(",
+ """                        val effComicDrag69 = comicDragX64 * 0.94f // [64v69] 拖动阻力
+                        val comicDragDir69 = if (comicDragX64 < 0f)
+                            if (comicMode64 == 2) -1 else 1
+                            else if (comicMode64 == 2) 1 else -1
+                        val comicUnder69 = comicPages64.getOrNull(
+                            comicPage64 + comicDragDir69)
+                        if (turnSnap69 != null && turnComic69 &&
+                            turnStyle64 == 2 && !turnRebound69)
+                            TurnOverlay69(turnSnap69!!, 0f, turnDir69, 2,
+                                comicBoxSize64.width.toFloat()) // [64v69] 覆盖旧页静止
+                        if (turnStyle64 != 2 && turnStyle64 != 0 &&
+                            comicDragX64 != 0f && turnSnap69 == null &&
+                            comicUnder69 != null)
+                            AsyncImage(model = comicImageModel64(context,
+                                comicUnder69, comicCrop64),
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize()
+                                    .graphicsLayer(translationX =
+                                        if (turnStyle64 == 1) effComicDrag69 +
+                                            comicDragDir69 *
+                                                comicBoxSize64.width
+                                        else 0f) // [64v69] 滑动相邻页同移/卷曲目标页
+                                    .background(readerBg),
+                                contentScale = ContentScale.Fit)
+                        val pageImg64 = comicPages64.getOrNull(""")
+# 漫画上层:覆盖拖动盖入+快照/卷曲/回弹/拖动预览,插在页码前
+rep69("                        if (!comicBarsOn64 && comicPages64.isNotEmpty()) Text(",
+ """                        if (turnStyle64 == 2 && comicDragX64 != 0f &&
+                            turnSnap69 == null && comicUnder69 != null)
+                            AsyncImage(model = comicImageModel64(context,
+                                comicUnder69, comicCrop64),
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize()
+                                    .graphicsLayer(translationX =
+                                        comicDragDir69 *
+                                            (comicBoxSize64.width -
+                                                kotlin.math.abs(
+                                                    effComicDrag69)),
+                                        shadowElevation = 24f) // [64v69] 覆盖新页盖入带影
+                                    .background(readerBg),
+                                contentScale = ContentScale.Fit)
+                        if (turnSnap69 != null && turnComic69 &&
+                            (turnStyle64 != 2 || turnRebound69))
+                            TurnOverlay69(turnSnap69!!, turnProg69.value,
+                                turnDir69,
+                                if (turnRebound69 && turnStyle64 != 3) 1
+                                else turnStyle64,
+                                comicBoxSize64.width.toFloat()) // [64v69]
+                        else if (turnStyle64 == 3 &&
+                            comicPreSnap69 != null && comicDragX64 != 0f &&
+                            turnSnap69 == null && comicBoxSize64.width > 0)
+                            TurnOverlay69(comicPreSnap69!!,
+                                kotlin.math.abs(effComicDrag69) /
+                                    comicBoxSize64.width, comicDragDir69, 3,
+                                comicBoxSize64.width.toFloat()) // [64v69] 拖动卷曲
+                        if (!comicBarsOn64 && comicPages64.isNotEmpty()) Text(""")
+
+# ---- 工具栏实底:去淡入淡出,小幅滑入,顶栏状态栏边距,底栏导航条边距 ----
+rep69("""                    AnimatedVisibility(visible = comicBarsOn64,
+                        enter = slideInVertically { -it / 6 } + fadeIn(),
+                        exit = slideOutVertically { -it / 6 } + fadeOut(),""",
+ """                    AnimatedVisibility(visible = comicBarsOn64,
+                        enter = slideInVertically { -64 }, // [64v69] 实底不淡入透正文
+                        exit = slideOutVertically { -64 },""")
+rep69("AnimatedVisibility(visible = barsOn, enter = slideInVertically { -it / 6 } + fadeIn(), exit = slideOutVertically { -it / 6 } + fadeOut(), modifier = Modifier.fillMaxSize())",
+ "AnimatedVisibility(visible = barsOn, enter = slideInVertically { -64 }, exit = slideOutVertically { -64 }, modifier = Modifier.fillMaxSize())")
+rep69("""                            Surface(color = readerBg, contentColor = readerFg,
+                                modifier = Modifier.fillMaxWidth()) {
+                                Column {
+                                    Row(verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(
+                                            horizontal = ReadingCompactSpacing64)) {""",
+ """                            Surface(color = readerBg, contentColor = readerFg,
+                                shadowElevation = ReadingPanelElevation64,
+                                modifier = Modifier.fillMaxWidth()
+                                    .statusBarsPadding()) { // [64v69] 顶栏实底避状态栏不压章名
+                                Column {
+                                    Row(verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(
+                                            horizontal = ReadingCompactSpacing64)) {""", cnt=1)
+rep69("""                        Surface(color = readerBg, contentColor = readerFg, modifier = Modifier.fillMaxWidth()) {
+                            Column {
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = ReadingCompactSpacing64)) {""",
+ """                        Surface(color = readerBg, contentColor = readerFg,
+                            shadowElevation = ReadingPanelElevation64,
+                            modifier = Modifier.fillMaxWidth()
+                                .statusBarsPadding()) { // [64v69] 顶栏实底避状态栏不压章名
+                            Column {
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = ReadingCompactSpacing64)) {""", cnt=1)
+rep69("modifier = Modifier.fillMaxWidth()) { // [64v49] 底栏阴影分层",
+ "modifier = Modifier.fillMaxWidth().navigationBarsPadding()) { // [64v49][64v69] 底栏实底避导航条", cnt=2)
+rep69('Text("滚动模式不适用翻页动效"',
+ 'Text("滚动模式不适用翻页动效，捕获失败自动降级覆盖" // [64v69]', cnt=2)
+
+# 状态行/页码实底不与正文重叠
+rep69("""                            modifier = Modifier.align(Alignment.BottomEnd)
+                                .padding(end = ReadingPageSpacing64,
+                                    bottom = ReadingCompactSpacing64))""",
+ """                            modifier = Modifier.align(Alignment.BottomEnd)
+                                .background(readerBg) // [64v69] 状态行实底
+                                .padding(end = ReadingPageSpacing64,
+                                    bottom = ReadingCompactSpacing64,
+                                    start = ReadingCompactSpacing64))""")
+rep69("""                        modifier = Modifier.align(Alignment.BottomCenter)
+                            .padding(bottom = ReadingCompactSpacing64))
+                    if (setOn) Box(""",
+ """                        modifier = Modifier.align(Alignment.BottomCenter)
+                            .background(readerBg) // [64v69] 状态行实底不重叠
+                            .padding(bottom = ReadingCompactSpacing64,
+                                start = ReadingCompactSpacing64,
+                                end = ReadingCompactSpacing64))
+                    if (setOn) Box(""")
+rep69("""                            modifier = Modifier.align(Alignment.BottomCenter)
+                                .padding(bottom = ReadingCompactSpacing64))
+                    }
+                    if (readerBlocked64 != null)""",
+ """                            modifier = Modifier.align(Alignment.BottomCenter)
+                                .background(readerBg) // [64v69] 页码实底
+                                .padding(bottom = ReadingCompactSpacing64,
+                                    start = ReadingCompactSpacing64,
+                                    end = ReadingCompactSpacing64))
+                    }
+                    if (readerBlocked64 != null)""")
+# ---- 断言与页眉包行 ----
+if "900f" in s: die69("900写死位移残留")
+if "fadeIn()" in s or "fadeOut()" in s: die69("工具栏淡入淡出残留")
+if s.count("animateSlide69") < 2 or s.count("animateCover69") < 2 \
+        or s.count("animateCurl69") < 2: die69("三档独立路径缺失")
+rep69("· v68", "· v69")
+rep69("[64v67][64v68]\n", "[64v67][64v68][64v69]\n")
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v69] OK")
+PY64V69
