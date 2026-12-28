@@ -16766,3 +16766,118 @@ rep75("[64v73][64v74]\n","[64v73][64v74][64v75]\n")
 act.write_text(s,encoding="utf-8",newline="\n")
 print("[64v75] OK")
 PY64V75
+# === 64 v76 仿真按pagecurl源码转换:折线多边形裁剪+背面镜像+阴影模糊 [64v76] ===
+# 源码:oleksandrbalan/pagecurl(Apache-2.0) CurlDraw/Polygon/MathUtils,出处注释入产物
+# 旧网格drawBitmapMesh圆柱弯曲背面透字假;新算法正面裁剪/背面镜像绕折线/多边形偏移阴影
+python3 << 'PY64V76'
+import pathlib, sys, re
+def die76(m): print("[64v76] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die76("缺失ReadingHomeActivity")
+s=act.read_text(encoding="utf-8")
+if "[64v76]" in s:
+    print("[64v76] 已应用，跳过"); sys.exit(0)
+if "[64v75]" not in s: die76("前置64v75未应用")
+def rep76(old,new,cnt=1):
+    global s
+    if s.count(old)!=cnt: die76("锚点计数不符 "+old[:70]+" 实际"+str(s.count(old)))
+    s=s.replace(old,new)
+
+new_curl76 = '''            // [64v76] 仿真卷页:折线多边形裁剪+背面镜像+阴影模糊
+            // 算法转换自 oleksandrbalan/pagecurl (Apache-2.0) CurlDraw/Polygon/MathUtils
+            val p76 = prog69.coerceIn(0f, 1f)
+            if (dir69 < 0) { nc69.save(); nc69.scale(-1f, 1f, w69 / 2f, 0f) }
+            // 折线:顶端滞后微斜,自右向左推进(pagecurl Edge posA/posB)
+            val slant76 = w69 * 0.05f * kotlin.math.sin(
+                kotlin.math.PI.toFloat() * p76)
+            val topX76 = (w69 * (1f - p76) + slant76).coerceIn(0f, w69)
+            val botX76 = (w69 * (1f - p76) - slant76).coerceIn(0f, w69)
+            // 正面:折线左侧多边形裁剪(pagecurl prepareClippedContent)
+            val front76 = android.graphics.Path()
+            front76.moveTo(0f, 0f); front76.lineTo(topX76, 0f)
+            front76.lineTo(botX76, h69); front76.lineTo(0f, h69)
+            front76.close()
+            nc69.save(); nc69.clipPath(front76)
+            nc69.drawBitmap(ab69, null,
+                android.graphics.RectF(0f, 0f, w69, h69), paint69)
+            nc69.restore()
+            // 背面多边形:折线右侧部分(pagecurl prepareCurl polygon)
+            val back76 = android.graphics.Path()
+            back76.moveTo(topX76, 0f); back76.lineTo(w69, 0f)
+            back76.lineTo(w69, h69); back76.lineTo(botX76, h69)
+            back76.close()
+            // 折线角度(pagecurl: PI - atan2(lineVector)*2)
+            val lvx76 = topX76 - botX76; val lvy76 = -h69
+            val ang76 = (kotlin.math.PI -
+                kotlin.math.atan2(lvy76.toDouble(), lvx76.toDouble()) * 2)
+                .toFloat()
+            nc69.save()
+            nc69.translate(botX76, h69)
+            nc69.rotate(Math.toDegrees(ang76.toDouble()).toFloat())
+            nc69.scale(-1f, 1f)
+            nc69.translate(-botX76, -h69)
+            // 阴影:多边形法线偏移+shadowLayer模糊(pagecurl prepareShadow)
+            val rad76 = w69 * 0.035f
+            val pts76 = arrayOf(
+                floatArrayOf(topX76, 0f), floatArrayOf(w69, 0f),
+                floatArrayOf(w69, h69), floatArrayOf(botX76, h69))
+            val shPath76 = android.graphics.Path()
+            for (i76 in pts76.indices) {
+                val prev76 = pts76[(i76 + 3) % 4]
+                val next76 = pts76[(i76 + 1) % 4]
+                val cur76 = pts76[i76]
+                fun nrm76(ax76: Float, ay76: Float,
+                    bx76: Float, by76: Float): FloatArray {
+                    val ex76 = bx76 - ax76; val ey76 = by76 - ay76
+                    val len76 = kotlin.math.hypot(ex76, ey76)
+                        .coerceAtLeast(0.001f)
+                    return floatArrayOf(ey76 / len76, -ex76 / len76)
+                }
+                val n1 = nrm76(prev76[0], prev76[1], cur76[0], cur76[1])
+                val n2 = nrm76(cur76[0], cur76[1], next76[0], next76[1])
+                var nx76 = n1[0] + n2[0]; var ny76 = n1[1] + n2[1]
+                val nl76 = kotlin.math.hypot(nx76, ny76)
+                    .coerceAtLeast(0.001f)
+                nx76 /= nl76; ny76 /= nl76
+                val ox76 = cur76[0] + nx76 * rad76
+                val oy76 = cur76[1] + ny76 * rad76
+                if (i76 == 0) shPath76.moveTo(ox76, oy76)
+                else shPath76.lineTo(ox76, oy76)
+            }
+            shPath76.close()
+            val shPaint76 = android.graphics.Paint()
+            shPaint76.color = 0x00000000
+            shPaint76.setShadowLayer(rad76, -w69 * 0.012f, 0f,
+                android.graphics.Color.argb(51, 0, 0, 0))
+            nc69.drawPath(shPath76, shPaint76)
+            // 背面:镜像内容+纸背色罩(backPageContentAlpha=0.1)
+            nc69.clipPath(back76)
+            nc69.drawBitmap(ab69, null,
+                android.graphics.RectF(0f, 0f, w69, h69), paint69)
+            val backCol76 = try { ab69.getPixel(2, 2) }
+                catch (e76: Exception) { 0xFFFFFFFF.toInt() }
+            val ov76 = android.graphics.Paint()
+            ov76.color = android.graphics.Color.argb(230,
+                android.graphics.Color.red(backCol76),
+                android.graphics.Color.green(backCol76),
+                android.graphics.Color.blue(backCol76))
+            nc69.drawRect(0f, 0f, w69, h69, ov76)
+            nc69.restore()
+            if (dir69 < 0) nc69.restore()'''
+
+pat76 = re.compile(
+    r"            // 仿真卷曲:折线自方向侧推进.*?hl69\)\n",
+    re.DOTALL)
+m76 = pat76.findall(s)
+if len(m76) != 1: die76("卷曲网格段计数不符 "+str(len(m76)))
+s = pat76.sub(lambda _: new_curl76 + "\n", s, count=1)
+# 残留断言:网格弯曲清零
+rep76("// [64v69] 真卷页:位图网格弯曲(drawBitmapMesh),折线推进/圆柱卷曲/背面变暗/折痕高光/投影",
+      "// [64v69][64v76] 真卷页:pagecurl折线裁剪背面镜像阴影模糊")
+for bad76 in ("nc69.drawBitmapMesh", "verts69", "cols69"):
+    if bad76 in s: die76("残留 "+bad76)
+rep76("· v75", "· v76")
+rep76("[64v74][64v75]\n", "[64v74][64v75][64v76]\n")
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v76] OK")
+PY64V76
