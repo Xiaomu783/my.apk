@@ -20171,3 +20171,222 @@ rep86("[64v82][64v83][64v84][64v85]\n",
 act.write_text(s, encoding="utf-8", newline="\n")
 print("[64v86] OK")
 PY64V86
+
+# === 64 v87 书架行换ShelfRowSection:封面区+木板区上下分开共用6列权重,每行5本+添加/装饰位 [64v87] ===
+python3 << 'PY64V87'
+import pathlib, sys
+def die87(m): print("[64v87] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die87("缺失ReadingHomeActivity")
+s=act.read_text(encoding="utf-8")
+if "[64v87]" in s:
+    print("[64v87] 已应用，跳过"); sys.exit(0)
+if "[64v86]" not in s: die87("前置64v86未应用")
+def rep87(old, new):
+    global s
+    if s.count(old) != 1: die87("锚点不唯一 "+old[:60]+" 实际"+str(s.count(old)))
+    s = s.replace(old, new, 1)
+# 1) 分区函数整段换ShelfRowSection(用户代码,装饰位重复半行已去重勿抄):
+# 封面区88/封面84与木板区42上下分开,共用6列weight,每行5本+添加/装饰位,
+# 书名/进度/状态在木板正面,木板用v86 WoodShelfLedge+真木纹半透明叠加
+a87 = s.find('// [64v83] 分区横滑层板照代码:')
+b87 = s.find('// [64v71] 书架感观转换', a87)
+if a87 < 0 or b87 < 0: die87("分区函数锚点缺失")
+comp87 = r'''// [64v83] 分区层板 // [64v87] 换ShelfRowSection:封面区+木板区上下分开共用6列权重,每行5本+添加/装饰位
+@Composable
+private fun ReadingShelfSection83(title83: String, books83: List<Shelf64>,
+    prefs83: SharedPreferences, manage83: Boolean, picked83: Set<String>,
+    showAdd83: Boolean, ink83: Color, sub83: Color, chip83: Color,
+    onAdd83: () -> Unit, onOpen83: (Shelf64) -> Unit,
+    onToggle83: (Shelf64) -> Unit, onRemove83: (Shelf64) -> Unit) {
+    if (books83.isEmpty() && !showAdd83) return
+    val rows87 = if (books83.isEmpty()) listOf<List<Shelf64>>(emptyList())
+        else books83.chunked(5) // [64v87] 每行5本,第6列添加/装饰位
+    Column(modifier = Modifier.padding(top = ReadingBaseSpacing64 * 5 / 2,
+        bottom = ReadingBaseSpacing64)) {
+        Row(verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = ReadingBaseSpacing64 * 9 / 2,
+                    vertical = ReadingBaseSpacing64 * 3 / 2)) {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(title83, color = ink83, fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Serif) // [64v84] 衬线标题
+                Spacer(modifier = Modifier.width(ReadingCompactSpacing64))
+                Text(books83.size.toString() + " 本", color = sub83,
+                    fontSize = 12.sp)
+            }
+            Text("全部 ›", color = sub83, fontSize = 12.sp)
+        }
+        rows87.forEachIndexed { rowIdx87, rowBooks87 ->
+            val lastRow87 = rowIdx87 == rows87.lastIndex
+            // [64v87] 上半:封面立着,6列weight与木板区共用
+            Row(verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement
+                    .spacedBy(ReadingBaseSpacing64 * 7 / 4),
+                modifier = Modifier.fillMaxWidth()
+                    .padding(horizontal = ReadingBaseSpacing64 * 7 / 2)) {
+                for (slot87 in 0 until 6) {
+                    val entry87 = rowBooks87.getOrNull(slot87)
+                    Box(contentAlignment = Alignment.BottomCenter,
+                        modifier = Modifier.weight(1f)
+                            .height(ReadingBaseSpacing64 * 22)) {
+                        when {
+                            entry87 != null -> {
+                                var menu87 by remember(entry87.url) {
+                                    mutableStateOf(false) }
+                                Box(modifier = Modifier.fillMaxWidth()
+                                    .height(ReadingBaseSpacing64 * 21)
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (manage83) onToggle83(entry87)
+                                            else onOpen83(entry87)
+                                        },
+                                        onLongClickLabel = "更多操作",
+                                        onLongClick = {
+                                            if (!manage83) menu87 = true
+                                        })) {
+                                    ReadingShelfCover83(entry87,
+                                        modifier = Modifier.fillMaxSize(),
+                                        manage83 = manage83,
+                                        picked83 = entry87.url in picked83)
+                                    DropdownMenu(expanded = menu87,
+                                        onDismissRequest = { menu87 = false }) {
+                                        DropdownMenuItem(
+                                            text = { Text("查看详情") },
+                                            onClick = { menu87 = false
+                                                onOpen83(entry87) })
+                                        DropdownMenuItem(
+                                            text = { Text("移出书架") },
+                                            onClick = { menu87 = false
+                                                onRemove83(entry87) })
+                                    }
+                                }
+                            }
+                            showAdd83 && lastRow87 &&
+                                slot87 == rowBooks87.size -> {
+                                Box(contentAlignment = Alignment.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .height(ReadingBaseSpacing64 * 21)
+                                        .clip(RoundedCornerShape(
+                                            ReadingBaseSpacing64 * 3 / 2))
+                                        .background(chip83.copy(alpha = 0.75f))
+                                        .border(ReadingBaseSpacing64 / 4,
+                                            sub83.copy(alpha = 0.5f),
+                                            RoundedCornerShape(
+                                                ReadingBaseSpacing64 * 3 / 2))
+                                        .semantics(mergeDescendants = true) {
+                                            contentDescription =
+                                                "添加书籍，去发现" }
+                                        .clickable { onAdd83() }) {
+                                    Column(horizontalAlignment =
+                                        Alignment.CenterHorizontally) {
+                                        ReadingShelfIcon84(0, sub83)
+                                        Text("添加书籍", color = sub83,
+                                            fontSize = 9.sp)
+                                    }
+                                }
+                            }
+                            else -> Spacer(modifier = Modifier
+                                .fillMaxWidth()) // [64v87] 装饰位无素材留空不做假
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(ReadingBaseSpacing64 / 2))
+            // [64v87] 下半:木板正面承载书名/进度/状态,同6列weight对齐封面
+            ReadingWoodShelfLedge86(modifier = Modifier
+                .padding(horizontal = ReadingBaseSpacing64 * 5 / 2)
+                .height(ReadingBaseSpacing64 * 21 / 2)) {
+                val wood87 = remember { runCatching {
+                    val bytes87 = android.util.Base64.decode(
+                        ReadingShelfWoodB64_85, android.util.Base64.DEFAULT)
+                    android.graphics.BitmapFactory.decodeByteArray(
+                        bytes87, 0, bytes87.size)?.asImageBitmap()
+                }.getOrNull() } // [64v87] 真木纹半透明叠加,失败回落组件绘制
+                if (wood87 != null) Image(bitmap = wood87,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alpha = 0.32f,
+                    modifier = Modifier.fillMaxSize())
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement
+                        .spacedBy(ReadingBaseSpacing64 * 7 / 4),
+                    modifier = Modifier.fillMaxSize()
+                        .padding(horizontal = ReadingBaseSpacing64 * 2)) {
+                    for (slot87 in 0 until 6) {
+                        val entry87 = rowBooks87.getOrNull(slot87)
+                        Column(verticalArrangement = Arrangement.Center,
+                            modifier = Modifier.weight(1f)) {
+                            if (entry87 != null) {
+                                val idx87 = prefInt42(prefs83,
+                                    "chapter:" + entry87.url, -1)
+                                val pct87 = if (entry87.total > 0 &&
+                                    idx87 >= 0) ((idx87 + 1) * 100 /
+                                    entry87.total).coerceAtMost(100) else 0
+                                Text(entry87.title,
+                                    color = Color(0xFFFFF8EE),
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                                Spacer(modifier = Modifier
+                                    .height(ReadingBaseSpacing64 * 3 / 4))
+                                Box(modifier = Modifier.fillMaxWidth()
+                                    .height(ReadingBaseSpacing64 * 3 / 4)
+                                    .clip(RoundedCornerShape(
+                                        ReadingBaseSpacing64 / 2))
+                                    .background(Color(0xFF4B2B14)
+                                        .copy(alpha = 0.45f))) {
+                                    Box(modifier = Modifier
+                                        .fillMaxWidth(pct87 / 100f)
+                                        .fillMaxHeight()
+                                        .background(
+                                            if (idx87 < 0 &&
+                                                !isFinished64(entry87.status))
+                                                Color(0xFFE5D8C7)
+                                            else Color(0xFFD9783B)))
+                                }
+                                Spacer(modifier = Modifier
+                                    .height(ReadingBaseSpacing64 * 3 / 4))
+                                Text(when {
+                                        isFinished64(entry87.status) &&
+                                            pct87 >= 100 -> "已读完 · 完结"
+                                        entry87.newChapters > 0 ->
+                                            pct87.toString() + "% · 更新" +
+                                                entry87.newChapters + "章"
+                                        idx87 >= 0 -> pct87.toString() +
+                                            "% · 已读" + (idx87 + 1) + "章"
+                                        else -> "未开始阅读"
+                                    }, color = Color(0xFFEAD8C3),
+                                    fontSize = 7.5.sp, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(ReadingBaseSpacing64 * 2))
+        }
+    }
+}
+
+'''
+s = s[:a87] + comp87 + s[b87:]
+# 2) 断言与版本标记
+for need87, cnt87 in (("换ShelfRowSection", 1), ("chunked(5)", 1),
+        ("0 until 6", 2), ("装饰位无素材留空不做假", 1),
+        ("0xFFFFF8EE", 1), ("0xFFEAD8C3", 1), ("0xFFD9783B", 1),
+        ("ReadingWoodShelfLedge86", 3), ("ReadingShelfSection83", 4),
+        ("ReadingShelfCover83", 3)):
+    if s.count(need87) != cnt87:
+        die87("断言不符 "+need87+" 实际"+str(s.count(need87)))
+if "horizontalScroll(rememberScrollState())" in s.split(
+        "换ShelfRowSection")[1].split("书架感观转换")[0]:
+    die87("横滑残留")
+rep87("· v86", "· v87")
+rep87("[64v86]\n", "[64v86][64v87]\n")
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v87] OK")
+PY64V87
