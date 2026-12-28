@@ -23991,3 +23991,160 @@ rep99("[64v98]\n", "[64v98][64v99]\n")
 act.write_text(s, encoding="utf-8", newline="\n")
 print("[64v99] OK")
 PY64V99
+
+# === 64 v100 代码拼立体层板:顶面5+正面46渐变木纹0.35+投影10,书封圆角5shadow4 [64v100] ===
+python3 << 'PY64V100'
+import pathlib, sys
+def die100(m): print("[64v100] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die100("缺失ReadingHomeActivity")
+s=act.read_text(encoding="utf-8")
+if "[64v100]" in s:
+    print("[64v100] 已应用，跳过"); sys.exit(0)
+if "[64v99]" not in s: die100("前置64v99未应用")
+def rep100(old,new,cnt=1):
+    global s
+    if s.count(old)!=cnt: die100("锚点不符 实际"+str(s.count(old))+" 期望"+str(cnt)+" : "+old[:70])
+    s=s.replace(old,new)
+# 1) 组件Column横padding8,顶面5渐变#E8BE90-#C88F5C顶部小圆角3
+rep100("""    Column(modifier = modifier.fillMaxWidth()) { // [64v99] 三段搁板顶面正面投影
+        Box(modifier = Modifier.fillMaxWidth() // [64v99] 顶面受光条6
+            .height(ReadingBaseSpacing64 * 3 / 2)
+            .background(Brush.verticalGradient(listOf(
+                Color(0xFFF0C79A), Color(0xFFC99161)))))""",
+"""    Column(modifier = modifier.fillMaxWidth() // [64v100] 代码拼层板横padding8
+        .padding(horizontal = ReadingBaseSpacing64 * 2)) {
+        Box(modifier = Modifier.fillMaxWidth() // [64v99] 顶面受光条6 // [64v100] 顶面5受光
+            .height(ReadingBaseSpacing64 * 5 / 4)
+            .clip(RoundedCornerShape(
+                topStart = ReadingBaseSpacing64 * 3 / 4,
+                topEnd = ReadingBaseSpacing64 * 3 / 4))
+            .background(Brush.verticalGradient(listOf(
+                Color(0xFFE8BE90), Color(0xFFC88F5C)))))""")
+# 2) 正面46:去shadow/clip,渐变由Canvas三色承担
+rep100("""        Box(modifier = Modifier.fillMaxWidth() // [64v93] 木层板贯穿圆角3轻阴影 // [64v95] 通栏shadow4 // [64v98] 搁板内缩shadow6圆角4 // [64v99] 正面48底部小圆角
+            .height(ReadingBaseSpacing64 * 12)
+            .shadow(ReadingBaseSpacing64 * 3 / 2,
+                RoundedCornerShape(bottomStart = ReadingBaseSpacing64,
+                    bottomEnd = ReadingBaseSpacing64), clip = false,
+                ambientColor = Color(0x22000000),
+                spotColor = Color(0x33000000))
+            .clip(RoundedCornerShape(
+                bottomStart = ReadingBaseSpacing64,
+                bottomEnd = ReadingBaseSpacing64))) {""",
+"""        Box(modifier = Modifier.fillMaxWidth() // [64v93] 木层板贯穿圆角3轻阴影 // [64v95] 通栏shadow4 // [64v98] 搁板内缩shadow6圆角4 // [64v99] 正面48底部小圆角 // [64v100] 正面46立面渐变
+            .height(ReadingBaseSpacing64 * 23 / 2)) {""")
+# Canvas主渐变换用户三色
+rep100("""            drawRect(Brush.verticalGradient(listOf(
+                Color(0xFFD29E6B), Color(0xFFAA7448),
+                Color(0xFF7A4C2A)))) // [64v86] 木头主渐变 // [64v95] 提亮不偏红黑""",
+"""            drawRect(Brush.verticalGradient(listOf(
+                Color(0xFFB07649), Color(0xFF8A5630),
+                Color(0xFF6B3E20)))) // [64v86] 木头主渐变 // [64v95] 提亮不偏红黑 // [64v100] 正面三色渐变""")
+# Canvas交界压暗2色332A1408,底部暗边3色55422210
+rep100("""            drawRect(Color(0x223A1F0D),
+                androidx.compose.ui.geometry.Offset(0f, 0f),
+                androidx.compose.ui.geometry.Size(w86,
+                    (ReadingBaseSpacing64 * 3 / 4).toPx())) // [64v86] 顶部高光 // [64v93] 2dp高光 // [64v95] 1.5dp暖高光 // [64v98] 顶部2暖高光 // [64v99] 正面顶部压暗3转折""",
+"""            drawRect(Color(0x332A1408),
+                androidx.compose.ui.geometry.Offset(0f, 0f),
+                androidx.compose.ui.geometry.Size(w86,
+                    (ReadingBaseSpacing64 / 2).toPx())) // [64v86] 顶部高光 // [64v93] 2dp高光 // [64v95] 1.5dp暖高光 // [64v98] 顶部2暖高光 // [64v99] 正面顶部压暗3转折 // [64v100] 交界压暗2""")
+rep100("""            drawRect(Color(0x66422210),
+                androidx.compose.ui.geometry.Offset(0f,
+                    h86 - (ReadingBaseSpacing64 * 3 / 4).toPx()),
+                androidx.compose.ui.geometry.Size(w86,
+                    (ReadingBaseSpacing64 * 3 / 4).toPx())) // [64v86] 底部厚度阴影 // [64v93] 3dp暗边 // [64v95] 1.5dp轻压暗不吃文字 // [64v98] 底部3深木厚度边 // [64v99] 底部倒角3暖暗""",
+"""            drawRect(Color(0x55422210),
+                androidx.compose.ui.geometry.Offset(0f,
+                    h86 - (ReadingBaseSpacing64 * 3 / 4).toPx()),
+                androidx.compose.ui.geometry.Size(w86,
+                    (ReadingBaseSpacing64 * 3 / 4).toPx())) // [64v86] 底部厚度阴影 // [64v93] 3dp暗边 // [64v95] 1.5dp轻压暗不吃文字 // [64v98] 底部3深木厚度边 // [64v99] 底部倒角3暖暗 // [64v100] 底部暗边3不压文字""")
+# 3) 投影10底部圆角4渐变554A2A14
+rep100("""        Box(modifier = Modifier.fillMaxWidth() // [64v99] 外部暖投影12落背景
+            .height(ReadingBaseSpacing64 * 3)
+            .background(Brush.verticalGradient(listOf(
+                Color(0x554A2E18), Color(0x284A2E18),
+                Color.Transparent))))""",
+"""        Box(modifier = Modifier.fillMaxWidth() // [64v99] 外部暖投影12落背景 // [64v100] 墙面投影10
+            .height(ReadingBaseSpacing64 * 5 / 2)
+            .clip(RoundedCornerShape(
+                bottomStart = ReadingBaseSpacing64,
+                bottomEnd = ReadingBaseSpacing64))
+            .background(Brush.verticalGradient(listOf(
+                Color(0x554A2A14), Color(0x224A2A14),
+                Color.Transparent))))""")
+# 4) 书架调用:横padding移入组件8,总高61(5+46+10),木纹alpha0.35,交界2/底部3同口径
+rep100("""            ReadingWoodShelfLedge86(modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = ReadingBaseSpacing64 * 3 / 2)
+                .height(ReadingBaseSpacing64 * 33 / 2)) { // [64v89] 木板高50正面承载书名进度状态 // [64v93] 贯穿padding2高52 // [64v94] 木板56 // [64v95] 通栏padding0高68文字不裁 // [64v96] 木板64不贴底 // [64v98] 内缩10总高68搁板 // [64v99] padding6三段总高66""",
+"""            ReadingWoodShelfLedge86(modifier = Modifier.fillMaxWidth()
+                .height(ReadingBaseSpacing64 * 61 / 4)) { // [64v89] 木板高50正面承载书名进度状态 // [64v93] 贯穿padding2高52 // [64v94] 木板56 // [64v95] 通栏padding0高68文字不裁 // [64v96] 木板64不贴底 // [64v98] 内缩10总高68搁板 // [64v99] padding6三段总高66 // [64v100] 总高61代码拼""")
+rep100("                    alpha = 0.92f, // [64v88] 生成木纹为主 // [64v95] 略提亮 // [64v99] 新木纹为主",
+       "                    alpha = 0.35f, // [64v88] 生成木纹为主 // [64v95] 略提亮 // [64v99] 新木纹为主 // [64v100] 木纹只叠35")
+rep100("""                Box(modifier = Modifier.align(Alignment.TopCenter) // [64v95] 贴图上层高光压暗 // [64v98] 顶部2暖高光 // [64v99] 正面顶部压暗3转折
+                    .fillMaxWidth()
+                    .height(ReadingBaseSpacing64 * 3 / 4)
+                    .background(Color(0x223A1F0D)))
+                Box(modifier = Modifier.align(Alignment.BottomCenter) // [64v98] 底部3深木厚度边不盖文字 // [64v99] 底部倒角3暖暗
+                    .fillMaxWidth()
+                    .height(ReadingBaseSpacing64 * 3 / 4)
+                    .background(Color(0x66422210)))""",
+"""                Box(modifier = Modifier.align(Alignment.TopCenter) // [64v95] 贴图上层高光压暗 // [64v98] 顶部2暖高光 // [64v99] 正面顶部压暗3转折 // [64v100] 交界压暗2
+                    .fillMaxWidth()
+                    .height(ReadingBaseSpacing64 / 2)
+                    .background(Color(0x332A1408)))
+                Box(modifier = Modifier.align(Alignment.BottomCenter) // [64v98] 底部3深木厚度边不盖文字 // [64v99] 底部倒角3暖暗 // [64v100] 底部暗边3不压文字
+                    .fillMaxWidth()
+                    .height(ReadingBaseSpacing64 * 3 / 4)
+                    .background(Color(0x55422210)))""")
+# 文字Row padding6/6已是现值,加标记锁定
+rep100("""                        .padding(horizontal = ReadingBaseSpacing64 * 3 / 2,
+                            vertical = ReadingBaseSpacing64 * 3 / 2)) { // [64v99] Row纵6正面48留余量""",
+"""                        .padding(horizontal = ReadingBaseSpacing64 * 3 / 2,
+                            vertical = ReadingBaseSpacing64 * 3 / 2)) { // [64v99] Row纵6正面48留余量 // [64v100] 文字padding6/6""")
+# 5) 旧Plank84同步总高61与木纹0.35
+rep100("""        ReadingWoodShelfLedge86( // [64v99] 三段总高66
+            modifier = Modifier.height(ReadingBaseSpacing64 * 33 / 2)) {""",
+"""        ReadingWoodShelfLedge86( // [64v99] 三段总高66 // [64v100] 总高61代码拼
+            modifier = Modifier.height(ReadingBaseSpacing64 * 61 / 4)) {""")
+rep100("                alpha = 0.88f, // [64v88] 生成木纹为主",
+       "                alpha = 0.35f, // [64v88] 生成木纹为主 // [64v100] 木纹只叠35")
+# 6) 书封圆角5 shadow4,暖罩1A,接触阴影10
+rep100("""    Box(modifier = modifier // [64v98] 书封站立阴影shadow5圆角4
+        .shadow(ReadingBaseSpacing64 * 5 / 4,
+            RoundedCornerShape(ReadingBaseSpacing64), clip = false,
+            ambientColor = Color(0x33000000),
+            spotColor = Color(0x44000000))
+        .clip(RoundedCornerShape(ReadingBaseSpacing64))""",
+"""    Box(modifier = modifier // [64v98] 书封站立阴影shadow5圆角4 // [64v100] 书封圆角5shadow4
+        .shadow(ReadingBaseSpacing64,
+            RoundedCornerShape(ReadingBaseSpacing64 * 5 / 4), clip = false,
+            ambientColor = Color(0x33000000),
+            spotColor = Color(0x44000000))
+        .clip(RoundedCornerShape(ReadingBaseSpacing64 * 5 / 4))""")
+rep100("""        Box(modifier = Modifier.matchParentSize() // [64v98] 封面暖罩统一约10% // [64v99] 暖罩14统一
+            .background(Color(0x14D9A25F)))
+        Box(modifier = Modifier.align(Alignment.BottomCenter) // [64v98] 封面底部接触阴影10 // [64v99] 接触阴影12
+            .fillMaxWidth()
+            .height(ReadingBaseSpacing64 * 3)""",
+"""        Box(modifier = Modifier.matchParentSize() // [64v98] 封面暖罩统一约10% // [64v99] 暖罩14统一 // [64v100] 暖罩1A降饱和
+            .background(Color(0x1AD9A25F)))
+        Box(modifier = Modifier.align(Alignment.BottomCenter) // [64v98] 封面底部接触阴影10 // [64v99] 接触阴影12 // [64v100] 书底接触阴影10
+            .fillMaxWidth()
+            .height(ReadingBaseSpacing64 * 5 / 2)""")
+for need100, cnt100 in (("[64v100]", 17), ("代码拼层板横padding8", 1),
+        ("顶面5受光", 1), ("正面46立面渐变", 1),
+        ("正面三色渐变", 1), ("交界压暗2", 2),
+        ("底部暗边3不压文字", 2), ("墙面投影10", 1),
+        ("总高61代码拼", 2), ("木纹只叠35", 2),
+        ("文字padding6/6", 1), ("书封圆角5shadow4", 1),
+        ("暖罩1A降饱和", 1), ("书底接触阴影10", 1),
+        ("固定三排始终渲染", 1), ("收藏 · 已读完", 1)):
+    if s.count(need100) != cnt100:
+        die100("断言不符 "+need100+" 实际"+str(s.count(need100)))
+rep100("· v99", "· v100")
+rep100("[64v99]\n", "[64v99][64v100]\n")
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v100] OK")
+PY64V100
