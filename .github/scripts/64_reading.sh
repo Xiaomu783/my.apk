@@ -14025,3 +14025,73 @@ s=s2
 p62.write_text(s,encoding="utf-8",newline="\n")
 print("[64v62] OK")
 PY64V62
+
+# ---- 64v63 分段黑底容器缩矮:容器56->40贴合按钮32+上下4,发现顶栏64->48,书架历史分段行48->40 ----
+python3 << 'PY64V63'
+import pathlib, sys, re
+def die63(m): print("[64v63] FAIL:", m, file=sys.stderr); sys.exit(1)
+p63=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p63.exists(): die63("缺失ReadingHomeActivity")
+s=p63.read_text(encoding="utf-8")
+if "[64v63]" in s:
+    print("[64v63] 已应用，跳过"); sys.exit(0)
+def rep63(old,new,cnt=1):
+    global s
+    if s.count(old)!=cnt: die63("锚点次数%d!=%d: %s"%(s.count(old),cnt,old[:70]))
+    s=s.replace(old,new)
+# token:容器40=按钮32+上下各4
+rep63("private val ReadingCatChipHeight64 = ReadingBaseSpacing64 * 8 // [64v53] 分类小胶囊高32",
+"private val ReadingCatChipHeight64 = ReadingBaseSpacing64 * 8 // [64v53] 分类小胶囊高32\nprivate val ReadingSegBox63 = ReadingBaseSpacing64 * 10 // [64v63] 分段容器高40=按钮32+上下4")
+rep63("import androidx.compose.foundation.layout.offset // [64v59] 修构建红offset未import",
+"import androidx.compose.foundation.layout.offset // [64v59] 修构建红offset未import\nimport androidx.compose.foundation.layout.statusBarsPadding // [64v63] 发现顶栏收矮")
+# 发现顶栏:TopAppBar(64)换自有48高行,分段容器居左
+rep63('''            if (!inReader64 && !(screen == "home" && tab != 1)) TopAppBar(title = { // [64v52] 去大标题,书架历史自有标题
+                if (screen == "home") {''',
+'''            if (!inReader64 && screen == "home" && tab == 1) Box( // [64v63] 发现顶栏收矮48,不再TopAppBar64
+                modifier = Modifier.fillMaxWidth().statusBarsPadding()
+                    .height(ReadingTouchMin64)
+                    .padding(horizontal = ReadingPageSpacing64),
+                contentAlignment = Alignment.CenterStart) {
+                if (screen == "home") {''')
+# 容器贴合:Row只横padding,按钮热区48->40,容器=40
+rep63("                    Row(modifier = Modifier.padding(ReadingBaseSpacing64)) {",
+"                    Row(modifier = Modifier.padding(horizontal = ReadingBaseSpacing64)) { // [64v63] 容器只横padding")
+rep63('''                        listOf("小说" to false, "漫画" to true).forEach { (label, isComic) -> // [64v36][64v37][64v52] 撤听书入口,分段在顶栏
+                            Box(modifier = Modifier.height(ReadingTouchMin64) // [64v57] 热区48''',
+'''                        listOf("小说" to false, "漫画" to true).forEach { (label, isComic) -> // [64v36][64v37][64v52] 撤听书入口,分段在顶栏
+                            Box(modifier = Modifier.height(ReadingSegBox63) // [64v63] 热区40容器40''')
+# 关闭Box,详情/听书仍TopAppBar
+rep63('''                } else Text(when (screen) {
+                    "detail" -> detail?.title ?: "详情"
+                    else -> audioDetail64?.title ?: "听书" // [64v36]
+                }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }, navigationIcon = {
+                if (screen != "home") IconButton(onClick = { returnHome64() }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                }
+            })''',
+'''                }
+            } else if (!inReader64 && !(screen == "home" && tab != 1)) TopAppBar(title = { // [64v63] 详情听书顶栏不变
+                Text(when (screen) {
+                    "detail" -> detail?.title ?: "详情"
+                    else -> audioDetail64?.title ?: "听书" // [64v36]
+                }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }, navigationIcon = {
+                IconButton(onClick = { returnHome64() }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                }
+            })''')
+# 书架/历史分段行48->40,视觉32不变
+rep63("                                modifier = Modifier.height(ReadingTouchMin64) // [64v57] 热区48视觉32",
+"                                modifier = Modifier.height(ReadingSegBox63) // [64v63] 行40视觉32",cnt=2)
+rep63("                                        vertical = ReadingBaseSpacing64 * 7 / 2))",
+"                                        vertical = ReadingBaseSpacing64 * 5 / 2)) // [64v63] 上下10凑40",cnt=2)
+s2=re.sub(r"· v62", "· v63", s, count=1)
+if s2==s: die63("页眉锚点未命中")
+s=s2
+s2=re.sub(r"(\[64v62\])(?!\s*\[64v)", r"\1[64v63]", s, count=1)
+if s2==s: die63("包行标记锚点未命中")
+s=s2
+p63.write_text(s,encoding="utf-8",newline="\n")
+print("[64v63] OK")
+PY64V63
