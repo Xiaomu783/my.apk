@@ -328,7 +328,7 @@ jobs:
           cat metadata.txt
       - name: 上传 release 试发 artifact
         if: success() && inputs.build_type == 'release'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: trial-release-${{ github.run_number }}
           path: |
@@ -339,7 +339,7 @@ jobs:
           retention-days: 90
       - name: 上传 debug 实验 artifact
         if: success() && (inputs.build_type || 'debug') != 'release'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: debug-${{ github.run_number }}
           path: avbox/app/build/outputs/apk/debug/*.apk
