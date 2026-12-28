@@ -22944,3 +22944,98 @@ rep93("[64v92]\n", "[64v92][64v93]\n")
 act.write_text(s, encoding="utf-8", newline="\n")
 print("[64v93] OK")
 PY64V93
+
+# === 64 v94 书架4槽:封面116/112木板56文字放大装饰分排对齐 [64v94] ===
+python3 << 'PY64V94'
+import pathlib, sys
+def die94(m): print("[64v94] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die94("缺失ReadingHomeActivity")
+s=act.read_text(encoding="utf-8")
+if "[64v94]" in s:
+    print("[64v94] 已应用，跳过"); sys.exit(0)
+if "[64v93]" not in s: die94("前置64v93未应用")
+def rep94(old,new,cnt=1):
+    global s
+    if s.count(old)!=cnt: die94("锚点不符 实际"+str(s.count(old))+" 期望"+str(cnt)+" : "+old[:70])
+    s=s.replace(old,new)
+# 分排:正在阅读/收藏每行3本留第4格添加/花瓶,想读每行4本不足剩余合并装饰
+rep94("        else books83.chunked(if (decor89 == 2) 4 else 5) // [64v87] 每行5本 // [64v89] 想读4本留2格装饰",
+      "        else books83.chunked(if (decor89 == 2) 4 else 3) // [64v87] 每行5本 // [64v89] 想读4本留2格装饰 // [64v94] 4槽:阅读收藏3本想读4本")
+# 封面/木板同间距8
+rep94(".spacedBy(ReadingBaseSpacing64 * 7 / 4),",
+      ".spacedBy(ReadingBaseSpacing64 * 2), // [64v94] 间距8", cnt=2)
+# 封面行左右padding12
+rep94("                    .padding(horizontal = ReadingBaseSpacing64 * 7 / 2)) {",
+      "                    .padding(horizontal = ReadingBaseSpacing64 * 3)) { // [64v94] 左右padding12")
+# 双行同4槽
+rep94("for (slot87 in 0 until 6) {",
+      "for (slot87 in 0 until 4) { // [64v94] 4槽对齐", cnt=2)
+# 想读装饰剩余槽合并权重,其后槽近零不拉伸
+rep94("""                        modifier = Modifier.weight(
+                            if (decor89 == 2 && lastRow87 && slot87 == 4) 2f
+                            else if (decor89 == 2 && lastRow87 &&
+                                slot87 == 5) 0.01f else 1f)
+                            .height(ReadingBaseSpacing64 * 22)) { // [64v89] 想读装饰占2格""",
+"""                        modifier = Modifier.weight(
+                            if (decor89 == 2 && lastRow87 &&
+                                slot87 == rowBooks87.size &&
+                                rowBooks87.size < 4)
+                                (4 - rowBooks87.size).toFloat()
+                            else if (decor89 == 2 && lastRow87 &&
+                                slot87 > rowBooks87.size) 0.01f else 1f)
+                            .height(ReadingBaseSpacing64 * 29)) { // [64v89] 想读装饰占2格 // [64v94] 容器116剩余槽合并""")
+# 书封/添加112
+rep94(".height(ReadingBaseSpacing64 * 21)",
+      ".height(ReadingBaseSpacing64 * 28) // [64v94] 书封添加112", cnt=2)
+# 想读绿植:剩余槽首位,150x92靠右底对齐
+rep94("                            decor89 == 2 && lastRow87 && slot87 == 4 -> {",
+      "                            decor89 == 2 && lastRow87 &&\n                                slot87 == rowBooks87.size &&\n                                rowBooks87.size < 4 -> { // [64v94] 想读剩余槽绿植")
+rep94("""                                    modifier = Modifier
+                                        .width(ReadingBaseSpacing64 * 59 / 2)
+                                        .height(ReadingBaseSpacing64 * 39 / 2))
+                            } // [64v89] 想读右侧2格绿植横放旧书高84底贴木板 // [64v93] 118x78靠右透明图""",
+"""                                    modifier = Modifier
+                                        .width(ReadingBaseSpacing64 * 75 / 2)
+                                        .height(ReadingBaseSpacing64 * 23))
+                            } // [64v89] 想读右侧2格绿植横放旧书高84底贴木板 // [64v93] 118x78靠右透明图 // [64v94] 150x92靠右底对齐""")
+# 收藏花瓶第4格76x108
+rep94("                            decor89 == 1 && lastRow87 && slot87 == 5 -> {",
+      "                            decor89 == 1 && slot87 == 3 -> { // [64v94] 收藏第4格花瓶")
+rep94("""                                    modifier = Modifier
+                                        .width(ReadingBaseSpacing64 * 12)
+                                        .height(ReadingBaseSpacing64 * 22))
+                            } // [64v89] 收藏最右1格花瓶干花48宽高88底贴木板""",
+"""                                    modifier = Modifier
+                                        .width(ReadingBaseSpacing64 * 19)
+                                        .height(ReadingBaseSpacing64 * 27))
+                            } // [64v89] 收藏最右1格花瓶干花48宽高88底贴木板 // [64v94] 花瓶76x108底贴木板""")
+# 木板56
+rep94("                .height(ReadingBaseSpacing64 * 13)) { // [64v89] 木板高50正面承载书名进度状态 // [64v93] 贯穿padding2高52",
+      "                .height(ReadingBaseSpacing64 * 14)) { // [64v89] 木板高50正面承载书名进度状态 // [64v93] 贯穿padding2高52 // [64v94] 木板56")
+# 木板内横padding10(外2+内10=封面12逐列对齐),纵6居中
+rep94("""                    modifier = Modifier.fillMaxSize() // [64v93] 木板Row padding6/6居中
+                        .padding(horizontal = ReadingBaseSpacing64 * 3 / 2,
+                            vertical = ReadingBaseSpacing64 * 3 / 2)) {""",
+"""                    modifier = Modifier.fillMaxSize() // [64v93] 木板Row padding6/6居中 // [64v94] 内横10与封面逐列对齐纵6
+                        .padding(horizontal = ReadingBaseSpacing64 * 5 / 2,
+                            vertical = ReadingBaseSpacing64 * 3 / 2)) {""")
+# 木板文字放大
+rep94("                                    fontSize = 11.sp, // [64v93] 书名11",
+      "                                    fontSize = 12.sp, // [64v93] 书名11 // [64v94] 书名12")
+rep94("""                                Box(modifier = Modifier.fillMaxWidth()
+                                    .height(ReadingBaseSpacing64 * 7 / 8)""",
+"""                                Box(modifier = Modifier.fillMaxWidth()
+                                    .height(ReadingBaseSpacing64) // [64v94] 进度条4""")
+rep94("                                    fontSize = 8.5.sp, maxLines = 1, // [64v93] 状态8.5",
+      "                                    fontSize = 9.sp, maxLines = 1, // [64v93] 状态8.5 // [64v94] 状态9")
+for need94, cnt94 in (("[64v94]", 18), ("0 until 4", 2),
+        ("chunked(if (decor89 == 2) 4 else 3)", 1),
+        ("150x92靠右", 1), ("花瓶76x108", 1), ("木板56", 1)):
+    if s.count(need94) != cnt94:
+        die94("断言不符 "+need94+" 实际"+str(s.count(need94)))
+rep94("· v93", "· v94")
+rep94("[64v93]\n", "[64v93][64v94]\n")
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v94] OK")
+PY64V94
