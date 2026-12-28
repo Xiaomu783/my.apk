@@ -23660,3 +23660,147 @@ rep97("[64v96]\n", "[64v96][64v97]\n")
 act.write_text(s, encoding="utf-8", newline="\n")
 print("[64v97] OK")
 PY64V97
+
+# === 64 v98 书架真实感:搁板厚度外部投影封面暖罩接触阴影 [64v98] ===
+python3 << 'PY64V98'
+import pathlib, sys
+def die98(m): print("[64v98] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die98("缺失ReadingHomeActivity")
+s=act.read_text(encoding="utf-8")
+if "[64v98]" in s:
+    print("[64v98] 已应用，跳过"); sys.exit(0)
+if "[64v97]" not in s: die98("前置64v97未应用")
+def rep98(old,new,cnt=1):
+    global s
+    if s.count(old)!=cnt: die98("锚点不符 实际"+str(s.count(old))+" 期望"+str(cnt)+" : "+old[:70])
+    s=s.replace(old,new)
+# 1) 搁板组件:shadow6圆角3环境/点光源色,顶部2高光,底部3深木厚度边(不再内部黑边吃文字)
+rep98("""    Box(modifier = modifier.fillMaxWidth() // [64v93] 木层板贯穿圆角3轻阴影 // [64v95] 通栏shadow4
+        .shadow(ReadingBaseSpacing64,
+            RoundedCornerShape(ReadingBaseSpacing64 * 3 / 4), clip = false)
+        .clip(RoundedCornerShape(ReadingBaseSpacing64 * 3 / 4))) {""",
+"""    Box(modifier = modifier.fillMaxWidth() // [64v93] 木层板贯穿圆角3轻阴影 // [64v95] 通栏shadow4 // [64v98] 搁板内缩shadow6圆角4
+        .shadow(ReadingBaseSpacing64 * 3 / 2,
+            RoundedCornerShape(ReadingBaseSpacing64), clip = false,
+            ambientColor = Color(0x22000000),
+            spotColor = Color(0x33000000))
+        .clip(RoundedCornerShape(ReadingBaseSpacing64))) {""")
+rep98("""            drawRect(Color(0xFFE9C198).copy(alpha = 0.45f),
+                androidx.compose.ui.geometry.Offset(0f, 0f),
+                androidx.compose.ui.geometry.Size(w86,
+                    (ReadingBaseSpacing64 * 3 / 8).toPx())) // [64v86] 顶部高光 // [64v93] 2dp高光 // [64v95] 1.5dp暖高光""",
+"""            drawRect(Color(0xFFE8C097).copy(alpha = 0.55f),
+                androidx.compose.ui.geometry.Offset(0f, 0f),
+                androidx.compose.ui.geometry.Size(w86,
+                    (ReadingBaseSpacing64 / 2).toPx())) // [64v86] 顶部高光 // [64v93] 2dp高光 // [64v95] 1.5dp暖高光 // [64v98] 顶部2暖高光""")
+rep98("""            drawRect(Color(0xFF2A1408).copy(alpha = 0.18f),
+                androidx.compose.ui.geometry.Offset(0f,
+                    h86 - (ReadingBaseSpacing64 * 3 / 8).toPx()),
+                androidx.compose.ui.geometry.Size(w86,
+                    (ReadingBaseSpacing64 * 3 / 8).toPx())) // [64v86] 底部厚度阴影 // [64v93] 3dp暗边 // [64v95] 1.5dp轻压暗不吃文字""",
+"""            drawRect(Color(0xFF4A2A14).copy(alpha = 0.55f),
+                androidx.compose.ui.geometry.Offset(0f,
+                    h86 - (ReadingBaseSpacing64 * 3 / 4).toPx()),
+                androidx.compose.ui.geometry.Size(w86,
+                    (ReadingBaseSpacing64 * 3 / 4).toPx())) // [64v86] 底部厚度阴影 // [64v93] 3dp暗边 // [64v95] 1.5dp轻压暗不吃文字 // [64v98] 底部3深木厚度边""")
+# 2) 书封站立阴影shadow5圆角4+暖罩统一+底部接触压暗(最近阅读封面同组件一并暖调)
+rep98("""    Box(modifier = modifier
+        .shadow(ReadingBaseSpacing64, RoundedCornerShape(ReadingBaseSpacing64 * 3 / 2))
+        .clip(RoundedCornerShape(ReadingBaseSpacing64 * 3 / 2))""",
+"""    Box(modifier = modifier // [64v98] 书封站立阴影shadow5圆角4
+        .shadow(ReadingBaseSpacing64 * 5 / 4,
+            RoundedCornerShape(ReadingBaseSpacing64), clip = false,
+            ambientColor = Color(0x33000000),
+            spotColor = Color(0x44000000))
+        .clip(RoundedCornerShape(ReadingBaseSpacing64))""")
+rep98("""            contentScale = ContentScale.Crop)
+        val tag83 = when {""",
+"""            contentScale = ContentScale.Crop)
+        Box(modifier = Modifier.matchParentSize() // [64v98] 封面暖罩统一约10%
+            .background(Color(0x1AD9A25F)))
+        Box(modifier = Modifier.align(Alignment.BottomCenter) // [64v98] 封面底部接触阴影10
+            .fillMaxWidth()
+            .height(ReadingBaseSpacing64 * 5 / 2)
+            .background(Brush.verticalGradient(listOf(
+                Color.Transparent, Color(0x55000000)))))
+        val tag83 = when {""")
+# 3) 装饰接触阴影4贴地:绿植书堆/花瓶底边同基线
+rep98("""                                if (plant89 != null) Image(bitmap = plant89,""",
+"""                                Box(modifier = Modifier // [64v98] 装饰接触阴影4贴地
+                                    .align(Alignment.BottomEnd)
+                                    .width(ReadingBaseSpacing64 * 75 / 2)
+                                    .height(ReadingBaseSpacing64)
+                                    .background(Brush.verticalGradient(
+                                        listOf(Color.Transparent,
+                                            Color(0x33000000)))))
+                                if (plant89 != null) Image(bitmap = plant89,""")
+rep98("""                                if (vase89 != null) Image(bitmap = vase89,""",
+"""                                Box(modifier = Modifier // [64v98] 花瓶接触阴影4贴地
+                                    .align(Alignment.BottomCenter)
+                                    .width(ReadingBaseSpacing64 * 19)
+                                    .height(ReadingBaseSpacing64)
+                                    .background(Brush.verticalGradient(
+                                        listOf(Color.Transparent,
+                                            Color(0x33000000)))))
+                                if (vase89 != null) Image(bitmap = vase89,""")
+# 4) 木板调用:内缩10总高68,贴图上层高光2/厚度3同步,文字Row padding6/8三行42不裁
+rep98("""            ReadingWoodShelfLedge86(modifier = Modifier.fillMaxWidth()
+                .height(ReadingBaseSpacing64 * 16)) { // [64v89] 木板高50正面承载书名进度状态 // [64v93] 贯穿padding2高52 // [64v94] 木板56 // [64v95] 通栏padding0高68文字不裁 // [64v96] 木板64不贴底""",
+"""            ReadingWoodShelfLedge86(modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = ReadingBaseSpacing64 * 5 / 2)
+                .height(ReadingBaseSpacing64 * 17)) { // [64v89] 木板高50正面承载书名进度状态 // [64v93] 贯穿padding2高52 // [64v94] 木板56 // [64v95] 通栏padding0高68文字不裁 // [64v96] 木板64不贴底 // [64v98] 内缩10总高68搁板""")
+rep98("""                Box(modifier = Modifier.align(Alignment.TopCenter) // [64v95] 贴图上层高光压暗
+                    .fillMaxWidth()
+                    .height(ReadingBaseSpacing64 * 3 / 8)
+                    .background(Color(0xFFE9C198).copy(alpha = 0.45f)))
+                Box(modifier = Modifier.align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(ReadingBaseSpacing64 * 3 / 8)
+                    .background(Color(0xFF2A1408).copy(alpha = 0.18f)))""",
+"""                Box(modifier = Modifier.align(Alignment.TopCenter) // [64v95] 贴图上层高光压暗 // [64v98] 顶部2暖高光
+                    .fillMaxWidth()
+                    .height(ReadingBaseSpacing64 / 2)
+                    .background(Color(0xFFE8C097).copy(alpha = 0.55f)))
+                Box(modifier = Modifier.align(Alignment.BottomCenter) // [64v98] 底部3深木厚度边不盖文字
+                    .fillMaxWidth()
+                    .height(ReadingBaseSpacing64 * 3 / 4)
+                    .background(Color(0xFF4A2A14).copy(alpha = 0.55f)))""")
+rep98("""                    modifier = Modifier.fillMaxSize() // [64v93] 木板Row padding6/6居中 // [64v94] 内横10与封面逐列对齐纵6 // [64v95] 通栏后内横12对齐纵6居中不贴底
+                        .padding(horizontal = ReadingBaseSpacing64 * 3,
+                            vertical = ReadingBaseSpacing64 * 3 / 2)) {""",
+"""                    modifier = Modifier.fillMaxSize() // [64v93] 木板Row padding6/6居中 // [64v94] 内横10与封面逐列对齐纵6 // [64v95] 通栏后内横12对齐纵6居中不贴底 // [64v98] Row padding6/8三行42不裁
+                        .padding(horizontal = ReadingBaseSpacing64 * 3 / 2,
+                            vertical = ReadingBaseSpacing64 * 2)) {""")
+# 5) 木板下方外部投影Box高8渐变落在背景(替原8dp空Spacer)
+rep98("""            Spacer(modifier = Modifier.height(ReadingBaseSpacing64 * 2))
+        }
+    }
+}
+
+// [64v71] 书架感观转换""",
+"""            Box(modifier = Modifier.fillMaxWidth() // [64v98] 木板外部投影8落在背景
+                .padding(horizontal = ReadingBaseSpacing64 * 7 / 2)
+                .height(ReadingBaseSpacing64 * 2)
+                .background(Brush.verticalGradient(listOf(
+                    Color(0x33000000), Color(0x14000000),
+                    Color.Transparent))))
+        }
+    }
+}
+
+// [64v71] 书架感观转换""")
+for need98, cnt98 in (("[64v98]", 13), ("搁板内缩shadow6圆角4", 1),
+        ("底部3深木厚度边", 2), ("木板外部投影8落在背景", 1),
+        ("封面暖罩统一约10%", 1), ("封面底部接触阴影10", 1),
+        ("装饰接触阴影4贴地", 1), ("花瓶接触阴影4贴地", 1),
+        ("Row padding6/8三行42不裁", 1), ("内缩10总高68搁板", 1),
+        ("固定三排始终渲染", 1), ("最近阅读固定高144禁止撑高", 1),
+        ("收藏 · 已读完", 1)):
+    if s.count(need98) != cnt98:
+        die98("断言不符 "+need98+" 实际"+str(s.count(need98)))
+rep98("· v97", "· v98")
+rep98("[64v97]\n", "[64v97][64v98]\n")
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v98] OK")
+PY64V98
