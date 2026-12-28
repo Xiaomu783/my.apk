@@ -13827,3 +13827,29 @@ s = s2
 act.write_text(s, encoding="utf-8", newline="\n")
 print("[64v58] OK")
 PY64V58
+
+# ---- 64v59 修构建红:Modifier.offset未import(v58自研滑杆手柄定位) ----
+python3 << 'PY64V59'
+import pathlib, re, sys
+def die59(m): print("[64v59] FAIL: " + m, file=sys.stderr); sys.exit(1)
+act = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die59("缺失ReadingHomeActivity")
+s = act.read_text(encoding="utf-8")
+if "[64v59]" in s:
+    print("[64v59] 已应用，跳过"); sys.exit(0)
+def rep59(old, new, cnt=1):
+    global s
+    if s.count(old) != cnt: die59("锚点计数 " + str(s.count(old)) + " != " + str(cnt) + ": " + old[:60])
+    s = s.replace(old, new, cnt)
+# 真因:330行 .offset { IntOffset(...) } 扩展函数在 foundation.layout,IntOffset已import唯独offset漏
+if ".offset { IntOffset(" not in s: die59("offset用法不存在,基线不符")
+if "import androidx.compose.foundation.layout.offset" in s: die59("offset已import,基线不符")
+rep59("import androidx.compose.foundation.layout.heightIn",
+      "import androidx.compose.foundation.layout.heightIn\nimport androidx.compose.foundation.layout.offset // [64v59] 修构建红offset未import")
+rep59("· v58\"", "· v59\"")
+s2 = re.sub(r"(\[64v58\])(?!\s*\[64v)", r"\1[64v59]", s, count=1)
+if s2 == s: die59("包行双标记未加")
+s = s2
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v59] OK")
+PY64V59
