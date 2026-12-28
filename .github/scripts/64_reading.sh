@@ -14095,3 +14095,124 @@ s=s2
 p63.write_text(s,encoding="utf-8",newline="\n")
 print("[64v63] OK")
 PY64V63
+
+# ---- 64v64 发现页右上角配置入口:齿轮与分段对齐,源站/检查更新/清缓存/成人说明 ----
+python3 << 'PY64V64'
+import pathlib, sys, re
+act = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+s = act.read_text(encoding="utf-8")
+if "[64v64]" in s:
+    print("[64v64] 已应用，跳过"); sys.exit(0)
+def rep(old, new):
+    global s
+    assert s.count(old) == 1, "[64v64] FAIL anchor count %d: %s" % (s.count(old), old[:60])
+    s = s.replace(old, new, 1)
+rep('    var shelfChecking64 by remember { mutableStateOf(false) } // [64v20] 更新检查单飞',
+    '    var shelfChecking64 by remember { mutableStateOf(false) } // [64v20] 更新检查单飞\n'
+    '    var configOn64 by remember { mutableStateOf(false) } // [64v64] 配置面板\n'
+    '    var configMsg64 by remember { mutableStateOf("") } // [64v64] 配置操作真实结果')
+old_gear = "                }\n                }\n            } else if (!inReader64 && !(screen == \"home\" && tab != 1)) TopAppBar"
+new_gear = ("                }\n"
+    "                IconButton(onClick = { configOn64 = true; configMsg64 = \"\" }, // [64v64] 配置入口与分段对齐\n"
+    "                    modifier = Modifier.align(Alignment.CenterEnd)\n"
+    "                        .size(ReadingSegBox63)) {\n"
+    "                    Icon(Icons.Filled.Settings, contentDescription = \"配置\",\n"
+    "                        tint = MaterialTheme.colorScheme.onSurfaceVariant)\n"
+    "                }\n"
+    "                }\n"
+    "            } else if (!inReader64 && !(screen == \"home\" && tab != 1)) TopAppBar")
+rep(old_gear, new_gear)
+panel = """    if (configOn64) androidx.compose.ui.window.Dialog( // [64v64] 配置面板弹窗层
+        onDismissRequest = { configOn64 = false }) {
+        Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxSize()
+            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.35f))
+            .clickable { configOn64 = false })
+        Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = RoundedCornerShape(ReadingPanelCorner64),
+            shadowElevation = ReadingPanelElevation64,
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .padding(horizontal = ReadingPageSpacing64)
+                .padding(bottom = ReadingContentSpacing64)
+                .clickable { }) {
+            Column(modifier = Modifier.padding(ReadingPageSpacing64)) {
+                Text("配置", style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                // [64v64] 源站列表结构,后加自定义源往列表加行
+                listOf(
+                    Triple("小说源", BASE64.removePrefix("https://"), true),
+                    Triple("漫画源", COMIC_BASE64.removePrefix("https://"), true)
+                ).forEach { (name64, addr64, cur64) ->
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(vertical = ReadingCompactSpacing64)) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(name64, style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold)
+                            Text(addr64, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (cur64) Text("当前使用",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(vertical = ReadingCompactSpacing64)) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("自定义源", style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("后续开放", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text("未开放", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text("成人拦截  已开启（强词直接拦、弱词组合拦）",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                Row(horizontalArrangement = Arrangement.spacedBy(ReadingContentSpacing64)) {
+                    Button(onClick = {
+                        if (shelfChecking64) configMsg64 = "正在检查更新"
+                        else {
+                            val due64 = shelf64.count { !isFinished64(it.status) &&
+                                System.currentTimeMillis() - it.checked >=
+                                6L * 60L * 60L * 1000L }
+                            if (due64 == 0) configMsg64 =
+                                if (shelf64.isEmpty()) "书架为空，无可检查"
+                                else "6小时内已检查，无需重复"
+                            else { configMsg64 = "正在检查" + due64 + "本"
+                                checkShelfUpdates64() }
+                        }
+                    }, modifier = Modifier.weight(1f)) {
+                        Text(if (shelfChecking64) "检查中" else "检查书架更新")
+                    }
+                    OutlinedButton(onClick = {
+                        val n64 = chapterCache64.size + comicCache64.size
+                        chapterCache64 = emptyMap(); chapterCacheBook64 = ""
+                        comicCache64 = emptyMap(); comicCacheBook64 = ""
+                        configMsg64 = "已清阅读缓存" + n64 + "章"
+                    }, modifier = Modifier.weight(1f)) { Text("清理阅读缓存") }
+                }
+                if (configMsg64.isNotEmpty()) Text(configMsg64,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = ReadingCompactSpacing64))
+            }
+        }
+    }
+    }
+    Scaffold("""
+rep('    Scaffold(\n        containerColor = if (inReader64) readerBg',
+    panel + '\n        containerColor = if (inReader64) readerBg')
+assert s.count('· v63') == 1
+s = s.replace('· v63', '· v64', 1)
+s2 = re.sub(r"(\[64v63\])(?!\s*\[64v)", r"\1[64v64]", s, count=1)
+assert s2 != s
+act.write_text(s2, encoding="utf-8", newline="\n")
+print("[64v64] OK")
+PY64V64
