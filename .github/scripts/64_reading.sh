@@ -10235,3 +10235,43 @@ if len(imports43) != len(set(imports43)): die43("import重复")
 p.write_text(s)
 print("[64v43] OK")
 PYEOF43
+
+# ---- 64v44 修图一二三:恢复点正文呼工具栏/正文底部留白/漫画加载明示/页眉版本 ----
+python3 - << 'PYEOF44'
+import pathlib, sys
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+s = p.read_text()
+if "[64v44]" in s:
+    print("[64v44] 已应用，跳过"); sys.exit(0)
+def die44(m):
+    print("[64v44] FAIL:", m); sys.exit(1)
+def rep44(old, new, cnt=1):
+    global s
+    if s.count(old) != cnt: die44("锚点数!=" + str(cnt) + ": " + old[:60] + " count=" + str(s.count(old)))
+    s = s.replace(old, new)
+# 1 点正文恢复呼工具栏(双击划线/长按选字保留)
+rep44("detectTapGestures(onTap = { },",
+      "detectTapGestures(onTap = { barsOn = !barsOn }, // [64v44] 点正文呼工具栏")
+# 2 正文底部留白加高,工具栏(进度+按钮约110dp)不盖字
+rep44("""                        contentPadding = PaddingValues(
+                            top = ReadingTouchMin64 + ReadingCompactSpacing64,
+                            bottom = ReadingTouchMin64 + ReadingCompactSpacing64),""",
+"""                        contentPadding = PaddingValues(
+                            top = ReadingTouchMin64 + ReadingCompactSpacing64,
+                            bottom = ReadingTouchMin64 * 3), // [64v44] 底部留白防工具栏盖字""", cnt=2)
+# 3 漫画图片加载中明示(原只有灰块)
+rep44("""                                    if (imgState64 == 2) TextButton(""",
+"""                                    if (imgState64 == 0) Text("图片加载中…", color = readerFg) // [64v44]
+                                    if (imgState64 == 2) TextButton(""")
+# 4 列表加载中明示超时口径
+rep44('if (loading) "加载中…" else "暂无内容",',
+      'if (loading) "加载中…（超过20秒会自动报错，可重试）" else "暂无内容", // [64v44]')
+# 5 页眉版本跟上
+rep44('(if (comic) "cn.bzmanga.com" else "bqquge.org") + " · v36",',
+      '(if (comic) "cn.bzmanga.com" else "bqquge.org") + " · v44", // [64v44]')
+rep44("[64v41][64v42][64v43]", "[64v41][64v42][64v43][64v44]")
+imports44 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imports44) != len(set(imports44)): die44("import重复")
+p.write_text(s)
+print("[64v44] OK")
+PYEOF44
