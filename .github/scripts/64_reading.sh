@@ -16311,3 +16311,265 @@ rep71("[64v69][64v70]\n","[64v69][64v70][64v71]\n")
 act.write_text(s,encoding="utf-8",newline="\n")
 print("[64v71] OK")
 PY64V71
+
+# ---- 64v72 修点击闪屏:全屏罩去水波纹+Dialog去双重变暗+系统栏显隐去重+漫画图模型缓存 ----
+python3 << 'PY64V72'
+import pathlib, sys, re
+def die72(m): print("[64v72] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die72("缺失ReadingHomeActivity")
+s=act.read_text(encoding="utf-8")
+if "[64v72]" in s:
+    print("[64v72] 已应用，跳过"); sys.exit(0)
+if "[64v71]" not in s: die72("前置64v71未应用")
+def rep72(old,new,cnt=1):
+    global s
+    if s.count(old)!=cnt: die72("锚点计数不符 "+old[:60]+" 实际"+str(s.count(old)))
+    s=s.replace(old,new)
+# 1) 全屏罩层 clickable 默认水波纹整屏闪灰:8处罩+6处面板空点击全关 indication
+n72=len(re.findall(r"\.clickable \{ \w+ = false \}",s))
+if n72!=8: die72("罩层clickable计数不符 "+str(n72))
+s=re.sub(r"\.clickable \{ (\w+ = false) \}",
+    r".clickable(interactionSource = readerTapSource64, indication = null) { \1 }",s)
+n72b=s.count(".clickable { }")
+if n72b!=6: die72("面板空clickable计数不符 "+str(n72b))
+s=s.replace(".clickable { }",
+    ".clickable(interactionSource = readerTapSource64, indication = null) { }")
+# 2) 配置Dialog:窗口自带变暗+自绘scrim双重变暗开合闪,去自绘层;平台默认宽跳变关掉
+rep72("    if (configOn64) androidx.compose.ui.window.Dialog( // [64v64] 配置面板弹窗层\n        onDismissRequest = { configOn64 = false }) {",
+      "    if (configOn64) androidx.compose.ui.window.Dialog( // [64v64][64v72] 配置面板弹窗层去默认宽跳变\n        onDismissRequest = { configOn64 = false },\n        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {")
+rep72("        Box(modifier = Modifier.fillMaxSize()\n            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.35f))\n            .clickable(interactionSource = readerTapSource64, indication = null) { configOn64 = false })",
+      "        Box(modifier = Modifier.fillMaxSize() // [64v72] 只用窗口变暗,去自绘scrim双重变暗闪\n            .clickable(interactionSource = readerTapSource64, indication = null) { configOn64 = false })")
+# 3) SideEffect每次重组重复hide/show系统栏致点击闪:状态键去重,只在变化时调用
+rep72("    val barsView64 = LocalView.current\n    SideEffect {",
+      "    val barsView64 = LocalView.current\n    var lastBarsKey72 by remember { mutableStateOf(\"\") } // [64v72] 系统栏状态去重防重复显隐闪\n    SideEffect {")
+rep72("""                val readerBars61 = (screen == "reader" && barsOn) ||
+                    (screen == "comicReader" && comicBarsOn64) // [64v61] 与工具栏联动
+                if (inReader64 && !readerBars61) hide(""",
+      """                val readerBars61 = (screen == "reader" && barsOn) ||
+                    (screen == "comicReader" && comicBarsOn64) // [64v61] 与工具栏联动
+                val barsKey72 = "" + inReader64 + readerBars61 + (statusBg64.luminance() > 0.5f)
+                if (barsKey72 != lastBarsKey72) { lastBarsKey72 = barsKey72 // [64v72] 变化才显隐
+                if (inReader64 && !readerBars61) hide(""")
+rep72("""                else show(WindowInsetsCompat.Type.statusBars() or
+                    WindowInsetsCompat.Type.navigationBars()) // [64v61] 弹栏/离页恢复""",
+      """                else show(WindowInsetsCompat.Type.statusBars() or
+                    WindowInsetsCompat.Type.navigationBars()) } // [64v61][64v72] 弹栏/离页恢复""")
+# 4) 漫画图模型每次重组新建ImageRequest致点击重组图片重载闪:按url+crop缓存
+rep72("""private fun comicImageModel64(context: Context, url: String, crop: Boolean): Any =
+    ImageRequest.Builder(context).data(url).size(1080, 4096)
+        .precision(Precision.INEXACT) // [64v42] 防OOM:漫画图解码尺寸封顶
+        .apply { if (crop) transformations(ComicCropWhite64()) }.build()""",
+      """private val comicModelCache72 = mutableMapOf<String, Any>() // [64v72] 图模型缓存防重组重载闪
+private fun comicImageModel64(context: Context, url: String, crop: Boolean): Any {
+    val key72 = url + "|" + crop
+    comicModelCache72[key72]?.let { return it }
+    if (comicModelCache72.size > 64) comicModelCache72.clear()
+    val req72 = ImageRequest.Builder(context).data(url).size(1080, 4096)
+        .precision(Precision.INEXACT) // [64v42] 防OOM:漫画图解码尺寸封顶
+        .apply { if (crop) transformations(ComicCropWhite64()) }.build()
+    comicModelCache72[key72] = req72
+    return req72
+}""")
+rep72("· v71","· v72")
+rep72("[64v69][64v70][64v71]\n","[64v69][64v70][64v71][64v72]\n")
+act.write_text(s,encoding="utf-8",newline="\n")
+print("[64v72] OK")
+PY64V72
+
+
+
+# ---- 64v73 全局审计修复批:续章标志/空详情/成人误杀与正则/书架排序/分类回滚/搜索key/可见章/面板暂停等 ----
+python3 << 'PY64V73'
+import pathlib, sys
+def die73(m): print("[64v73] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die73("缺失ReadingHomeActivity")
+s=act.read_text(encoding="utf-8")
+if "[64v73]" in s:
+    print("[64v73] 已应用，跳过"); sys.exit(0)
+if "[64v72]" not in s: die73("前置64v72未应用")
+def rep73(old,new,cnt=1):
+    global s
+    if s.count(old)!=cnt: die73("锚点计数不符 "+old[:70]+" 实际"+str(s.count(old)))
+    s=s.replace(old,new)
+# 成人:正则提顶层防主线程反复编译;删裸成人/本子防误杀补复合词与拼音
+rep73("private fun normAdult64(text: String): String {",
+      "private val NormAdultRe73 = Regex(\"[^\\\\p{L}\\\\p{N}+]+\") // [64v73] 正则顶层单例\nprivate fun normAdult64(text: String): String {")
+rep73("return half.lowercase().replace(Regex(\"[^\\\\p{L}\\\\p{N}+]+\"), \"\")",
+      "return half.lowercase().replace(NormAdultRe73, \"\") // [64v73]")
+rep73('"成人", "18+", "R18", "限制级", "限制級", "无码", "無碼", "黄漫", "黃漫", "肉漫",\n    "本子", "强奸", "強姦",',
+      '"成人漫画", "成人漫", "成人向", "18+", "R18", "限制级", "限制級", "无码", "無碼", "黄漫", "黃漫", "肉漫",\n    "强奸", "強姦", // [64v73] 删裸成人/本子防成年人/小本子误杀')
+rep73('"qiangjian", "luoliao", "yuepao", "rouyu", "yinhui") // [64v42] 成人线:英文/拼音词',
+      '"qiangjian", "luoliao", "yuepao", "rouyu", "yinhui", "chengren", "huangman", "rouman") // [64v42][64v73] 成人线:英文/拼音词')
+# 章序:序章/楔子仅无章号时置0
+rep73('            ch.first.contains("序章") || ch.first.contains("楔子") -> 0',
+      '            num == null && (ch.first.contains("序章") || ch.first.contains("楔子")) -> 0 // [64v73] 有章号不误排最前')
+# 漫画详情:存真实href,slug拼接降兜底;图片补懒加载属性与相对地址
+rep73("""    val bySlot = LinkedHashMap<Int, String>()
+    doc.select("a[href*=chapter_slot=]").forEach { a ->
+        val slot = Regex(\"\"\"chapter_slot=(\\d+)\"\"\").find(a.attr("href"))
+            ?.groupValues?.get(1)?.toIntOrNull() ?: return@forEach
+        val name = a.text().trim()
+        if (name.isNotEmpty() && name != "收藏" && !bySlot.containsKey(slot)) bySlot[slot] = name
+    }
+    val chapters = bySlot.entries.sortedBy { it.key }.map { (slot, name) ->
+        name to (COMIC_BASE64 + "/comic/chapter/" + slug + "/0_" + slot + ".html")
+    }""",
+      """    val bySlot = LinkedHashMap<Int, Pair<String, String>>()
+    doc.select("a[href*=chapter_slot=]").forEach { a ->
+        val href73 = a.attr("href").trim()
+        val slot = Regex(\"\"\"chapter_slot=(\\d+)\"\"\").find(href73)
+            ?.groupValues?.get(1)?.toIntOrNull() ?: return@forEach
+        val name = a.text().trim()
+        if (name.isNotEmpty() && name != "收藏" && !bySlot.containsKey(slot))
+            bySlot[slot] = name to href73 // [64v73] 存真实href不靠slug拼
+    }
+    val chapters = bySlot.entries.sortedBy { it.key }.map { (slot, pair73) ->
+        val real73 = when {
+            pair73.second.startsWith("http") -> pair73.second
+            pair73.second.startsWith("//") -> "https:" + pair73.second
+            pair73.second.startsWith("/") -> COMIC_BASE64 + pair73.second
+            else -> COMIC_BASE64 + "/comic/chapter/" + slug + "/0_" + slot + ".html"
+        }
+        pair73.first to real73
+    }""")
+rep73("""        val src = img.attr("src").trim().ifEmpty { img.attr("data-src").trim() }
+        if (src.startsWith("http") && (src.contains("/scomic/") || src.contains("bzcdn")) &&
+            seen.add(src)) src else null""",
+      """        var src = img.attr("src").trim().ifEmpty { img.attr("data-src").trim() }
+            .ifEmpty { img.attr("data-original").trim() }
+            .ifEmpty { img.attr("data-lazy-src").trim() } // [64v73] 补懒加载属性
+        if (src.startsWith("//")) src = "https:" + src
+        if (src.startsWith("/")) src = COMIC_BASE64 + src
+        if (src.startsWith("http") && (src.contains("/scomic/") || src.contains("bzcdn")) &&
+            seen.size < 300 && seen.add(src)) src else null // [64v73] 单章图数封顶""")
+# 漫画图模型用applicationContext防缓存泄漏Activity
+rep73("val req72 = ImageRequest.Builder(context).data(url).size(1080, 4096)",
+      "val req72 = ImageRequest.Builder(context.applicationContext).data(url).size(1080, 8192) // [64v73] 防泄漏+长条图少压糊")
+# 书架排序按max(lastRead,added)新书不沉底
+rep73("compareByDescending<Shelf64> { it.lastRead }.thenByDescending { it.added })",
+      "compareByDescending<Shelf64> { maxOf(it.lastRead, it.added) }.thenByDescending { it.added }) // [64v73] 新加书不沉底",2)
+# 书架检查:空解析判失败不抹total
+rep73("""                                        if (adultDetail64(d)) ShelfCheck64(entry.url, 0, true, true)
+                                        else ShelfCheck64(entry.url, d.chapters.size, false, true,""",
+      """                                        if (adultDetail64(d)) ShelfCheck64(entry.url, 0, true, true)
+                                        else if (d.title.isBlank() && d.chapters.isEmpty())
+                                            ShelfCheck64(entry.url, 0, false, false) // [64v73] 空解析判失败不抹total
+                                        else ShelfCheck64(entry.url, d.chapters.size, false, true,""")
+# 切分类失败回滚分类名/路径+清搜索词,防旧表顶新名混排
+rep73("""    fun loadCategory(name: String, path: String) {
+        pendingChapter64 = -1; pendingUrl64 = ""
+        catName = name; catPath = path; catPage = if (path.isEmpty()) 0 else 1""",
+      """    fun loadCategory(name: String, path: String) {
+        pendingChapter64 = -1; pendingUrl64 = ""; query = "" // [64v73] 切分类清搜索词
+        val prevCat73 = Triple(catName, catPath, catPage)
+        catName = name; catPath = path; catPage = if (path.isEmpty()) 0 else 1""")
+rep73('                if (list.isEmpty()) error = "这个分类暂时没抓到书，换个分类或重试"\n            } catch (e: CancellationException) { throw e }\n            catch (e: Exception) { if (isActive) error = "加载失败：" + (e.message ?: "网络错误") } // [64v39]',
+      '                if (list.isEmpty()) error = "这个分类暂时没抓到书，换个分类或重试"\n            } catch (e: CancellationException) { throw e }\n            catch (e: Exception) { if (isActive) { error = "加载失败：" + (e.message ?: "网络错误"); catName = prevCat73.first; catPath = prevCat73.second; catPage = prevCat73.third } } // [64v39][64v73] 失败回滚分类防混表')
+rep73("""    fun loadComicCategory(name: String, path: String) {
+        pendingChapter64 = -1; pendingUrl64 = ""
+        comicCatName64 = name; comicCatPath64 = path; comicListPage64 = 1""",
+      """    fun loadComicCategory(name: String, path: String) {
+        pendingChapter64 = -1; pendingUrl64 = ""; query = "" // [64v73] 切分类清搜索词
+        val prevComicCat73 = Triple(comicCatName64, comicCatPath64, comicListPage64)
+        comicCatName64 = name; comicCatPath64 = path; comicListPage64 = 1""")
+rep73('                if (list.isEmpty()) error = "这个分类暂时没抓到漫画，换个分类或重试"\n            } catch (e: CancellationException) { throw e }\n            catch (e: Exception) { if (isActive) error = "加载失败：" + (e.message ?: "网络错误") } // [64v39]',
+      '                if (list.isEmpty()) error = "这个分类暂时没抓到漫画，换个分类或重试"\n            } catch (e: CancellationException) { throw e }\n            catch (e: Exception) { if (isActive) { error = "加载失败：" + (e.message ?: "网络错误"); comicCatName64 = prevComicCat73.first; comicCatPath64 = prevComicCat73.second; comicListPage64 = prevComicCat73.third } } // [64v39][64v73] 失败回滚分类防混表')
+# returnHome/openBook清续章标志+详情;空详情报错不入架
+rep73("""    fun returnHome64() {
+        stopAudio64() // [64v36] 离开详情停播释放
+        job?.cancel(); loading = false; loadingMore = false; error = null""",
+      """    fun returnHome64() {
+        stopAudio64() // [64v36] 离开详情停播释放
+        appending64 = false // [64v73] 离页清续章单飞防卡死
+        job?.cancel(); loading = false; loadingMore = false; error = null""")
+rep73("        loading = true; error = null; screen = \"detail\"; introOpen = false; descOrder = false",
+      "        detail = null; appending64 = false // [64v73] 详情骨架不显旧书名清续章标志\n        loading = true; error = null; screen = \"detail\"; introOpen = false; descOrder = false")
+rep73("""                if (adultDetail64(d)) {
+                    detail = null; blocked64 = true
+                    saveShelf64(shelf64.filterNot { it.url == book.url })
+                } else detail = d""",
+      """                if (adultDetail64(d)) {
+                    detail = null; blocked64 = true
+                    saveShelf64(shelf64.filterNot { it.url == book.url })
+                } else if (d.title.isBlank() && d.chapters.isEmpty()) {
+                    detail = null; error = "详情没抓到内容，源站可能拦截或改版，可重试" // [64v73] 空详情不入架
+                } else detail = d""")
+# 非append入章清续章标志(小说/漫画)
+rep73("""        if (append && appending64) return
+        if (adultChapter64(ch.first)) {
+            job?.cancel(); loading = false; appending64 = false
+            comicTocOn64 = false; comicSetOn64 = false; comicPendingLast64 = false""",
+      """        if (append && appending64) return
+        if (!append) appending64 = false // [64v73] 非续章入章清单飞防卡死
+        if (adultChapter64(ch.first)) {
+            job?.cancel(); loading = false; appending64 = false
+            comicTocOn64 = false; comicSetOn64 = false; comicPendingLast64 = false""")
+rep73("""        if (append && appending64) return // [64v17] 续章单飞防重入""",
+      """        if (append && appending64) return // [64v17] 续章单飞防重入
+        if (!append) { appending64 = false; novelPendingLast64 = false } // [64v73] 清单飞与末页残留""")
+# 划线不被下一章拦截误伤
+rep73("            if (adultChapter64(title64) || readerBlocked64 != null) {",
+      "            if (adultChapter64(title64)) { // [64v73] 只按目标章判定不误伤当前章")
+# 书内搜索章名命中para=-1防重复key崩溃;改词清旧结果
+rep73("""                            found56.add(NovelSearchHit64(i, 0,
+                                safeLatest64(ch.first), "章名命中"))""",
+      """                            found56.add(NovelSearchHit64(i, -1,
+                                safeLatest64(ch.first), "章名命中")) // [64v73] para=-1防与首段同key崩""")
+rep73("                                        onValueChange = { novelSearchQuery64 = it },",
+      "                                        onValueChange = { novelSearchQuery64 = it; novelSearchHits64 = emptyList(); novelSearchMsg64 = \"\" }, // [64v73] 改词清旧结果")
+# 目录定位含第0章
+rep73("        if (tocOn && chapterIdx > 0 && last >= 0) {",
+      "        if (tocOn && last >= 0) { // [64v73] 第0章也定位")
+rep73("        if (comicTocOn64 && chapterIdx > 0 && last >= 0)",
+      "        if (comicTocOn64 && last >= 0) // [64v73] 第0章也定位")
+# 工具栏淡出/自动滚暂停补书签搜索面板
+rep73("    LaunchedEffect(barsOn, tocOn, setOn, loading, screen, dragProgress64, highlightOn64) {\n        if (barsOn && !tocOn && !setOn && !highlightOn64 && !loading && screen == \"reader\" &&",
+      "    LaunchedEffect(barsOn, tocOn, setOn, loading, screen, dragProgress64, highlightOn64, bookmarkOn64, novelSearchOn64) {\n        if (barsOn && !tocOn && !setOn && !highlightOn64 && !bookmarkOn64 && !novelSearchOn64 && !loading && screen == \"reader\" && // [64v73] 面板开不淡出")
+rep73("""    LaunchedEffect(autoScroll64, autoSpeed64, screen, barsOn, tocOn, setOn, loading,
+        readerTailError, readerBlocked64, chapterIdx) {
+        while (autoScroll64 && !novelPaged64 && screen == "reader" && !barsOn && !tocOn && !setOn &&""",
+      """    LaunchedEffect(autoScroll64, autoSpeed64, screen, barsOn, tocOn, setOn, loading,
+        readerTailError, readerBlocked64, chapterIdx, bookmarkOn64, novelSearchOn64, highlightOn64) {
+        while (autoScroll64 && !novelPaged64 && screen == "reader" && !barsOn && !tocOn && !setOn &&
+            !bookmarkOn64 && !novelSearchOn64 && !highlightOn64 && // [64v73] 面板后不自动滚""")
+rep73("                screen == \"reader\" && !barsOn && !tocOn && !setOn -> {",
+      "                screen == \"reader\" && !barsOn && !tocOn && !setOn && !bookmarkOn64 && !novelSearchOn64 && !highlightOn64 -> { // [64v73] 面板后音量键不滚")
+# 单页章进度100%
+rep73("""        screen == "reader" && novelPaged64 && novelPages64.size > 1 ->
+            novelPage64.coerceIn(0, novelPages64.lastIndex).toFloat() /
+                novelPages64.lastIndex""",
+      """        screen == "reader" && novelPaged64 && novelPages64.size == 1 -> 1f // [64v73] 单页章显100%
+        screen == "reader" && novelPaged64 && novelPages64.size > 1 ->
+            novelPage64.coerceIn(0, novelPages64.lastIndex).toFloat() /
+                novelPages64.lastIndex""")
+# 底栏上下章按可见章(小说)
+rep73("                                    TextButton(onClick = { openChapter(chapterIdx - 1, false) },\n                                        enabled = chapterIdx > 0,",
+      "                                    TextButton(onClick = { openChapter(visibleChapterIdx64 - 1, false) }, // [64v73] 按可见章\n                                        enabled = visibleChapterIdx64 > 0,")
+rep73("                                            color = if (chapterIdx > 0) readerFg else readerDisabled64)",
+      "                                            color = if (visibleChapterIdx64 > 0) readerFg else readerDisabled64) // [64v73]")
+rep73("""                                    TextButton(onClick = { openChapter(chapterIdx + 1, false) },
+                                        enabled = detail != null && chapterIdx < (detail?.chapters?.size ?: 0) - 1,""",
+      """                                    TextButton(onClick = { openChapter(visibleChapterIdx64 + 1, false) }, // [64v73] 按可见章
+                                        enabled = detail != null && visibleChapterIdx64 < (detail?.chapters?.size ?: 0) - 1,""")
+rep73("""                                            color = if (detail != null &&
+                                                chapterIdx < (detail?.chapters?.size ?: 0) - 1) readerFg""",
+      """                                            color = if (detail != null &&
+                                                visibleChapterIdx64 < (detail?.chapters?.size ?: 0) - 1) readerFg // [64v73]""")
+rep73('                                Text(safeLatest64(chapterTitle) + " · " + progress + "% · " +',
+      '                                Text(safeLatest64(visibleTitle64) + " · " + progress + "% · " + // [64v73] 章名按可见章')
+# 书签去重
+rep73("""                                        saveBookmarks64(bookmarks64 +
+                                            NovelBookmark64(visibleChapterIdx64,""",
+      """                                        if (bookmarks64.none { it.chapter == visibleChapterIdx64 && it.para == visibleRel64 })
+                                        saveBookmarks64(bookmarks64 + // [64v73] 书签去重
+                                            NovelBookmark64(visibleChapterIdx64,""")
+# 书架百分比钳100
+rep73("                                                            ((readIdx + 1) * 100 / entry.total)",
+      "                                                            ((readIdx + 1) * 100 / entry.total).coerceAtMost(100) // [64v73] 百分比不超100")
+rep73("· v72","· v73")
+rep73("[64v70][64v71][64v72]\n","[64v70][64v71][64v72][64v73]\n")
+act.write_text(s,encoding="utf-8",newline="\n")
+print("[64v73] OK")
+PY64V73
