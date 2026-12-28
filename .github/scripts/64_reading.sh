@@ -13995,3 +13995,33 @@ s=s2
 p61.write_text(s,encoding="utf-8",newline="\n")
 print("[64v61] OK")
 PY64V61
+
+# ---- 64v62 去书架右上角数量,分段按钮数量保留(历史右上角为清空无数量) ----
+python3 << 'PY64V62'
+import pathlib, sys, re
+def die62(m): print("[64v62] FAIL:", m, file=sys.stderr); sys.exit(1)
+p62=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p62.exists(): die62("缺失ReadingHomeActivity")
+s=p62.read_text(encoding="utf-8")
+if "[64v62]" in s:
+    print("[64v62] 已应用，跳过"); sys.exit(0)
+def rep62(old,new,cnt=1):
+    global s
+    if s.count(old)!=cnt: die62("锚点次数%d!=%d: %s"%(s.count(old),cnt,old[:60]))
+    s=s.replace(old,new)
+rep62('''                        Text(shelfShown51.size.toString() + "本" +
+                            if (shelfChecking64) " · 检查更新中" else "",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall)''',
+'''                        if (shelfChecking64) Text("检查更新中", // [64v62] 去右上角数量只留检查状态
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall)''')
+s2=re.sub(r"· v61", "· v62", s, count=1)
+if s2==s: die62("页眉锚点未命中")
+s=s2
+s2=re.sub(r"(\[64v61\])(?!\s*\[64v)", r"\1[64v62]", s, count=1)
+if s2==s: die62("包行标记锚点未命中")
+s=s2
+p62.write_text(s,encoding="utf-8",newline="\n")
+print("[64v62] OK")
+PY64V62
