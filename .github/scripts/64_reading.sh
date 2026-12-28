@@ -14216,3 +14216,119 @@ assert s2 != s
 act.write_text(s2, encoding="utf-8", newline="\n")
 print("[64v64] OK")
 PY64V64
+
+# ---- 64v65 翻页动效ABC自选:无/滑动/覆盖/仿真,跟手拖动,小说漫画分页共用 ----
+python3 << 'PY64V65'
+import pathlib, sys
+act = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+s = act.read_text(encoding="utf-8")
+if "[64v65]" in s:
+    print("[64v65] 已应用，跳过"); sys.exit(0)
+def rep65(old, new, cnt=1):
+    global s
+    if s.count(old) != cnt:
+        print("[64v65] FAIL 锚点次数", s.count(old), old[:60]); sys.exit(1)
+    s = s.replace(old, new, cnt)
+# imports
+rep65("import androidx.compose.runtime.rememberCoroutineScope",
+ "import androidx.compose.runtime.rememberCoroutineScope\nimport androidx.compose.animation.core.Animatable // [64v65]\nimport androidx.compose.animation.core.tween // [64v65]")
+# state + prefs
+rep65('var novelDragX64 by remember { mutableStateOf(0f) }',
+ 'var novelDragX64 by remember { mutableStateOf(0f) }\n    var turnStyle64 by remember { mutableStateOf(prefInt42(prefs, "turnstyle", 1).coerceIn(0, 3)) } // [64v65] 0无1滑动2覆盖3仿真默认滑动\n    val turnOff64 = remember { Animatable(0f) } // [64v65] 翻页位移\n    var turnBusy64 by remember { mutableStateOf(false) } // [64v65] 动画中防连点')
+rep65('.putBoolean("comiccrop", comicCrop64).apply()',
+ '.putBoolean("comiccrop", comicCrop64).putInt("turnstyle", turnStyle64).apply() // [64v65]')
+# animate helper before novelTurnPage64
+rep65("    // [64v33] 小说翻页:页内翻/章末下一章/章首上一章末页;模式切换位置对应",
+ """    // [64v65] 翻页动效:滑动整页位移/覆盖新页盖入带影/仿真rotationY弯曲近似(非真卷页)
+    fun animateTurn65(dir: Int, comic: Boolean) {
+        if (turnBusy64) return
+        if (turnStyle64 == 0) {
+            if (comic) comicTurnPage64(dir) else novelTurnPage64(dir); return
+        }
+        turnBusy64 = true
+        scope.launch {
+            val w65 = 900f
+            try {
+                turnOff64.animateTo(-dir * w65, tween(180)) // [64v65] 旧页滑出
+                if (comic) comicTurnPage64(dir) else novelTurnPage64(dir)
+                turnOff64.snapTo(dir * w65) // [64v65] 新页从方向侧入
+                turnOff64.animateTo(0f, tween(220))
+            } finally { turnOff64.snapTo(0f); turnBusy64 = false }
+        }
+    }
+    // [64v33] 小说翻页:页内翻/章末下一章/章首上一章末页;模式切换位置对应""")
+# drag end + volume key route through animate
+rep65("if (dir64 != 0) novelTurnPage64(dir64)",
+ "if (dir64 != 0) animateTurn65(dir64, false) // [64v65]")
+rep65("if (dir64 != 0) comicTurnPage64(dir64)",
+ "if (dir64 != 0) animateTurn65(dir64, true) // [64v65]")
+rep65("if (!repeat64) novelTurnPage64(dir64); true",
+ "if (!repeat64) animateTurn65(dir64, false); true // [64v65] 音量键同动效")
+rep65("if (!repeat64) comicTurnPage64(dir64); true",
+ "if (!repeat64) animateTurn65(dir64, true); true // [64v65] 音量键同动效")
+# novel page graphicsLayer on Column
+rep65("""                        Column(modifier = Modifier.fillMaxSize()
+                            .padding(top = ReadingReaderTop64, // [64v61] 全屏顶8""",
+ """                        Column(modifier = Modifier.fillMaxSize()
+                            .graphicsLayer { // [64v65] 跟手+动效位移,仿真弯曲近似
+                                val off65 = novelDragX64 + turnOff64.value
+                                translationX = if (turnStyle64 == 0) 0f else off65
+                                if (turnStyle64 == 3) {
+                                    rotationY = (off65 / 900f * 32f).coerceIn(-32f, 32f)
+                                    cameraDistance = 18f * density
+                                    shadowElevation = kotlin.math.abs(off65) / 40f
+                                } else if (turnStyle64 == 2) {
+                                    shadowElevation = kotlin.math.abs(off65) / 30f // [64v65] 覆盖边缘影
+                                }
+                            }
+                            .padding(top = ReadingReaderTop64, // [64v61] 全屏顶8""")
+# comic image translation add turnOff + rotation
+rep65("""                                        .graphicsLayer(scaleX = comicScale64,
+                                            scaleY = comicScale64,
+                                            translationX = comicPanX64 + comicDragX64,
+                                            translationY = comicPanY64),""",
+ """                                        .graphicsLayer(scaleX = comicScale64,
+                                            scaleY = comicScale64,
+                                            translationX = comicPanX64 + comicDragX64 +
+                                                if (turnStyle64 == 0) 0f else turnOff64.value, // [64v65]
+                                            translationY = comicPanY64,
+                                            rotationY = if (turnStyle64 == 3)
+                                                ((comicDragX64 + turnOff64.value) / 900f * 32f)
+                                                    .coerceIn(-32f, 32f) else 0f), // [64v65] 仿真近似""")
+# settings rows: novel after 阅读模式 row block anchor font row; comic after 裁白边 anchor hint
+row65 = """
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())) { // [64v65] 翻页动效自选
+                                    Text("翻页动效", color = readerFg,
+                                        style = MaterialTheme.typography.labelLarge)
+                                    listOf("无", "滑动", "覆盖", "仿真")
+                                        .forEachIndexed { i, s65 ->
+                                        TextButton(onClick = { turnStyle64 = i; savePrefs() },
+                                            modifier = Modifier.height(ReadingTouchMin64)
+                                                .widthIn(min = ReadingChipHeight64 * 2).clip(RoundedCornerShape(ReadingChipHeight64 / 2)).chipTouch57(if (turnStyle64 == i) readerFg else Color.Transparent, readerLine64, ReadingChipHeight64).semantics(mergeDescendants = true) { selected = (turnStyle64 == i) }) {
+                                            Text(s65, color = if (turnStyle64 == i) readerBg
+                                                else readerMuted64,
+                                                fontWeight = if (turnStyle64 == i)
+                                                    FontWeight.Bold else FontWeight.Normal)
+                                        }
+                                    }
+                                }
+                                Text("滚动模式不适用翻页动效", color = readerMuted64,
+                                    style = MaterialTheme.typography.bodySmall) // [64v65]
+"""
+rep65('                                Row(verticalAlignment = Alignment.CenterVertically) {\n                                    Text("字体", color = readerFg,',
+ row65 + '                                Row(verticalAlignment = Alignment.CenterVertically) {\n                                    Text("字体", color = readerFg,')
+rep65('                                        if (comicMode64 == 0) Text(',
+ row65 + '                                        if (comicMode64 == 0) Text(')
+# header version
+import re
+s2 = re.sub(r"· v64", "· v65", s, count=1)
+if s2 == s: print("[64v65] FAIL 页眉"); sys.exit(1)
+s = s2
+s2 = re.sub(r"(\[64v64\])(?!\s*\[64v)", r"\1[64v65]", s, count=1)
+if s2 == s: print("[64v65] FAIL 包行"); sys.exit(1)
+s = s2
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v65] OK")
+PY64V65
