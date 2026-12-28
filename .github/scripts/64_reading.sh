@@ -23231,3 +23231,301 @@ rep95("[64v94]\n", "[64v94][64v95]\n")
 act.write_text(s, encoding="utf-8", newline="\n")
 print("[64v95] OK")
 PY64V95
+
+# === 64 v96 最近阅读固定高144重构+木板64文字列Center [64v96] ===
+python3 << 'PY64V96'
+import pathlib, sys, re
+def die96(m): print("[64v96] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die96("缺失ReadingHomeActivity")
+s=act.read_text(encoding="utf-8")
+if "[64v96]" in s:
+    print("[64v96] 已应用，跳过"); sys.exit(0)
+if "[64v95]" not in s: die96("前置64v95未应用")
+def rep96(old,new,cnt=1):
+    global s
+    if s.count(old)!=cnt: die96("锚点不符 实际"+str(s.count(old))+" 期望"+str(cnt)+" : "+old[:70])
+    s=s.replace(old,new)
+# 1) 木板高68->64,文字列Center(原Arrangement.Center核对),书名11/13间距3轨道88状态F2E2CF
+rep96("""                .height(ReadingBaseSpacing64 * 17)) { // [64v89] 木板高50正面承载书名进度状态 // [64v93] 贯穿padding2高52 // [64v94] 木板56 // [64v95] 通栏padding0高68文字不裁""",
+"""                .height(ReadingBaseSpacing64 * 16)) { // [64v89] 木板高50正面承载书名进度状态 // [64v93] 贯穿padding2高52 // [64v94] 木板56 // [64v95] 通栏padding0高68文字不裁 // [64v96] 木板64不贴底""")
+rep96("""                        Column(verticalArrangement = Arrangement.Center,
+                            modifier = Modifier.weight(1f)) {""",
+"""                        Column(verticalArrangement = Arrangement.Center, // [64v96] 文字列Center不贴底
+                            modifier = Modifier.weight(1f)) {""")
+rep96("""                                    fontSize = 11.5.sp, // [64v93] 书名11 // [64v94] 书名12 // [64v95] 书名11.5
+                                    lineHeight = 13.sp, // [64v95] 行高13""",
+"""                                    fontSize = 11.sp, // [64v93] 书名11 // [64v94] 书名12 // [64v95] 书名11.5 // [64v96] 书名11
+                                    lineHeight = 13.sp, // [64v95] 行高13 // [64v96] 书名行高13""")
+rep96("""                                Spacer(modifier = Modifier
+                                    .height(ReadingBaseSpacing64 / 2)) // [64v95] 间距2
+                                Box(modifier = Modifier.fillMaxWidth()
+                                    .height(ReadingBaseSpacing64 * 3 / 4) // [64v94] 进度条4 // [64v95] 进度3
+                                    .clip(RoundedCornerShape(
+                                        ReadingBaseSpacing64 / 2))
+                                    .background(Color(0x99F5E4CE))) { // [64v93] 进度3.5轨道浅奶油0%可见""",
+"""                                Spacer(modifier = Modifier
+                                    .height(ReadingBaseSpacing64 * 3 / 4)) // [64v95] 间距2 // [64v96] 间距3
+                                Box(modifier = Modifier.fillMaxWidth()
+                                    .height(ReadingBaseSpacing64 * 3 / 4) // [64v94] 进度条4 // [64v95] 进度3 // [64v96] 进度3
+                                    .clip(RoundedCornerShape(
+                                        ReadingBaseSpacing64 / 2))
+                                    .background(Color(0x88F5E4CE))) { // [64v93] 进度3.5轨道浅奶油0%可见 // [64v96] 轨道88F5E4CE""")
+rep96("""                                Spacer(modifier = Modifier
+                                    .height(ReadingBaseSpacing64 / 2)) // [64v95] 间距2
+                                Text(when {""",
+"""                                Spacer(modifier = Modifier
+                                    .height(ReadingBaseSpacing64 * 3 / 4)) // [64v95] 间距2 // [64v96] 间距3
+                                Text(when {""")
+rep96("""                                    }, color = Color(0xFFEAD8C3),
+                                    fontSize = 8.sp, maxLines = 1, // [64v93] 状态8.5 // [64v94] 状态9 // [64v95] 状态8
+                                    lineHeight = 10.sp, // [64v95] 行高10第三行完整""",
+"""                                    }, color = Color(0xFFF2E2CF), // [64v96] 状态色F2E2CF
+                                    fontSize = 8.sp, maxLines = 1, // [64v93] 状态8.5 // [64v94] 状态9 // [64v95] 状态8 // [64v96] 状态8
+                                    lineHeight = 10.sp, // [64v95] 行高10第三行完整 // [64v96] 状态行高10""")
+# 2) 最近阅读卡整段重构:固定高144 Box+Canvas晕染曲线+Row,禁止内容撑高
+pat96 = re.compile(r"                                Row\(verticalAlignment = Alignment\.CenterVertically,\n                                    modifier = Modifier\.fillMaxWidth\(\)\n                                        \.padding\(horizontal =\n                                            ReadingBaseSpacing64 \* 5,\n                                            vertical = ReadingBaseSpacing64\)\n                                        \.shadow\(ReadingCompactSpacing64,.*?\n                                \}\n(?=                            \}\n                        \}\n                        if \(shelfSorted83\.isEmpty\(\))", re.S)
+if len(pat96.findall(s)) != 1: die96("最近阅读卡锚点不符 "+str(len(pat96.findall(s))))
+s = pat96.sub("""                                Box(modifier = Modifier // [64v96] 最近阅读固定高144禁止撑高
+                                    .padding(horizontal =
+                                        ReadingBaseSpacing64 * 9 / 2,
+                                        vertical =
+                                            ReadingBaseSpacing64 * 3 / 2)
+                                    .fillMaxWidth()
+                                    .height(ReadingBaseSpacing64 * 36)
+                                    .shadow(ReadingCompactSpacing64,
+                                        RoundedCornerShape(
+                                            ReadingBaseSpacing64 * 9 / 2),
+                                        clip = false)
+                                    .clip(RoundedCornerShape(
+                                        ReadingBaseSpacing64 * 9 / 2))
+                                    .background(Brush.linearGradient(
+                                        listOf(Color(0xFFFFFCF6),
+                                            Color(0xFFF9E8D0))))
+                                    .clickable { open83(recent83) }) {
+                                    Canvas(modifier = Modifier
+                                        .matchParentSize()) { // [64v96] 极淡暖金径向晕染无硬边
+                                        drawRect(brush = Brush
+                                            .radialGradient(
+                                            listOf(Color(0x55F1C88F),
+                                                Color(0x22F1C88F),
+                                                Color.Transparent),
+                                            center = androidx.compose.ui
+                                                .geometry.Offset(
+                                                size.width * 0.92f,
+                                                size.height * 0.58f),
+                                            radius = size.width * 0.72f))
+                                        val p96a = androidx.compose.ui
+                                            .graphics.Path().apply {
+                                            moveTo(size.width * 0.68f, 0f)
+                                            cubicTo(size.width * 0.76f,
+                                                size.height * 0.28f,
+                                                size.width * 0.88f,
+                                                size.height * 0.30f,
+                                                size.width,
+                                                size.height * 0.16f)
+                                        }
+                                        drawPath(p96a, Color(0xFFD9B489)
+                                            .copy(alpha = 0.22f),
+                                            style = androidx.compose.ui
+                                                .graphics.drawscope.Stroke(
+                                                width = 1.2f))
+                                        val p96b = androidx.compose.ui
+                                            .graphics.Path().apply {
+                                            moveTo(size.width * 0.62f,
+                                                size.height)
+                                            cubicTo(size.width * 0.74f,
+                                                size.height * 0.72f,
+                                                size.width * 0.88f,
+                                                size.height * 0.76f,
+                                                size.width,
+                                                size.height * 0.62f)
+                                        }
+                                        drawPath(p96b, Color(0xFFD9B489)
+                                            .copy(alpha = 0.18f),
+                                            style = androidx.compose.ui
+                                                .graphics.drawscope.Stroke(
+                                                width = 1.2f))
+                                    }
+                                    Row(verticalAlignment =
+                                        Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxSize()
+                                            .padding(ReadingBaseSpacing64 * 3)) { // [64v96] Row内边距12
+                                        Box(modifier = Modifier
+                                            .width(ReadingBaseSpacing64 * 21)
+                                            .height(
+                                                ReadingBaseSpacing64 * 59 / 2)
+                                            .clip(RoundedCornerShape(
+                                                ReadingBaseSpacing64 * 5 / 2))) { // [64v96] 封面84x118圆角10Crop
+                                            ReadingShelfCover83(recent83,
+                                                modifier = Modifier
+                                                    .fillMaxSize())
+                                        }
+                                        Spacer(modifier = Modifier.width(
+                                            ReadingBaseSpacing64 * 3))
+                                        Column(modifier = Modifier
+                                            .weight(1f).fillMaxHeight(),
+                                            verticalArrangement =
+                                                Arrangement.SpaceBetween) { // [64v96] 右列SpaceBetween
+                                            Column {
+                                                Text(when {
+                                                        isFinished64(
+                                                            recent83.status) ->
+                                                            "已完结 · 共" +
+                                                                recent83.total +
+                                                                "章"
+                                                        recent83.total > 0 ->
+                                                            "连载中 · 更新至 " +
+                                                                recent83.total +
+                                                                "章"
+                                                        else -> "最近阅读"
+                                                    },
+                                                    color =
+                                                        Color(0xFFD9783B),
+                                                    fontSize = 10.sp, // [64v96] 标签10
+                                                    lineHeight = 12.sp,
+                                                    modifier = Modifier
+                                                        .clip(
+                                                            RoundedCornerShape(
+                                                            ReadingBaseSpacing64 *
+                                                                5 / 4))
+                                                        .background(
+                                                            Color(0xFFFCE9D7))
+                                                        .padding(horizontal =
+                                                            ReadingBaseSpacing64 *
+                                                                7 / 4,
+                                                            vertical =
+                                                                ReadingBaseSpacing64 /
+                                                                    2))
+                                                Spacer(modifier = Modifier
+                                                    .height(
+                                                        ReadingBaseSpacing64))
+                                                Text(recent83.title,
+                                                    maxLines = 1, // [64v96] 标题单行17/20
+                                                    overflow =
+                                                        TextOverflow.Ellipsis,
+                                                    color =
+                                                        Color(0xFF241C15),
+                                                    fontSize = 17.sp,
+                                                    lineHeight = 20.sp,
+                                                    fontWeight =
+                                                        FontWeight.Bold)
+                                                Spacer(modifier = Modifier
+                                                    .height(
+                                                        ReadingBaseSpacing64 /
+                                                            2))
+                                                Text("作者 " +
+                                                    recent83.author +
+                                                    if (recent83.category
+                                                        .isNotBlank())
+                                                        " · " +
+                                                            recent83.category
+                                                    else "",
+                                                    maxLines = 1,
+                                                    overflow =
+                                                        TextOverflow.Ellipsis,
+                                                    color =
+                                                        Color(0xFF8B7C6D),
+                                                    fontSize = 11.sp, // [64v96] 作者11
+                                                    lineHeight = 14.sp)
+                                            }
+                                            Column {
+                                                Box(modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(
+                                                        ReadingBaseSpacing64) // [64v96] 进度4
+                                                    .clip(RoundedCornerShape(
+                                                        ReadingBaseSpacing64 /
+                                                            2))
+                                                    .background(
+                                                        Color(0xFFE5D3BD))) { // [64v96] 轨道E5D3BD
+                                                    if (rPct83 > 0) Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth(
+                                                                rPct83 / 100f)
+                                                            .fillMaxHeight()
+                                                            .background(
+                                                                Color(
+                                                                    0xFFD9783B))) // [64v96] 填充D9783B
+                                                }
+                                                Spacer(modifier = Modifier
+                                                    .height(
+                                                        ReadingBaseSpacing64))
+                                                Row(verticalAlignment =
+                                                    Alignment.CenterVertically,
+                                                    horizontalArrangement =
+                                                        Arrangement
+                                                            .SpaceBetween,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()) {
+                                                    Text(if (rIdx83 >= 0)
+                                                        "已读到 第" +
+                                                            (rIdx83 + 1) + "章"
+                                                        else "尚未开始",
+                                                        color =
+                                                            Color(0xFF8B7C6D),
+                                                        fontSize = 10.5.sp,
+                                                        lineHeight = 13.sp)
+                                                    if (rPct83 >= 0) Text(
+                                                        rPct83.toString() +
+                                                            "%",
+                                                        color =
+                                                            Color(0xFFD9783B),
+                                                        fontSize = 11.sp,
+                                                        fontWeight =
+                                                            FontWeight.Bold)
+                                                }
+                                            }
+                                            Row(verticalAlignment =
+                                                Alignment.CenterVertically,
+                                                horizontalArrangement =
+                                                    Arrangement.End,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()) {
+                                                Text(fmtTime64(
+                                                    recent83.lastRead),
+                                                    color =
+                                                        Color(0xFF8B7C6D),
+                                                    fontSize = 9.5.sp) // [64v96] 真实时间9.5
+                                                Spacer(modifier = Modifier
+                                                    .width(
+                                                        ReadingCompactSpacing64))
+                                                Box(contentAlignment =
+                                                    Alignment.Center,
+                                                    modifier = Modifier
+                                                        .height(
+                                                            ReadingBaseSpacing64 *
+                                                                15 / 2) // [64v96] 按钮30高
+                                                        .clip(
+                                                            RoundedCornerShape(
+                                                            ReadingBaseSpacing64 *
+                                                                15 / 4))
+                                                        .background(
+                                                            Color(0xFF231B14))
+                                                        .padding(horizontal =
+                                                            ReadingBaseSpacing64 *
+                                                                3)) {
+                                                    Text("继续阅读 ›",
+                                                        color = Color.White,
+                                                        fontSize = 11.5.sp, // [64v96] 按钮字11.5
+                                                        fontWeight =
+                                                            FontWeight.Medium)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+""", s, count=1)
+for need96, cnt96 in (("[64v96]", 25), ("0 until 4", 2),
+        ("固定高144禁止撑高", 1), ("0x55F1C88F", 1),
+        ("0x22F1C88F", 1), ("p96a", 2), ("p96b", 2),
+        ("标题单行17/20", 1), ("右列SpaceBetween", 1),
+        ("木板64不贴底", 1), ("轨道88F5E4CE", 1),
+        ("p95a", 0), ("p95b", 0)):
+    if s.count(need96) != cnt96:
+        die96("断言不符 "+need96+" 实际"+str(s.count(need96)))
+rep96("· v95", "· v96")
+rep96("[64v95]\n", "[64v95][64v96]\n")
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v96] OK")
+PY64V96
