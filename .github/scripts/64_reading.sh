@@ -11184,3 +11184,292 @@ s = s2
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v50] OK")
 PY64V50
+
+# ---- 64v51 书架/历史四列网格+小说漫画分段:格内只海报书名进度,移出删除长按菜单 ----
+python3 << 'PY64V51'
+import pathlib, sys
+def die51(m): print("[64v51] FAIL: " + m, file=sys.stderr); sys.exit(1)
+act = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die51("缺失ReadingHomeActivity")
+s = act.read_text(encoding="utf-8")
+if "[64v51]" in s:
+    print("[64v51] 已应用，跳过"); sys.exit(0)
+def rep51(old, new, cnt=1):
+    global s
+    if s.count(old) != cnt: die51("锚点计数 " + str(s.count(old)) + " != " + str(cnt) + " : " + old[:60])
+    s = s.replace(old, new, cnt)
+
+rep51("import androidx.compose.foundation.clickable",
+      "import androidx.compose.foundation.clickable\nimport androidx.compose.foundation.ExperimentalFoundationApi // [64v51]\nimport androidx.compose.foundation.combinedClickable // [64v51]")
+rep51("import androidx.compose.material3.CircularProgressIndicator",
+      "import androidx.compose.material3.CircularProgressIndicator\nimport androidx.compose.material3.DropdownMenu // [64v51]\nimport androidx.compose.material3.DropdownMenuItem // [64v51]")
+rep51("@OptIn(ExperimentalMaterial3Api::class)",
+      "@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class) // [64v51]")
+rep51('    var clearHistoryAsk64 by remember { mutableStateOf(false) } // [64v20] 清空历史二次确认',
+      '    var clearHistoryAsk64 by remember { mutableStateOf(false) } // [64v20] 清空历史二次确认\n'
+      '    var shelfComic64 by remember { mutableStateOf(false) } // [64v51] 书架小说漫画分段\n'
+      '    var historyComic64 by remember { mutableStateOf(false) } // [64v51] 历史小说漫画分段')
+
+start51 = s.find("                tab == 0 -> Column(modifier = Modifier.fillMaxSize()) {")
+end51 = s.find("                else -> Column(modifier = Modifier.fillMaxSize()) {")
+if start51 < 0 or end51 < 0 or end51 <= start51: die51("书架历史段定位失败")
+old51 = s[start51:end51]
+for need51 in ["tab == 2 -> Column", "saveShelf64(shelf64.filterNot", "saveHistory64(history64.filterNot",
+               "clearHistoryAsk64", "entry.newChapters"]:
+    if need51 not in old51: die51("旧段缺 " + need51)
+
+new51 = '''                tab == 0 -> Column(modifier = Modifier.fillMaxSize()) { // [64v51] 书架四列网格
+                    val shelfShown51 = shelf64.filter { (it.kind == "comic") == shelfComic64 }
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = ReadingPageSpacing64, vertical = ReadingContentSpacing64)) {
+                        Text("书架", style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Text(shelfShown51.size.toString() + "本" +
+                            if (shelfChecking64) " · 检查更新中" else "",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(ReadingCompactSpacing64),
+                        modifier = Modifier.padding(horizontal = ReadingPageSpacing64)) {
+                        listOf(false to "小说", true to "漫画").forEach { (isComic51, label51) ->
+                            val cnt51 = shelf64.count { (it.kind == "comic") == isComic51 }
+                            val sel51 = shelfComic64 == isComic51
+                            Text(label51 + " " + cnt51, maxLines = 1, softWrap = false,
+                                color = if (sel51) MaterialTheme.colorScheme.onPrimary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.clip(RoundedCornerShape(ReadingCardCorner64))
+                                    .background(if (sel51) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .clickable { shelfComic64 = isComic51 }
+                                    .padding(horizontal = ReadingPageSpacing64,
+                                        vertical = ReadingCompactSpacing64))
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                    if (shelfShown51.isEmpty()) Column(modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center) {
+                        Icon(Icons.Filled.Book, contentDescription = null,
+                            modifier = Modifier.size(ReadingTouchMin64),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                        Text(if (shelfComic64) "漫画书架还是空的，去发现页挑一本加入"
+                            else "小说书架还是空的，去发现页挑一本加入",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else LazyColumn(modifier = Modifier.fillMaxSize()
+                        .padding(horizontal = ReadingPageSpacing64),
+                        verticalArrangement = Arrangement.spacedBy(ReadingPageSpacing64),
+                        contentPadding = PaddingValues(bottom = ReadingPageSpacing64)) {
+                        items(shelfShown51.chunked(4), key = { it.first().url }) { row51 ->
+                            Row(horizontalArrangement =
+                                Arrangement.spacedBy(ReadingContentSpacing64)) {
+                                row51.forEach { entry ->
+                                    val readIdx = prefInt42(prefs, "chapter:" + entry.url, -1)
+                                    var menu51 by remember(entry.url) { mutableStateOf(false) }
+                                    Column(modifier = Modifier.weight(1f)
+                                        .combinedClickable(
+                                            onClick = {
+                                                openBook(Book64(entry.title, entry.author,
+                                                    entry.cover, entry.url,
+                                                    category = entry.category,
+                                                    kind = entry.kind))
+                                            },
+                                            onLongClick = { menu51 = true })) {
+                                        Box {
+                                            AsyncImage(model = entry.cover,
+                                                contentDescription = entry.title,
+                                                modifier = Modifier.fillMaxWidth()
+                                                    .aspectRatio(ReadingCoverAspectRatio64)
+                                                    .clip(RoundedCornerShape(
+                                                        ReadingCoverCornerSmall64))
+                                                    .background(MaterialTheme.colorScheme
+                                                        .surfaceContainerHigh),
+                                                contentScale = ContentScale.Crop)
+                                            if (entry.newChapters > 0) Box(
+                                                modifier = Modifier.align(Alignment.TopEnd)
+                                                    .padding(ReadingCompactSpacing64)
+                                                    .size(ReadingBaseSpacing64 * 2)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.error))
+                                        }
+                                        Spacer(modifier = Modifier
+                                            .height(ReadingCompactSpacing64))
+                                        Text(entry.title, maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.bodyMedium)
+                                        if (entry.total > 0 && readIdx >= 0) {
+                                            val frac51 = ((readIdx + 1).toFloat() /
+                                                entry.total).coerceIn(0f, 1f)
+                                            LinearProgressIndicator(progress = { frac51 },
+                                                color = MaterialTheme.colorScheme.primary,
+                                                trackColor = MaterialTheme.colorScheme
+                                                    .surfaceContainerHigh,
+                                                modifier = Modifier.fillMaxWidth()
+                                                    .padding(top = ReadingCompactSpacing64))
+                                            Text((frac51 * 100).toInt().toString() + "% · 第" +
+                                                (readIdx + 1) + "/" + entry.total + "章",
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                color = MaterialTheme.colorScheme
+                                                    .onSurfaceVariant,
+                                                style = MaterialTheme.typography.bodySmall)
+                                        } else Text(if (readIdx >= 0)
+                                            "读到第" + (readIdx + 1) + "章" else "未开始",
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            style = MaterialTheme.typography.bodySmall)
+                                        DropdownMenu(expanded = menu51,
+                                            onDismissRequest = { menu51 = false }) {
+                                            DropdownMenuItem(text = { Text("查看详情") },
+                                                onClick = {
+                                                    menu51 = false
+                                                    openBook(Book64(entry.title, entry.author,
+                                                        entry.cover, entry.url,
+                                                        category = entry.category,
+                                                        kind = entry.kind))
+                                                })
+                                            DropdownMenuItem(text = { Text("移出书架") },
+                                                onClick = {
+                                                    menu51 = false
+                                                    saveShelf64(shelf64.filterNot {
+                                                        it.url == entry.url })
+                                                })
+                                        }
+                                    }
+                                }
+                                repeat(4 - row51.size) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+                tab == 2 -> Column(modifier = Modifier.fillMaxSize()) { // [64v51] 历史四列网格
+                    val historyShown51 = history64.filter {
+                        (it.kind == "comic") == historyComic64 }
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = ReadingPageSpacing64, vertical = ReadingContentSpacing64)) {
+                        Text("历史", style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        if (history64.isNotEmpty()) TextButton(
+                            onClick = { clearHistoryAsk64 = true },
+                            modifier = Modifier.height(ReadingTouchMin64)) { Text("清空") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(ReadingCompactSpacing64),
+                        modifier = Modifier.padding(horizontal = ReadingPageSpacing64)) {
+                        listOf(false to "小说", true to "漫画").forEach { (isComic51, label51) ->
+                            val cnt51 = history64.count { (it.kind == "comic") == isComic51 }
+                            val sel51 = historyComic64 == isComic51
+                            Text(label51 + " " + cnt51, maxLines = 1, softWrap = false,
+                                color = if (sel51) MaterialTheme.colorScheme.onPrimary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.clip(RoundedCornerShape(ReadingCardCorner64))
+                                    .background(if (sel51) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .clickable { historyComic64 = isComic51 }
+                                    .padding(horizontal = ReadingPageSpacing64,
+                                        vertical = ReadingCompactSpacing64))
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                    if (historyShown51.isEmpty()) Column(modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center) {
+                        Icon(Icons.Filled.History, contentDescription = null,
+                            modifier = Modifier.size(ReadingTouchMin64),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                        Text(if (historyComic64) "还没有漫画阅读历史，打开一章就会记在这里"
+                            else "还没有小说阅读历史，打开一章就会记在这里",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else LazyColumn(modifier = Modifier.fillMaxSize()
+                        .padding(horizontal = ReadingPageSpacing64),
+                        verticalArrangement = Arrangement.spacedBy(ReadingPageSpacing64),
+                        contentPadding = PaddingValues(bottom = ReadingPageSpacing64)) {
+                        items(historyShown51.chunked(4),
+                            key = { it.first().url + ":" + it.first().time }) { row51 ->
+                            Row(horizontalArrangement =
+                                Arrangement.spacedBy(ReadingContentSpacing64)) {
+                                row51.forEach { entry ->
+                                    var menu51 by remember(entry.url) { mutableStateOf(false) }
+                                    Column(modifier = Modifier.weight(1f)
+                                        .combinedClickable(
+                                            onClick = {
+                                                openBook(Book64(entry.title, entry.author,
+                                                    entry.cover, entry.url, kind = entry.kind))
+                                                pendingChapter64 = entry.chapterIdx
+                                                pendingUrl64 = entry.url
+                                            },
+                                            onLongClick = { menu51 = true })) {
+                                        AsyncImage(model = entry.cover,
+                                            contentDescription = entry.title,
+                                            modifier = Modifier.fillMaxWidth()
+                                                .aspectRatio(ReadingCoverAspectRatio64)
+                                                .clip(RoundedCornerShape(
+                                                    ReadingCoverCornerSmall64))
+                                                .background(MaterialTheme.colorScheme
+                                                    .surfaceContainerHigh),
+                                            contentScale = ContentScale.Crop)
+                                        Spacer(modifier = Modifier
+                                            .height(ReadingCompactSpacing64))
+                                        Text(entry.title, maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.bodyMedium)
+                                        Text(if (adultChapter64(entry.chapterTitle))
+                                            "该章已被拦截" else entry.chapterTitle,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            style = MaterialTheme.typography.bodySmall)
+                                        Text(fmtTime64(entry.time), maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            style = MaterialTheme.typography.bodySmall)
+                                        DropdownMenu(expanded = menu51,
+                                            onDismissRequest = { menu51 = false }) {
+                                            DropdownMenuItem(text = { Text("查看详情") },
+                                                onClick = {
+                                                    menu51 = false
+                                                    openBook(Book64(entry.title, entry.author,
+                                                        entry.cover, entry.url,
+                                                        kind = entry.kind))
+                                                })
+                                            DropdownMenuItem(text = { Text("删除记录") },
+                                                onClick = {
+                                                    menu51 = false
+                                                    saveHistory64(history64.filterNot {
+                                                        it.url == entry.url })
+                                                })
+                                        }
+                                    }
+                                }
+                                repeat(4 - row51.size) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                    if (clearHistoryAsk64) AlertDialog(
+                        onDismissRequest = { clearHistoryAsk64 = false },
+                        title = { Text("清空阅读历史") },
+                        text = { Text("只删历史记录，书架和阅读进度不受影响。确定清空？") },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                saveHistory64(emptyList()); clearHistoryAsk64 = false
+                            }) { Text("清空") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { clearHistoryAsk64 = false }) { Text("取消") }
+                        })
+                }
+'''
+s = s[:start51] + new51 + s[end51:]
+rep51('" · v50", // [64v44][64v49][64v50]', '" · v51", // [64v44][64v49][64v50][64v51]')
+rep51("[64v49][64v50]\n", "[64v49][64v50][64v51]\n")
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v51] OK")
+PY64V51
