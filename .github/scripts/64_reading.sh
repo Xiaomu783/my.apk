@@ -9702,3 +9702,29 @@ if cur.count("(") != cur.count(")"): die36("圆括号不平衡")
 act.write_text(cur,encoding="utf-8",newline="\n")
 print("[64v36] OK")
 PY64V36
+
+# ---- 64v37 撤听书入口:分段恢复小说|漫画,听书代码休眠保留(用户2026-12-28定听书停掉) ----
+python3 - << 'PYEOF37'
+import pathlib, sys
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+s = p.read_text()
+if "[64v37]" in s:
+    print("[64v37] 已应用，跳过"); sys.exit(0)
+def die37(m):
+    print("[64v37] FAIL:", m); sys.exit(1)
+def rep37(old, new):
+    global s
+    if s.count(old) != 1: die37("锚点数!=1: " + old[:60] + " count=" + str(s.count(old)))
+    s = s.replace(old, new)
+rep37('listOf("小说" to false, "漫画" to true, "听书" to null).forEach { (label, isComic) -> // [64v36]',
+      'listOf("小说" to false, "漫画" to true).forEach { (label, isComic) -> // [64v36][64v37] 撤听书入口')
+rep37("[64v35][64v36]", "[64v35][64v36][64v37]")
+# 终态自检:听书分段项不存在,audioOn恒false入口(初值false且无置true的UI路径)
+if '"听书" to null' in s: die37("听书分段残留")
+if s.count("audioOn64 = true") != 1: die37("audioOn置true路径数异常")
+cur = s
+imports37 = [l for l in cur.splitlines() if l.startswith("import ")]
+if len(imports37) != len(set(imports37)): die37("import重复")
+p.write_text(s)
+print("[64v37] OK")
+PYEOF37
