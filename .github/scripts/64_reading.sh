@@ -17361,3 +17361,368 @@ rep79("[64v77][64v78]\n", "[64v77][64v78][64v79]\n")
 act.write_text(s, encoding="utf-8", newline="\n")
 print("[64v79] OK")
 PY64V79
+
+# === 64 v80 书架重做:搜索+分类标签+最近阅读大卡+多层层板书名下置进度更新标签 [64v80] ===
+python3 << 'PY64V80'
+import pathlib, sys
+def die80(m): print("[64v80] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die80("缺失ReadingHomeActivity")
+s=act.read_text(encoding="utf-8")
+if "[64v80]" in s:
+    print("[64v80] 已应用，跳过"); sys.exit(0)
+if "[64v79]" not in s: die80("前置64v79未应用")
+def rep80(old, new):
+    global s
+    if s.count(old) != 1: die80("锚点不唯一 "+old[:60]+" 实际"+str(s.count(old)))
+    s = s.replace(old, new, 1)
+# 1) 书架搜索/分类状态
+rep80('    var shelfComic64 by remember { mutableStateOf(false) } // [64v51] 书架小说漫画分段',
+'''    var shelfComic64 by remember { mutableStateOf(false) } // [64v51] 书架小说漫画分段
+    var shelfQuery80 by remember { mutableStateOf("") } // [64v80] 书架内搜索词
+    var shelfFilter80 by remember { mutableStateOf(2) } // [64v80] 0连载1完结2收藏(全部书架)''')
+# 2) 书架tab整段重做:从tab0到tab2前
+start80 = s.find('                tab == 0 -> Column(modifier = Modifier.fillMaxSize()) { // [64v51] 书架四列网格')
+end80 = s.find('                tab == 2 -> Column(modifier = Modifier.fillMaxSize()) { // [64v51] 历史四列网格')
+if start80 < 0 or end80 <= start80: die80("书架段定位失败")
+new80 = r'''                tab == 0 -> Column(modifier = Modifier.fillMaxSize()) { // [64v80] 书架重做
+                    val shelfKind80 = shelf64.filter { (it.kind == "comic") == shelfComic64 }
+                        .filterNot { adultBook64(it.title, it.author, it.category) } // [64v54]
+                    val shelfShown80 = shelfKind80.filter { e80 ->
+                        (shelfQuery80.isBlank() || e80.title.contains(shelfQuery80, true) ||
+                            e80.author.contains(shelfQuery80, true)) &&
+                        when (shelfFilter80) {
+                            0 -> e80.status.contains("连载") // [64v80] 连载按真实状态
+                            1 -> isFinished64(e80.status) // [64v80] 完结按真实状态
+                            else -> true // [64v80] 收藏=全部书架,状态未知也在这
+                        }
+                    }
+                    val recent80 = shelfKind80.filter { it.lastRead > 0 }
+                        .maxByOrNull { it.lastRead } // [64v80] 最近阅读取真实lastRead
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = ReadingPageSpacing64,
+                                vertical = ReadingContentSpacing64)) {
+                        Text("书架", style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        if (shelfChecking64) Text("检查更新中", // [64v62] 去右上角数量只留检查状态
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = ReadingPageSpacing64)
+                            .height(ReadingTouchMin64)
+                            .clip(RoundedCornerShape(ReadingCardCorner64))
+                            .background(MaterialTheme.colorScheme.surfaceContainer)
+                            .padding(horizontal = ReadingContentSpacing64)) {
+                        Icon(Icons.Filled.Search, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(ReadingBaseSpacing64 * 5))
+                        Spacer(modifier = Modifier.width(ReadingCompactSpacing64))
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (shelfQuery80.isEmpty()) Text("搜索书架里的书名或作者", // [64v80]
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium)
+                            BasicTextField(value = shelfQuery80,
+                                onValueChange = { shelfQuery80 = it },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface),
+                                modifier = Modifier.fillMaxWidth())
+                        }
+                        if (shelfQuery80.isNotEmpty()) Icon(Icons.Filled.Close,
+                            contentDescription = "清空搜索",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(ReadingTouchMin64)
+                                .clickable { shelfQuery80 = "" }
+                                .padding(ReadingContentSpacing64))
+                    }
+                    Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                    Row(horizontalArrangement = Arrangement.spacedBy(ReadingCompactSpacing64),
+                        modifier = Modifier.padding(horizontal = ReadingPageSpacing64)) {
+                        listOf(false to "小说", true to "漫画").forEach { (isComic51, label51) ->
+                            val cnt51 = shelf64.count { (it.kind == "comic") == isComic51 }
+                            val sel51 = shelfComic64 == isComic51
+                            Text(label51 + " " + cnt51, maxLines = 1, softWrap = false,
+                                color = if (sel51) MaterialTheme.colorScheme.onPrimary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.height(ReadingSegBox63)
+                                    .chipTouch57(if (sel51) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.surfaceContainer,
+                                        Color.Transparent, ReadingCatChipHeight64)
+                                    .clip(RoundedCornerShape(ReadingCardCorner64))
+                                    .semantics(mergeDescendants = true) { selected = sel51 }
+                                    .clickable { shelfComic64 = isComic51 }
+                                    .padding(horizontal = ReadingPageSpacing64,
+                                        vertical = ReadingBaseSpacing64 * 5 / 2))
+                        }
+                        Spacer(modifier = Modifier.weight(1f))
+                        listOf("连载", "完结", "收藏").forEachIndexed { fi80, fl80 ->
+                            val fcnt80 = shelfKind80.count { e80 -> when (fi80) {
+                                0 -> e80.status.contains("连载")
+                                1 -> isFinished64(e80.status)
+                                else -> true } }
+                            val fsel80 = shelfFilter80 == fi80
+                            Text(fl80 + " " + fcnt80, maxLines = 1, softWrap = false,
+                                color = if (fsel80) MaterialTheme.colorScheme.onPrimary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.height(ReadingSegBox63)
+                                    .chipTouch57(if (fsel80) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.surfaceContainer,
+                                        Color.Transparent, ReadingCatChipHeight64)
+                                    .clip(RoundedCornerShape(ReadingCardCorner64))
+                                    .semantics(mergeDescendants = true) { selected = fsel80 }
+                                    .clickable { shelfFilter80 = fi80 }
+                                    .padding(horizontal = ReadingContentSpacing64,
+                                        vertical = ReadingBaseSpacing64 * 5 / 2))
+                        }
+                    }
+                    if (shelfFilter80 != 2) Text("状态未知的书只在「收藏」里显示", // [64v80] 无状态不编造
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = ReadingPageSpacing64,
+                            vertical = ReadingCompactSpacing64))
+                    Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                    if (recent80 != null && shelfQuery80.isBlank()) {
+                        val rIdx80 = prefInt42(prefs, "chapter:" + recent80.url, -1)
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(horizontal = ReadingPageSpacing64)
+                                .clip(RoundedCornerShape(ReadingCardCorner64))
+                                .background(Brush.horizontalGradient(listOf(
+                                    ReadingShelfWallTop70, ReadingShelfWall70)))
+                                .clickable { openBook(Book64(recent80.title, recent80.author,
+                                    recent80.cover, recent80.url,
+                                    category = recent80.category, kind = recent80.kind)) }
+                                .padding(ReadingContentSpacing64)) {
+                            AsyncImage(model = safeCover64(recent80.title, recent80.author,
+                                    recent80.category, recent80.cover),
+                                contentDescription = recent80.title,
+                                modifier = Modifier.width(ReadingBaseSpacing64 * 16)
+                                    .aspectRatio(0.72f)
+                                    .clip(RoundedCornerShape(ReadingBaseSpacing64))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                error = ColorPainter(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                contentScale = ContentScale.Crop)
+                            Spacer(modifier = Modifier.width(ReadingContentSpacing64))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("最近阅读", color = ReadingShelfOakDark70,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold)
+                                Text(recent80.title, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = ReadingShelfWallText70,
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.titleMedium)
+                                Text(if (recent80.total > 0 && rIdx80 >= 0)
+                                    "读到第" + (rIdx80 + 1).coerceAtMost(recent80.total) +
+                                        "/" + recent80.total + "章 · " +
+                                        ((rIdx80 + 1) * 100 / recent80.total).coerceAtMost(100) + "%"
+                                    else if (rIdx80 >= 0) "读到第" + (rIdx80 + 1) + "章"
+                                    else "未开始",
+                                    color = ReadingShelfWallText70,
+                                    style = MaterialTheme.typography.bodySmall)
+                                if (recent80.total > 0 && rIdx80 >= 0) {
+                                    Spacer(modifier = Modifier.height(ReadingCompactSpacing64))
+                                    LinearProgressIndicator(
+                                        progress = { ((rIdx80 + 1).toFloat() / recent80.total)
+                                            .coerceIn(0f, 1f) },
+                                        color = ReadingShelfOakDark70,
+                                        trackColor = ReadingShelfOak70.copy(alpha = 0.35f),
+                                        modifier = Modifier.fillMaxWidth()
+                                            .height(ReadingBaseSpacing64))
+                                }
+                            }
+                            Text("继续", color = ReadingShelfCream71,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clip(RoundedCornerShape(ReadingCardCorner64))
+                                    .background(ReadingShelfOakDark70)
+                                    .padding(horizontal = ReadingPageSpacing64,
+                                        vertical = ReadingCompactSpacing64))
+                        }
+                        Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                    }
+                    if (shelfShown80.isEmpty()) ReadingShelfEmpty67(
+                        if (shelfKind80.isEmpty())
+                            if (shelfComic64) "漫画书架还是空的，去发现页挑一本加入"
+                            else "小说书架还是空的，去发现页挑一本加入"
+                        else "没有符合搜索或分类的书",
+                        onGo67 = { tab = 1 }) {
+                        Icon(Icons.Filled.Book, contentDescription = null,
+                            modifier = Modifier.size(ReadingTouchMin64),
+                            tint = ReadingShelfWallText70)
+                    } else ReadingShelfFrame67(modifier = Modifier.fillMaxWidth()
+                        .weight(1f) // [64v80] 层板区占主要内容
+                        .padding(start = ReadingPageSpacing64, end = ReadingPageSpacing64,
+                            bottom = ReadingPageSpacing64)) {
+                        LazyColumn(modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(ReadingPageSpacing64),
+                            contentPadding = PaddingValues(
+                                top = ReadingPageSpacing64,
+                                bottom = ReadingPageSpacing64)) {
+                            itemsIndexed(shelfShown80.chunked(4),
+                                key = { i80, _ -> "shelf-row80-" + i80 }) { _, row80 ->
+                                Column {
+                                    Row(horizontalArrangement = Arrangement
+                                        .spacedBy(ReadingContentSpacing64),
+                                        verticalAlignment = Alignment.Bottom,
+                                        modifier = Modifier.padding(
+                                            horizontal = ReadingContentSpacing64)) {
+                                        row80.forEach { entry ->
+                                            var menu51 by remember(entry.url) {
+                                                mutableStateOf(false) }
+                                            Column(modifier = Modifier.weight(1f)
+                                                .combinedClickable(
+                                                    onClick = {
+                                                        openBook(Book64(entry.title,
+                                                            entry.author, entry.cover,
+                                                            entry.url,
+                                                            category = entry.category,
+                                                            kind = entry.kind))
+                                                    },
+                                                    onLongClickLabel = "更多操作",
+                                                    onLongClick = { menu51 = true })) {
+                                                Box(modifier = Modifier
+                                                    .shadow(ReadingContentSpacing64,
+                                                        RoundedCornerShape(
+                                                            ReadingBaseSpacing64))
+                                                    .clip(RoundedCornerShape(
+                                                        ReadingBaseSpacing64))) {
+                                                    AsyncImage(model = safeCover64(
+                                                        entry.title, entry.author,
+                                                        entry.category, entry.cover),
+                                                        contentDescription = entry.title,
+                                                        modifier = Modifier.fillMaxWidth()
+                                                            .aspectRatio(0.72f)
+                                                            .background(MaterialTheme
+                                                                .colorScheme
+                                                                .surfaceContainerHigh),
+                                                        error = ColorPainter(MaterialTheme
+                                                            .colorScheme
+                                                            .surfaceContainerHigh),
+                                                        contentScale = ContentScale.Crop)
+                                                    Box(modifier = Modifier
+                                                        .align(Alignment.CenterStart)
+                                                        .width(ReadingContentSpacing64)
+                                                        .fillMaxHeight()
+                                                        .background(Brush
+                                                            .horizontalGradient(listOf(
+                                                                Color.Black.copy(alpha = 0.45f),
+                                                                Color.Transparent))))
+                                                    Box(modifier = Modifier
+                                                        .align(Alignment.TopStart)
+                                                        .fillMaxWidth()
+                                                        .height(ReadingBaseSpacing64 / 2)
+                                                        .background(ReadingShelfGilt71
+                                                            .copy(alpha = 0.85f)))
+                                                    if (entry.newChapters > 0) Text(
+                                                        "更新" + entry.newChapters + "章", // [64v80] 更新标签
+                                                        maxLines = 1, softWrap = false,
+                                                        color = Color.White,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.align(Alignment.TopEnd)
+                                                            .padding(ReadingCompactSpacing64)
+                                                            .clip(RoundedCornerShape(
+                                                                ReadingCardCorner64))
+                                                            .background(MaterialTheme
+                                                                .colorScheme.error)
+                                                            .padding(horizontal =
+                                                                ReadingCompactSpacing64,
+                                                                vertical =
+                                                                ReadingBaseSpacing64 / 2))
+                                                }
+                                                DropdownMenu(expanded = menu51,
+                                                    onDismissRequest = { menu51 = false }) {
+                                                    DropdownMenuItem(
+                                                        text = { Text("查看详情") },
+                                                        onClick = {
+                                                            menu51 = false
+                                                            openBook(Book64(
+                                                                entry.title,
+                                                                entry.author,
+                                                                entry.cover, entry.url,
+                                                                category =
+                                                                    entry.category,
+                                                                kind = entry.kind))
+                                                        })
+                                                    DropdownMenuItem(
+                                                        text = { Text("移出书架") },
+                                                        onClick = {
+                                                            menu51 = false
+                                                            shelfRemoveAsk57 =
+                                                                entry.url to entry.title
+                                                        })
+                                                }
+                                            }
+                                        }
+                                        repeat(4 - row80.size) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                    ReadingShelfPlank67() // [64v80] 层板承托封面
+                                    Row(horizontalArrangement = Arrangement
+                                        .spacedBy(ReadingContentSpacing64),
+                                        modifier = Modifier.padding(
+                                            horizontal = ReadingContentSpacing64)) {
+                                        row80.forEach { entry ->
+                                            val readIdx = prefInt42(prefs,
+                                                "chapter:" + entry.url, -1)
+                                            Column(modifier = Modifier.weight(1f)
+                                                .padding(top = ReadingCompactSpacing64)) {
+                                                Text(entry.title, maxLines = 2, // [64v80] 书名层板下
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    color = ReadingShelfWallText70,
+                                                    fontWeight = FontWeight.Bold,
+                                                    style = MaterialTheme.typography.bodySmall)
+                                                Spacer(modifier = Modifier
+                                                    .height(ReadingBaseSpacing64))
+                                                LinearProgressIndicator(
+                                                    progress = { if (entry.total > 0 &&
+                                                        readIdx >= 0) ((readIdx + 1).toFloat()
+                                                        / entry.total).coerceIn(0f, 1f) else 0f },
+                                                    color = ReadingShelfOakDark70,
+                                                    trackColor = ReadingShelfOak70
+                                                        .copy(alpha = 0.35f),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                        .height(ReadingBaseSpacing64))
+                                                Text(if (entry.total > 0 && readIdx >= 0)
+                                                    ((readIdx + 1) * 100 / entry.total)
+                                                        .coerceAtMost(100).toString() + "%"
+                                                    else if (readIdx >= 0)
+                                                        "读到第" + (readIdx + 1) + "章"
+                                                    else "未开始",
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    color = ReadingShelfWallText70
+                                                        .copy(alpha = 0.75f),
+                                                    style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                        repeat(4 - row80.size) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+'''
+s = s[:start80] + new80 + s[end80:]
+# 3) 断言
+for need80, cnt80 in (("shelfQuery80", 10), ("shelfFilter80", 5), ("最近阅读", 2),
+        ("搜索书架里的书名或作者", 1), ("书名层板下", 1), ("更新标签", 1),
+        ("shelf-row80-", 1), ("状态未知的书只在", 1)):
+    if s.count(need80) != cnt80:
+        die80("断言不符 "+need80+" 实际"+str(s.count(need80)))
+if "shelfShown51" in s: die80("旧书架段残留")
+rep80("· v79", "· v80")
+rep80("[64v77][64v78][64v79]\n", "[64v77][64v78][64v79][64v80]\n")
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v80] OK")
+PY64V80
