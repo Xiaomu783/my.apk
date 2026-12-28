@@ -19904,3 +19904,162 @@ rep84("[64v82][64v83]\n", "[64v82][64v83][64v84]\n")
 act.write_text(s, encoding="utf-8", newline="\n")
 print("[64v84] OK")
 PY64V84
+
+# === 64 v85 木纹素材嵌入:ambientCG Wood049 CC0横条贴图+失败回落渐变噪点 [64v85] ===
+python3 << 'PY64V85'
+import pathlib, sys
+def die85(m): print("[64v85] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die85("缺失ReadingHomeActivity")
+s=act.read_text(encoding="utf-8")
+if "[64v85]" in s:
+    print("[64v85] 已应用，跳过"); sys.exit(0)
+if "[64v84]" not in s: die85("前置64v84未应用")
+def rep85(old, new):
+    global s
+    if s.count(old) != 1: die85("锚点不唯一 "+old[:60]+" 实际"+str(s.count(old)))
+    s = s.replace(old, new, 1)
+comp85 = r'''
+// [64v85] 木纹素材:ambientCG Wood049 (CC0) 裁横条1024x64 jpg,base64嵌入运行时解码
+private const val ReadingShelfWoodB64_85 =
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7" +
+    "Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7" +
+    "Ozs7Ozs7Ozv/wAARCABABAADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUF" +
+    "BAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVW" +
+    "V1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi" +
+    "4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAEC" +
+    "AxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVm" +
+    "Z2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq" +
+    "8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCifLHRfzpN6f3armebPCikE03+RXGdZZDr/wA8xRvQf8sxVfzZf8ilDtnkGgCx5kf/ADzx" +
+    "+FHmoDkoPyqMS+qA04yIw5jFACm5iH8IphuYvSomKZ+6KMx/3BQA/wC0J2BpDODSZT+4KUNGP4B+VACecexpPNc9zT/OjHVP0pfO" +
+    "i/55mgCLfJ0OTTuW6Kfzp3mx9oT+dNMvpEfzoAXyCepxS+Sv8Un5CmebL2jH60olnP3Yv0oAeIYO7GlxbjsTUe+bPKKKUu3dEz+N" +
+    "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" +
+    "lBkk7i3ozaZ/1choJs+nlyUAf//Z"
+'''
+rep85("// [64v84] 木纹层板:顶部2dp暗影", comp85 + "// [64v84] 木纹层板:顶部2dp暗影 // [64v85] 贴图版")
+rep85("import androidx.compose.foundation.Canvas // [64v69] 卷页网格\n",
+    "import androidx.compose.foundation.Canvas // [64v69] 卷页网格\n"
+    "import androidx.compose.foundation.Image // [64v85] 木纹贴图\n"
+)
+rep85("""            Canvas(modifier = Modifier.fillMaxSize()) {
+                for (i84 in 0 until 46) {""",
+"""            val wood85 = remember { runCatching {
+                val bytes85 = android.util.Base64.decode(
+                    ReadingShelfWoodB64_85, android.util.Base64.DEFAULT)
+                android.graphics.BitmapFactory.decodeByteArray(
+                    bytes85, 0, bytes85.size)?.asImageBitmap()
+            }.getOrNull() } // [64v85] 解码木纹,失败回落渐变噪点
+            if (wood85 != null) Image(bitmap = wood85,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()) // [64v85] 木纹贴图Crop
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                for (i84 in 0 until 46) {""")
+for need85, cnt85 in (("ReadingShelfWoodB64_85", 2), ("木纹贴图Crop", 1),
+        ("asImageBitmap", 3), ("ambientCG Wood049", 1)):
+    if s.count(need85) != cnt85:
+        die85("断言不符 "+need85+" 实际"+str(s.count(need85)))
+rep85("· v84", "· v85")
+rep85("[64v82][64v83][64v84]\n", "[64v82][64v83][64v84][64v85]\n")
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v85] OK")
+PY64V85
