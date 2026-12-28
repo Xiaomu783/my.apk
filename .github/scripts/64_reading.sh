@@ -10849,3 +10849,338 @@ s = s.replace("· v44", "· v48") # [64v48] 页眉版本跟上
 p.write_text(s)
 print("[64v48] OK")
 PYEOF48
+
+# ---- 64v49 阅读器三层区分:设置悬浮卡左右留边+小胶囊选项+圆手柄滑杆+底栏阴影(单色口径readerBg同色系) ----
+python3 << 'PY64V49'
+import pathlib, re, sys
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+s = p.read_text(encoding="utf-8")
+if "[64v49]" in s:
+    print("[64v49] 已应用，跳过"); sys.exit(0)
+def die(m):
+    print("[64v49] FAIL:", m); sys.exit(1)
+def rep(old, new, cnt=1):
+    global s
+    if s.count(old) != cnt:
+        die("锚点次数 %d != %d : %s" % (s.count(old), cnt, old[:70]))
+    s = s.replace(old, new)
+
+# token + import
+rep("import androidx.compose.foundation.layout.Arrangement",
+    "import androidx.compose.foundation.BorderStroke // [64v49]\nimport androidx.compose.foundation.border // [64v49]\nimport androidx.compose.foundation.layout.Arrangement")
+rep("private val ReadingCoverCornerSmall64 = ReadingCompactSpacing64 // [64v48] 列表封面圆角8",
+    "private val ReadingCoverCornerSmall64 = ReadingCompactSpacing64 // [64v48] 列表封面圆角8\n"
+    "private val ReadingChipHeight64 = ReadingBaseSpacing64 * 9 // [64v49] 选项小胶囊高36\n"
+    "private val ReadingPanelCorner64 = ReadingBaseSpacing64 * 6 // [64v49] 设置悬浮卡圆角24\n"
+    "private val ReadingPanelElevation64 = ReadingBaseSpacing64 * 3 // [64v49] 设置卡阴影12\n"
+    "private val ReadingThumbSize64 = ReadingBaseSpacing64 * 5 // [64v49] 滑杆圆手柄20")
+
+# 选项行变换:只在两处设置面板切片内
+def chips(seg, name):
+    n0 = seg.count(".clip(CircleShape)")
+    if n0 == 0:
+        die(name + " 无选项圆裁切")
+    seg = seg.replace(".height(ReadingTouchMin64)", ".height(ReadingChipHeight64)")
+    seg = seg.replace(".widthIn(min = ReadingTouchMin64)", ".widthIn(min = ReadingChipHeight64 * 2)")
+    seg = seg.replace(".clip(CircleShape)",
+        ".clip(RoundedCornerShape(ReadingChipHeight64 / 2))\n"
+        + " " * 48 + ".border(ReadingBaseSpacing64 / 4, readerLine64,\n"
+        + " " * 52 + "RoundedCornerShape(ReadingChipHeight64 / 2))")
+    seg = seg.replace(") readerSelBg64", ") readerFg")
+    seg = seg.replace("readerSelBg64 else", "readerFg else")
+    seg = re.sub(r"color = if \(([^()]*(?:\([^()]*\))?[^()]*)\) readerFg",
+                 r"color = if (\1) readerBg", seg)
+    seg = re.sub(r"color = if \(([^()]*)\)\s*\n(\s*)readerFg",
+                 r"color = if (\1)\n\2readerBg", seg)
+    if ".clip(CircleShape)" in seg:
+        die(name + " 圆裁切残留")
+    print("[64v49]", name, "选项胶囊化", n0, "处")
+    return seg
+
+# 漫画设置切片
+a = s.index("if (comicSetOn64) Surface(color = readerBg,")
+b = s.index("// [64v47] ReadingBar47 漫画进度行同口径")
+seg = chips(s[a:b], "漫画设置")
+s = s[:a] + seg + s[b:]
+# 小说设置切片
+a = s.index("if (setOn) Surface(color = readerBg, contentColor = readerFg,")
+b = s.index("// [64v47] ReadingBar47 进度行")
+seg = chips(s[a:b], "小说设置")
+s = s[:a] + seg + s[b:]
+
+# 设置悬浮卡:漫画
+rep("""                            if (comicSetOn64) Surface(color = readerBg,
+                                contentColor = readerFg,
+                                modifier = Modifier.fillMaxWidth()) {
+                                Column {
+                                    HorizontalDivider(color = readerLine64)
+                                    Column(modifier = Modifier.padding(ReadingPageSpacing64)) {""",
+    """                            if (comicSetOn64) Surface(color = readerBg,
+                                contentColor = readerFg,
+                                shape = RoundedCornerShape(ReadingPanelCorner64),
+                                shadowElevation = ReadingPanelElevation64,
+                                border = BorderStroke(ReadingBaseSpacing64 / 4, readerLine64),
+                                modifier = Modifier.fillMaxWidth()
+                                    .padding(horizontal = ReadingPageSpacing64)
+                                    .padding(bottom = ReadingContentSpacing64)) { // [64v49] 设置悬浮卡左右留边
+                                Column {
+                                    Box(modifier = Modifier.align(Alignment.CenterHorizontally)
+                                        .padding(top = ReadingCompactSpacing64)
+                                        .width(ReadingTouchMin64)
+                                        .height(ReadingBaseSpacing64)
+                                        .clip(RoundedCornerShape(ReadingBaseSpacing64 / 2))
+                                        .background(readerLine64)) // [64v49] 拖动条
+                                    Column(modifier = Modifier.padding(ReadingPageSpacing64)
+                                        .heightIn(max = ReadingTouchMin64 * 7)
+                                        .verticalScroll(rememberScrollState())) {""")
+# 设置悬浮卡:小说
+rep("""                        if (setOn) Surface(color = readerBg, contentColor = readerFg,
+                            modifier = Modifier.fillMaxWidth()) {
+                            Column {
+                                HorizontalDivider(color = readerLine64)""",
+    """                        if (setOn) Surface(color = readerBg, contentColor = readerFg,
+                            shape = RoundedCornerShape(ReadingPanelCorner64),
+                            shadowElevation = ReadingPanelElevation64,
+                            border = BorderStroke(ReadingBaseSpacing64 / 4, readerLine64),
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(horizontal = ReadingPageSpacing64)
+                                .padding(bottom = ReadingContentSpacing64)) { // [64v49] 设置悬浮卡左右留边
+                            Column {
+                                Box(modifier = Modifier.align(Alignment.CenterHorizontally)
+                                    .padding(top = ReadingCompactSpacing64)
+                                    .width(ReadingTouchMin64)
+                                    .height(ReadingBaseSpacing64)
+                                    .clip(RoundedCornerShape(ReadingBaseSpacing64 / 2))
+                                    .background(readerLine64)) // [64v49] 拖动条""")
+
+# scrim:设置打开正文罩,点罩关闭(在工具栏层之下)
+rep("                    AnimatedVisibility(visible = comicBarsOn64,",
+    """                    if (comicSetOn64) Box(modifier = Modifier.fillMaxSize()
+                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.35f))
+                        .clickable { comicSetOn64 = false }) // [64v49] 设置罩点关
+                    AnimatedVisibility(visible = comicBarsOn64,""")
+rep("                    AnimatedVisibility(visible = barsOn, enter = slideInVertically",
+    """                    if (setOn) Box(modifier = Modifier.fillMaxSize()
+                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.35f))
+                        .clickable { setOn = false }) // [64v49] 设置罩点关
+                    AnimatedVisibility(visible = barsOn, enter = slideInVertically""")
+
+# 滑杆圆手柄:字号/亮度/进度三处,thumb 参数插 colors 前
+thumb = ("thumb = { Box(modifier = Modifier.size(ReadingThumbSize64) // [64v49] 圆手柄\n"
+         "                                        .clip(CircleShape).background(readerFg)\n"
+         "                                        .border(ReadingBaseSpacing64 / 4, readerBg, CircleShape)) },\n"
+         "                                    ")
+n = s.count("colors = SliderDefaults.colors(thumbColor = readerFg,")
+if n != 3:
+    die("滑杆 colors 次数 %d != 3" % n)
+s = s.replace("colors = SliderDefaults.colors(thumbColor = readerFg,",
+              thumb + "colors = SliderDefaults.colors(thumbColor = readerFg,")
+
+# 底栏阴影:小说+漫画两处进度行上方 Surface
+rep("""                            Surface(color = readerBg, contentColor = readerFg,
+                                modifier = Modifier.fillMaxWidth()) {
+                                Column {
+                                    HorizontalDivider(color = readerLine64)
+                                    // [64v47] ReadingBar47 漫画进度行同口径""",
+    """                            Surface(color = readerBg, contentColor = readerFg,
+                                shadowElevation = ReadingPanelElevation64,
+                                modifier = Modifier.fillMaxWidth()) { // [64v49] 底栏阴影分层
+                                Column {
+                                    HorizontalDivider(color = readerLine64)
+                                    // [64v47] ReadingBar47 漫画进度行同口径""")
+rep("""                        Surface(color = readerBg, contentColor = readerFg, modifier = Modifier.fillMaxWidth()) {
+                            Column {
+                                HorizontalDivider(color = readerLine64)
+                                // [64v47] ReadingBar47 进度行""",
+    """                        Surface(color = readerBg, contentColor = readerFg,
+                            shadowElevation = ReadingPanelElevation64,
+                            modifier = Modifier.fillMaxWidth()) { // [64v49] 底栏阴影分层
+                            Column {
+                                HorizontalDivider(color = readerLine64)
+                                // [64v47] ReadingBar47 进度行""")
+
+# 页眉与包行双标记
+rep('+ " · v48", // [64v44]', '+ " · v49", // [64v44][64v49]')
+s2 = re.sub(r"(\[64v48\])(?!\s*\[64v)", r"\1[64v49]", s, count=1)
+if s2 == s:
+    die("包行标记未加")
+s = s2
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v49] OK")
+PY64V49
+
+# ---- 64v50 手势区分:单击只弹收工具栏/左右滑分页切页滚动无动作/双击划线缩放长按选字保留/移动超24dp算滑动 ----
+python3 << 'PY64V50'
+import pathlib, re, sys
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+s = p.read_text(encoding="utf-8")
+if "[64v50]" in s:
+    print("[64v50] 已应用，跳过"); sys.exit(0)
+def die(m):
+    print("[64v50] FAIL:", m); sys.exit(1)
+def rep(old, new, cnt=1):
+    global s
+    if s.count(old) != cnt:
+        die("锚点次数 %d != %d : %s" % (s.count(old), cnt, old[:70]))
+    s = s.replace(old, new)
+
+# import + token + 只观察不消费的单击判定(Initial pass,移动超24dp/长按超400ms/多指即取消,不抢滚动与选字)
+rep("import androidx.compose.ui.input.pointer.pointerInput",
+    "import androidx.compose.ui.input.pointer.PointerEventPass // [64v50]\n"
+    "import androidx.compose.ui.input.pointer.PointerInputScope // [64v50]\n"
+    "import androidx.compose.ui.input.pointer.pointerInput")
+rep("private val ReadingThumbSize64 = ReadingBaseSpacing64 * 5 // [64v49] 滑杆圆手柄20",
+    "private val ReadingThumbSize64 = ReadingBaseSpacing64 * 5 // [64v49] 滑杆圆手柄20\n"
+    "private val ReadingGestureSlop64 = ReadingBaseSpacing64 * 6 // [64v50] 移动超24dp算滑动\n"
+    "// [64v50] 滚动模式单击判定:只观察不消费,滑动/长按选字/多指自动取消,松手前不弹栏\n"
+    "private suspend fun PointerInputScope.observeTap64(onTap: () -> Unit) {\n"
+    "    val slopPx64 = ReadingGestureSlop64.toPx()\n"
+    "    awaitPointerEventScope {\n"
+    "        while (true) {\n"
+    "            val downEv64 = awaitPointerEvent(PointerEventPass.Initial)\n"
+    "            val down64 = downEv64.changes.firstOrNull { it.pressed && !it.previousPressed }\n"
+    "                ?: continue\n"
+    "            var ok64 = downEv64.changes.size == 1\n"
+    "            var done64 = false\n"
+    "            while (!done64) {\n"
+    "                val ev64 = awaitPointerEvent(PointerEventPass.Initial)\n"
+    "                val ch64 = ev64.changes.firstOrNull { it.id == down64.id }\n"
+    "                if (ev64.changes.size > 1) ok64 = false\n"
+    "                if (ch64 == null || !ch64.pressed) {\n"
+    "                    if (ok64 && ch64 != null &&\n"
+    "                        ch64.uptimeMillis - down64.uptimeMillis <= 400L) onTap()\n"
+    "                    done64 = true\n"
+    "                } else if ((ch64.position - down64.position).getDistance() > slopPx64) {\n"
+    "                    ok64 = false\n"
+    "                }\n"
+    "            }\n"
+    "        }\n"
+    "    }\n"
+    "}")
+
+# 小说分页:撤点按分区,单击任意处只弹收工具栏
+rep("""                        // [64v33] 分页点按分区:左右翻页中间呼工具栏;横滑翻页
+                        .pointerInput(novelPages64.size) {
+                            detectTapGestures(onTap = { offset ->
+                                if (tocOn || setOn || bookmarkOn64 || novelSearchOn64 || highlightOn64)
+                                    return@detectTapGestures
+                                val third64 = size.width / 3f
+                                when {
+                                    offset.x < third64 -> novelTurnPage64(-1)
+                                    offset.x > third64 * 2 -> novelTurnPage64(1)
+                                    else -> barsOn = !barsOn
+                                }
+                            })
+                        }""",
+    """                        // [64v33][64v50] 单击只弹收工具栏不翻页;左右滑切页
+                        .pointerInput(novelPages64.size) {
+                            detectTapGestures(onTap = {
+                                if (tocOn || setOn || bookmarkOn64 || novelSearchOn64 || highlightOn64)
+                                    return@detectTapGestures
+                                barsOn = !barsOn
+                            })
+                        }""")
+
+# 小说分页横滑:阈值24dp,起滑清零,翻页不弹栏(原逻辑无弹栏,保持)
+rep("""                            detectHorizontalDragGestures(
+                                onDragEnd = {
+                                    val dir64 = when {
+                                        tocOn || setOn || bookmarkOn64 || highlightOn64 ||
+                                            novelSearchOn64 -> 0
+                                        novelDragX64 < -80f -> 1
+                                        novelDragX64 > 80f -> -1
+                                        else -> 0
+                                    }""",
+    """                            detectHorizontalDragGestures(
+                                onDragStart = { novelDragX64 = 0f }, // [64v50]
+                                onDragEnd = {
+                                    val slop50 = ReadingGestureSlop64.toPx() // [64v50] 超24dp切页
+                                    val dir64 = when {
+                                        tocOn || setOn || bookmarkOn64 || highlightOn64 ||
+                                            novelSearchOn64 -> 0
+                                        novelDragX64 < -slop50 -> 1
+                                        novelDragX64 > slop50 -> -1
+                                        else -> 0
+                                    }""")
+
+# 小说滚动:撤整屏clickable双源,改只观察单击;段落只留双击划线
+rep("""                        modifier = Modifier.fillMaxSize()
+                        .clickable(interactionSource = readerTapSource64, indication = null) { barsOn = !barsOn }
+                        .padding(horizontal = if (wideMargin) ReadingReaderMarginWide64 else ReadingPageSpacing64)) {""",
+    """                        modifier = Modifier.fillMaxSize()
+                        .pointerInput(Unit) { observeTap64 { barsOn = !barsOn } } // [64v50] 单击弹收栏,滑动只滚
+                        .padding(horizontal = if (wideMargin) ReadingReaderMarginWide64 else ReadingPageSpacing64)) {""")
+rep("""                                    .pointerInput(paraIdx64) {
+                                        detectTapGestures(onTap = { barsOn = !barsOn }, // [64v44] 点正文呼工具栏
+                                            onDoubleTap = {
+                                                addHighlight64(paraIdx64) }) // [64v41] 双击划整段,点段落不切工具栏
+                                    }""",
+    """                                    .pointerInput(paraIdx64) {
+                                        detectTapGestures(onDoubleTap = { // [64v41][64v50] 双击划整段,单击归整屏判定
+                                                addHighlight64(paraIdx64) })
+                                    }""")
+
+# 漫画分页:撤点按分区,单击只弹收栏,双击缩放保留
+rep("""                                onTap = { offset ->
+                                    if (comicSetOn64 || comicTocOn64) return@detectTapGestures
+                                    if (comicScale64 > 1f) {
+                                        comicBarsOn64 = !comicBarsOn64
+                                        return@detectTapGestures
+                                    }
+                                    val third64 = size.width / 3f
+                                    when {
+                                        offset.x < third64 ->
+                                            comicTurnPage64(if (comicMode64 == 2) 1 else -1)
+                                        offset.x > third64 * 2 ->
+                                            comicTurnPage64(if (comicMode64 == 2) -1 else 1)
+                                        else -> comicBarsOn64 = !comicBarsOn64
+                                    }
+                                })""",
+    """                                onTap = { // [64v50] 单击只弹收工具栏不翻页
+                                    if (comicSetOn64 || comicTocOn64) return@detectTapGestures
+                                    comicBarsOn64 = !comicBarsOn64
+                                })""")
+
+# 漫画分页横滑:阈值24dp,起滑清零
+rep("""                            if (comicScale64 <= 1f) detectHorizontalDragGestures(
+                                onDragEnd = {
+                                    val dir64 = when {
+                                        comicSetOn64 || comicTocOn64 -> 0
+                                        comicDragX64 < -80f ->
+                                            if (comicMode64 == 2) -1 else 1
+                                        comicDragX64 > 80f ->
+                                            if (comicMode64 == 2) 1 else -1
+                                        else -> 0
+                                    }""",
+    """                            if (comicScale64 <= 1f) detectHorizontalDragGestures(
+                                onDragStart = { comicDragX64 = 0f }, // [64v50]
+                                onDragEnd = {
+                                    val slop50 = ReadingGestureSlop64.toPx() // [64v50] 超24dp切页
+                                    val dir64 = when {
+                                        comicSetOn64 || comicTocOn64 -> 0
+                                        comicDragX64 < -slop50 ->
+                                            if (comicMode64 == 2) -1 else 1
+                                        comicDragX64 > slop50 ->
+                                            if (comicMode64 == 2) 1 else -1
+                                        else -> 0
+                                    }""")
+
+# 漫画滚动:撤clickable,改只观察单击,左右滑无动作只上下滚
+rep("""                        modifier = Modifier.fillMaxSize()
+                            .clickable(interactionSource = readerTapSource64,
+                                indication = null) { comicBarsOn64 = !comicBarsOn64 }
+                            .padding(horizontal = ReadingPageSpacing64)) {""",
+    """                        modifier = Modifier.fillMaxSize()
+                            .pointerInput(Unit) { // [64v50] 单击弹收栏,滑动只滚
+                                observeTap64 { comicBarsOn64 = !comicBarsOn64 } }
+                            .padding(horizontal = ReadingPageSpacing64)) {""")
+
+# 页眉与包行双标记
+rep('+ " · v49", // [64v44][64v49]', '+ " · v50", // [64v44][64v49][64v50]')
+s2 = re.sub(r"(\[64v49\])(?!\s*\[64v)", r"\1[64v50]", s, count=1)
+if s2 == s:
+    die("包行标记未加")
+s = s2
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v50] OK")
+PY64V50
