@@ -22633,3 +22633,162 @@ rep91("[64v90]\n", "[64v90][64v91]\n")
 act.write_text(s, encoding="utf-8", newline="\n")
 print("[64v91] OK")
 PY64V91
+
+# === 64 v92 最近阅读卡收紧:内边距14/12封面84x118标题19进度4按钮34卡高约150 [64v92] ===
+python3 << 'PY64V92'
+import pathlib, sys
+def die92(m): print("[64v92] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die92("缺失ReadingHomeActivity")
+s=act.read_text(encoding="utf-8")
+if "[64v92]" in s:
+    print("[64v92] 已应用，跳过"); sys.exit(0)
+if "[64v91]" not in s: die92("前置64v91未应用")
+def rep92(old, new):
+    global s
+    if s.count(old) != 1: die92("锚点不唯一 "+old[:60]+" 实际"+str(s.count(old)))
+    s = s.replace(old, new, 1)
+# 1) 上下间距收紧:标题行vertical 6->4,卡外vertical 8->4
+rep92("""                                        .padding(horizontal =
+                                            ReadingBaseSpacing64 * 5,
+                                            vertical = ReadingBaseSpacing64 * 3 / 2)) {
+                                    Text("最近阅读\"""",
+"""                                        .padding(horizontal =
+                                            ReadingBaseSpacing64 * 5,
+                                            vertical = ReadingBaseSpacing64)) {
+                                    Text("最近阅读\"""")
+rep92("""                                        .padding(horizontal =
+                                            ReadingBaseSpacing64 * 5,
+                                            vertical = ReadingCompactSpacing64)
+                                        .shadow(ReadingCompactSpacing64,""",
+"""                                        .padding(horizontal =
+                                            ReadingBaseSpacing64 * 5,
+                                            vertical = ReadingBaseSpacing64)
+                                        .shadow(ReadingCompactSpacing64,""")
+# 2) 卡内边距20->horizontal14/vertical12(圆角18不变)
+rep92("""                                        .clickable { open83(recent83) }
+                                        .padding(ReadingBaseSpacing64 * 5)) {""",
+"""                                        .clickable { open83(recent83) }
+                                        .padding(horizontal =
+                                            ReadingBaseSpacing64 * 7 / 2,
+                                            vertical =
+                                                ReadingBaseSpacing64 * 3)) { // [64v92] 内边距14/12""")
+# 3) 封面90x126->84x118,间距14->12
+rep92("""                                            .width(ReadingBaseSpacing64 * 45 / 2)
+                                            .height(ReadingBaseSpacing64 * 63 / 2)) // [64v84] 封面90x126
+                                    Spacer(modifier = Modifier.width(
+                                        ReadingBaseSpacing64 * 7 / 2))""",
+"""                                            .width(ReadingBaseSpacing64 * 21)
+                                            .height(ReadingBaseSpacing64 * 59 / 2)) // [64v92] 封面84x118
+                                    Spacer(modifier = Modifier.width(
+                                        ReadingBaseSpacing64 * 3))""")
+# 4) 标签11->10.5sp,vertical padding3->2.5
+rep92("""                                            }, color = ReadingShelfOrange83,
+                                            fontSize = 11.sp,""",
+"""                                            }, color = ReadingShelfOrange83,
+                                            fontSize = 10.5.sp, // [64v92] 标签10.5""")
+rep92("""                                                    vertical =
+                                                        ReadingBaseSpacing64 * 3 / 4))
+                                        Spacer(modifier = Modifier.height(
+                                            ReadingBaseSpacing64 * 3 / 2))""",
+"""                                                    vertical =
+                                                        ReadingBaseSpacing64 * 5 / 8))
+                                        Spacer(modifier = Modifier.height(
+                                            ReadingBaseSpacing64))""")
+# 5) 标题20->19sp行高23
+rep92("""                                            color = ink83, fontSize = 20.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = FontFamily.Serif) // [64v84] 衬线书名""",
+"""                                            color = ink83, fontSize = 19.sp,
+                                            lineHeight = 23.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = FontFamily.Serif) // [64v92] 标题19/23""")
+# 6) 进度条前间距10->8,高5->4,后间距6->5
+rep92("""                                        Spacer(modifier = Modifier.height(
+                                            ReadingBaseSpacing64 * 5 / 2))
+                                        Box(modifier = Modifier.fillMaxWidth()
+                                            .height(ReadingBaseSpacing64 * 5 / 4)""",
+"""                                        Spacer(modifier = Modifier.height(
+                                            ReadingBaseSpacing64 * 2))
+                                        Box(modifier = Modifier.fillMaxWidth()
+                                            .height(ReadingBaseSpacing64) // [64v92] 进度条高4""")
+rep92("""                                        Spacer(modifier = Modifier.height(
+                                            ReadingBaseSpacing64 * 3 / 2))
+                                        Row(verticalAlignment =
+                                            Alignment.CenterVertically,
+                                            horizontalArrangement =
+                                                Arrangement.SpaceBetween,""",
+"""                                        Spacer(modifier = Modifier.height(
+                                            ReadingBaseSpacing64 * 5 / 4))
+                                        Row(verticalAlignment =
+                                            Alignment.CenterVertically,
+                                            horizontalArrangement =
+                                                Arrangement.SpaceBetween,""")
+# 7) 章节11->10.5,百分比12->10.5
+rep92("""                                                color = sub83, fontSize = 11.sp)
+                                            if (rPct83 >= 0) Text(
+                                                rPct83.toString() + "%",
+                                                color = ReadingShelfOrange83,
+                                                fontSize = 12.sp,""",
+"""                                                color = sub83, fontSize = 10.5.sp)
+                                            if (rPct83 >= 0) Text(
+                                                rPct83.toString() + "%",
+                                                color = ReadingShelfOrange83,
+                                                fontSize = 10.5.sp,""")
+# 8) 底部:真实lastRead时间+继续阅读同行右对齐,按钮高34圆角17字12
+rep92("""                                        Spacer(modifier = Modifier.height(
+                                            ReadingBaseSpacing64 * 5 / 2))
+                                        Row(verticalAlignment =
+                                            Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.End,
+                                            modifier = Modifier.fillMaxWidth()) {
+                                            Text("继续阅读 ›", color = Color.White,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(
+                                                        ReadingPageSpacing64))
+                                                    .background(
+                                                        ReadingShelfInk83)
+                                                    .padding(horizontal =
+                                                        ReadingBaseSpacing64 * 7 / 2,
+                                                        vertical =
+                                                            ReadingBaseSpacing64 * 7 / 4))
+                                        }""",
+"""                                        Spacer(modifier = Modifier.height(
+                                            ReadingBaseSpacing64 * 3 / 2))
+                                        Row(verticalAlignment =
+                                            Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.End,
+                                            modifier = Modifier.fillMaxWidth()) {
+                                            Text(fmtTime64(recent83.lastRead),
+                                                color = sub83,
+                                                fontSize = 10.5.sp) // [64v92] 真实阅读时间
+                                            Spacer(modifier = Modifier.width(
+                                                ReadingCompactSpacing64))
+                                            Box(contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .height(ReadingBaseSpacing64 * 17 / 2)
+                                                    .clip(RoundedCornerShape(
+                                                        ReadingBaseSpacing64 * 17 / 4))
+                                                    .background(
+                                                        ReadingShelfInk83)
+                                                    .padding(horizontal =
+                                                        ReadingBaseSpacing64 * 7 / 2)) {
+                                                Text("继续阅读 ›",
+                                                    color = Color.White,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Medium)
+                                            }
+                                        }""")
+for need92, cnt92 in (("[64v92]", 6),
+        ("封面84x118", 1), ("内边距14/12", 1),
+        ("lineHeight = 23.sp", 1), ("fmtTime64(recent83.lastRead)", 1),
+        ("ReadingBaseSpacing64 * 45 / 2", 0)):
+    if s.count(need92) != cnt92:
+        die92("断言不符 "+need92+" 实际"+str(s.count(need92)))
+rep92("· v91", "· v92")
+rep92("[64v91]\n", "[64v91][64v92]\n")
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v92] OK")
+PY64V92
