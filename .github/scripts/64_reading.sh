@@ -11473,3 +11473,172 @@ rep51("[64v49][64v50]\n", "[64v49][64v50][64v51]\n")
 act.write_text(s, encoding="utf-8", newline="\n")
 print("[64v51] OK")
 PY64V51
+
+# ---- 64v52 发现页头部收紧:去小说漫画大标题,小说漫画分段挪顶栏标题位高减1/3 ----
+python3 << 'PY64V52'
+import pathlib, sys
+def die(m): print("[64v52] FAIL:", m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v52]" in s:
+    print("[64v52] 已应用，跳过"); sys.exit(0)
+def rep(old, new, cnt=1):
+    global s
+    if s.count(old) != cnt: die("锚点计数 %d != %d: %s" % (s.count(old), cnt, old[:70]))
+    s = s.replace(old, new, cnt)
+
+# 1) 摘出发现页小说|漫画分段整块(搜索框下),准备挪到顶栏标题位
+seg_start = "                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh,\n                        shadowElevation = ReadingBaseSpacing64 * 0, // [64v24] ReadingKeepList64 分段容器零阴影"
+seg_end = "                    // [64v25] 漫画分类行"
+if s.count(seg_start) != 1: die("分段块头锚点计数不符")
+if s.count(seg_end) != 1: die("分段块尾锚点计数不符")
+i = s.index(seg_start); j = s.index(seg_end)
+seg = s[i:j].rstrip("\n")
+s = s[:i] + s[j:]
+# 高度减三分之一:按钮48->32,长度(横向padding)不变;外层横向padding去掉对齐标题位
+if seg.count("modifier = Modifier.height(ReadingTouchMin64)") != 1: die("分段按钮高度锚点计数不符")
+seg = seg.replace("modifier = Modifier.height(ReadingTouchMin64)",
+                  "modifier = Modifier.height(ReadingTouchMin64 * 2 / 3) // [64v52] 分段高减1/3")
+if seg.count("modifier = Modifier.padding(horizontal = ReadingPageSpacing64)") != 1: die("分段外层padding锚点计数不符")
+seg = seg.replace("modifier = Modifier.padding(horizontal = ReadingPageSpacing64)",
+                  "modifier = Modifier // [64v52] 分段挪顶栏标题位")
+seg = seg.replace("[64v36][64v37] 撤听书入口", "[64v36][64v37][64v52] 撤听书入口,分段在顶栏")
+# 缩进对齐顶栏title lambda(原20空格 -> 16空格)
+seg = "\n".join((ln[4:] if ln.startswith("                    ") else ln) for ln in seg.split("\n"))
+
+# 2) 顶栏:发现页标题位放分段,书架/历史不显顶栏(自有标题保留),详情/听书标题返回不动
+old_top = """            if (!inReader64) TopAppBar(title = {
+                Text(when (screen) {
+                    "detail" -> detail?.title ?: "详情"
+                    "audioDetail" -> audioDetail64?.title ?: "听书" // [64v36]
+                    else -> "小说漫画"
+                }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }, navigationIcon = {"""
+new_top = """            if (!inReader64 && !(screen == "home" && tab != 1)) TopAppBar(title = { // [64v52] 去大标题,书架历史自有标题
+                if (screen == "home") {
+""" + seg + """
+                } else Text(when (screen) {
+                    "detail" -> detail?.title ?: "详情"
+                    else -> audioDetail64?.title ?: "听书" // [64v36]
+                }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }, navigationIcon = {"""
+rep(old_top, new_top)
+
+# 3) 页眉版本 v51->v52 保留双标记
+rep('" · v51", // [64v44][64v49][64v50][64v51]', '" · v52", // [64v44][64v49][64v50][64v51][64v52]')
+rep("[64v50][64v51]\n", "[64v50][64v51][64v52]\n")
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v52] OK")
+PY64V52
+
+# ---- 64v53 分类chip改小胶囊32与分段同高,书架历史分段同口径 ----
+python3 << 'PY64V53'
+import pathlib, sys
+def die(m): print("[64v53] FAIL:", m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v53]" in s:
+    print("[64v53] 已应用，跳过"); sys.exit(0)
+def rep(old, new, cnt=1):
+    global s
+    if s.count(old) != cnt: die("锚点计数 %d != %d: %s" % (s.count(old), cnt, old[:70]))
+    s = s.replace(old, new, cnt)
+
+# 1) 新token:分类小胶囊高32与v52分段同高
+rep("private val ReadingGestureSlop64 = ReadingBaseSpacing64 * 6 // [64v50] 移动超24dp算滑动",
+    "private val ReadingGestureSlop64 = ReadingBaseSpacing64 * 6 // [64v50] 移动超24dp算滑动\nprivate val ReadingCatChipHeight64 = ReadingBaseSpacing64 * 8 // [64v53] 分类小胶囊高32")
+
+# 2) 漫画分类行:行高64->48,chip48->32,字号labelLarge->bodyMedium,未选底surfaceContainer
+rep("""                    if (comic && !audioOn64) LazyRow( // [64v36]
+                        modifier = Modifier.fillMaxWidth().height(ReadingBaseSpacing64 * 16)""",
+    """                    if (comic && !audioOn64) LazyRow( // [64v36][64v53] 分类行收紧
+                        modifier = Modifier.fillMaxWidth().height(ReadingBaseSpacing64 * 12)""")
+rep("""                                color = if (comicCatName64 == name && !searching)
+                                    MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shadowElevation = ReadingBaseSpacing64 * 0,
+                                modifier = Modifier.height(ReadingTouchMin64)""",
+    """                                color = if (comicCatName64 == name && !searching)
+                                    MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainer,
+                                shadowElevation = ReadingBaseSpacing64 * 0,
+                                modifier = Modifier.height(ReadingCatChipHeight64) // [64v53] 小胶囊32""")
+rep("""                                    Text(name, maxLines = 1, softWrap = false,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        modifier = Modifier.padding(
+                                        horizontal = ReadingContentSpacing64),
+                                        color = if (comicCatName64 == name && !searching)""",
+    """                                    Text(name, maxLines = 1, softWrap = false,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.padding(
+                                        horizontal = ReadingContentSpacing64),
+                                        color = if (comicCatName64 == name && !searching)""")
+
+# 3) 小说分类行同口径
+rep("""                    if (!comic && !audioOn64) LazyRow( // [64v36]
+                        modifier = Modifier.fillMaxWidth().height(ReadingBaseSpacing64 * 16)""",
+    """                    if (!comic && !audioOn64) LazyRow( // [64v36][64v53] 分类行收紧
+                        modifier = Modifier.fillMaxWidth().height(ReadingBaseSpacing64 * 12)""")
+rep("""                                color = if (catName == name) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shadowElevation = ReadingBaseSpacing64 * 0,
+                                modifier = Modifier.height(ReadingTouchMin64)
+                                    .clip(CircleShape) // [64v24] 分类pill同口径裁状态层""",
+    """                                color = if (catName == name) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainer,
+                                shadowElevation = ReadingBaseSpacing64 * 0,
+                                modifier = Modifier.height(ReadingCatChipHeight64) // [64v53] 小胶囊32
+                                    .clip(CircleShape) // [64v24] 分类pill同口径裁状态层""")
+rep("""                                    Text(name, maxLines = 1, softWrap = false,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        modifier = Modifier.padding(
+                                        horizontal = ReadingContentSpacing64),
+                                        color = if (catName == name)""",
+    """                                    Text(name, maxLines = 1, softWrap = false,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.padding(
+                                        horizontal = ReadingContentSpacing64),
+                                        color = if (catName == name)""")
+
+# 4) 书架/历史分段chip同口径:约36->32(bodyMedium+纵padding6),未选底surfaceContainer
+for src in ("shelf64", "history64"):
+    rep("""                            val cnt51 = %s.count { (it.kind == "comic") == isComic51 }""" % src,
+        """                            val cnt51 = %s.count { (it.kind == "comic") == isComic51 } // [64v53] 分段小胶囊""" % src)
+rep("""                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.clip(RoundedCornerShape(ReadingCardCorner64))
+                                    .background(if (sel51) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .clickable { shelfComic64 = isComic51 }
+                                    .padding(horizontal = ReadingPageSpacing64,
+                                        vertical = ReadingCompactSpacing64))""",
+    """                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.clip(RoundedCornerShape(ReadingCardCorner64))
+                                    .background(if (sel51) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.surfaceContainer)
+                                    .clickable { shelfComic64 = isComic51 }
+                                    .padding(horizontal = ReadingPageSpacing64,
+                                        vertical = ReadingBaseSpacing64 * 3 / 2))""")
+rep("""                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.clip(RoundedCornerShape(ReadingCardCorner64))
+                                    .background(if (sel51) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .clickable { historyComic64 = isComic51 }
+                                    .padding(horizontal = ReadingPageSpacing64,
+                                        vertical = ReadingCompactSpacing64))""",
+    """                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.clip(RoundedCornerShape(ReadingCardCorner64))
+                                    .background(if (sel51) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.surfaceContainer)
+                                    .clickable { historyComic64 = isComic51 }
+                                    .padding(horizontal = ReadingPageSpacing64,
+                                        vertical = ReadingBaseSpacing64 * 3 / 2))""")
+
+# 5) 页眉版本 v52->v53 保留双标记
+rep('" · v52", // [64v44][64v49][64v50][64v51][64v52]',
+    '" · v53", // [64v44][64v49][64v50][64v51][64v52][64v53]')
+rep("[64v51][64v52]\n", "[64v51][64v52][64v53]\n")
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v53] OK")
+PY64V53
