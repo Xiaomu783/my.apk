@@ -10275,3 +10275,577 @@ if len(imports44) != len(set(imports44)): die44("import重复")
 p.write_text(s)
 print("[64v44] OK")
 PYEOF44
+
+
+# ---- 64v45 UI发现页大厂化:继续阅读卡+榜单行(效果图mockup2,颜色全token) ----
+python3 - << 'PYEOF45'
+import pathlib, sys
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+s = p.read_text()
+if "[64v45]" in s:
+    print("[64v45] 已应用，跳过"); sys.exit(0)
+def die45(m):
+    print("[64v45] FAIL:", m); sys.exit(1)
+def rep45(old, new, cnt=1):
+    global s
+    if s.count(old) != cnt: die45("锚点数!=" + str(cnt) + ": " + old[:60] + " count=" + str(s.count(old)))
+    s = s.replace(old, new)
+# 榜单封面token:56宽圆角6
+rep45("private val ReadingThumbWidth64 = ReadingBaseSpacing64 * 14",
+      "private val ReadingThumbWidth64 = ReadingBaseSpacing64 * 14\nprivate val ReadingRankCoverCorner64 = ReadingBaseSpacing64 + ReadingCompactSpacing64 / 4 // [64v45] 榜单封面圆角6")
+# 网格状态改列表状态(自动加载effect同API)
+rep45("val homeGridState = rememberLazyGridState()",
+      "val homeGridState = rememberLazyListState() // [64v45] 发现页榜单行列表")
+# 网格段整体替换为继续阅读卡+榜单行
+start45 = s.find("                        LazyVerticalGrid(columns = GridCells.Fixed(3), state = homeGridState,")
+if start45 < 0: die45("网格段起点未找到")
+endmark45 = "\n                        }\n                    }\n                }"
+end45 = s.find(endmark45, start45)
+if end45 < 0: die45("网格段终点未找到")
+new45 = '''                        LazyColumn(state = homeGridState, modifier = Modifier.fillMaxSize() // [64v45] 榜单行
+                            .padding(horizontal = ReadingPageSpacing64)) {
+                            if (history64.isNotEmpty()) item(key = "continue45") {
+                                val last45 = history64.first()
+                                val total45 = shelf64.firstOrNull { it.url == last45.url }?.total ?: 0
+                                Surface(shape = RoundedCornerShape(ReadingPageSpacing64),
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(vertical = ReadingCompactSpacing64)
+                                        .clickable {
+                                            openBook(Book64(last45.title, last45.author,
+                                                last45.cover, last45.url, kind = last45.kind))
+                                            pendingChapter64 = last45.chapterIdx
+                                            pendingUrl64 = last45.url
+                                        }) {
+                                    Row(verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(ReadingPageSpacing64)) {
+                                        AsyncImage(model = last45.cover,
+                                            contentDescription = last45.title,
+                                            modifier = Modifier.width(ReadingThumbWidth64)
+                                                .aspectRatio(ReadingCoverAspectRatio64)
+                                                .clip(RoundedCornerShape(ReadingRankCoverCorner64))
+                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                            contentScale = ContentScale.Crop)
+                                        Column(modifier = Modifier.weight(1f)
+                                            .padding(start = ReadingContentSpacing64)) {
+                                            Text("继续阅读", style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                            Text(last45.title, maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                            Text(if (adultChapter64(last45.chapterTitle))
+                                                "该章已被拦截" else last45.chapterTitle,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                            if (total45 > 0) {
+                                                Spacer(modifier = Modifier.height(ReadingCompactSpacing64))
+                                                LinearProgressIndicator(
+                                                    progress = { ((last45.chapterIdx + 1).toFloat() /
+                                                        total45).coerceIn(0f, 1f) },
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+                                                Text("已读 " + (last45.chapterIdx + 1) + "/" + total45 + " 章",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                            }
+                                        }
+                                        Text("›", style = MaterialTheme.typography.titleLarge,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                    }
+                                }
+                            }
+                            itemsIndexed(shownBooks64, key = { _, it -> it.url }) { rank45, book ->
+                                Row(modifier = Modifier.fillMaxWidth()
+                                    .clickable { openBook(book) }
+                                    .padding(vertical = ReadingContentSpacing64)) {
+                                    Text((rank45 + 1).toString(),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (rank45 < 3) MaterialTheme.colorScheme.error
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.width(ReadingErrorSpacing64))
+                                    AsyncImage(model = book.cover, contentDescription = book.title,
+                                        modifier = Modifier.width(ReadingThumbWidth64)
+                                            .aspectRatio(ReadingCoverAspectRatio64)
+                                            .clip(RoundedCornerShape(ReadingRankCoverCorner64))
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                        contentScale = ContentScale.Crop)
+                                    Column(modifier = Modifier.weight(1f)
+                                        .padding(start = ReadingContentSpacing64)) {
+                                        Text(book.title, maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold)
+                                        Text(metaLine64(book.author, book.status,
+                                            if (book.updated.isNotBlank())
+                                                fmtUpdated64(book.updated) else ""),
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            style = MaterialTheme.typography.bodySmall)
+                                        if (book.latestChapter.isNotBlank())
+                                            Text("最新 " + safeLatest64(book.latestChapter),
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                style = MaterialTheme.typography.bodySmall)
+                                        Row(horizontalArrangement =
+                                            Arrangement.spacedBy(ReadingCompactSpacing64),
+                                            modifier = Modifier.padding(top = ReadingCompactSpacing64)) {
+                                            listOf(book.category, book.status)
+                                                .filter { it.isNotBlank() }.distinct()
+                                                .forEach { tag45 ->
+                                                    Surface(shape = RoundedCornerShape(ReadingCompactSpacing64),
+                                                        color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                                                        Text(tag45,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.padding(
+                                                                horizontal = ReadingCompactSpacing64,
+                                                                vertical = ReadingBaseSpacing64))
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            }
+                            item(key = "home-tail45") {
+                                if (shownBooks64.isEmpty()) Text(
+                                    if (loading) "加载中…（超过20秒会自动报错，可重试）" else "暂无内容",
+                                    modifier = Modifier.padding(ReadingContentSpacing64),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                else if (loadingMore) Text("加载中…",
+                                    modifier = Modifier.padding(ReadingContentSpacing64),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                else if (moreError != null) Button(onClick = {
+                                    if (comic) loadMoreComic() else loadMore() },
+                                    modifier = Modifier.fillMaxWidth()) { Text(moreError ?: "重试") }
+                                else if (!(if (comic) comicHasMore64 else hasMore)) Text("没有更多了",
+                                    modifier = Modifier.padding(ReadingContentSpacing64),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }'''
+s = s[:start45] + new45 + s[end45:]
+rep45("[64v42][64v43][64v44]", "[64v42][64v43][64v44][64v45]")
+if "GridCells.Fixed(3), state = homeGridState" in s: die45("发现网格残留")
+if "continue45" not in s or "rank45" not in s: die45("继续卡/榜单缺失")
+imports45 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imports45) != len(set(imports45)): die45("import重复")
+p.write_text(s)
+print("[64v45] OK")
+PYEOF45
+
+
+# ---- 64v46 UI详情页大厂化:沉浸头图/双按钮/目录标记(评分无源不显) ----
+python3 - << 'PYEOF46'
+import pathlib, sys, re
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+s = p.read_text()
+if "[64v46]" in s:
+    print("[64v46] 已应用，跳过"); sys.exit(0)
+def die46(m):
+    print("[64v46] FAIL:", m); sys.exit(1)
+def rep46(old, new, cnt=1):
+    global s
+    if s.count(old) != cnt: die46("锚点数!=" + str(cnt) + ": " + old[:70] + " count=" + str(s.count(old)))
+    s = s.replace(old, new)
+# Brush import(渐变头图)
+if "import androidx.compose.ui.graphics.Brush" not in s:
+    rep46("import androidx.compose.ui.graphics.Color",
+          "import androidx.compose.ui.graphics.Brush // [64v46]\nimport androidx.compose.ui.graphics.Color")
+# 头图:全幅primaryContainer渐变+大封面阴影+书名20粗
+rep46("""                    else LazyColumn(state = detailState, modifier = Modifier.fillMaxSize()
+                        .padding(horizontal = ReadingPageSpacing64)) {
+                        item {
+                            Row {
+                                AsyncImage(model = d.cover, contentDescription = d.title,
+                                    modifier = Modifier.fillMaxWidth(ReadingDetailCoverWidthFraction64)
+                                        .aspectRatio(ReadingCoverAspectRatio64)
+                                        .clip(RoundedCornerShape(ReadingCoverCorner64))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    contentScale = ContentScale.Crop)""",
+"""                    else LazyColumn(state = detailState, modifier = Modifier.fillMaxSize()) { // [64v46] 头图全幅
+                        item {
+                            Box(modifier = Modifier.fillMaxWidth()
+                                .background(Brush.verticalGradient(listOf(
+                                    MaterialTheme.colorScheme.primaryContainer,
+                                    MaterialTheme.colorScheme.surface)))
+                                .padding(horizontal = ReadingPageSpacing64,
+                                    vertical = ReadingErrorSpacing64)) {
+                            Row {
+                                Surface(shape = RoundedCornerShape(ReadingCompactSpacing64),
+                                    shadowElevation = ReadingCompactSpacing64,
+                                    modifier = Modifier.fillMaxWidth(ReadingDetailCoverWidthFraction64)) {
+                                AsyncImage(model = d.cover, contentDescription = d.title,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .aspectRatio(ReadingCoverAspectRatio64)
+                                        .clip(RoundedCornerShape(ReadingCompactSpacing64))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    contentScale = ContentScale.Crop)
+                                } // [64v46] 大封面阴影""")
+# 书名20粗:headlineSmall约24,改titleLarge+Bold保持层级,元信息onPrimaryContainer
+rep46("""                                    Text(d.title, style = MaterialTheme.typography.headlineSmall,
+                                        fontWeight = FontWeight.Bold)""",
+"""                                    Text(d.title, style = MaterialTheme.typography.titleLarge, // [64v46]
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer)""")
+# 头图Box闭合:在Spacer(ReadingPageSpacing64)+简介前补闭合并给简介加横向padding
+rep46("""                            Spacer(modifier = Modifier.height(ReadingPageSpacing64))
+                            Text(d.intro, maxLines = if (introOpen) Int.MAX_VALUE else 3,""",
+"""                            } // [64v46] 头图区结束
+                            Spacer(modifier = Modifier.height(ReadingPageSpacing64))
+                            Text(d.intro, maxLines = if (introOpen) Int.MAX_VALUE else 3, // [64v46] 简介三行折叠
+                                modifier = Modifier.padding(horizontal = ReadingPageSpacing64),""")
+# 双按钮:加入书架次级+继续阅读主按钮同排,最新章入口目录行已有
+rep46("""                            Row(horizontalArrangement = Arrangement.spacedBy(ReadingContentSpacing64)) {
+                                Button(onClick = {
+                                    if (d.chapters.isNotEmpty()) openChapter(
+                                        if (savedChapterIdx64 in d.chapters.indices) savedChapterIdx64 else 0, false)
+                                }, enabled = d.chapters.isNotEmpty(),
+                                    modifier = Modifier.weight(1f)) {""",
+"""                            Row(horizontalArrangement = Arrangement.spacedBy(ReadingContentSpacing64), // [64v46] 双按钮
+                                modifier = Modifier.padding(horizontal = ReadingPageSpacing64)) {
+                                OutlinedButton(onClick = { toggleShelf64() },
+                                    modifier = Modifier.weight(1f).height(ReadingTouchMin64)) {
+                                    Text(if (shelf64.any { it.url == currentBookUrl })
+                                        "已在书架" else "加入书架")
+                                }
+                                Button(onClick = {
+                                    if (d.chapters.isNotEmpty()) openChapter(
+                                        if (savedChapterIdx64 in d.chapters.indices) savedChapterIdx64 else 0, false)
+                                }, enabled = d.chapters.isNotEmpty(),
+                                    modifier = Modifier.weight(1.6f).height(ReadingTouchMin64)) {""")
+# 删旧最新章按钮+旧整宽书架按钮
+rep46("""                                OutlinedButton(
+                                    onClick = { if (d.chapters.isNotEmpty()) openChapter(d.chapters.lastIndex, false) },
+                                    enabled = d.chapters.isNotEmpty()) { Text("最新章") }
+                            }
+                            Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                            OutlinedButton(onClick = { toggleShelf64() },
+                                modifier = Modifier.fillMaxWidth().height(ReadingTouchMin64)) {
+                                Text(if (shelf64.any { it.url == currentBookUrl })
+                                    "已在书架 · 点击移出" else "加入书架")
+                            }""",
+"""                            } // [64v46] 双按钮结束""")
+# 目录标题行横向padding
+rep46("""                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("目录 · " + d.chapters.size + "章",""",
+"""                            Row(verticalAlignment = Alignment.CenterVertically, // [64v46]
+                                modifier = Modifier.padding(horizontal = ReadingPageSpacing64)) {
+                                Text("目录 · " + d.chapters.size + "章",""")
+# 目录行:已读/读到这里标记+横向padding
+rep46("""                        items(shown, key = { it.value.second + ":" + it.index }) { iv ->
+                            Column {
+                                Text(safeLatest64(iv.value.first), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth().height(ReadingTouchMin64)
+                                        .clickable { openChapter(iv.index, false) }
+                                        .padding(vertical = ReadingContentSpacing64))
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            }
+                        }""",
+"""                        items(shown, key = { it.value.second + ":" + it.index }) { iv ->
+                            Column(modifier = Modifier.padding(horizontal = ReadingPageSpacing64)) { // [64v46]
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth().height(ReadingTouchMin64)
+                                        .clickable { openChapter(iv.index, false) }) {
+                                    Text(safeLatest64(iv.value.first), maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontWeight = if (iv.index == savedChapterIdx64)
+                                            FontWeight.Bold else FontWeight.Normal,
+                                        color = if (iv.index < savedChapterIdx64)
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f))
+                                    if (iv.index == savedChapterIdx64) Text("读到这里", // [64v46]
+                                        color = MaterialTheme.colorScheme.primary,
+                                        style = MaterialTheme.typography.labelMedium)
+                                    else if (iv.index < savedChapterIdx64) Text("已读", // [64v46]
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.labelMedium)
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            }
+                        }""")
+# 版本标记接最高版
+s2 = re.sub(r"(\[64v4[0-9]\])(?!\s*\[64v)", r"\1[64v46]", s, count=1)
+if s2 == s: die46("版本标记锚点未命中")
+s = s2
+if "已在书架 · 点击移出" in s: die46("旧书架按钮残留")
+imports46 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imports46) != len(set(imports46)): die46("import重复")
+for a, b in [("(", ")"), ("{", "}"), ("[", "]")]:
+    if s.count(a) != s.count(b): die46("括号不平衡 " + a)
+p.write_text(s)
+print("[64v46] OK")
+PYEOF46
+
+
+# ---- 64v47 UI阅读底栏大厂化:进度行+图标五键,漫画同步 ----
+python3 - << 'PYEOF47'
+import pathlib, sys, re
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+s = p.read_text()
+if "[64v47]" in s:
+    print("[64v47] 已应用，跳过"); sys.exit(0)
+def die47(m):
+    print("[64v47] FAIL:", m); sys.exit(1)
+def rep47(old, new, cnt=1):
+    global s
+    if s.count(old) != cnt: die47("锚点数!=" + str(cnt) + ": " + old[:60] + " count=" + str(s.count(old)))
+    s = s.replace(old, new)
+# 图标import(划线Edit/书签Bookmark)
+rep47("import androidx.compose.material.icons.filled.Book\n",
+      "import androidx.compose.material.icons.filled.Book\nimport androidx.compose.material.icons.filled.Bookmark // [64v47]\nimport androidx.compose.material.icons.filled.Edit // [64v47]\n")
+# 小说底栏整段替换:Surface(readerBg)进度区到tocOn抽屉前
+end47 = s.find("                    if (tocOn) Box(")
+start47 = s.rfind("                        Surface(color = readerBg, contentColor = readerFg, modifier = Modifier.fillMaxWidth()) {", 0, end47)
+if start47 < 0 or end47 < 0: die47("小说底栏区间未找到")
+# 区间尾部含AnimatedVisibility闭合两行,保留最后两行闭合
+seg47 = s[start47:end47]
+tail47 = "                    }\n                    }\n"
+if not seg47.endswith(tail47): die47("小说底栏尾部形态不符:" + repr(seg47[-80:]))
+s = s[:start47] + '\n                        Surface(color = readerBg, contentColor = readerFg, modifier = Modifier.fillMaxWidth()) {\n                            Column {\n                                HorizontalDivider(color = readerLine64)\n                                // [64v47] ReadingBar47 进度行:上一章|轨道|下一章\n                                Row(verticalAlignment = Alignment.CenterVertically,\n                                    modifier = Modifier.padding(\n                                        horizontal = ReadingCompactSpacing64)) {\n                                    TextButton(onClick = { openChapter(chapterIdx - 1, false) },\n                                        enabled = chapterIdx > 0,\n                                        contentPadding = PaddingValues(\n                                            horizontal = ReadingCompactSpacing64)) {\n                                        Text("上一章", maxLines = 1, softWrap = false,\n                                            color = if (chapterIdx > 0) readerFg else readerDisabled64)\n                                    }\n                                    Slider(\n                                        value = if (dragProgress64 >= 0f) dragProgress64\n                                            else progressFraction64,\n                                        onValueChange = { dragProgress64 = it },\n                                        onValueChangeFinished = {\n                                            val f64 = dragProgress64\n                                            dragProgress64 = -1f\n                                            if (f64 >= 0f && novelPaged64 &&\n                                                novelPages64.isNotEmpty()) {\n                                                novelPage64 = (f64 *\n                                                    novelPages64.lastIndex + 0.5f).toInt()\n                                                    .coerceIn(0, novelPages64.lastIndex)\n                                            } else if (f64 >= 0f && paras.isNotEmpty()) {\n                                                val target64 = visibleStart64 + visibleSep64 +\n                                                    (f64 * (visibleCount64 - 1) + 0.5f).toInt()\n                                                scope.launch {\n                                                    readerState.scrollToItem(\n                                                        (target64 + 1).coerceIn(\n                                                            0, paras.size))\n                                                }\n                                            }\n                                        },\n                                        valueRange = 0f..1f,\n                                        modifier = Modifier.weight(1f)\n                                            .height(ReadingTouchMin64),\n                                        colors = SliderDefaults.colors(thumbColor = readerFg,\n                                            activeTrackColor = readerFg,\n                                            inactiveTrackColor = readerLine64,\n                                            activeTickColor = readerBg,\n                                            inactiveTickColor = readerMuted64))\n                                    TextButton(onClick = { openChapter(chapterIdx + 1, false) },\n                                        enabled = detail != null && chapterIdx < (detail?.chapters?.size ?: 0) - 1,\n                                        contentPadding = PaddingValues(\n                                            horizontal = ReadingCompactSpacing64)) {\n                                        Text("下一章", maxLines = 1, softWrap = false,\n                                            color = if (detail != null &&\n                                                chapterIdx < (detail?.chapters?.size ?: 0) - 1) readerFg\n                                                else readerDisabled64)\n                                    }\n                                }\n                                Text(safeLatest64(chapterTitle) + " · " + progress + "% · " +\n                                    (visibleChapterIdx64 + 1).toString() + "/" +\n                                    (detail?.chapters?.size ?: 0) + "章",\n                                    maxLines = 1, overflow = TextOverflow.Ellipsis,\n                                    color = readerMuted64,\n                                    style = MaterialTheme.typography.bodySmall,\n                                    modifier = Modifier.align(Alignment.CenterHorizontally)\n                                        .padding(horizontal = ReadingPageSpacing64))\n                                // [64v47] 图标五键:目录/设置/划线/书签/搜索\n                                Row(modifier = Modifier.fillMaxWidth()\n                                    .padding(horizontal = ReadingCompactSpacing64,\n                                        vertical = ReadingCompactSpacing64)) {\n                                    listOf(\n                                        Triple(Icons.AutoMirrored.Filled.List, "目录") { tocOn = true },\n                                        Triple(Icons.Filled.Settings, "设置") { setOn = !setOn },\n                                        Triple(Icons.Filled.Edit, "划线") { highlightOn64 = true },\n                                        Triple(Icons.Filled.Bookmark, "书签") { bookmarkOn64 = true },\n                                        Triple(Icons.Filled.Search, "搜索") { novelSearchOn64 = true }\n                                    ).forEach { (icon47, label47, act47) ->\n                                        Column(horizontalAlignment = Alignment.CenterHorizontally,\n                                            modifier = Modifier.weight(1f)\n                                                .height(ReadingTouchMin64 + ReadingCompactSpacing64)\n                                                .clip(RoundedCornerShape(ReadingContentSpacing64))\n                                                .clickable { act47() }\n                                                .padding(vertical = ReadingCompactSpacing64)) {\n                                            Icon(icon47, contentDescription = label47,\n                                                tint = readerFg)\n                                            Text(label47, color = readerMuted64,\n                                                style = MaterialTheme.typography.labelSmall)\n                                        }\n                                    }\n                                }\n                            }\n                        }\n'.strip("\n") + "\n" + tail47 + s[end47:]
+# 漫画底栏整段替换
+end47 = s.find("                    if (comicTocOn64) Box(")
+start47 = s.rfind("                            Surface(color = readerBg, contentColor = readerFg,", 0, end47)
+if start47 < 0 or end47 < 0: die47("漫画底栏区间未找到")
+seg47 = s[start47:end47]
+tail47 = "                        }\n                    }\n"
+if not seg47.endswith(tail47): die47("漫画底栏尾部形态不符:" + repr(seg47[-80:]))
+s = s[:start47] + '\n                            Surface(color = readerBg, contentColor = readerFg,\n                                modifier = Modifier.fillMaxWidth()) {\n                                Column {\n                                    HorizontalDivider(color = readerLine64)\n                                    // [64v47] ReadingBar47 漫画进度行同口径\n                                    Row(verticalAlignment = Alignment.CenterVertically,\n                                        modifier = Modifier.padding(\n                                            horizontal = ReadingCompactSpacing64)) {\n                                        TextButton(\n                                            onClick = { openComicChapter(chapterIdx - 1, false) },\n                                            enabled = chapterIdx > 0,\n                                            contentPadding = PaddingValues(\n                                                horizontal = ReadingCompactSpacing64)) {\n                                            Text("上一章", maxLines = 1, softWrap = false,\n                                                color = if (chapterIdx > 0) readerFg\n                                                    else readerDisabled64)\n                                        }\n                                        Text((visibleChapterIdx64 + 1).toString() + "/" +\n                                            (detail?.chapters?.size ?: 0) + "章" +\n                                            if (comicMode64 != 0 && comicPages64.isNotEmpty())\n                                                " · " + (comicPage64.coerceIn(\n                                                    0, comicPages64.lastIndex) + 1) +\n                                                    "/" + comicPages64.size + "页"\n                                            else "",\n                                            modifier = Modifier.weight(1f), maxLines = 1,\n                                            softWrap = false, color = readerMuted64,\n                                            style = MaterialTheme.typography.bodySmall)\n                                        TextButton(\n                                            onClick = { openComicChapter(chapterIdx + 1, false) },\n                                            enabled = detail != null &&\n                                                chapterIdx < (detail?.chapters?.size ?: 0) - 1,\n                                            contentPadding = PaddingValues(\n                                                horizontal = ReadingCompactSpacing64)) {\n                                            Text("下一章", maxLines = 1, softWrap = false,\n                                                color = if (detail != null && chapterIdx <\n                                                    (detail?.chapters?.size ?: 0) - 1) readerFg\n                                                    else readerDisabled64)\n                                        }\n                                    }\n                                    Text(safeLatest64(chapterTitle), maxLines = 1,\n                                        overflow = TextOverflow.Ellipsis,\n                                        color = readerMuted64,\n                                        style = MaterialTheme.typography.bodySmall,\n                                        modifier = Modifier.align(Alignment.CenterHorizontally)\n                                            .padding(horizontal = ReadingPageSpacing64))\n                                    Row(modifier = Modifier.fillMaxWidth()\n                                        .padding(horizontal = ReadingCompactSpacing64,\n                                            vertical = ReadingCompactSpacing64)) {\n                                        listOf(\n                                            Triple(Icons.AutoMirrored.Filled.List, "目录") { comicTocOn64 = true },\n                                            Triple(Icons.Filled.Settings, "设置") { comicSetOn64 = !comicSetOn64 }\n                                        ).forEach { (icon47, label47, act47) ->\n                                            Column(horizontalAlignment = Alignment.CenterHorizontally,\n                                                modifier = Modifier.weight(1f)\n                                                    .height(ReadingTouchMin64 + ReadingCompactSpacing64)\n                                                    .clip(RoundedCornerShape(ReadingContentSpacing64))\n                                                    .clickable { act47() }\n                                                    .padding(vertical = ReadingCompactSpacing64)) {\n                                                Icon(icon47, contentDescription = label47,\n                                                    tint = readerFg)\n                                                Text(label47, color = readerMuted64,\n                                                    style = MaterialTheme.typography.labelSmall)\n                                            }\n                                        }\n                                    }\n                                }\n                            }\n'.strip("\n") + "\n" + tail47 + s[end47:]
+s2 = re.sub(r"(package com\.github\.avbox\.osc\.ui\.reading // (?:\[64v\d+\])+)\n",
+            lambda m: m.group(1) + "[64v47]\n", s, count=1)
+if s2 == s: die47("包行标记未找到")
+s = s2
+if s.count("ReadingBar47") != 2: die47("底栏标记数异常")
+imports47 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imports47) != len(set(imports47)): die47("import重复")
+if "Color(0x" in s.split("ReadingBar47")[1][:4000]: die47("底栏硬编码颜色")
+p.write_text(s)
+print("[64v47] OK")
+PYEOF47
+
+
+# ---- 64v48 UI二三级页大厂化:书架/历史/目录抽屉/设置分组/书签划线搜索卡/漫画设置(只样式) ----
+python3 - << 'PYEOF48'
+import pathlib, sys, re
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+s = p.read_text()
+if "[64v48]" in s:
+    print("[64v48] 已应用，跳过"); sys.exit(0)
+def die48(m):
+    print("[64v48] FAIL:", m); sys.exit(1)
+def rep48(old, new, cnt=1):
+    global s
+    if s.count(old) != cnt: die48("锚点数!=" + str(cnt) + ": " + old[:60] + " count=" + str(s.count(old)))
+    s = s.replace(old, new)
+# token:行高56/卡圆角16/小封面圆角8
+rep48("private val ReadingTouchMin64 = ReadingBaseSpacing64 * 12",
+"""private val ReadingTouchMin64 = ReadingBaseSpacing64 * 12
+private val ReadingRowMin64 = ReadingTouchMin64 + ReadingCompactSpacing64 // [64v48] 二级行高56
+private val ReadingCardCorner64 = ReadingPageSpacing64 // [64v48] 卡片圆角16
+private val ReadingCoverCornerSmall64 = ReadingCompactSpacing64 // [64v48] 列表封面圆角8""")
+# 书架/历史页标题放大
+rep48('Text("书架", style = MaterialTheme.typography.titleMedium,',
+      'Text("书架", style = MaterialTheme.typography.titleLarge, // [64v48]')
+rep48('Text("历史", style = MaterialTheme.typography.titleMedium,',
+      'Text("历史", style = MaterialTheme.typography.titleLarge, // [64v48]')
+# 书架/历史封面圆角8(两处同形)
+rep48("""                                AsyncImage(model = entry.cover, contentDescription = entry.title,
+                                    modifier = Modifier.width(ReadingThumbWidth64)
+                                        .aspectRatio(ReadingCoverAspectRatio64)
+                                        .clip(RoundedCornerShape(ReadingCoverCorner64))""",
+"""                                AsyncImage(model = entry.cover, contentDescription = entry.title,
+                                    modifier = Modifier.width(ReadingThumbWidth64)
+                                        .aspectRatio(ReadingCoverAspectRatio64)
+                                        .clip(RoundedCornerShape(ReadingCoverCornerSmall64)) // [64v48]""", cnt=2)
+# 书架书名15粗(bodyLarge+Bold)+行高
+rep48("""                                        Text(entry.title, maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            modifier = Modifier.weight(1f))""",
+"""                                        Text(entry.title, maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            fontWeight = FontWeight.Bold, // [64v48] 书名粗
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            modifier = Modifier.weight(1f))""")
+# 书架进度条(真实readIdx/total,total为0不显)
+rep48("""                                    if (entry.latestChapter.isNotBlank())
+                                        Text("最新 " + safeLatest64(entry.latestChapter), maxLines = 1,""",
+"""                                    if (entry.total > 0 && readIdx >= 0) // [64v48] 阅读进度条
+                                        LinearProgressIndicator(
+                                            progress = { ((readIdx + 1).toFloat() /
+                                                entry.total).coerceIn(0f, 1f) },
+                                            color = MaterialTheme.colorScheme.primary,
+                                            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            modifier = Modifier.fillMaxWidth()
+                                                .padding(top = ReadingCompactSpacing64))
+                                    if (entry.latestChapter.isNotBlank())
+                                        Text("最新 " + safeLatest64(entry.latestChapter), maxLines = 1,""")
+# 历史书名粗
+rep48("""                                    Text(entry.title, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.titleSmall)""",
+"""                                    Text(entry.title, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontWeight = FontWeight.Bold, // [64v48]
+                                        style = MaterialTheme.typography.bodyLarge)""")
+# 目录抽屉行高56+当前章左色条(小说/漫画两处,clickable不同)
+rep48("""                                            modifier = Modifier.fillMaxWidth()
+                                                .height(ReadingTouchMin64)
+                                                .background(if (i == chapterIdx) readerSelBg64
+                                                    else Color.Transparent)
+                                                .clickable { openComicChapter(i, false) }""",
+"""                                            modifier = Modifier.fillMaxWidth()
+                                                .height(ReadingRowMin64) // [64v48] 目录行56
+                                                .background(if (i == chapterIdx) readerSelBg64
+                                                    else Color.Transparent)
+                                                .clickable { openComicChapter(i, false) }""")
+rep48("""                                            modifier = Modifier.fillMaxWidth()
+                                                .height(ReadingTouchMin64)
+                                                .background(if (i == chapterIdx) readerSelBg64
+                                                    else Color.Transparent)
+                                                .clickable { openChapter(i, false) }""",
+"""                                            modifier = Modifier.fillMaxWidth()
+                                                .height(ReadingRowMin64) // [64v48] 目录行56
+                                                .background(if (i == chapterIdx) readerSelBg64
+                                                    else Color.Transparent)
+                                                .clickable { openChapter(i, false) }""")
+# 设置面板分组标题:排版/显示/阅读(锚点为各组首行标签)
+rep48('Text("字号 " + fontSp.toInt(), color = readerFg,',
+"""Text("排版", color = readerMuted64, // [64v48] 设置分组
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.padding(top = ReadingContentSpacing64))
+                                Text("字号 " + fontSp.toInt(), color = readerFg,""")
+rep48("""                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()) {
+                                    Text("背景", color = readerFg,
+                                        style = MaterialTheme.typography.labelLarge)
+                                    ReadingBgs64.forEachIndexed { i, b ->""",
+"""                                Text("显示", color = readerMuted64, // [64v48] 设置分组
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.padding(top = ReadingContentSpacing64))
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()) {
+                                    Text("背景", color = readerFg,
+                                        style = MaterialTheme.typography.labelLarge)
+                                    ReadingBgs64.forEachIndexed { i, b ->""", cnt=1)
+rep48("""                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("音量键滚屏", color = readerFg,""",
+"""                                Text("阅读", color = readerMuted64, // [64v48] 设置分组
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.padding(top = ReadingContentSpacing64))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("音量键滚屏", color = readerFg,""")
+# 漫画设置分组标题
+rep48("""                                    Column(modifier = Modifier.padding(ReadingPageSpacing64)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text("阅读模式", color = readerFg,""",
+"""                                    Column(modifier = Modifier.padding(ReadingPageSpacing64)) {
+                                        Text("漫画阅读", color = readerMuted64, // [64v48] 设置分组
+                                            style = MaterialTheme.typography.labelMedium)
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text("阅读模式", color = readerFg,""")
+# 书签/划线/书内搜索:列表卡片化(间距+圆角底),三处LazyColumn加contentPadding/spacedBy
+rep48("""                                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                                    itemsIndexed(bookmarks64,""",
+"""                                LazyColumn(modifier = Modifier.fillMaxSize(), // [64v48] 卡片列表
+                                    contentPadding = PaddingValues(ReadingPageSpacing64),
+                                    verticalArrangement = Arrangement.spacedBy(ReadingCompactSpacing64)) {
+                                    itemsIndexed(bookmarks64,""")
+rep48("""                                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                                    itemsIndexed(highlights64,""",
+"""                                LazyColumn(modifier = Modifier.fillMaxSize(), // [64v48] 卡片列表
+                                    contentPadding = PaddingValues(ReadingPageSpacing64),
+                                    verticalArrangement = Arrangement.spacedBy(ReadingCompactSpacing64)) {
+                                    itemsIndexed(highlights64,""")
+rep48("""                                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                                    itemsIndexed(novelSearchHits64,""",
+"""                                LazyColumn(modifier = Modifier.fillMaxSize(), // [64v48] 卡片列表
+                                    contentPadding = PaddingValues(ReadingPageSpacing64),
+                                    verticalArrangement = Arrangement.spacedBy(ReadingCompactSpacing64)) {
+                                    itemsIndexed(novelSearchHits64,""")
+# 卡片行底:书签/划线Row+搜索Column,圆角16+sel底(行尾注释在闭合后)
+rep48("""                                        Row(verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth()
+                                                .heightIn(min = ReadingTouchMin64)
+                                                .clickable { jumpNovel64(b.chapter, b.para) }
+                                                .padding(horizontal = ReadingPageSpacing64,
+                                                    vertical = ReadingCompactSpacing64)) {""",
+"""                                        Row(verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth()
+                                                .heightIn(min = ReadingRowMin64)
+                                                .clip(RoundedCornerShape(ReadingCardCorner64)) // [64v48]
+                                                .background(readerSelBg64)
+                                                .clickable { jumpNovel64(b.chapter, b.para) }
+                                                .padding(horizontal = ReadingPageSpacing64,
+                                                    vertical = ReadingContentSpacing64)) {""")
+rep48("""                                        Row(verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth()
+                                                .heightIn(min = ReadingTouchMin64)
+                                                .clickable { jumpNovel64(h.chapter, h.para) }
+                                                .padding(horizontal = ReadingPageSpacing64,
+                                                    vertical = ReadingCompactSpacing64)) {""",
+"""                                        Row(verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth()
+                                                .heightIn(min = ReadingRowMin64)
+                                                .clip(RoundedCornerShape(ReadingCardCorner64)) // [64v48]
+                                                .background(readerSelBg64)
+                                                .clickable { jumpNovel64(h.chapter, h.para) }
+                                                .padding(horizontal = ReadingPageSpacing64,
+                                                    vertical = ReadingContentSpacing64)) {""")
+rep48("""                                        Column(modifier = Modifier.fillMaxWidth()
+                                            .heightIn(min = ReadingTouchMin64)
+                                            .clickable { jumpNovel64(h.chapter, h.para) }
+                                            .padding(horizontal = ReadingPageSpacing64,
+                                                vertical = ReadingCompactSpacing64)) {""",
+"""                                        Column(modifier = Modifier.fillMaxWidth()
+                                            .heightIn(min = ReadingRowMin64)
+                                            .clip(RoundedCornerShape(ReadingCardCorner64)) // [64v48]
+                                            .background(readerSelBg64)
+                                            .clickable { jumpNovel64(h.chapter, h.para) }
+                                            .padding(horizontal = ReadingPageSpacing64,
+                                                vertical = ReadingContentSpacing64)) {""")
+# 卡片标题粗:书签/划线/搜索三处title行
+rep48("""                                                Text(safeLatest64(b.title), maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    color = readerFg)""",
+"""                                                Text(safeLatest64(b.title), maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    fontWeight = FontWeight.Bold, // [64v48]
+                                                    color = readerFg)""")
+rep48("""                                                Text(safeLatest64(h.title), maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    color = readerFg)""",
+"""                                                Text(safeLatest64(h.title), maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    fontWeight = FontWeight.Bold, // [64v48]
+                                                    color = readerFg)""")
+rep48("""                                            Text(safeLatest64(h.title), maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                color = readerFg)""",
+"""                                            Text(safeLatest64(h.title), maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                fontWeight = FontWeight.Bold, // [64v48]
+                                                color = readerFg)""")
+# 版本标记接包行最高版
+s2 = re.sub(r"(package com\.github\.avbox\.osc\.ui\.reading // (?:\[64v\d+\])+)\n",
+            lambda m: m.group(1) + "[64v48]\n", s, count=1)
+if s2 == s: die48("包行标记未找到")
+s = s2
+# 终态自检
+for k in ["ReadingRowMin64", "ReadingCardCorner64", "阅读进度条", "设置分组", "卡片列表"]:
+    if k not in s: die48("缺失 " + k)
+if s.count("卡片列表") != 3: die48("卡片列表数异常")
+if s.count("目录行56") != 2: die48("目录行数异常")
+imports48 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imports48) != len(set(imports48)): die48("import重复")
+for a, b in [("(", ")"), ("{", "}"), ("[", "]")]:
+    if s.count(a) != s.count(b): die48("括号不平衡 " + a)
+if re.search(r"(?m)^\s*#", s): die48("Kotlin产物#行残留")
+s = s.replace("· v44", "· v48") # [64v48] 页眉版本跟上
+p.write_text(s)
+print("[64v48] OK")
+PYEOF48
