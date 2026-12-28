@@ -23039,3 +23039,195 @@ rep94("[64v93]\n", "[64v93][64v94]\n")
 act.write_text(s, encoding="utf-8", newline="\n")
 print("[64v94] OK")
 PY64V94
+
+# === 64 v95 书架精修:高68文字不裁/通栏质感/最近阅读柔晕染/添加卡/装饰贴基线 [64v95] ===
+python3 << 'PY64V95'
+import pathlib, sys, re
+def die95(m): print("[64v95] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die95("缺失ReadingHomeActivity")
+s=act.read_text(encoding="utf-8")
+if "[64v95]" in s:
+    print("[64v95] 已应用，跳过"); sys.exit(0)
+if "[64v94]" not in s: die95("前置64v94未应用")
+def rep95(old,new,cnt=1):
+    global s
+    if s.count(old)!=cnt: die95("锚点不符 实际"+str(s.count(old))+" 期望"+str(cnt)+" : "+old[:70])
+    s=s.replace(old,new)
+# 1) 木板质感:shadow4圆角3不变,渐变提亮,顶部1.5高光,底部1.5轻压暗(删3dp粗黑边)
+rep95("""    Box(modifier = modifier.fillMaxWidth() // [64v93] 木层板贯穿圆角3轻阴影
+        .shadow(ReadingBaseSpacing64 / 2,""",
+"""    Box(modifier = modifier.fillMaxWidth() // [64v93] 木层板贯穿圆角3轻阴影 // [64v95] 通栏shadow4
+        .shadow(ReadingBaseSpacing64,""")
+rep95("""            drawRect(Brush.verticalGradient(listOf(
+                Color(0xFFC58D5D), Color(0xFF9A643D),
+                Color(0xFF6A3E22)))) // [64v86] 木头主渐变""",
+"""            drawRect(Brush.verticalGradient(listOf(
+                Color(0xFFD29E6B), Color(0xFFAA7448),
+                Color(0xFF7A4C2A)))) // [64v86] 木头主渐变 // [64v95] 提亮不偏红黑""")
+rep95("""            drawRect(Color(0xFFE7BD92).copy(alpha = 0.55f),
+                androidx.compose.ui.geometry.Offset(0f, 0f),
+                androidx.compose.ui.geometry.Size(w86, 6f)) // [64v86] 顶部高光 // [64v93] 2dp高光""",
+"""            drawRect(Color(0xFFE9C198).copy(alpha = 0.45f),
+                androidx.compose.ui.geometry.Offset(0f, 0f),
+                androidx.compose.ui.geometry.Size(w86,
+                    (ReadingBaseSpacing64 * 3 / 8).toPx())) // [64v86] 顶部高光 // [64v93] 2dp高光 // [64v95] 1.5dp暖高光""")
+rep95("""            drawRect(Color(0xFF2A1408).copy(alpha = 0.35f),
+                androidx.compose.ui.geometry.Offset(0f, h86 - 9f),
+                androidx.compose.ui.geometry.Size(w86, 9f)) // [64v86] 底部厚度阴影 // [64v93] 3dp暗边""",
+"""            drawRect(Color(0xFF2A1408).copy(alpha = 0.18f),
+                androidx.compose.ui.geometry.Offset(0f,
+                    h86 - (ReadingBaseSpacing64 * 3 / 8).toPx()),
+                androidx.compose.ui.geometry.Size(w86,
+                    (ReadingBaseSpacing64 * 3 / 8).toPx())) // [64v86] 底部厚度阴影 // [64v93] 3dp暗边 // [64v95] 1.5dp轻压暗不吃文字""")
+# 2) 木板通栏padding0高68,贴图alpha降让提亮渐变透出
+rep95("""            ReadingWoodShelfLedge86(modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = ReadingBaseSpacing64 / 2)
+                .height(ReadingBaseSpacing64 * 14)) { // [64v89] 木板高50正面承载书名进度状态 // [64v93] 贯穿padding2高52 // [64v94] 木板56""",
+"""            ReadingWoodShelfLedge86(modifier = Modifier.fillMaxWidth()
+                .height(ReadingBaseSpacing64 * 17)) { // [64v89] 木板高50正面承载书名进度状态 // [64v93] 贯穿padding2高52 // [64v94] 木板56 // [64v95] 通栏padding0高68文字不裁""")
+rep95("""                if (wood87 != null) Image(bitmap = wood87,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alpha = 0.88f, // [64v88] 生成木纹为主""",
+"""                if (wood87 != null) Image(bitmap = wood87,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alpha = 0.80f, // [64v88] 生成木纹为主 // [64v95] 略提亮""")
+rep95("""                    alpha = 0.80f, // [64v88] 生成木纹为主 // [64v95] 略提亮
+                    modifier = Modifier.fillMaxSize())""",
+"""                    alpha = 0.80f, // [64v88] 生成木纹为主 // [64v95] 略提亮
+                    modifier = Modifier.fillMaxSize())
+                Box(modifier = Modifier.align(Alignment.TopCenter) // [64v95] 贴图上层高光压暗
+                    .fillMaxWidth()
+                    .height(ReadingBaseSpacing64 * 3 / 8)
+                    .background(Color(0xFFE9C198).copy(alpha = 0.45f)))
+                Box(modifier = Modifier.align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(ReadingBaseSpacing64 * 3 / 8)
+                    .background(Color(0xFF2A1408).copy(alpha = 0.18f)))""")
+# 3) 装饰/封面底贴木板上沿:删封面行与木板间2dp空隙,同基线不悬浮不压文字
+rep95("""            Spacer(modifier = Modifier.height(ReadingBaseSpacing64 / 2))
+            // [64v87] 下半:木板正面承载书名/进度/状态,同6列weight对齐封面""",
+"""            // [64v87] 下半:木板正面承载书名/进度/状态,同6列weight对齐封面 // [64v95] 删2dp空隙封面装饰底贴木板同基线""")
+# 4) 木板文字收紧行高:Row纵6居中(横12=封面行padding12逐列对齐,通栏外0),书名11.5/13进度3状态8/10间距2
+rep95("""                    modifier = Modifier.fillMaxSize() // [64v93] 木板Row padding6/6居中 // [64v94] 内横10与封面逐列对齐纵6
+                        .padding(horizontal = ReadingBaseSpacing64 * 5 / 2,
+                            vertical = ReadingBaseSpacing64 * 3 / 2)) {""",
+"""                    modifier = Modifier.fillMaxSize() // [64v93] 木板Row padding6/6居中 // [64v94] 内横10与封面逐列对齐纵6 // [64v95] 通栏后内横12对齐纵6居中不贴底
+                        .padding(horizontal = ReadingBaseSpacing64 * 3,
+                            vertical = ReadingBaseSpacing64 * 3 / 2)) {""")
+rep95("""                                Text(entry87.title,
+                                    color = Color(0xFFFFF8EE),
+                                    fontSize = 12.sp, // [64v93] 书名11 // [64v94] 书名12
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,""",
+"""                                Text(entry87.title,
+                                    color = Color(0xFFFFF8EE),
+                                    fontSize = 11.5.sp, // [64v93] 书名11 // [64v94] 书名12 // [64v95] 书名11.5
+                                    lineHeight = 13.sp, // [64v95] 行高13
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,""")
+rep95("""                                Spacer(modifier = Modifier
+                                    .height(ReadingBaseSpacing64 * 3 / 4))
+                                Box(modifier = Modifier.fillMaxWidth()
+                                    .height(ReadingBaseSpacing64) // [64v94] 进度条4""",
+"""                                Spacer(modifier = Modifier
+                                    .height(ReadingBaseSpacing64 / 2)) // [64v95] 间距2
+                                Box(modifier = Modifier.fillMaxWidth()
+                                    .height(ReadingBaseSpacing64 * 3 / 4) // [64v94] 进度条4 // [64v95] 进度3""")
+rep95("""                                Spacer(modifier = Modifier
+                                    .height(ReadingBaseSpacing64 * 3 / 4))
+                                Text(when {""",
+"""                                Spacer(modifier = Modifier
+                                    .height(ReadingBaseSpacing64 / 2)) // [64v95] 间距2
+                                Text(when {""")
+rep95("""                                    }, color = Color(0xFFEAD8C3),
+                                    fontSize = 9.sp, maxLines = 1, // [64v93] 状态8.5 // [64v94] 状态9""",
+"""                                    }, color = Color(0xFFEAD8C3),
+                                    fontSize = 8.sp, maxLines = 1, // [64v93] 状态8.5 // [64v94] 状态9 // [64v95] 状态8
+                                    lineHeight = 10.sp, // [64v95] 行高10第三行完整""")
+# 5) 添加卡:112不变,奶油底浅边框圆角6(原base*3/2=6),图标文字sub83弱色
+rep95("""                                        .background(chip83.copy(alpha = 0.75f))
+                                        .border(ReadingBaseSpacing64 / 4,
+                                            sub83.copy(alpha = 0.5f),""",
+"""                                        .background(Color(0xFFF5ECE0)
+                                            .copy(alpha = 0.65f)) // [64v95] 添加卡奶油底
+                                        .border(ReadingBaseSpacing64 / 4,
+                                            Color(0xFFD7C6B2), // [64v95] 浅边框非深灰""")
+# 6) 最近阅读:删硬切Path,改radial暖金晕染+极淡贝塞尔柔光alpha<=0.18
+pat95 = re.compile(r"                                            val p93a = androidx\.compose\.ui\n.*?                                            drawPath\(p93b, Color\(0xFFF0CCA0\)\n                                                \.copy\(alpha = 0\.45f\)\)\n", re.S)
+if len(pat95.findall(s)) != 1: die95("硬Path锚点不符 "+str(len(pat95.findall(s))))
+s = pat95.sub("""                                            drawRect(brush = Brush // [64v95] 柔和暖金晕染删硬三角形
+                                                .radialGradient(
+                                                listOf(Color(0xFFF2CFA3)
+                                                    .copy(alpha = 0.35f),
+                                                    Color.Transparent),
+                                                center = androidx.compose.ui
+                                                    .geometry.Offset(
+                                                    size.width * 0.85f,
+                                                    size.height * 0.5f),
+                                                radius = size.width * 0.55f))
+                                            val p95a = androidx.compose.ui
+                                                .graphics.Path().apply {
+                                                moveTo(size.width * 0.52f,
+                                                    size.height * 0.92f)
+                                                cubicTo(size.width * 0.70f,
+                                                    size.height * 0.62f,
+                                                    size.width * 0.86f,
+                                                    size.height * 0.70f,
+                                                    size.width,
+                                                    size.height * 0.44f)
+                                            }
+                                            drawPath(p95a, Color(0xFFF2CFA3)
+                                                .copy(alpha = 0.18f),
+                                                style = androidx.compose.ui
+                                                    .graphics.drawscope.Stroke(
+                                                    width = size.height * 0.16f,
+                                                    cap = androidx.compose.ui
+                                                        .graphics.StrokeCap
+                                                        .Round))
+                                            val p95b = androidx.compose.ui
+                                                .graphics.Path().apply {
+                                                moveTo(size.width * 0.58f, 0f)
+                                                cubicTo(size.width * 0.72f,
+                                                    size.height * 0.30f,
+                                                    size.width * 0.88f,
+                                                    size.height * 0.16f,
+                                                    size.width,
+                                                    size.height * 0.36f)
+                                            }
+                                            drawPath(p95b, Color(0xFFF2CFA3)
+                                                .copy(alpha = 0.14f),
+                                                style = androidx.compose.ui
+                                                    .graphics.drawscope.Stroke(
+                                                    width = size.height * 0.12f,
+                                                    cap = androidx.compose.ui
+                                                        .graphics.StrokeCap
+                                                        .Round))
+""", s, count=1)
+rep95("                                        } // [64v84] 纸纹噪点 // [64v93] 右侧淡金波浪晕染",
+      "                                        } // [64v84] 纸纹噪点 // [64v93] 右侧淡金波浪晕染 // [64v95] 柔晕染无硬边")
+# 7) 最近阅读标题18/22,轨道#E5D4C0填充#D9783B(内边距14/12圆角18按钮34/17/12已核不变)
+rep95("""                                            color = ink83, fontSize = 19.sp,
+                                            lineHeight = 23.sp,""",
+"""                                            color = ink83, fontSize = 18.sp, // [64v95] 标题18
+                                            lineHeight = 22.sp, // [64v95] 行高22""")
+rep95("                                            .background(Color(0xFFE6D3BE))) { // [64v93] 0%轨道加深",
+      "                                            .background(Color(0xFFE5D4C0))) { // [64v93] 0%轨道加深 // [64v95] 轨道E5D4C0")
+rep95("""                                                    .background(
+                                                        ReadingShelfOrange83))""",
+"""                                                    .background(
+                                                        Color(0xFFD9783B))) // [64v95] 进度填充""")
+for need95, cnt95 in (("[64v95]", 24), ("0 until 4", 2),
+        ("高68文字不裁", 1), ("1.5dp轻压暗", 1),
+        ("柔和暖金晕染删硬三角形", 1), ("p93a", 0), ("p93b", 0),
+        ("0xFFF2CFA3", 3), ("添加卡奶油底", 1),
+        ("底贴木板同基线", 1), ("行高10第三行完整", 1)):
+    if s.count(need95) != cnt95:
+        die95("断言不符 "+need95+" 实际"+str(s.count(need95)))
+rep95("· v94", "· v95")
+rep95("[64v94]\n", "[64v94][64v95]\n")
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v95] OK")
+PY64V95
