@@ -13921,3 +13921,77 @@ s=s2
 p60.write_text(s,encoding="utf-8",newline="\n")
 print("[64v60] OK")
 PY64V60
+
+# ---- 64v61 阅读页全屏:沉浸系统栏联动工具栏/顶8底状态行28/分页高精确扣/滚动漫画同口径 ----
+python3 << 'PY64V61'
+import pathlib, sys
+def die61(m): print("[64v61] FAIL: "+m, file=sys.stderr); sys.exit(1)
+p61=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p61.exists(): die61("缺失ReadingHomeActivity")
+s=p61.read_text(encoding="utf-8")
+if "[64v61]" in s:
+    print("[64v61] 已应用，跳过"); sys.exit(0)
+def rep61(old,new,cnt=1):
+    global s
+    if s.count(old)!=cnt: die61("锚点计数"+str(s.count(old))+"!="+str(cnt)+": "+old[:70])
+    s=s.replace(old,new)
+# 1 import:WindowInsets+系统栏控制器
+rep61("import androidx.compose.foundation.layout.PaddingValues\n",
+      "import androidx.compose.foundation.layout.PaddingValues\nimport androidx.compose.foundation.layout.WindowInsets // [64v61] 阅读全屏零insets\n")
+rep61("import androidx.core.view.WindowCompat\n",
+      "import androidx.core.view.WindowCompat\nimport androidx.core.view.WindowInsetsCompat // [64v61] 沉浸隐藏系统栏\nimport androidx.core.view.WindowInsetsControllerCompat // [64v61]\n")
+# 2 token:顶小安全边距8/底部状态行一行28(bodySmall行高+底pad8+间隙)
+rep61("private val ReadingThumbSize64 = ReadingBaseSpacing64 * 5 // [64v49] 滑杆圆手柄20\n",
+      "private val ReadingThumbSize64 = ReadingBaseSpacing64 * 5 // [64v49] 滑杆圆手柄20\nprivate val ReadingReaderTop64 = ReadingBaseSpacing64 * 2 // [64v61] 全屏顶小安全边距8\nprivate val ReadingStatusRow64 = ReadingBaseSpacing64 * 7 // [64v61] 底部只留时间电量状态行28\n")
+# 3 沉浸:阅读页工具栏隐时藏状态栏+导航栏,弹栏/离页恢复;边缘滑临时唤出
+rep61("""            WindowCompat.getInsetsController(activity.window, barsView64).apply {
+                isAppearanceLightStatusBars = statusBg64.luminance() > 0.5f
+                isAppearanceLightNavigationBars = statusBg64.luminance() > 0.5f
+            }""",
+"""            WindowCompat.getInsetsController(activity.window, barsView64).apply {
+                isAppearanceLightStatusBars = statusBg64.luminance() > 0.5f
+                isAppearanceLightNavigationBars = statusBg64.luminance() > 0.5f
+                systemBarsBehavior = // [64v61] 边缘滑临时唤出系统栏
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                val readerBars61 = (screen == "reader" && barsOn) ||
+                    (screen == "comicReader" && comicBarsOn64) // [64v61] 与工具栏联动
+                if (inReader64 && !readerBars61) hide(
+                    WindowInsetsCompat.Type.statusBars() or
+                        WindowInsetsCompat.Type.navigationBars()) // [64v61] 全屏藏系统栏
+                else show(WindowInsetsCompat.Type.statusBars() or
+                    WindowInsetsCompat.Type.navigationBars()) // [64v61] 弹栏/离页恢复
+            }""")
+# 4 Scaffold阅读页零insets占位,正文真占满;非阅读页原口径
+rep61("        containerColor = if (inReader64) readerBg else MaterialTheme.colorScheme.background, // [64v16] 状态栏带与正文同色\n",
+      "        containerColor = if (inReader64) readerBg else MaterialTheme.colorScheme.background, // [64v16] 状态栏带与正文同色\n        contentWindowInsets = if (inReader64) WindowInsets(0, 0, 0, 0) // [64v61] 阅读全屏不占系统栏位\n            else androidx.compose.material3.ScaffoldDefaults.contentWindowInsets,\n")
+# 5 小说分页:顶64->8底80->28状态行
+rep61("""                            .padding(top = ReadingTouchMin64 + ReadingPageSpacing64,
+                                bottom = ReadingTouchMin64 + ReadingPageSpacing64 * 2, // [64v60] 底留状态行位末行不切""",
+"""                            .padding(top = ReadingReaderTop64, // [64v61] 全屏顶8
+                                bottom = ReadingStatusRow64, // [64v61] 底只留状态行28""")
+# 6 分页高精确扣顶8+底28,字体溢出保险由2行收半行不浪费
+rep61("""                ((ReadingTouchMin64 + ReadingPageSpacing64) +
+                    (ReadingTouchMin64 + ReadingPageSpacing64 * 2)).roundToPx() } -
+                with(novelDensity64) { // [64v60] 多扣一行防字体padding溢出裁末行
+                    (fontSp * novelLineMult64 * 2).sp.roundToPx() }).coerceAtLeast(1)""",
+"""                (ReadingReaderTop64 + ReadingStatusRow64).roundToPx() } - // [64v61] 精确扣顶8底28
+                with(novelDensity64) { // [64v61] 半行保险防字体padding溢出裁末行
+                    (fontSp * novelLineMult64 * 0.5f).sp.roundToPx() }).coerceAtLeast(1)""")
+rep61("else ((novelConfig64.screenHeightDp - 184) *",
+      "else ((novelConfig64.screenHeightDp - 36) * // [64v61] 兜底扣顶8底28\n")
+# 7 滚动模式小说+漫画:顶64->8底144->28状态行
+rep61("top = ReadingTouchMin64 + ReadingPageSpacing64, // [64v60] 顶安全边距",
+      "top = ReadingReaderTop64, // [64v61] 全屏顶8", cnt=2)
+rep61("bottom = ReadingTouchMin64 * 3), // [64v44] 底部留白防工具栏盖字",
+      "bottom = ReadingStatusRow64), // [64v61] 底只留状态行28,工具栏overlay不占位", cnt=2)
+# 页眉+包行双标记
+import re
+s2=re.sub(r"· v60", "· v61", s, count=1)
+if s2==s: die61("页眉锚点未命中")
+s=s2
+s2=re.sub(r"(\[64v60\])(?!\s*\[64v)", r"\1[64v61]", s, count=1)
+if s2==s: die61("包行标记锚点未命中")
+s=s2
+p61.write_text(s,encoding="utf-8",newline="\n")
+print("[64v61] OK")
+PY64V61
