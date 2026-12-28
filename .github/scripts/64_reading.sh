@@ -9245,11 +9245,7 @@ rep("import androidx.compose.foundation.text.selection.SelectionContainer\n",
     "import androidx.media3.common.PlaybackException\n"
     "import androidx.media3.common.Player\n"
     "import androidx.media3.exoplayer.ExoPlayer\n"
-    "import kotlinx.coroutines.async\n"
-    "import kotlinx.coroutines.awaitAll\n"
     "import kotlinx.coroutines.coroutineScope\n"
-    "import kotlinx.coroutines.sync.Semaphore\n"
-    "import kotlinx.coroutines.sync.withPermit\n"
     "import org.json.JSONObject\n")
 
 rep("// [64v35] ReadingHighlight35 划线:整段粒度保存章段偏移摘录,长按选字复制走SelectionContainer",
@@ -9622,7 +9618,7 @@ rep("color = if (comic == isComic) MaterialTheme.colorScheme.onPrimaryContainer"
 
 rep("if (comic) LazyRow(", "if (comic && !audioOn64) LazyRow( // [64v36]")
 rep("if (!comic) LazyRow(", "if (!comic && !audioOn64) LazyRow( // [64v36]")
-rep("if (searching) LazyColumn(", "if (searching && !audioOn64) LazyColumn( // [64v36]")
+rep("if (searching) LazyColumn(", "if (searching && !audioOn64) LazyColumn(") # [64v36] 注释不进产物防吞modifier
 rep("} else Column(modifier = Modifier.fillMaxSize()) {",
 r'''} else if (audioOn64) Column(modifier = Modifier.fillMaxSize()) { // [64v36] ReadingAudio36 书目
                         Row(verticalAlignment = Alignment.CenterVertically,
@@ -9696,6 +9692,8 @@ for need36 in ("[64v36]","ReadingAudio36","AudioBookSource64","LibriVoxSource64"
     "playAudioChapter64","stopAudio64","audioDetail","v36"):
     if need36 not in cur: die36("终态缺失:"+need36)
 if "TextToSpeech" in cur: die36("TTS残留")
+imports36=[l for l in cur.splitlines() if l.startswith("import ")]
+if len(imports36)!=len(set(imports36)): die36("import重复:"+str([x for x in imports36 if imports36.count(x)>1]))
 if re.search(r"(?m)^\s*#", cur): die36("Kotlin产物出现#行")
 dp_literals = re.findall(r"\b\d+(?:\.\d+)?\.dp\b", cur)
 if len(dp_literals) > 3: die36("dp字面量超token定义:"+str(dp_literals))
