@@ -22505,3 +22505,78 @@ rep89("[64v88]\n", "[64v88][64v89]\n")
 act.write_text(s, encoding="utf-8", newline="\n")
 print("[64v89] OK")
 PY64V89
+
+# === 64 v90 修构建红:v89正则吞WoodShelfLedge组件定义,补回 [64v90] ===
+python3 << 'PY64V90'
+import pathlib, sys
+def die90(m): print("[64v90] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die90("缺失ReadingHomeActivity")
+s=act.read_text(encoding="utf-8")
+if "[64v90]" in s:
+    print("[64v90] 已应用，跳过"); sys.exit(0)
+if "[64v89]" not in s: die90("前置64v89未应用")
+def rep90(old, new):
+    global s
+    if s.count(old) != 1: die90("锚点不唯一 "+old[:60]+" 实际"+str(s.count(old)))
+    s = s.replace(old, new, 1)
+# 真因:v89 pat89从装饰常量匹配到木纹层板注释,中间的ReadingWoodShelfLedge86定义被整段吞掉
+# 只剩两处调用,致Unresolved+Composable上下文连环错。本块在层板注释前补回定义原文
+if "private fun ReadingWoodShelfLedge86" in s:
+    die90("定义已存在,与预期不符")
+comp90 = r'''// [64v86] WoodShelfLedge层板组件(用户贴) // [64v90] v89正则误删后补回定义
+@Composable
+private fun ReadingWoodShelfLedge86(
+    modifier: Modifier = Modifier,
+    content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit
+) {
+    Box(modifier = modifier.fillMaxWidth()
+        .shadow(ReadingBaseSpacing64 * 2,
+            RoundedCornerShape(ReadingBaseSpacing64 * 3 / 2), clip = false)
+        .clip(RoundedCornerShape(ReadingBaseSpacing64 * 3 / 2))) {
+        Canvas(modifier = Modifier.matchParentSize()) {
+            val w86 = size.width; val h86 = size.height
+            drawRect(Brush.verticalGradient(listOf(
+                Color(0xFFC58D5D), Color(0xFF9A643D),
+                Color(0xFF6A3E22)))) // [64v86] 木头主渐变
+            drawRect(Color(0xFFE1B48A).copy(alpha = 0.65f),
+                androidx.compose.ui.geometry.Offset(0f, 0f),
+                androidx.compose.ui.geometry.Size(w86, 2f)) // [64v86] 顶部高光
+            for (i86 in 1..10) {
+                val y86 = h86 * (i86 / 11f)
+                val path86 = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(0f, y86)
+                    cubicTo(w86 * 0.25f, y86 - 2.5f,
+                        w86 * 0.55f, y86 + 3f, w86, y86 - 1.5f)
+                }
+                drawPath(path86, Color(0xFF4A2A14).copy(alpha = 0.22f),
+                    style = androidx.compose.ui.graphics.drawscope
+                        .Stroke(1f)) // [64v86] 横向木纹
+            }
+            drawOval(Color(0xFF4A2A14).copy(alpha = 0.25f),
+                androidx.compose.ui.geometry.Offset(w86 * 0.16f, h86 * 0.42f),
+                androidx.compose.ui.geometry.Size(18f, 6f)) // [64v86] 木结
+            drawOval(Color(0xFF4A2A14).copy(alpha = 0.20f),
+                androidx.compose.ui.geometry.Offset(w86 * 0.78f, h86 * 0.55f),
+                androidx.compose.ui.geometry.Size(14f, 5f)) // [64v86] 木结
+            drawRect(Color(0xFF2A1408).copy(alpha = 0.45f),
+                androidx.compose.ui.geometry.Offset(0f, h86 - 4f),
+                androidx.compose.ui.geometry.Size(w86, 4f)) // [64v86] 底部厚度阴影
+        }
+        content()
+    }
+}
+
+'''
+rep90("// [64v84] 木纹层板 // [64v85] 贴图版",
+    comp90 + "// [64v84] 木纹层板 // [64v85] 贴图版")
+for need90, cnt90 in (("private fun ReadingWoodShelfLedge86", 1),
+        ("ReadingWoodShelfLedge86", 3), ("cubicTo", 1),
+        ("0xFFC58D5D", 1), ("v89正则误删后补回定义", 1)):
+    if s.count(need90) != cnt90:
+        die90("断言不符 "+need90+" 实际"+str(s.count(need90)))
+rep90("· v89", "· v90")
+rep90("[64v89]\n", "[64v89][64v90]\n")
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v90] OK")
+PY64V90
