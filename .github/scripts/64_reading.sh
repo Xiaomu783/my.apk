@@ -22792,3 +22792,155 @@ rep92("[64v91]\n", "[64v91][64v92]\n")
 act.write_text(s, encoding="utf-8", newline="\n")
 print("[64v92] OK")
 PY64V92
+
+# === 64 v93 书架6点精修:木层板贯穿/木板文字/6槽装饰/最近阅读波浪/底栏暖色/删多余行 [64v93] ===
+python3 << 'PY64V93'
+import pathlib, sys, re
+def die93(m): print("[64v93] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die93("缺失ReadingHomeActivity")
+s=act.read_text(encoding="utf-8")
+if "[64v93]" in s:
+    print("[64v93] 已应用，跳过"); sys.exit(0)
+if "[64v92]" not in s: die93("前置64v92未应用")
+def rep93(old,new,cnt=1):
+    global s
+    if s.count(old)!=cnt: die93("锚点不符 实际"+str(s.count(old))+" 期望"+str(cnt)+" : "+old[:70])
+    s=s.replace(old,new)
+# 1) 木层板贯穿:小圆角轻阴影,高光/暗边按规格色,调用处padding2高52
+rep93("""    Box(modifier = modifier.fillMaxWidth()
+        .shadow(ReadingBaseSpacing64 * 2,
+            RoundedCornerShape(ReadingBaseSpacing64 * 3 / 2), clip = false)
+        .clip(RoundedCornerShape(ReadingBaseSpacing64 * 3 / 2))) {""",
+"""    Box(modifier = modifier.fillMaxWidth() // [64v93] 木层板贯穿圆角3轻阴影
+        .shadow(ReadingBaseSpacing64 / 2,
+            RoundedCornerShape(ReadingBaseSpacing64 * 3 / 4), clip = false)
+        .clip(RoundedCornerShape(ReadingBaseSpacing64 * 3 / 4))) {""")
+rep93("""            drawRect(Color(0xFFE1B48A).copy(alpha = 0.65f),
+                androidx.compose.ui.geometry.Offset(0f, 0f),
+                androidx.compose.ui.geometry.Size(w86, 2f)) // [64v86] 顶部高光""",
+"""            drawRect(Color(0xFFE7BD92).copy(alpha = 0.55f),
+                androidx.compose.ui.geometry.Offset(0f, 0f),
+                androidx.compose.ui.geometry.Size(w86, 6f)) // [64v86] 顶部高光 // [64v93] 2dp高光""")
+rep93("""            drawRect(Color(0xFF2A1408).copy(alpha = 0.45f),
+                androidx.compose.ui.geometry.Offset(0f, h86 - 4f),
+                androidx.compose.ui.geometry.Size(w86, 4f)) // [64v86] 底部厚度阴影""",
+"""            drawRect(Color(0xFF2A1408).copy(alpha = 0.35f),
+                androidx.compose.ui.geometry.Offset(0f, h86 - 9f),
+                androidx.compose.ui.geometry.Size(w86, 9f)) // [64v86] 底部厚度阴影 // [64v93] 3dp暗边""")
+rep93("""            ReadingWoodShelfLedge86(modifier = Modifier
+                .padding(horizontal = ReadingBaseSpacing64 * 5 / 2)
+                .height(ReadingBaseSpacing64 * 25 / 2)) { // [64v89] 木板高50正面承载书名进度状态""",
+"""            ReadingWoodShelfLedge86(modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = ReadingBaseSpacing64 / 2)
+                .height(ReadingBaseSpacing64 * 13)) { // [64v89] 木板高50正面承载书名进度状态 // [64v93] 贯穿padding2高52""")
+# 2) 木板内文字不压底边
+rep93("""                    modifier = Modifier.fillMaxSize()
+                        .padding(horizontal = ReadingBaseSpacing64 * 2)) {""",
+"""                    modifier = Modifier.fillMaxSize() // [64v93] 木板Row padding6/6居中
+                        .padding(horizontal = ReadingBaseSpacing64 * 3 / 2,
+                            vertical = ReadingBaseSpacing64 * 3 / 2)) {""")
+rep93("                                    fontSize = 10.5.sp,\n                                    fontWeight = FontWeight.SemiBold,",
+      "                                    fontSize = 11.sp, // [64v93] 书名11\n                                    fontWeight = FontWeight.SemiBold,")
+rep93("""                                Box(modifier = Modifier.fillMaxWidth()
+                                    .height(ReadingBaseSpacing64 * 3 / 4)
+                                    .clip(RoundedCornerShape(
+                                        ReadingBaseSpacing64 / 2))
+                                    .background(Color(0xFF4B2B14)
+                                        .copy(alpha = 0.45f))) {""",
+"""                                Box(modifier = Modifier.fillMaxWidth()
+                                    .height(ReadingBaseSpacing64 * 7 / 8)
+                                    .clip(RoundedCornerShape(
+                                        ReadingBaseSpacing64 / 2))
+                                    .background(Color(0x99F5E4CE))) { // [64v93] 进度3.5轨道浅奶油0%可见""")
+rep93("""                                            if (idx87 < 0 &&
+                                                !isFinished64(entry87.status))
+                                                Color(0xFFE5D8C7)
+                                            else Color(0xFFD9783B)))""",
+"""                                            if (idx87 < 0 &&
+                                                !isFinished64(entry87.status))
+                                                Color(0xFFEADCC8)
+                                            else Color(0xFFE58A45))) // [64v93] 完成橙想读浅米""")
+rep93("                                    fontSize = 7.5.sp, maxLines = 1,",
+      "                                    fontSize = 8.5.sp, maxLines = 1, // [64v93] 状态8.5")
+# 3) 想读装饰118x78靠右(透明图已去白底)
+rep93("""                                    contentScale = ContentScale.Fit,
+                                    alignment = Alignment.BottomStart,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .height(ReadingBaseSpacing64 * 21))
+                            } // [64v89] 想读右侧2格绿植横放旧书高84底贴木板""",
+"""                                    contentScale = ContentScale.Fit,
+                                    alignment = Alignment.BottomEnd,
+                                    modifier = Modifier
+                                        .width(ReadingBaseSpacing64 * 59 / 2)
+                                        .height(ReadingBaseSpacing64 * 39 / 2))
+                            } // [64v89] 想读右侧2格绿植横放旧书高84底贴木板 // [64v93] 118x78靠右透明图""")
+# 4) 最近阅读:标题最多两行,轨道加深,右侧淡金波浪
+rep93('                                        Text(recent83.title, maxLines = 1,',
+      '                                        Text(recent83.title, maxLines = 2, // [64v93] 标题最多两行')
+rep93("""                                            .clip(RoundedCornerShape(
+                                                ReadingBaseSpacing64 * 3 / 4))
+                                            .background(chip83)) {
+                                            if (rPct83 > 0) Box(""",
+"""                                            .clip(RoundedCornerShape(
+                                                ReadingBaseSpacing64 * 3 / 4))
+                                            .background(Color(0xFFE6D3BE))) { // [64v93] 0%轨道加深
+                                            if (rPct83 > 0) Box(""")
+rep93("""                                        } // [64v84] 纸纹噪点""",
+"""                                            val p93a = androidx.compose.ui
+                                                .graphics.Path().apply {
+                                                moveTo(size.width * 0.58f, 0f)
+                                                cubicTo(size.width * 0.72f,
+                                                    size.height * 0.38f,
+                                                    size.width * 0.88f,
+                                                    size.height * 0.18f,
+                                                    size.width,
+                                                    size.height * 0.42f)
+                                                lineTo(size.width, 0f); close()
+                                            }
+                                            drawPath(p93a, Color(0xFFF3D6AF)
+                                                .copy(alpha = 0.55f))
+                                            val p93b = androidx.compose.ui
+                                                .graphics.Path().apply {
+                                                moveTo(size.width * 0.52f,
+                                                    size.height)
+                                                cubicTo(size.width * 0.72f,
+                                                    size.height * 0.68f,
+                                                    size.width * 0.88f,
+                                                    size.height * 0.76f,
+                                                    size.width,
+                                                    size.height * 0.54f)
+                                                lineTo(size.width, size.height)
+                                                close()
+                                            }
+                                            drawPath(p93b, Color(0xFFF0CCA0)
+                                                .copy(alpha = 0.45f))
+                                        } // [64v84] 纸纹噪点 // [64v93] 右侧淡金波浪晕染""")
+# 5) 底栏暖色统一(阅读区)
+rep93("                color = MaterialTheme.colorScheme.surface) { // [64v84] 底栏顶部圆角",
+      "                color = Color(0xFFFDF7EE)) { // [64v84] 底栏顶部圆角 // [64v93] 底栏暖色")
+rep93("import androidx.compose.material3.NavigationBarItem\n",
+      "import androidx.compose.material3.NavigationBarItem\nimport androidx.compose.material3.NavigationBarItemDefaults // [64v93] 底栏暖色\n")
+rep93("""                    NavigationBarItem(selected = tab == i, onClick = { tab = i },""",
+"""                    NavigationBarItem(selected = tab == i, onClick = { tab = i },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = Color(0xFF2B2118),
+                            selectedTextColor = Color(0xFF2B2118),
+                            indicatorColor = Color(0xFFF1E4D0),
+                            unselectedIconColor = Color(0xFF8A7C6E),
+                            unselectedTextColor = Color(0xFF8A7C6E)), // [64v93] 选中胶囊暖色""")
+# 6) 删小说漫画排序行(保留分类+管理;排序切换在头部图标,小说漫画切换入口随之删除)
+pat93 = re.compile(r"                                Row\(verticalAlignment = Alignment\.CenterVertically\) \{\n                                    listOf\(false to \"小说\", true to \"漫画\"\)\n.*?                                \}\n(?=                                if \(shelfManage81\))", re.S)
+if len(pat93.findall(s)) != 1: die93("删行锚点不符 "+str(len(pat93.findall(s))))
+s = pat93.sub("                                // [64v93] 删小说漫画排序行,保留分类+管理\n", s, count=1)
+for need93, cnt93 in (("[64v93]", 17), ("0x99F5E4CE", 1),
+        ("0xFFFDF7EE", 1), ("0xFFF1E4D0", 1),
+        ("NavigationBarItemDefaults.colors", 1),
+        ("删小说漫画排序行", 1), ("118x78靠右", 1)):
+    if s.count(need93) != cnt93:
+        die93("断言不符 "+need93+" 实际"+str(s.count(need93)))
+rep93("· v92", "· v93")
+rep93("[64v92]\n", "[64v92][64v93]\n")
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v93] OK")
+PY64V93
