@@ -20063,3 +20063,111 @@ rep85("[64v82][64v83][64v84]\n", "[64v82][64v83][64v84][64v85]\n")
 act.write_text(s, encoding="utf-8", newline="\n")
 print("[64v85] OK")
 PY64V85
+
+# === 64 v86 层板换WoodShelfLedge组件:Canvas木渐变+贝塞尔木纹+木结+厚度阴影,真木纹贴图半透明叠加 [64v86] ===
+python3 << 'PY64V86'
+import pathlib, sys
+def die86(m): print("[64v86] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die86("缺失ReadingHomeActivity")
+s=act.read_text(encoding="utf-8")
+if "[64v86]" in s:
+    print("[64v86] 已应用，跳过"); sys.exit(0)
+if "[64v85]" not in s: die86("前置64v85未应用")
+def rep86(old, new):
+    global s
+    if s.count(old) != 1: die86("锚点不唯一 "+old[:60]+" 实际"+str(s.count(old)))
+    s = s.replace(old, new, 1)
+# 1) 整段替换旧层板函数(v84噪点+v85贴图)为WoodShelfLedge组件版,贴图保留半透明叠加
+start86 = "// [64v84] 木纹层板:顶部2dp暗影"
+end86 = "// [64v83] 封面真实图优先"
+if s.count(start86) != 1 or s.count(end86) != 1:
+    die86("层板段锚点不唯一")
+i86 = s.index(start86); j86 = s.index(end86)
+if j86 <= i86: die86("层板段顺序异常")
+comp86 = r'''// [64v86] WoodShelfLedge层板组件(用户贴):Canvas木渐变+顶部高光+10条贝塞尔木纹+木结+底部厚度阴影,shadow8圆角6
+@Composable
+private fun ReadingWoodShelfLedge86(
+    modifier: Modifier = Modifier,
+    content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit
+) {
+    Box(modifier = modifier.fillMaxWidth()
+        .shadow(ReadingBaseSpacing64 * 2,
+            RoundedCornerShape(ReadingBaseSpacing64 * 3 / 2), clip = false)
+        .clip(RoundedCornerShape(ReadingBaseSpacing64 * 3 / 2))) {
+        Canvas(modifier = Modifier.matchParentSize()) {
+            val w86 = size.width; val h86 = size.height
+            drawRect(Brush.verticalGradient(listOf(
+                Color(0xFFC58D5D), Color(0xFF9A643D),
+                Color(0xFF6A3E22)))) // [64v86] 木头主渐变
+            drawRect(Color(0xFFE1B48A).copy(alpha = 0.65f),
+                androidx.compose.ui.geometry.Offset(0f, 0f),
+                androidx.compose.ui.geometry.Size(w86, 2f)) // [64v86] 顶部高光
+            for (i86 in 1..10) {
+                val y86 = h86 * (i86 / 11f)
+                val path86 = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(0f, y86)
+                    cubicTo(w86 * 0.25f, y86 - 2.5f,
+                        w86 * 0.55f, y86 + 3f, w86, y86 - 1.5f)
+                }
+                drawPath(path86, Color(0xFF4A2A14).copy(alpha = 0.22f),
+                    style = androidx.compose.ui.graphics.drawscope
+                        .Stroke(1f)) // [64v86] 横向木纹
+            }
+            drawOval(Color(0xFF4A2A14).copy(alpha = 0.25f),
+                androidx.compose.ui.geometry.Offset(w86 * 0.16f, h86 * 0.42f),
+                androidx.compose.ui.geometry.Size(18f, 6f)) // [64v86] 木结
+            drawOval(Color(0xFF4A2A14).copy(alpha = 0.20f),
+                androidx.compose.ui.geometry.Offset(w86 * 0.78f, h86 * 0.55f),
+                androidx.compose.ui.geometry.Size(14f, 5f)) // [64v86] 木结
+            drawRect(Color(0xFF2A1408).copy(alpha = 0.45f),
+                androidx.compose.ui.geometry.Offset(0f, h86 - 4f),
+                androidx.compose.ui.geometry.Size(w86, 4f)) // [64v86] 底部厚度阴影
+        }
+        content()
+    }
+}
+
+// [64v84] 木纹层板 // [64v85] 贴图版 // [64v86] 换WoodShelfLedge组件,真木纹贴图半透明叠加
+@Composable
+private fun ReadingShelfPlank84() {
+    Column(modifier = Modifier.fillMaxWidth()
+        .padding(horizontal = ReadingContentSpacing64)) {
+        Box(modifier = Modifier.fillMaxWidth()
+            .height(ReadingBaseSpacing64 / 2)
+            .background(Brush.verticalGradient(listOf(
+                Color.Transparent,
+                Color.Black.copy(alpha = 0.38f)))))
+        ReadingWoodShelfLedge86(
+            modifier = Modifier.height(ReadingBaseSpacing64 * 4)) {
+            val wood85 = remember { runCatching {
+                val bytes85 = android.util.Base64.decode(
+                    ReadingShelfWoodB64_85, android.util.Base64.DEFAULT)
+                android.graphics.BitmapFactory.decodeByteArray(
+                    bytes85, 0, bytes85.size)?.asImageBitmap()
+            }.getOrNull() } // [64v85] 解码木纹,失败回落组件绘制
+            if (wood85 != null) Image(bitmap = wood85,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = 0.32f,
+                modifier = Modifier.fillMaxSize()) // [64v85] 木纹贴图Crop // [64v86] 半透明叠加
+        }
+    }
+}
+
+'''
+s = s[:i86] + comp86 + s[j86:]
+# 2) 断言与版本标记
+for need86, cnt86 in (("ReadingWoodShelfLedge86", 2),
+        ("0xFFC58D5D", 1), ("0xFF9A643D", 1), ("0xFF6A3E22", 1),
+        ("cubicTo", 1), ("木结", 3), ("底部厚度阴影", 2),
+        ("ReadingShelfWoodB64_85", 2), ("木纹贴图Crop", 1),
+        ("ReadingShelfPlank84", 2)):
+    if s.count(need86) != cnt86:
+        die86("断言不符 "+need86+" 实际"+str(s.count(need86)))
+rep86("· v85", "· v86")
+rep86("[64v82][64v83][64v84][64v85]\n",
+    "[64v82][64v83][64v84][64v85][64v86]\n")
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v86] OK")
+PY64V86
