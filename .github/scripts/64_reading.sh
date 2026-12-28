@@ -19644,3 +19644,263 @@ rep83("[64v82]\n", "[64v82][64v83]\n")
 act.write_text(s, encoding="utf-8", newline="\n")
 print("[64v83] OK")
 PY64V83
+
+# === 64 v84 书架质感升级:木纹噪点层板+矢量图标+衬线标题+最近阅读纸纹 [64v84] ===
+python3 << 'PY64V84'
+import pathlib, sys
+def die84(m): print("[64v84] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die84("缺失ReadingHomeActivity")
+s=act.read_text(encoding="utf-8")
+if "[64v84]" in s:
+    print("[64v84] 已应用，跳过"); sys.exit(0)
+if "[64v83]" not in s: die84("前置64v83未应用")
+def rep84(old, new):
+    global s
+    if s.count(old) != 1: die84("锚点不唯一 "+old[:60]+" 实际"+str(s.count(old)))
+    s = s.replace(old, new, 1)
+# 1) 新组件:矢量图标(Canvas自绘去字符)+木纹层板(顶暗影/噪点纹理/底厚度暗边/圆角,无素材渐变模拟)
+comp84 = r'''
+// [64v84] 矢量图标自绘:0加号1排序箭头2网格管理,去emoji字符图标
+@Composable
+private fun ReadingShelfIcon84(kind84: Int, color84: Color,
+    modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(ReadingBaseSpacing64 * 5)) {
+        val w84 = size.width; val h84 = size.height
+        val sw84 = w84 / 9f
+        fun line84(x1: Float, y1: Float, x2: Float, y2: Float) {
+            drawLine(color = color84,
+                start = androidx.compose.ui.geometry.Offset(w84 * x1, h84 * y1),
+                end = androidx.compose.ui.geometry.Offset(w84 * x2, h84 * y2),
+                strokeWidth = sw84,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        }
+        when (kind84) {
+            0 -> { line84(0.5f, 0.18f, 0.5f, 0.82f)
+                line84(0.18f, 0.5f, 0.82f, 0.5f) }
+            1 -> { line84(0.32f, 0.82f, 0.32f, 0.22f)
+                line84(0.16f, 0.4f, 0.32f, 0.2f)
+                line84(0.48f, 0.4f, 0.32f, 0.2f)
+                line84(0.68f, 0.18f, 0.68f, 0.78f)
+                line84(0.52f, 0.6f, 0.68f, 0.8f)
+                line84(0.84f, 0.6f, 0.68f, 0.8f) }
+            else -> { line84(0.2f, 0.2f, 0.44f, 0.2f)
+                line84(0.2f, 0.2f, 0.2f, 0.44f)
+                line84(0.44f, 0.2f, 0.44f, 0.44f)
+                line84(0.2f, 0.44f, 0.44f, 0.44f)
+                line84(0.56f, 0.2f, 0.8f, 0.2f)
+                line84(0.56f, 0.2f, 0.56f, 0.44f)
+                line84(0.8f, 0.2f, 0.8f, 0.44f)
+                line84(0.56f, 0.44f, 0.8f, 0.44f)
+                line84(0.2f, 0.56f, 0.44f, 0.56f)
+                line84(0.2f, 0.56f, 0.2f, 0.8f)
+                line84(0.44f, 0.56f, 0.44f, 0.8f)
+                line84(0.2f, 0.8f, 0.44f, 0.8f)
+                line84(0.56f, 0.56f, 0.8f, 0.56f)
+                line84(0.56f, 0.56f, 0.56f, 0.8f)
+                line84(0.8f, 0.56f, 0.8f, 0.8f)
+                line84(0.56f, 0.8f, 0.8f, 0.8f) }
+        }
+    }
+}
+
+// [64v84] 木纹层板:顶部2dp暗影+三色渐变+Canvas噪点木纹线+底部4dp厚度暗边+圆角(无素材贴图,渐变模拟明说;装饰无素材不加)
+@Composable
+private fun ReadingShelfPlank84() {
+    Column(modifier = Modifier.fillMaxWidth()
+        .padding(horizontal = ReadingContentSpacing64)) {
+        Box(modifier = Modifier.fillMaxWidth()
+            .height(ReadingBaseSpacing64 / 2)
+            .background(Brush.verticalGradient(listOf(
+                Color.Transparent,
+                Color.Black.copy(alpha = 0.38f)))))
+        Box(modifier = Modifier.fillMaxWidth()
+            .height(ReadingBaseSpacing64 * 4)
+            .shadow(ReadingBaseSpacing64,
+                RoundedCornerShape(ReadingBaseSpacing64))
+            .clip(RoundedCornerShape(ReadingBaseSpacing64))
+            .background(Brush.verticalGradient(listOf(
+                ReadingShelfWoodTop83, ReadingShelfWoodMid83,
+                ReadingShelfWoodBot83)))) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                for (i84 in 0 until 46) {
+                    val y84 = size.height *
+                        (((i84 * 37) % 100) / 100f)
+                    val x84 = size.width *
+                        (((i84 * 53) % 70) / 100f)
+                    val len84 = size.width *
+                        (0.12f + ((i84 * 29) % 30) / 100f)
+                    drawLine(
+                        color = if (i84 % 3 == 0)
+                            Color.White.copy(alpha = 0.10f)
+                            else Color.Black.copy(alpha = 0.16f),
+                        start = androidx.compose.ui.geometry.Offset(
+                            x84, y84),
+                        end = androidx.compose.ui.geometry.Offset(
+                            x84 + len84,
+                            y84 + size.height * 0.06f *
+                                if (i84 % 2 == 0) 1f else -1f),
+                        strokeWidth = 1.1f,
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                }
+                drawLine(color = Color.White.copy(alpha = 0.28f),
+                    start = androidx.compose.ui.geometry.Offset(
+                        0f, size.height * 0.08f),
+                    end = androidx.compose.ui.geometry.Offset(
+                        size.width, size.height * 0.08f),
+                    strokeWidth = 1.4f)
+            }
+        }
+        Box(modifier = Modifier.fillMaxWidth()
+            .height(ReadingBaseSpacing64)
+            .background(Brush.verticalGradient(listOf(
+                ReadingShelfWoodBot83,
+                Color.Black.copy(alpha = 0.45f)))))
+    }
+}
+
+'''
+rep84("// [64v83] 封面真实图优先(AsyncImage),无图渐变首字兜底,状态标签",
+    comp84 + "// [64v83] 封面真实图优先(AsyncImage),无图渐变首字兜底,状态标签 // [64v84] 封面真图已核对AsyncImage+Crop")
+# 2) 去重书名:有真封面时封面内不印书名,仅无图兜底印
+rep84("""        Text(entry83.title.take(4), color = Color.White, fontSize = 13.sp,
+            fontWeight = FontWeight.Bold, maxLines = 2,
+            modifier = Modifier.align(Alignment.Center)
+                .padding(horizontal = ReadingCompactSpacing64))""",
+"""        if (cover83.isBlank()) Text(entry83.title.take(4),
+            color = Color.White, fontSize = 13.sp,
+            fontWeight = FontWeight.Bold, maxLines = 2,
+            fontFamily = FontFamily.Serif,
+            modifier = Modifier.align(Alignment.Center)
+                .padding(horizontal = ReadingCompactSpacing64)) // [64v84] 去重书名""")
+# 3) 层板换新组件
+rep84("""        Box(modifier = Modifier.fillMaxWidth()
+            .padding(horizontal = ReadingContentSpacing64)
+            .height(ReadingPageSpacing64)
+            .shadow(ReadingBaseSpacing64, RoundedCornerShape(ReadingBaseSpacing64))
+            .clip(RoundedCornerShape(ReadingBaseSpacing64))
+            .background(Brush.verticalGradient(listOf(
+                ReadingShelfWoodTop83, ReadingShelfWoodMid83,
+                ReadingShelfWoodBot83))))""",
+"""        ReadingShelfPlank84() // [64v84] 木纹层板""")
+# 4) 添加书籍加号换矢量
+rep84("""                    Text("＋", color = sub83, fontSize = 20.sp)
+                    Text("添加书籍", color = sub83, fontSize = 10.sp)""",
+"""                    ReadingShelfIcon84(0, sub83) // [64v84] 矢量加号
+                    Text("添加书籍", color = sub83, fontSize = 10.sp)""")
+# 5) 分区标题衬线
+rep84("""                Text(title83, color = ink83, fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold)""",
+"""                Text(title83, color = ink83, fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Serif) // [64v84] 衬线标题""")
+# 6) 头部标题衬线+加号/排序矢量
+rep84("""                                    Text("书架.", color = ink83, fontSize = 30.sp,
+                                        fontWeight = FontWeight.Bold)""",
+"""                                    Text("书架.", color = ink83, fontSize = 30.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Serif) // [64v84] 衬线标题""")
+rep84("""                                        Text("＋", color = ink83, fontSize = 15.sp)""",
+"""                                        ReadingShelfIcon84(0, ink83) // [64v84] 矢量加号""")
+rep84("""                                        Text(if (shelfSort81 == 1) "字" else "近",
+                                            color = ink83, fontSize = 13.sp)""",
+"""                                        ReadingShelfIcon84(1,
+                                            if (shelfSort81 == 1)
+                                                ReadingShelfOrange83
+                                                else ink83) // [64v84] 矢量排序,书名序橙色示状态""")
+# 7) 管理加网格矢量图标
+rep84("""                                    Text(if (shelfManage81) "完成" else "管理",""",
+"""                                    ReadingShelfIcon84(2, sub83,
+                                        modifier = Modifier.size(
+                                            ReadingBaseSpacing64 * 4)) // [64v84] 矢量管理
+                                    Text(if (shelfManage81) "完成" else "管理",""")
+# 8) 最近阅读:标题衬线+径向渐变纸纹噪点+封面90x126+内边距放大+书名衬线
+rep84("""                                    Text("最近阅读", color = ink83, fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold)""",
+"""                                    Text("最近阅读", color = ink83, fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Serif) // [64v84] 衬线标题""")
+rep84("""                                        .background(Brush.horizontalGradient(
+                                            listOf(card83, chip83)))
+                                        .clickable { open83(recent83) }
+                                        .padding(ReadingBaseSpacing64 * 7 / 2)) {""",
+"""                                        .background(Brush.radialGradient(
+                                            listOf(card83, chip83),
+                                            center = androidx.compose.ui
+                                                .geometry.Offset(900f, 160f),
+                                            radius = 950f)) // [64v84] 径向暖晕
+                                        .drawBehind {
+                                            for (i84 in 0 until 110) {
+                                                drawCircle(
+                                                    color = ReadingShelfOrange83
+                                                        .copy(alpha = 0.055f),
+                                                    radius = 1.3f,
+                                                    center = androidx.compose.ui
+                                                        .geometry.Offset(
+                                                        ((i84 * 173) % 1000) /
+                                                            1000f * size.width,
+                                                        ((i84 * 271) % 1000) /
+                                                            1000f * size.height))
+                                            }
+                                        } // [64v84] 纸纹噪点
+                                        .clickable { open83(recent83) }
+                                        .padding(ReadingBaseSpacing64 * 5)) {""")
+rep84("""                                    ReadingShelfCover83(recent83,
+                                        modifier = Modifier
+                                            .width(ReadingBaseSpacing64 * 21)
+                                            .height(ReadingBaseSpacing64 * 59 / 2))""",
+"""                                    ReadingShelfCover83(recent83,
+                                        modifier = Modifier
+                                            .width(ReadingBaseSpacing64 * 45 / 2)
+                                            .height(ReadingBaseSpacing64 * 63 / 2)) // [64v84] 封面90x126""")
+rep84("""                                        Text(recent83.title, maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = ink83, fontSize = 20.sp,
+                                            fontWeight = FontWeight.Bold)""",
+"""                                        Text(recent83.title, maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = ink83, fontSize = 20.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = FontFamily.Serif) // [64v84] 衬线书名""")
+# 9) 底部导航:顶部圆角Surface+选中橙短线(阅读区内全站共用底栏,仅样式)
+rep84("""            if (screen == "home") NavigationBar {""",
+"""            if (screen == "home") Surface(
+                shape = RoundedCornerShape(
+                    topStart = ReadingBaseSpacing64 * 11 / 2,
+                    topEnd = ReadingBaseSpacing64 * 11 / 2),
+                shadowElevation = ReadingCompactSpacing64,
+                color = MaterialTheme.colorScheme.surface) { // [64v84] 底栏顶部圆角
+            NavigationBar(containerColor = Color.Transparent) {""")
+rep84("""                        label = { Text(label) })""",
+"""                        label = { Column(
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(label)
+                            if (tab == i) Box(modifier = Modifier
+                                .width(ReadingPageSpacing64)
+                                .height(ReadingBaseSpacing64 / 2)
+                                .clip(RoundedCornerShape(
+                                    ReadingBaseSpacing64 / 4))
+                                .background(ReadingShelfOrange83))
+                            else Spacer(modifier = Modifier
+                                .height(ReadingBaseSpacing64 / 2))
+                        } }) // [64v84] 选中橙短线""")
+rep84("""                }
+            }
+        }
+    ) { pad ->""",
+"""                }
+            }
+            }
+        }
+    ) { pad ->""")
+# 10) 断言与版本标记
+for need84, cnt84 in (("ReadingShelfIcon84", 5), ("ReadingShelfPlank84", 2),
+        ("FontFamily.Serif", 6), ("radialGradient", 1),
+        ("纸纹噪点", 1), ("选中橙短线", 1)):
+    if s.count(need84) != cnt84:
+        die84("断言不符 "+need84+" 实际"+str(s.count(need84)))
+rep84("· v83", "· v84")
+rep84("[64v82][64v83]\n", "[64v82][64v83][64v84]\n")
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v84] OK")
+PY64V84
