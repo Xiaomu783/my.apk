@@ -15013,3 +15013,42 @@ rep67("[64v65][64v66]\n", "[64v65][64v66][64v67]\n")
 act.write_text(s, encoding="utf-8", newline="\n")
 print("[64v67] OK")
 PY64V67
+
+# === 64 v68 修构建红:注释吞lambda/padding混参/局部函数前向引用 [64v68] ===
+python3 << 'PY64V68'
+import pathlib, sys, re
+def die68(m): print("[64v68] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die68("缺失ReadingHomeActivity,先跑前置块")
+s=act.read_text(encoding="utf-8")
+if "[64v67][64v68]" in s:
+    print("[64v68] 已应用，跳过"); sys.exit(0)
+if "[64v67]" not in s: die68("前置64v67未应用")
+def rep68(old,new):
+    global s
+    if s.count(old)!=1: die68("锚点不唯一/未命中: "+old[:60])
+    s=s.replace(old,new,1)
+# 1) 4105行尾注释吞掉AnimatedVisibility的trailing lambda{Column{,连带when分支/Composable上下文/文件尾闭合全 cascade;标记移到行尾闭合后
+rep68("modifier = Modifier.fillMaxSize()) // [64v60] 撤淡出层全屏消费,单击直达正文 { Column(modifier = Modifier.fillMaxSize()) { // [64v30][64v41] 淡出期拦截指针防误触",
+      "modifier = Modifier.fillMaxSize()) { Column(modifier = Modifier.fillMaxSize()) { // [64v30][64v41][64v60][64v68] 撤淡出层全屏消费单击直达正文")
+# 2) padding(horizontal=,top/bottom=)混参无此重载(horizontal只配vertical);5处改start/end,纯horizontal/vertical合法写法不动
+pat68=re.compile(r"padding\((\s*)horizontal = (Reading\w+64),(\s+)(top|bottom) =")
+s,n68=pat68.subn(r"padding(\1start = \2, end = \2,\3\4 =",s)
+if n68!=5: die68("padding混参应5处实得%d"%n68)
+if pat68.search(s): die68("padding混参残留")
+# 3) novelTurnPage64局部函数定义在animateTurn65之后,Kotlin局部函数不可前向引用;整段前移
+a68=s.find("    // [64v33] 小说翻页")
+b68=s.find("    fun setNovelPaged64")
+c68=s.find("    // [64v65] 翻页动效")
+if a68<0 or b68<0 or c68<0 or not (c68<a68<b68): die68("翻页函数段定位失败")
+fn68=s[a68:b68]
+s=s[:a68]+s[b68:]
+c68=s.find("    // [64v65] 翻页动效")
+s=s[:c68]+fn68+s[c68:]
+if s.find("fun novelTurnPage64")>s.find("fun animateTurn65"): die68("前移后顺序仍错")
+# 页眉+包行双标记
+rep68("· v67","· v68")
+rep68("[64v66][64v67]\n","[64v66][64v67][64v68]\n")
+act.write_text(s,encoding="utf-8",newline="\n")
+print("[64v68] OK")
+PY64V68
