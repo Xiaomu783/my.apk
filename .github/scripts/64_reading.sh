@@ -14483,3 +14483,533 @@ s = s2
 act.write_text(s, encoding="utf-8", newline="\n")
 print("[64v66] OK")
 PY64V66
+
+# ---- 64v67 书柜书架:搬compose-lab(MIT)Bookshelf感观,橡木层板/书立层板/书后阴影/暖光背板,书架历史同柜 ----
+python3 << 'PY64V67'
+import pathlib, sys
+act = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+s = act.read_text(encoding="utf-8")
+if "[64v67]" in s:
+    print("[64v67] 已应用，跳过"); sys.exit(0)
+def rep67(old, new):
+    global s
+    if s.count(old) != 1:
+        print("[64v67] FAIL 锚点次数", s.count(old), old[:70]); sys.exit(1)
+    s = s.replace(old, new, 1)
+
+# 封面投影import
+rep67("import androidx.compose.ui.draw.clip\n",
+      "import androidx.compose.ui.draw.clip\nimport androidx.compose.ui.draw.shadow // [64v67] 书柜封面投影\n")
+
+# 书柜材质色(固定暖木色属材质例外:深浅主题同柜,柜内文字奶油色保对比)+柜体/层板/空柜组件
+rep67("private val ReadingSetGroupGap64 = ReadingBaseSpacing64 * 4 // [64v66] 设置组间留白16\n",
+"""private val ReadingSetGroupGap64 = ReadingBaseSpacing64 * 4 // [64v66] 设置组间留白16
+// [64v67] 书柜材质色例外:橡木/背板为实物材质,深浅主题同柜;柜内文字奶油色对深背板保对比
+private val ReadingShelfWood67 = Color(0xFF6B4E33)
+private val ReadingShelfWoodDark67 = Color(0xFF4E3823)
+private val ReadingShelfWoodLight67 = Color(0xFF8A6844)
+private val ReadingShelfBack67 = Color(0xFF2E2117)
+private val ReadingShelfBackTop67 = Color(0xFF3A2A1C)
+private val ReadingShelfCream67 = Color(0xFFF5EEE2)
+private val ReadingShelfMuted67 = Color(0xFFC9B79C)
+private val ReadingShelfAmber67 = Color(0xFFD9B26A)
+private val ReadingShelfTrack67 = Color(0xFF5A4A38)
+private val ReadingShelfFrame67 = ReadingBaseSpacing64 * 3 // [64v67] 柜框板厚12
+private val ReadingShelfCorner67 = ReadingBaseSpacing64 * 3 // [64v67] 柜体圆角12
+private val ReadingShelfPlankFace67 = ReadingBaseSpacing64 * 5 / 2 // [64v67] 层板前脸10
+
+// [64v67] 整柜木框:顶/底板横贯,侧板纵贯,内里暖光背板渐变
+@Composable
+private fun ReadingShelfFrame67(modifier: Modifier = Modifier,
+    content: @Composable () -> Unit) {
+    Column(modifier = modifier.clip(RoundedCornerShape(ReadingShelfCorner67))
+        .background(ReadingShelfWoodDark67)) {
+        Box(modifier = Modifier.fillMaxWidth().height(ReadingShelfFrame67)
+            .background(Brush.verticalGradient(listOf(
+                ReadingShelfWoodLight67, ReadingShelfWood67))))
+        Row(modifier = Modifier.weight(1f)) {
+            Box(modifier = Modifier.width(ReadingShelfFrame67).fillMaxHeight()
+                .background(Brush.horizontalGradient(listOf(
+                    ReadingShelfWoodDark67, ReadingShelfWood67))))
+            Box(modifier = Modifier.weight(1f).fillMaxHeight()
+                .background(Brush.verticalGradient(listOf(
+                    ReadingShelfBackTop67, ReadingShelfBack67)))) { content() }
+            Box(modifier = Modifier.width(ReadingShelfFrame67).fillMaxHeight()
+                .background(Brush.horizontalGradient(listOf(
+                    ReadingShelfWood67, ReadingShelfWoodDark67))))
+        }
+        Box(modifier = Modifier.fillMaxWidth().height(ReadingShelfFrame67)
+            .background(Brush.verticalGradient(listOf(
+                ReadingShelfWood67, ReadingShelfWoodDark67))))
+    }
+}
+
+// [64v67] 层板:顶光面+前脸+下阴影,横贯柜内宽随排走
+@Composable
+private fun ReadingShelfPlank67() {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(modifier = Modifier.fillMaxWidth().height(ReadingBaseSpacing64)
+            .background(ReadingShelfWoodLight67))
+        Box(modifier = Modifier.fillMaxWidth().height(ReadingShelfPlankFace67)
+            .background(Brush.verticalGradient(listOf(
+                ReadingShelfWood67, ReadingShelfWoodDark67))))
+        Box(modifier = Modifier.fillMaxWidth().height(ReadingBaseSpacing64)
+            .background(Color.Black.copy(alpha = 0.45f)))
+    }
+}
+
+// [64v67] 空柜:两层空层板+提示+去发现,不是空白页
+@Composable
+private fun ReadingShelfEmpty67(text67: String, onGo67: () -> Unit,
+    icon67: @Composable () -> Unit) {
+    ReadingShelfFrame67(modifier = Modifier.fillMaxSize()
+        .padding(horizontal = ReadingPageSpacing64,
+            bottom = ReadingPageSpacing64)) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.weight(1f).fillMaxWidth()
+                .padding(horizontal = ReadingPageSpacing64),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center) {
+                icon67()
+                Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                Text(text67, color = ReadingShelfMuted67,
+                    textAlign = TextAlign.Center)
+                TextButton(onClick = onGo67,
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = ReadingShelfAmber67),
+                    modifier = Modifier.height(ReadingTouchMin64)) {
+                    Text("去发现")
+                }
+            }
+            ReadingShelfPlank67()
+            Spacer(modifier = Modifier.weight(1f))
+            ReadingShelfPlank67()
+            Spacer(modifier = Modifier.height(ReadingPageSpacing64))
+        }
+    }
+}
+""")
+
+# 书架段:空态+网格整段换书柜(封面行立层板,书名进度层板下),数据/点击/长按/红点不变
+a67 = s.find("                    if (shelfShown51.isEmpty())")
+b67 = s.find("                tab == 2 ->")
+if a67 < 0 or b67 < 0 or b67 <= a67: print("[64v67] FAIL 书架切片"); sys.exit(1)
+old67 = s[a67:b67]
+if "shelf-row57" not in old67 or old67.count("combinedClickable") != 1:
+    print("[64v67] FAIL 书架旧段核对"); sys.exit(1)
+shelf67 = '''                    if (shelfShown51.isEmpty()) ReadingShelfEmpty67( // [64v67] 空柜
+                        if (shelfComic64) "漫画书架还是空的，去发现页挑一本加入"
+                        else "小说书架还是空的，去发现页挑一本加入",
+                        onGo67 = { tab = 1 }) {
+                        Icon(Icons.Filled.Book, contentDescription = null,
+                            modifier = Modifier.size(ReadingTouchMin64),
+                            tint = ReadingShelfMuted67)
+                    } else ReadingShelfFrame67(modifier = Modifier.fillMaxSize() // [64v67] 书柜
+                        .padding(horizontal = ReadingPageSpacing64,
+                            bottom = ReadingPageSpacing64)) {
+                        LazyColumn(modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement
+                                .spacedBy(ReadingPageSpacing64),
+                            contentPadding = PaddingValues(
+                                top = ReadingContentSpacing64,
+                                bottom = ReadingPageSpacing64)) {
+                            itemsIndexed(shelfShown51.chunked(4), // [64v57] 行key按行位
+                                key = { i57, _ -> "shelf-row57-" + i57 }) { _, row51 ->
+                                Column {
+                                    Row(horizontalArrangement = Arrangement
+                                        .spacedBy(ReadingContentSpacing64),
+                                        verticalAlignment = Alignment.Bottom,
+                                        modifier = Modifier.padding(
+                                            horizontal = ReadingContentSpacing64)) {
+                                        row51.forEach { entry ->
+                                            var menu51 by remember(entry.url) {
+                                                mutableStateOf(false) }
+                                            Box(modifier = Modifier.weight(1f)
+                                                .combinedClickable(
+                                                    onClick = {
+                                                        openBook(Book64(entry.title,
+                                                            entry.author, entry.cover,
+                                                            entry.url,
+                                                            category = entry.category,
+                                                            kind = entry.kind))
+                                                    },
+                                                    onLongClickLabel = "更多操作",
+                                                    onLongClick = { menu51 = true })) {
+                                                AsyncImage(model = safeCover64(
+                                                    entry.title, entry.author,
+                                                    entry.category, entry.cover),
+                                                    contentDescription = entry.title,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                        .aspectRatio(
+                                                            ReadingCoverAspectRatio64)
+                                                        .shadow(ReadingCompactSpacing64,
+                                                            RoundedCornerShape(
+                                                                topStart =
+                                                                    ReadingCoverCornerSmall64,
+                                                                topEnd =
+                                                                    ReadingCoverCornerSmall64,
+                                                                bottomEnd =
+                                                                    ReadingBaseSpacing64 / 2,
+                                                                bottomStart =
+                                                                    ReadingBaseSpacing64 / 2))
+                                                        .clip(RoundedCornerShape(
+                                                            topStart =
+                                                                ReadingCoverCornerSmall64,
+                                                            topEnd =
+                                                                ReadingCoverCornerSmall64,
+                                                            bottomEnd =
+                                                                ReadingBaseSpacing64 / 2,
+                                                            bottomStart =
+                                                                ReadingBaseSpacing64 / 2))
+                                                        .background(MaterialTheme
+                                                            .colorScheme
+                                                            .surfaceContainerHigh),
+                                                    error = ColorPainter(MaterialTheme
+                                                        .colorScheme
+                                                        .surfaceContainerHigh),
+                                                    contentScale = ContentScale.Crop)
+                                                Box(modifier = Modifier
+                                                    .align(Alignment.CenterStart)
+                                                    .width(ReadingCompactSpacing64)
+                                                    .fillMaxHeight()
+                                                    .background(Brush
+                                                        .horizontalGradient(listOf(
+                                                            Color.Black.copy(
+                                                                alpha = 0.38f),
+                                                            Color.Transparent))))
+                                                if (entry.newChapters > 0) Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(
+                                                            ReadingCompactSpacing64)
+                                                        .size(ReadingBaseSpacing64 * 2)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme
+                                                            .colorScheme.error))
+                                                DropdownMenu(expanded = menu51,
+                                                    onDismissRequest = {
+                                                        menu51 = false }) {
+                                                    DropdownMenuItem(
+                                                        text = { Text("查看详情") },
+                                                        onClick = {
+                                                            menu51 = false
+                                                            openBook(Book64(
+                                                                entry.title,
+                                                                entry.author,
+                                                                entry.cover, entry.url,
+                                                                category =
+                                                                    entry.category,
+                                                                kind = entry.kind))
+                                                        })
+                                                    DropdownMenuItem(
+                                                        text = { Text("移出书架") },
+                                                        onClick = {
+                                                            menu51 = false
+                                                            shelfRemoveAsk57 =
+                                                                entry.url to entry.title
+                                                        })
+                                                }
+                                            }
+                                        }
+                                        repeat(4 - row51.size) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                    ReadingShelfPlank67() // [64v67] 书立层板
+                                    Row(horizontalArrangement = Arrangement
+                                        .spacedBy(ReadingContentSpacing64),
+                                        verticalAlignment = Alignment.Top,
+                                        modifier = Modifier.padding(
+                                            horizontal = ReadingContentSpacing64,
+                                            top = ReadingCompactSpacing64)) {
+                                        row51.forEach { entry ->
+                                            val readIdx = prefInt42(prefs,
+                                                "chapter:" + entry.url, -1)
+                                            var menu67 by remember(entry.url + "#label") {
+                                                mutableStateOf(false) }
+                                            Column(modifier = Modifier.weight(1f)
+                                                .combinedClickable(
+                                                    onClick = {
+                                                        openBook(Book64(entry.title,
+                                                            entry.author, entry.cover,
+                                                            entry.url,
+                                                            category = entry.category,
+                                                            kind = entry.kind))
+                                                    },
+                                                    onLongClickLabel = "更多操作",
+                                                    onLongClick = { menu67 = true })) {
+                                                Text(entry.title, maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = ReadingShelfCream67,
+                                                    style = MaterialTheme.typography
+                                                        .bodyMedium)
+                                                if (entry.total > 0 && readIdx >= 0) {
+                                                    val frac51 = ((readIdx + 1)
+                                                        .toFloat() / entry.total)
+                                                        .coerceIn(0f, 1f)
+                                                    LinearProgressIndicator(
+                                                        progress = { frac51 },
+                                                        color = ReadingShelfAmber67,
+                                                        trackColor =
+                                                            ReadingShelfTrack67,
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(top =
+                                                                ReadingCompactSpacing64))
+                                                    Text((frac51 * 100).toInt()
+                                                        .toString() + "% · 第" +
+                                                        (readIdx + 1)
+                                                            .coerceAtMost(entry.total) +
+                                                        "/" + entry.total + "章",
+                                                        maxLines = 1,
+                                                        overflow =
+                                                            TextOverflow.Ellipsis,
+                                                        color = ReadingShelfMuted67,
+                                                        style = MaterialTheme
+                                                            .typography.bodySmall)
+                                                } else Text(if (readIdx >= 0)
+                                                    "读到第" + (readIdx + 1) + "章"
+                                                    else "未开始",
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    color = ReadingShelfMuted67,
+                                                    style = MaterialTheme.typography
+                                                        .bodySmall)
+                                                DropdownMenu(expanded = menu67,
+                                                    onDismissRequest = {
+                                                        menu67 = false }) {
+                                                    DropdownMenuItem(
+                                                        text = { Text("查看详情") },
+                                                        onClick = {
+                                                            menu67 = false
+                                                            openBook(Book64(
+                                                                entry.title,
+                                                                entry.author,
+                                                                entry.cover, entry.url,
+                                                                category =
+                                                                    entry.category,
+                                                                kind = entry.kind))
+                                                        })
+                                                    DropdownMenuItem(
+                                                        text = { Text("移出书架") },
+                                                        onClick = {
+                                                            menu67 = false
+                                                            shelfRemoveAsk57 =
+                                                                entry.url to entry.title
+                                                        })
+                                                }
+                                            }
+                                        }
+                                        repeat(4 - row51.size) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+'''
+s = s[:a67] + shelf67 + s[b67:]
+
+# 历史段:同书柜一致(封面行立层板,章名时间层板下),点击续读/长按删除不变
+a67 = s.find("                    if (historyShown51.isEmpty())")
+b67 = s.find("                    if (clearHistoryAsk64)")
+if a67 < 0 or b67 < 0 or b67 <= a67: print("[64v67] FAIL 历史切片"); sys.exit(1)
+old67 = s[a67:b67]
+if "history-row57" not in old67 or old67.count("combinedClickable") != 1:
+    print("[64v67] FAIL 历史旧段核对"); sys.exit(1)
+hist67 = '''                    if (historyShown51.isEmpty()) ReadingShelfEmpty67( // [64v67] 空柜
+                        if (historyComic64) "还没有漫画阅读历史，打开一章就会记在这里"
+                        else "还没有小说阅读历史，打开一章就会记在这里",
+                        onGo67 = { tab = 1 }) {
+                        Icon(Icons.Filled.History, contentDescription = null,
+                            modifier = Modifier.size(ReadingTouchMin64),
+                            tint = ReadingShelfMuted67)
+                    } else ReadingShelfFrame67(modifier = Modifier.fillMaxSize() // [64v67] 书柜
+                        .padding(horizontal = ReadingPageSpacing64,
+                            bottom = ReadingPageSpacing64)) {
+                        LazyColumn(modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement
+                                .spacedBy(ReadingPageSpacing64),
+                            contentPadding = PaddingValues(
+                                top = ReadingContentSpacing64,
+                                bottom = ReadingPageSpacing64)) {
+                            itemsIndexed(historyShown51.chunked(4), // [64v57] 行key按行位
+                                key = { i57, _ -> "history-row57-" + i57 }) { _, row51 ->
+                                Column {
+                                    Row(horizontalArrangement = Arrangement
+                                        .spacedBy(ReadingContentSpacing64),
+                                        verticalAlignment = Alignment.Bottom,
+                                        modifier = Modifier.padding(
+                                            horizontal = ReadingContentSpacing64)) {
+                                        row51.forEach { entry ->
+                                            var menu51 by remember(entry.url) {
+                                                mutableStateOf(false) }
+                                            Box(modifier = Modifier.weight(1f)
+                                                .combinedClickable(
+                                                    onClick = {
+                                                        openBook(Book64(entry.title,
+                                                            entry.author, entry.cover,
+                                                            entry.url,
+                                                            kind = entry.kind))
+                                                        pendingChapter64 =
+                                                            entry.chapterIdx
+                                                        pendingUrl64 = entry.url
+                                                    },
+                                                    onLongClickLabel = "更多操作",
+                                                    onLongClick = { menu51 = true })) {
+                                                AsyncImage(model = safeCover64(
+                                                    entry.title, entry.author, "",
+                                                    entry.cover),
+                                                    contentDescription = entry.title,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                        .aspectRatio(
+                                                            ReadingCoverAspectRatio64)
+                                                        .shadow(ReadingCompactSpacing64,
+                                                            RoundedCornerShape(
+                                                                topStart =
+                                                                    ReadingCoverCornerSmall64,
+                                                                topEnd =
+                                                                    ReadingCoverCornerSmall64,
+                                                                bottomEnd =
+                                                                    ReadingBaseSpacing64 / 2,
+                                                                bottomStart =
+                                                                    ReadingBaseSpacing64 / 2))
+                                                        .clip(RoundedCornerShape(
+                                                            topStart =
+                                                                ReadingCoverCornerSmall64,
+                                                            topEnd =
+                                                                ReadingCoverCornerSmall64,
+                                                            bottomEnd =
+                                                                ReadingBaseSpacing64 / 2,
+                                                            bottomStart =
+                                                                ReadingBaseSpacing64 / 2))
+                                                        .background(MaterialTheme
+                                                            .colorScheme
+                                                            .surfaceContainerHigh),
+                                                    error = ColorPainter(MaterialTheme
+                                                        .colorScheme
+                                                        .surfaceContainerHigh),
+                                                    contentScale = ContentScale.Crop)
+                                                Box(modifier = Modifier
+                                                    .align(Alignment.CenterStart)
+                                                    .width(ReadingCompactSpacing64)
+                                                    .fillMaxHeight()
+                                                    .background(Brush
+                                                        .horizontalGradient(listOf(
+                                                            Color.Black.copy(
+                                                                alpha = 0.38f),
+                                                            Color.Transparent))))
+                                                DropdownMenu(expanded = menu51,
+                                                    onDismissRequest = {
+                                                        menu51 = false }) {
+                                                    DropdownMenuItem(
+                                                        text = { Text("查看详情") },
+                                                        onClick = {
+                                                            menu51 = false
+                                                            openBook(Book64(
+                                                                entry.title,
+                                                                entry.author,
+                                                                entry.cover, entry.url,
+                                                                kind = entry.kind))
+                                                        })
+                                                    DropdownMenuItem(
+                                                        text = { Text("删除记录") },
+                                                        onClick = {
+                                                            menu51 = false
+                                                            historyDeleteAsk57 =
+                                                                entry.url to entry.title
+                                                        })
+                                                }
+                                            }
+                                        }
+                                        repeat(4 - row51.size) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                    ReadingShelfPlank67() // [64v67] 书立层板
+                                    Row(horizontalArrangement = Arrangement
+                                        .spacedBy(ReadingContentSpacing64),
+                                        verticalAlignment = Alignment.Top,
+                                        modifier = Modifier.padding(
+                                            horizontal = ReadingContentSpacing64,
+                                            top = ReadingCompactSpacing64)) {
+                                        row51.forEach { entry ->
+                                            var menu67 by remember(entry.url + "#label") {
+                                                mutableStateOf(false) }
+                                            Column(modifier = Modifier.weight(1f)
+                                                .combinedClickable(
+                                                    onClick = {
+                                                        openBook(Book64(entry.title,
+                                                            entry.author, entry.cover,
+                                                            entry.url,
+                                                            kind = entry.kind))
+                                                        pendingChapter64 =
+                                                            entry.chapterIdx
+                                                        pendingUrl64 = entry.url
+                                                    },
+                                                    onLongClickLabel = "更多操作",
+                                                    onLongClick = { menu67 = true })) {
+                                                Text(entry.title, maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = ReadingShelfCream67,
+                                                    style = MaterialTheme.typography
+                                                        .bodyMedium)
+                                                Text(if (adultChapter64(
+                                                        entry.chapterTitle))
+                                                    "该章已被拦截"
+                                                    else entry.chapterTitle,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    color = ReadingShelfMuted67,
+                                                    style = MaterialTheme.typography
+                                                        .bodySmall)
+                                                Text(fmtTime64(entry.time),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    color = ReadingShelfMuted67,
+                                                    style = MaterialTheme.typography
+                                                        .bodySmall)
+                                                DropdownMenu(expanded = menu67,
+                                                    onDismissRequest = {
+                                                        menu67 = false }) {
+                                                    DropdownMenuItem(
+                                                        text = { Text("查看详情") },
+                                                        onClick = {
+                                                            menu67 = false
+                                                            openBook(Book64(
+                                                                entry.title,
+                                                                entry.author,
+                                                                entry.cover, entry.url,
+                                                                kind = entry.kind))
+                                                        })
+                                                    DropdownMenuItem(
+                                                        text = { Text("删除记录") },
+                                                        onClick = {
+                                                            menu67 = false
+                                                            historyDeleteAsk57 =
+                                                                entry.url to entry.title
+                                                        })
+                                                }
+                                            }
+                                        }
+                                        repeat(4 - row51.size) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+'''
+s = s[:a67] + hist67 + s[b67:]
+
+# 页眉+包行双标记
+rep67("· v66", "· v67")
+rep67("[64v65][64v66]\n", "[64v65][64v66][64v67]\n")
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v67] OK")
+PY64V67
