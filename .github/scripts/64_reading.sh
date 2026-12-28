@@ -23804,3 +23804,190 @@ rep98("[64v97]\n", "[64v97][64v98]\n")
 act.write_text(s, encoding="utf-8", newline="\n")
 print("[64v98] OK")
 PY64V98
+
+# === 64 v99 三段搁板:顶面受光+正面新木纹+外部暖投影,最近阅读压高 [64v99] ===
+python3 << 'PY64V99'
+import pathlib, sys, re
+def die99(m): print("[64v99] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die99("缺失ReadingHomeActivity")
+s=act.read_text(encoding="utf-8")
+if "[64v99]" in s:
+    print("[64v99] 已应用，跳过"); sys.exit(0)
+if "[64v98]" not in s: die99("前置64v98未应用")
+def rep99(old,new,cnt=1):
+    global s
+    if s.count(old)!=cnt: die99("锚点不符 实际"+str(s.count(old))+" 期望"+str(cnt)+" : "+old[:70])
+    s=s.replace(old,new)
+# 1) 新木纹shelf_wood_v2:生成图裁内横条1024x128 jpg,base64替换旧常量(同名解码处不变)
+wood99 = """// [64v85] 木纹素材 // [64v88] 换生成胡桃木层板裁横条1024x128 jpg,base64嵌入 // [64v99] shelf_wood_v2细纹胡桃裁白黑边
+private val ReadingShelfWoodB64_85: String by lazy { // [64v91] 分段join防UTF8超限 // [64v99] 新木纹
+    listOf(
+        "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"
+    ).joinToString("")
+}"""
+pat99 = re.compile(r"// \[64v85\] 木纹素材.*?private val ReadingShelfWoodB64_85: String by lazy \{.*?\n\}", re.S)
+m99 = pat99.search(s)
+if not m99: die99("木纹常量锚点未命中")
+if "fun " in m99.group(0) or len(m99.group(0)) > 40000: die99("木纹常量匹配异常,拒绝替换")
+s = s[:m99.start()] + wood99 + s[m99.end():]
+if s.count("private fun ReadingWoodShelfLedge86(") != 1: die99("搁板定义数异常")
+# 2) WoodShelfLedge三段:顶面6受光渐变+正面48(原Canvas/content)+外部暖投影12;底部小圆角
+rep99("""    Box(modifier = modifier.fillMaxWidth() // [64v93] 木层板贯穿圆角3轻阴影 // [64v95] 通栏shadow4 // [64v98] 搁板内缩shadow6圆角4
+        .shadow(ReadingBaseSpacing64 * 3 / 2,
+            RoundedCornerShape(ReadingBaseSpacing64), clip = false,
+            ambientColor = Color(0x22000000),
+            spotColor = Color(0x33000000))
+        .clip(RoundedCornerShape(ReadingBaseSpacing64))) {
+        Canvas(modifier = Modifier.matchParentSize()) {""",
+"""    Column(modifier = modifier.fillMaxWidth()) { // [64v99] 三段搁板顶面正面投影
+        Box(modifier = Modifier.fillMaxWidth() // [64v99] 顶面受光条6
+            .height(ReadingBaseSpacing64 * 3 / 2)
+            .background(Brush.verticalGradient(listOf(
+                Color(0xFFF0C79A), Color(0xFFC99161)))))
+        Box(modifier = Modifier.fillMaxWidth() // [64v93] 木层板贯穿圆角3轻阴影 // [64v95] 通栏shadow4 // [64v98] 搁板内缩shadow6圆角4 // [64v99] 正面48底部小圆角
+            .height(ReadingBaseSpacing64 * 12)
+            .shadow(ReadingBaseSpacing64 * 3 / 2,
+                RoundedCornerShape(bottomStart = ReadingBaseSpacing64,
+                    bottomEnd = ReadingBaseSpacing64), clip = false,
+                ambientColor = Color(0x22000000),
+                spotColor = Color(0x33000000))
+            .clip(RoundedCornerShape(
+                bottomStart = ReadingBaseSpacing64,
+                bottomEnd = ReadingBaseSpacing64))) {
+        Canvas(modifier = Modifier.matchParentSize()) {""")
+# Canvas兜底:顶部压暗3转折,底部倒角3暖暗(贴图在时由调用处叠加同口径)
+rep99("""            drawRect(Color(0xFFE8C097).copy(alpha = 0.55f),
+                androidx.compose.ui.geometry.Offset(0f, 0f),
+                androidx.compose.ui.geometry.Size(w86,
+                    (ReadingBaseSpacing64 / 2).toPx())) // [64v86] 顶部高光 // [64v93] 2dp高光 // [64v95] 1.5dp暖高光 // [64v98] 顶部2暖高光""",
+"""            drawRect(Color(0x223A1F0D),
+                androidx.compose.ui.geometry.Offset(0f, 0f),
+                androidx.compose.ui.geometry.Size(w86,
+                    (ReadingBaseSpacing64 * 3 / 4).toPx())) // [64v86] 顶部高光 // [64v93] 2dp高光 // [64v95] 1.5dp暖高光 // [64v98] 顶部2暖高光 // [64v99] 正面顶部压暗3转折""")
+rep99("""            drawRect(Color(0xFF4A2A14).copy(alpha = 0.55f),
+                androidx.compose.ui.geometry.Offset(0f,
+                    h86 - (ReadingBaseSpacing64 * 3 / 4).toPx()),
+                androidx.compose.ui.geometry.Size(w86,
+                    (ReadingBaseSpacing64 * 3 / 4).toPx())) // [64v86] 底部厚度阴影 // [64v93] 3dp暗边 // [64v95] 1.5dp轻压暗不吃文字 // [64v98] 底部3深木厚度边""",
+"""            drawRect(Color(0x66422210),
+                androidx.compose.ui.geometry.Offset(0f,
+                    h86 - (ReadingBaseSpacing64 * 3 / 4).toPx()),
+                androidx.compose.ui.geometry.Size(w86,
+                    (ReadingBaseSpacing64 * 3 / 4).toPx())) // [64v86] 底部厚度阴影 // [64v93] 3dp暗边 // [64v95] 1.5dp轻压暗不吃文字 // [64v98] 底部3深木厚度边 // [64v99] 底部倒角3暖暗""")
+# 组件尾:content后闭合正面Box,加外部暖投影12,再闭合Column
+rep99("""        content()
+    }
+}
+
+// [64v84] 木纹层板""",
+"""        content()
+        }
+        Box(modifier = Modifier.fillMaxWidth() // [64v99] 外部暖投影12落背景
+            .height(ReadingBaseSpacing64 * 3)
+            .background(Brush.verticalGradient(listOf(
+                Color(0x554A2E18), Color(0x284A2E18),
+                Color.Transparent))))
+    }
+}
+
+// [64v84] 木纹层板""")
+# 旧Plank84(未调用)高度同步三段总高66防溢出
+rep99("""        ReadingWoodShelfLedge86(
+            modifier = Modifier.height(ReadingBaseSpacing64 * 4)) {""",
+"""        ReadingWoodShelfLedge86( // [64v99] 三段总高66
+            modifier = Modifier.height(ReadingBaseSpacing64 * 33 / 2)) {""")
+# 3) 书封底部接触阴影10->12,暖罩1A->14
+rep99("""        Box(modifier = Modifier.matchParentSize() // [64v98] 封面暖罩统一约10%
+            .background(Color(0x1AD9A25F)))
+        Box(modifier = Modifier.align(Alignment.BottomCenter) // [64v98] 封面底部接触阴影10
+            .fillMaxWidth()
+            .height(ReadingBaseSpacing64 * 5 / 2)
+            .background(Brush.verticalGradient(listOf(
+                Color.Transparent, Color(0x55000000)))))""",
+"""        Box(modifier = Modifier.matchParentSize() // [64v98] 封面暖罩统一约10% // [64v99] 暖罩14统一
+            .background(Color(0x14D9A25F)))
+        Box(modifier = Modifier.align(Alignment.BottomCenter) // [64v98] 封面底部接触阴影10 // [64v99] 接触阴影12
+            .fillMaxWidth()
+            .height(ReadingBaseSpacing64 * 3)
+            .background(Brush.verticalGradient(listOf(
+                Color.Transparent, Color(0x66000000)))))""")
+# 4) 书架调用:padding6,总高66(6+48+12),贴图上层顶部压暗3/底部倒角3,删旧外部投影8改小间隔4
+rep99("""            ReadingWoodShelfLedge86(modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = ReadingBaseSpacing64 * 5 / 2)
+                .height(ReadingBaseSpacing64 * 17)) { // [64v89] 木板高50正面承载书名进度状态 // [64v93] 贯穿padding2高52 // [64v94] 木板56 // [64v95] 通栏padding0高68文字不裁 // [64v96] 木板64不贴底 // [64v98] 内缩10总高68搁板""",
+"""            ReadingWoodShelfLedge86(modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = ReadingBaseSpacing64 * 3 / 2)
+                .height(ReadingBaseSpacing64 * 33 / 2)) { // [64v89] 木板高50正面承载书名进度状态 // [64v93] 贯穿padding2高52 // [64v94] 木板56 // [64v95] 通栏padding0高68文字不裁 // [64v96] 木板64不贴底 // [64v98] 内缩10总高68搁板 // [64v99] padding6三段总高66""")
+rep99("""                Box(modifier = Modifier.align(Alignment.TopCenter) // [64v95] 贴图上层高光压暗 // [64v98] 顶部2暖高光
+                    .fillMaxWidth()
+                    .height(ReadingBaseSpacing64 / 2)
+                    .background(Color(0xFFE8C097).copy(alpha = 0.55f)))
+                Box(modifier = Modifier.align(Alignment.BottomCenter) // [64v98] 底部3深木厚度边不盖文字
+                    .fillMaxWidth()
+                    .height(ReadingBaseSpacing64 * 3 / 4)
+                    .background(Color(0xFF4A2A14).copy(alpha = 0.55f)))""",
+"""                Box(modifier = Modifier.align(Alignment.TopCenter) // [64v95] 贴图上层高光压暗 // [64v98] 顶部2暖高光 // [64v99] 正面顶部压暗3转折
+                    .fillMaxWidth()
+                    .height(ReadingBaseSpacing64 * 3 / 4)
+                    .background(Color(0x223A1F0D)))
+                Box(modifier = Modifier.align(Alignment.BottomCenter) // [64v98] 底部3深木厚度边不盖文字 // [64v99] 底部倒角3暖暗
+                    .fillMaxWidth()
+                    .height(ReadingBaseSpacing64 * 3 / 4)
+                    .background(Color(0x66422210)))""")
+rep99("""            Box(modifier = Modifier.fillMaxWidth() // [64v98] 木板外部投影8落在背景
+                .padding(horizontal = ReadingBaseSpacing64 * 7 / 2)
+                .height(ReadingBaseSpacing64 * 2)
+                .background(Brush.verticalGradient(listOf(
+                    Color(0x33000000), Color(0x14000000),
+                    Color.Transparent))))""",
+"""            Spacer(modifier = Modifier // [64v98] 木板外部投影8落在背景 // [64v99] 投影并入三段,排间间隔4
+                .height(ReadingBaseSpacing64))""")
+# 贴图alpha提至0.92新木纹为主(Canvas兜底)
+rep99("                    alpha = 0.80f, // [64v88] 生成木纹为主 // [64v95] 略提亮",
+      "                    alpha = 0.92f, // [64v88] 生成木纹为主 // [64v95] 略提亮 // [64v99] 新木纹为主")
+# 5) 最近阅读压高:卡144->132,封面84x118->76x108,外纵padding6->4,标题行纵padding4->2
+rep99("""                                Box(modifier = Modifier // [64v96] 最近阅读固定高144禁止撑高
+                                    .padding(horizontal =
+                                        ReadingBaseSpacing64 * 9 / 2,
+                                        vertical =
+                                            ReadingBaseSpacing64 * 3 / 2)
+                                    .fillMaxWidth()
+                                    .height(ReadingBaseSpacing64 * 36)""",
+"""                                Box(modifier = Modifier // [64v96] 最近阅读固定高144禁止撑高 // [64v99] 压高132露收藏排
+                                    .padding(horizontal =
+                                        ReadingBaseSpacing64 * 9 / 2,
+                                        vertical = ReadingBaseSpacing64)
+                                    .fillMaxWidth()
+                                    .height(ReadingBaseSpacing64 * 33)""")
+rep99("""                                        Box(modifier = Modifier
+                                            .width(ReadingBaseSpacing64 * 21)
+                                            .height(
+                                                ReadingBaseSpacing64 * 59 / 2)
+                                            .clip(RoundedCornerShape(
+                                                ReadingBaseSpacing64 * 5 / 2))) { // [64v96] 封面84x118圆角10Crop""",
+"""                                        Box(modifier = Modifier
+                                            .width(ReadingBaseSpacing64 * 19)
+                                            .height(
+                                                ReadingBaseSpacing64 * 27)
+                                            .clip(RoundedCornerShape(
+                                                ReadingBaseSpacing64 * 5 / 2))) { // [64v96] 封面84x118圆角10Crop // [64v99] 封面76x108""")
+# 木板Row纵padding8->6:三行32+12=44,正面48留2dp余量防裁第三行
+rep99("""                        .padding(horizontal = ReadingBaseSpacing64 * 3 / 2,
+                            vertical = ReadingBaseSpacing64 * 2)) {""",
+"""                        .padding(horizontal = ReadingBaseSpacing64 * 3 / 2,
+                            vertical = ReadingBaseSpacing64 * 3 / 2)) { // [64v99] Row纵6正面48留余量""")
+for need99, cnt99 in (("[64v99]", 19), ("三段搁板顶面正面投影", 1),
+        ("顶面受光条6", 1), ("正面48底部小圆角", 1),
+        ("外部暖投影12落背景", 1), ("shelf_wood_v2", 1),
+        ("接触阴影12", 1), ("暖罩14统一", 1),
+        ("padding6三段总高66", 1), ("压高132露收藏排", 1),
+        ("封面76x108", 1), ("固定三排始终渲染", 1),
+        ("收藏 · 已读完", 1)):
+    if s.count(need99) != cnt99:
+        die99("断言不符 "+need99+" 实际"+str(s.count(need99)))
+rep99("· v98", "· v99")
+rep99("[64v98]\n", "[64v98][64v99]\n")
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v99] OK")
+PY64V99
