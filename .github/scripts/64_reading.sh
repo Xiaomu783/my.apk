@@ -9751,3 +9751,487 @@ if len(imports38) != len(set(imports38)): die38("import重复")
 p.write_text(s)
 print("[64v38] OK")
 PYEOF38
+
+
+# ---- 64v39 竞态+真断+整链时限:旧请求失败不回写/Call随取消真断/正文45秒书架120秒封顶 ----
+python3 - << 'PYEOF39'
+import pathlib, sys
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+s = p.read_text()
+if "[64v39]" in s:
+    print("[64v39] 已应用，跳过"); sys.exit(0)
+def die39(m):
+    print("[64v39] FAIL:", m); sys.exit(1)
+def rep39(old, new, cnt=1):
+    global s
+    if s.count(old) != cnt: die39("锚点数!=" + str(cnt) + ": " + old[:70] + " count=" + str(s.count(old)))
+    s = s.replace(old, new)
+# import
+rep39("import kotlinx.coroutines.ensureActive\n",
+      "import kotlinx.coroutines.ensureActive\nimport kotlinx.coroutines.isActive // [64v39]\nimport kotlinx.coroutines.withTimeoutOrNull // [64v39]\n")
+# 1) fetch真断:Call随协程取消cancel,deadline剩余时间压单请求timeout
+rep39('''private suspend fun fetch64(url: String): String = withContext(Dispatchers.IO) {
+    val req = Request.Builder().url(url)
+        .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36")
+        .header("Referer", BASE64 + "/")
+        .build()
+    http64.newCall(req).execute().use { resp ->''',
+'''private suspend fun fetch64(url: String): String = withContext(Dispatchers.IO) {
+    val req = Request.Builder().url(url)
+        .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36")
+        .header("Referer", BASE64 + "/")
+        .build()
+    val call64 = http64.newCall(req) // [64v39] ReadingRace39 取消真断Call不占线
+    currentCoroutineContext()[Job]?.invokeOnCompletion {
+        if (it is CancellationException) call64.cancel()
+    }
+    call64.execute().use { resp ->''')
+rep39('''private suspend fun fetchComic64(url: String): String = withContext(Dispatchers.IO) {
+    val req = Request.Builder().url(url)
+        .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36")
+        .header("Referer", COMIC_BASE64 + "/")
+        .build()
+    http64.newCall(req).execute().use { resp ->''',
+'''private suspend fun fetchComic64(url: String): String = withContext(Dispatchers.IO) {
+    val req = Request.Builder().url(url)
+        .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36")
+        .header("Referer", COMIC_BASE64 + "/")
+        .build()
+    val call64 = http64.newCall(req) // [64v39] ReadingRace39 取消真断Call不占线
+    currentCoroutineContext()[Job]?.invokeOnCompletion {
+        if (it is CancellationException) call64.cancel()
+    }
+    call64.execute().use { resp ->''')
+# 2) catch回写守卫:isActive才写error/loading,旧请求失败不回写新页面
+rep39('catch (e: Exception) { error = "加载失败：" + (e.message ?: "网络错误") }\n            loading = false',
+      'catch (e: Exception) { if (isActive) error = "加载失败：" + (e.message ?: "网络错误") } // [64v39]\n            if (isActive) loading = false', 2)
+rep39('catch (e: Exception) { error = "搜索失败：" + (e.message ?: "网络错误") }\n            loading = false',
+      'catch (e: Exception) { if (isActive) error = "搜索失败：" + (e.message ?: "网络错误") } // [64v39]\n            if (isActive) loading = false')
+rep39('''            catch (e: Exception) {
+                pendingChapter64 = -1; pendingUrl64 = ""
+                error = "详情加载失败：" + (e.message ?: "网络错误")
+            }
+            loading = false''',
+'''            catch (e: Exception) { // [64v39] 旧详情失败不回写
+                if (isActive) {
+                    pendingChapter64 = -1; pendingUrl64 = ""
+                    error = "详情加载失败：" + (e.message ?: "网络错误")
+                }
+            }
+            if (isActive) loading = false''')
+rep39('catch (e: Exception) { moreError = "加载更多失败，点重试" }',
+      'catch (e: Exception) { if (job === coroutineContext[Job]) moreError = "加载更多失败，点重试" } // [64v39]', 2)
+# append单飞标记只本job清(成功/取消/失败六处同口径)
+rep39("if (append) appending64 = false",
+      "if (append && job === coroutineContext[Job]) appending64 = false // [64v39]", 6)
+# 漫画章catch守卫
+rep39('''            catch (e: Exception) {
+                if (append && job === coroutineContext[Job]) appending64 = false // [64v39]
+                if (comicImages64.isEmpty())
+                    error = "本章加载失败：" + (e.message ?: "网络错误")
+                else readerTailError = "下一章加载失败：" + (e.message ?: "网络错误")
+                loading = false
+            }''',
+'''            catch (e: Exception) { // [64v39] 旧漫画章失败不回写
+                if (append && job === coroutineContext[Job]) appending64 = false
+                if (isActive) {
+                    if (comicImages64.isEmpty())
+                        error = "本章加载失败：" + (e.message ?: "网络错误")
+                    else readerTailError = "下一章加载失败：" + (e.message ?: "网络错误")
+                    loading = false
+                }
+            }''')
+# 小说章catch守卫(成人拦截恢复旧章也只本job)
+rep39('''            catch (e: Exception) {
+                if (append && job === coroutineContext[Job]) appending64 = false // [64v39]
+                if (e.message == "内容已被拦截") {''',
+'''            catch (e: Exception) { // [64v39] 旧章失败不回写/不恢复旧章顶新章
+                if (append && job === coroutineContext[Job]) appending64 = false
+                if (!isActive) return@launch
+                if (e.message == "内容已被拦截") {''')
+rep39('''            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                readerTailError = "本章后续加载失败：" + (e.message ?: "网络错误")
+                loading = false
+            }''',
+'''            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { // [64v39] 旧重试失败不回写
+                if (isActive) {
+                    readerTailError = "本章后续加载失败：" + (e.message ?: "网络错误")
+                    loading = false
+                }
+            }''')
+# 3) 整链deadline:正文分页45秒/重试45秒/预载20秒,超时明说
+rep39('''                    var url: String? = ch.second
+                    val visited = HashSet<String>()
+                    var first = true
+                    var full = ""
+                    while (url != null && visited.add(url)) {''',
+'''                    var url: String? = ch.second
+                    val visited = HashSet<String>()
+                    var first = true
+                    var full = ""
+                    val deadline39 = System.currentTimeMillis() + 45000L // [64v39] 整章45秒封顶
+                    while (url != null && visited.add(url)) {
+                        if (System.currentTimeMillis() > deadline39)
+                            error("正文加载超时（45秒），已停在已加载部分，可点重试继续")''')
+rep39('''                var batch64 = 0 // [64v27] 按批30页,visited只防环不锁死继续加载
+                while (url != null && url !in visited && batch64 < 30) {''',
+'''                var batch64 = 0 // [64v27] 按批30页,visited只防环不锁死继续加载
+                val deadline39 = System.currentTimeMillis() + 45000L // [64v39] 重试整链45秒封顶
+                while (url != null && url !in visited && batch64 < 30) {
+                    if (System.currentTimeMillis() > deadline39)
+                        error("后续加载超时（45秒），已停在已加载部分，可点重试继续")''')
+rep39('''            var u: String? = nCh.second
+            val seen = HashSet<String>()
+            var pre = ""
+            while (u != null && seen.add(u)) {''',
+'''            var u: String? = nCh.second
+            val seen = HashSet<String>()
+            var pre = ""
+            val deadline39 = System.currentTimeMillis() + 20000L // [64v39] 预载20秒封顶不拖当前章
+            while (u != null && seen.add(u)) {
+                if (System.currentTimeMillis() > deadline39) return''')
+# 书架更新检查整批120秒封顶,超时明说且不写半成品
+rep39("                }.awaitAll()",
+      "                }.let { withTimeoutOrNull(120000L) { it.awaitAll() } } // [64v39] 整批120秒封顶")
+rep39('''                ensureActive()
+                val byUrl = results.associateBy { it.url }''',
+'''                ensureActive()
+                if (results == null) { // [64v39] 超时明说,不写半成品检查结果
+                    error = "书架更新检查超时（120秒），已停止，下次打开再查"
+                    return@launch
+                }
+                val byUrl = results.associateBy { it.url }''')
+rep39("[64v36][64v37][64v38]", "[64v36][64v37][64v38][64v39]")
+# 终态自检
+for must in ["call64.cancel()", "isActive) error", "deadline39", "withTimeoutOrNull(120000L)"]:
+    if must not in s: die39("终态缺失: " + must)
+if s.count("call64.cancel()") != 2: die39("真断Call处数!=2")
+imports39 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imports39) != len(set(imports39)): die39("import重复")
+p.write_text(s)
+print("[64v39] OK")
+PYEOF39
+
+
+# ---- 64v40 性能修复:解析移后台/分页仅分页模式后台算/进度derivedStateOf/落盘节流/累积截断 ----
+python3 - << 'PYEOF40'
+import pathlib, sys, re
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+s = p.read_text()
+if "[64v40]" in s:
+    print("[64v40] 已应用，跳过"); sys.exit(0)
+def die40(m):
+    print("[64v40] FAIL:", m); sys.exit(1)
+def rep40(old, new):
+    global s
+    if s.count(old) != 1: die40("锚点数!=1: " + old[:70] + " count=" + str(s.count(old)))
+    s = s.replace(old, new)
+
+# import: derivedStateOf/produceState/collectLatest
+rep40("import androidx.compose.runtime.DisposableEffect\n",
+      "import androidx.compose.runtime.DisposableEffect\nimport androidx.compose.runtime.derivedStateOf\nimport androidx.compose.runtime.produceState\n")
+rep40("import kotlinx.coroutines.ensureActive\n",
+      "import kotlinx.coroutines.ensureActive\nimport kotlinx.coroutines.flow.collectLatest\n")
+
+# 1) parse后台包装:定义后插入suspend包装,调用点全量改名(定义行private fun不匹配)
+rep40("private fun parseList64(html: String): List<Book64> {",
+      "// [64v40] 解析移Dispatchers.Default,主线程只收结果\n"
+      "private suspend fun parseListBg64(html: String): List<Book64> =\n"
+      "    withContext(Dispatchers.Default) { parseList64(html) }\n"
+      "private suspend fun parseDetailBg64(html: String): Detail64 =\n"
+      "    withContext(Dispatchers.Default) { parseDetail64(html) }\n"
+      "private suspend fun parseComicListBg64(html: String, statusHint: String = \"\",\n"
+      "    categoryHint: String = \"\"): List<Book64> =\n"
+      "    withContext(Dispatchers.Default) { parseComicList64(html, statusHint, categoryHint) }\n"
+      "private suspend fun parseComicDetailBg64(html: String, pageUrl: String): Detail64 =\n"
+      "    withContext(Dispatchers.Default) { parseComicDetail64(html, pageUrl) }\n"
+      "private suspend fun parseComicImagesBg64(html: String): List<String> =\n"
+      "    withContext(Dispatchers.Default) { parseComicImages64(html) }\n"
+      "private suspend fun parseContentBg64(html: String): Pair<String, String?> =\n"
+      "    withContext(Dispatchers.Default) { parseContent64(html) }\n"
+      "private fun parseList64(html: String): List<Book64> {")
+for name in ["parseComicList64", "parseComicDetail64", "parseComicImages64",
+             "parseList64", "parseDetail64", "parseContent64"]:
+    bg = name.replace("64", "Bg64")
+    # 只替换调用点:行首非private fun,且不在包装定义内(withContext行含原名需排除)
+    lines = s.split("\n"); out = []
+    for ln in lines:
+        if name + "(" in ln and "private fun " + name not in ln \
+                and "withContext(Dispatchers.Default) { " + name not in ln \
+                and "private suspend fun " + bg not in ln:
+            ln = ln.replace(name + "(", bg + "(")
+        out.append(ln)
+    s = "\n".join(out)
+if re.search(r"(?<!Bg)parse(List|Detail|Content|ComicList|ComicDetail|ComicImages)64\(", s.replace(
+        "withContext(Dispatchers.Default) { parse", "withContext(Dispatchers.Default) { BGparse")):
+    # 定义行与包装内调用除外后仍有裸调用即失败
+    bad = [l for l in s.split("\n") if re.search(
+        r"parse(List|Detail|Content|ComicList|ComicDetail|ComicImages)64\(", l)
+        and "private fun parse" not in l and "withContext" not in l]
+    if bad: die40("parse裸调用残留: " + bad[0][:80])
+
+# 2) 分页仅分页模式+后台:remember同步测量改produceState
+rep40("""    val novelPages64 = remember(paras, fontSp, lineIdx, paraGapIdx64, indent64,
+        justify64, fontIdx64, wideMargin, novelConfig64.screenWidthDp,
+        novelConfig64.screenHeightDp) {
+        val marginDp64 = if (wideMargin) 20 else 16
+        val widthPx64 = ((novelConfig64.screenWidthDp - marginDp64 * 2) *
+            novelDensity64.density).toInt().coerceAtLeast(1)
+        val heightPx64 = ((novelConfig64.screenHeightDp - 184) *
+            novelDensity64.density).toInt().coerceAtLeast(1)
+        val gapPx64 = (when (paraGapIdx64) { 0 -> 8; 2 -> 24; else -> 12 } *
+            novelDensity64.density).toInt()
+        paginateNovel64(paras, novelMeasurer64, widthPx64, heightPx64, fontSp,
+            novelLineMult64, gapPx64, indent64, justify64, novelFontFamily64)
+    }""",
+"""    // [64v40] 分页仅分页模式计算且移后台,滚动模式零测量;算完前空表,定位effect等非空
+    val novelPages64 by produceState<List<List<NovelPageSeg64>>>(
+        emptyList(), paras, fontSp, lineIdx, paraGapIdx64, indent64,
+        justify64, fontIdx64, wideMargin, novelConfig64.screenWidthDp,
+        novelConfig64.screenHeightDp, novelPaged64) {
+        if (!novelPaged64) { value = emptyList(); return@produceState }
+        val marginDp64 = if (wideMargin) 20 else 16
+        val widthPx64 = ((novelConfig64.screenWidthDp - marginDp64 * 2) *
+            novelDensity64.density).toInt().coerceAtLeast(1)
+        val heightPx64 = ((novelConfig64.screenHeightDp - 184) *
+            novelDensity64.density).toInt().coerceAtLeast(1)
+        val gapPx64 = (when (paraGapIdx64) { 0 -> 8; 2 -> 24; else -> 12 } *
+            novelDensity64.density).toInt()
+        value = withContext(Dispatchers.Default) {
+            paginateNovel64(paras, novelMeasurer64, widthPx64, heightPx64, fontSp,
+                novelLineMult64, gapPx64, indent64, justify64, novelFontFamily64)
+        }
+    }""")
+
+# 3) 滚动进度derivedStateOf隔离
+rep40("""    val visiblePosPara64 = if (screen == "reader" && novelPaged64) novelPageFirstPara64
+        else (readerState.firstVisibleItemIndex - 1).coerceAtLeast(0)""",
+"""    // [64v40] 滚动位置derivedStateOf隔离,同值不触发下游重组
+    val scrollPosPara64 by remember(readerState) {
+        derivedStateOf { (readerState.firstVisibleItemIndex - 1).coerceAtLeast(0) }
+    }
+    val visiblePosPara64 = if (screen == "reader" && novelPaged64) novelPageFirstPara64
+        else scrollPosPara64""")
+
+# 4) 落盘节流:collectLatest+500ms合并,末次位置不丢
+rep40("        snapshotFlow { readerState.firstVisibleItemIndex }.collect { pos ->",
+      "        snapshotFlow { readerState.firstVisibleItemIndex }.collectLatest { pos ->\n"
+      "            delay(500L) // [64v40] 落盘节流:滚动中只保留末次,停稳500ms才写")
+
+# 5) 累积截断:append前content超12万字丢最早章,同步chapterStarts并定位到截断后末尾
+rep40("""        } else {
+            appendBaseParas64 = content.split("\\n\\n").filter { it.isNotBlank() }.size""",
+"""        } else {
+            // [64v40] 累积上限:超12万字丢最早章防无限膨胀,chapterStarts同步平移
+            while (content.length > 120000 && chapterStarts64.size > 2) {
+                val dropParas64 = chapterStarts64[1].second
+                if (dropParas64 <= 0) break
+                val keptParas64 = content.split("\\n\\n").filter { it.isNotBlank() }
+                    .drop(dropParas64)
+                if (keptParas64.isEmpty()) break
+                content = keptParas64.joinToString("\\n\\n")
+                chapterStarts64 = chapterStarts64.drop(1)
+                    .map { it.first to (it.second - dropParas64).coerceAtLeast(0) }
+                readerScrollTarget64 = (keptParas64.size - 1).coerceAtLeast(0)
+            }
+            appendBaseParas64 = content.split("\\n\\n").filter { it.isNotBlank() }.size""")
+
+rep40("[64v37][64v38][64v39]", "[64v37][64v38][64v39][64v40]")
+imports40 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imports40) != len(set(imports40)): die40("import重复")
+for must in ["parseListBg64", "produceState", "derivedStateOf", "collectLatest",
+             "120000"]:
+    if must not in s: die40("终态缺失: " + must)
+p.write_text(s)
+print("[64v40] OK")
+PYEOF40
+
+
+# ---- 64v41 手势解耦:长按只给选字/双击划整段/段落点按不切工具栏/淡出期底栏不可点(审计批3) ----
+python3 - << 'PYEOF41'
+import pathlib, sys
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+s = p.read_text()
+if "[64v41]" in s:
+    print("[64v41] 已应用，跳过"); sys.exit(0)
+def die41(m):
+    print("[64v41] FAIL:", m); sys.exit(1)
+def rep41(old, new):
+    global s
+    if s.count(old) != 1: die41("锚点数!=1: " + old[:70] + " count=" + str(s.count(old)))
+    s = s.replace(old, new)
+# 1) 分页模式:长按划线改双击,长按独占选字
+rep41("""                                            detectTapGestures(onLongPress = {
+                                                if (!seg64.title)
+                                                    addHighlight64(seg64.para) })""",
+      """                                            detectTapGestures(onDoubleTap = {
+                                                if (!seg64.title)
+                                                    addHighlight64(seg64.para) }) // [64v41] 双击划整段,长按只给选字""")
+# 2) 滚动模式:双击划线+段落点按消费,点正文不切工具栏(空白/标题/尾部才切),选字取消不误弹
+rep41("""                                        detectTapGestures(onLongPress = {
+                                            addHighlight64(paraIdx64) })""",
+      """                                        detectTapGestures(onTap = { },
+                                            onDoubleTap = {
+                                                addHighlight64(paraIdx64) }) // [64v41] 双击划整段,点段落不切工具栏""")
+# 3) 文案同步
+rep41('Text("长按段落划整段；长按正文可选字复制",',
+      'Text("双击段落划整段；长按正文可选字复制", // [64v41]')
+rep41('highlightMsg64 = "已划线，长按正文可选字复制"',
+      'highlightMsg64 = "已划线，双击段落可再划" // [64v41]')
+# 4) 工具栏淡出动画期拦截指针,barsOn=false时顶/底栏不可点
+rep41("AnimatedVisibility(visible = barsOn, enter = slideInVertically { -it / 6 } + fadeIn(), exit = slideOutVertically { -it / 6 } + fadeOut(), modifier = Modifier.fillMaxSize()) { Column(modifier = Modifier.fillMaxSize()) { // [64v30] 工具栏滑入滑出",
+      "AnimatedVisibility(visible = barsOn, enter = slideInVertically { -it / 6 } + fadeIn(), exit = slideOutVertically { -it / 6 } + fadeOut(), modifier = Modifier.fillMaxSize().pointerInput(barsOn) { if (!barsOn) awaitPointerEventScope { while (true) { awaitPointerEvent().changes.forEach { it.consume() } } } }) { Column(modifier = Modifier.fillMaxSize()) { // [64v30][64v41] 淡出期拦截指针防误触")
+# 5) 版本标记(包行尾部,避开v39/v40可能改的行;若v39/v40已加标记,锚点以实际为准)
+rep41("[64v38][64v39][64v40]", "[64v38][64v39][64v40][64v41]")
+# 终态自检
+if "detectTapGestures(onLongPress" in s: die41("长按划线残留")
+if s.count("onDoubleTap") < 2: die41("双击划线未齐")
+if "长按段落划整段" in s: die41("旧文案残留")
+imports41 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imports41) != len(set(imports41)): die41("import重复")
+p.write_text(s)
+print("[64v41] OK")
+PYEOF41
+
+
+# ---- 64v42 成人漏检收紧+漫画图限尺寸防OOM+搜索路径编码+P2顺带(审计2026-12-28第四批) ----
+# 标注:成人词表/阈值=成人线;distinctBy=key防崩;prefs安全读=防崩;路径编码=搜索;漫画size=防OOM
+# 注:图片内容本身无检查能力,不假装图审;响应体上限/编码嗅探在fetch内,归v39不在本块
+python3 - << 'PYEOF42'
+import pathlib, sys, re
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+s = p.read_text()
+if "[64v42]" in s:
+    print("[64v42] 已应用，跳过"); sys.exit(0)
+def die42(m):
+    print("[64v42] FAIL:", m); sys.exit(1)
+def rep42(old, new):
+    global s
+    if s.count(old) != 1: die42("锚点数!=1: " + old[:60] + " count=" + str(s.count(old)))
+    s = s.replace(old, new)
+
+# 1) 成人词表补英文+拼音常见词(强词表尾追加)
+rep42('"本子", "强奸", "強姦")',
+      '"本子", "强奸", "強姦",\n'
+      '    "porn", "hentai", "nsfw", "erotic", "adult", "xxx",\n'
+      '    "seqing", "qingse", "yinyu", "huangse", "xingai", "zuoai", "luanlun",\n'
+      '    "qiangjian", "luoliao", "yuepao", "rouyu", "yinhui") // [64v42] 成人线:英文/拼音词')
+# 显性词表补英文,正文判定阈值收紧:显性>=1或强词>=3(原2/4)
+rep42('"淫水", "做爱", "性爱")',
+      '"淫水", "做爱", "性爱", "porn", "hentai", "nsfw", "erotic", "xingjiao") // [64v42] 成人线')
+rep42("return AdultExplicitNorm64.count { n.contains(it) } >= 2 ||\n        AdultStrongNorm64.count { n.contains(it) } >= 4",
+      "return AdultExplicitNorm64.count { n.contains(it) } >= 1 ||\n        AdultStrongNorm64.count { n.contains(it) } >= 3 // [64v42] 成人线:正文阈值收紧")
+rep42("adultWeakCount64(d.intro) >= 6",
+      "adultWeakCount64(d.intro) >= 4 // [64v42] 成人线:简介弱词阈值收紧")
+
+# 2) 列表key重复去重:shownBooks单点distinctBy,网格/列表两处key同源
+rep42("val shownBooks64 = if ((booksKind64 == \"comic\") == comic) books else emptyList()",
+      "val shownBooks64 = if ((booksKind64 == \"comic\") == comic)\n"
+      "        books.distinctBy { it.url } else emptyList() // [64v42] key防崩:同URL去重")
+
+# 3) prefs安全读取helper(类型损坏回默认值,不首帧崩),全文件调用点切换
+rep42("private fun loadShelf64(prefs: SharedPreferences): List<Shelf64> =",
+      "// [64v42] 防崩:prefs类型损坏/旧版同key异型时回默认值\n"
+      "private fun prefFloat42(p: SharedPreferences, k: String, d: Float): Float =\n"
+      "    try { p.getFloat(k, d) } catch (e: Exception) { d }\n"
+      "private fun prefInt42(p: SharedPreferences, k: String, d: Int): Int =\n"
+      "    try { p.getInt(k, d) } catch (e: Exception) { d }\n"
+      "private fun prefBool42(p: SharedPreferences, k: String, d: Boolean): Boolean =\n"
+      "    try { p.getBoolean(k, d) } catch (e: Exception) { d }\n"
+      "private fun prefLong42(p: SharedPreferences, k: String, d: Long): Long =\n"
+      "    try { p.getLong(k, d) } catch (e: Exception) { d }\n"
+      "private fun prefStr42(p: SharedPreferences, k: String, d: String): String? =\n"
+      "    try { p.getString(k, d) } catch (e: Exception) { d }\n"
+      "private fun loadShelf64(prefs: SharedPreferences): List<Shelf64> =")
+for old42, new42 in [("prefs.getFloat(", "prefFloat42(prefs, "),
+                     ("prefs.getInt(", "prefInt42(prefs, "),
+                     ("prefs.getBoolean(", "prefBool42(prefs, "),
+                     ("prefs.getLong(", "prefLong42(prefs, "),
+                     ("prefs.getString(", "prefStr42(prefs, ")]:
+    if s.count(old42) == 0: die42("prefs调用点缺失: " + old42)
+    s = s.replace(old42, new42)
+
+# 4) 搜索词路径段编码:空格%20而非+(表单编码塞路径段多数站不认);漫画query串保持原样
+rep42("private fun loadShelf64(prefs: SharedPreferences): List<Shelf64> =",
+      "// [64v42] 搜索:路径段编码,空格%20/斜杠%2F\n"
+      "private fun pathEncode42(q: String): String =\n"
+      "    URLEncoder.encode(q, \"UTF-8\").replace(\"+\", \"%20\")\n"
+      "private fun loadShelf64(prefs: SharedPreferences): List<Shelf64> =")
+rep42('BASE64 + "/so/" + URLEncoder.encode(query.trim(), "UTF-8")',
+      'BASE64 + "/so/" + pathEncode42(query.trim())')
+
+# 5) 漫画图片尺寸上限防OOM:宽1080高4096封顶解码,裁白边同请求;长条图放大略糊换不崩
+rep42("import coil3.size.Size",
+      "import coil3.size.Precision\nimport coil3.size.Size // [64v42] 防OOM")
+rep42("private fun comicImageModel64(context: Context, url: String, crop: Boolean): Any =\n"
+      "    if (!crop) url else ImageRequest.Builder(context).data(url)\n"
+      "        .transformations(ComicCropWhite64()).build()",
+      "private fun comicImageModel64(context: Context, url: String, crop: Boolean): Any =\n"
+      "    ImageRequest.Builder(context).data(url).size(1080, 4096)\n"
+      "        .precision(Precision.INEXACT) // [64v42] 防OOM:漫画图解码尺寸封顶\n"
+      "        .apply { if (crop) transformations(ComicCropWhite64()) }.build()")
+
+# 包名行版本标记:接在现有最高版本后(兼容v39-v41先行)
+lines42 = s.split("\n")
+if "[64v42]" not in lines42[0]:
+    lines42[0] = re.sub(r"(\[64v\d+\])(?![^\n]*\[64v\d+\])", r"\1[64v42]", lines42[0], count=1)
+    if "[64v42]" not in lines42[0]: die42("包名行标记失败")
+    s = "\n".join(lines42)
+
+# 终态自检
+for must42 in ["porn", "hentai", "distinctBy { it.url }", "prefFloat42(prefs,",
+               "pathEncode42(query.trim())", "Precision.INEXACT", "size(1080, 4096)"]:
+    if must42 not in s: die42("终态缺失: " + must42)
+if "prefs.getFloat(" in s or "prefs.getInt(" in s: die42("prefs裸读残留")
+imports42 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imports42) != len(set(imports42)): die42("import重复")
+if s.count("{") != s.count("}"): die42("括号不平衡")
+if s.count("(") != s.count(")"): die42("圆括号不平衡")
+if re.search(r"(?m)^\s*#", s): die42("Kotlin产物出现#行")
+p.write_text(s)
+print("[64v42] OK")
+PYEOF42
+
+# ---- 64v43 网络补:响应体8MB上限+GBK编码嗅探(审计P1-9/10,归网络批) ----
+python3 - << 'PYEOF43'
+import pathlib, sys
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+s = p.read_text()
+if "[64v43]" in s:
+    print("[64v43] 已应用，跳过"); sys.exit(0)
+def die43(m):
+    print("[64v43] FAIL:", m); sys.exit(1)
+def rep43(old, new, cnt=1):
+    global s
+    if s.count(old) != cnt: die43("锚点数!=" + str(cnt) + ": " + old[:60] + " count=" + str(s.count(old)))
+    s = s.replace(old, new)
+# helper:8MB上限+charset嗅探(响应头优先,meta gbk回落)
+rep43("private suspend fun fetch64(url: String): String = withContext(Dispatchers.IO) {",
+"""// [64v43] ReadingNet43 响应体上限防OOM+GBK嗅探防乱码(乱码会让成人词表失效)
+private fun decodeBody43(resp: okhttp3.Response): String {
+    val b = resp.body ?: error("空响应")
+    if (b.contentLength() > 8_000_000L) error("源站页面过大，已拦截")
+    val bytes = b.bytes()
+    if (bytes.size > 8_000_000) error("源站页面过大，已拦截")
+    val cs = b.contentType()?.charset()?.name()?.lowercase() ?: ""
+    if (cs.contains("gbk") || cs.contains("gb2312") || cs.contains("gb18030"))
+        return String(bytes, charset("GB18030"))
+    val utf = String(bytes, Charsets.UTF_8)
+    val head = utf.take(2048).lowercase()
+    if ((head.contains("charset=gbk") || head.contains("charset=gb2312") ||
+            head.contains("charset=gb18030")) && utf.count { it == '�' } > 8)
+        return String(bytes, charset("GB18030"))
+    return utf
+}
+private suspend fun fetch64(url: String): String = withContext(Dispatchers.IO) {""")
+rep43('val body = resp.body?.string() ?: error("空响应")', 'val body = decodeBody43(resp) // [64v43]')
+rep43('resp.body?.string() ?: error("空响应")', 'decodeBody43(resp) // [64v43]')
+rep43("[64v40][64v41][64v42]", "[64v40][64v41][64v42][64v43]")
+if s.count("resp.body?.string()") != 1: die43("裸string残留(听书休眠1处除外)")
+imports43 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imports43) != len(set(imports43)): die43("import重复")
+p.write_text(s)
+print("[64v43] OK")
+PYEOF43
