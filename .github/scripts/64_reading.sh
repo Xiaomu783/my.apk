@@ -23529,3 +23529,134 @@ rep96("[64v95]\n", "[64v95][64v96]\n")
 act.write_text(s, encoding="utf-8", newline="\n")
 print("[64v96] OK")
 PY64V96
+
+# === 64 v97 书架固定三排空组虚线占位装饰保留 [64v97] ===
+python3 << 'PY64V97'
+import pathlib, sys, re
+def die97(m): print("[64v97] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die97("缺失ReadingHomeActivity")
+s=act.read_text(encoding="utf-8")
+if "[64v97]" in s:
+    print("[64v97] 已应用，跳过"); sys.exit(0)
+if "[64v96]" not in s: die97("前置64v96未应用")
+def rep97(old,new,cnt=1):
+    global s
+    if s.count(old)!=cnt: die97("锚点不符 实际"+str(s.count(old))+" 期望"+str(cnt)+" : "+old[:70])
+    s=s.replace(old,new)
+# 1) 空组不早退:三排始终渲染,标题0本/全部›照常,木板64文字留空
+rep97("    if (books83.isEmpty() && !showAdd83) return\n",
+"    // [64v97] 固定三排始终渲染空组不隐藏\n")
+# 2) 空组槽位权重:左2格虚线卡,想读装饰占右2格,收藏花瓶/阅读添加各1格
+rep97("""                        modifier = Modifier.weight(
+                            if (decor89 == 2 && lastRow87 &&
+                                slot87 == rowBooks87.size &&
+                                rowBooks87.size < 4)
+                                (4 - rowBooks87.size).toFloat()
+                            else if (decor89 == 2 && lastRow87 &&
+                                slot87 > rowBooks87.size) 0.01f else 1f)""",
+"""                        modifier = Modifier.weight( // [64v97] 空组左2格虚线卡右装饰
+                            if (books83.isEmpty() && slot87 == 0) 2f
+                            else if (books83.isEmpty() &&
+                                slot87 == 1) 0.01f
+                            else if (books83.isEmpty() &&
+                                decor89 == 2 && slot87 == 2) 2f
+                            else if (books83.isEmpty() &&
+                                decor89 == 2 && slot87 == 3) 0.01f
+                            else if (decor89 == 2 && lastRow87 &&
+                                slot87 == rowBooks87.size &&
+                                rowBooks87.size < 4)
+                                (4 - rowBooks87.size).toFloat()
+                            else if (decor89 == 2 && lastRow87 &&
+                                slot87 > rowBooks87.size) 0.01f else 1f)""")
+# 3) 空状态虚线卡112高占左2格,文案真实点击去发现,不补演示假书
+rep97("""                            showAdd83 && lastRow87 &&
+                                slot87 == rowBooks87.size -> {""",
+"""                            books83.isEmpty() && slot87 == 0 -> {
+                                Box(contentAlignment = Alignment.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .height(ReadingBaseSpacing64 * 28) // [64v97] 空状态虚线卡112
+                                        .clip(RoundedCornerShape(
+                                            ReadingBaseSpacing64 * 2))
+                                        .background(Color(0xFFF4ECE1)
+                                            .copy(alpha = 0.6f))
+                                        .drawBehind {
+                                            drawRoundRect(
+                                                color = Color(0xFFD8C9B8),
+                                                cornerRadius = androidx
+                                                    .compose.ui.geometry
+                                                    .CornerRadius(
+                                                    ReadingBaseSpacing64
+                                                        .toPx() * 2),
+                                                style = androidx.compose.ui
+                                                    .graphics.drawscope
+                                                    .Stroke(
+                                                    width = ReadingBaseSpacing64
+                                                        .toPx() / 4,
+                                                    pathEffect = androidx
+                                                        .compose.ui.graphics
+                                                        .PathEffect
+                                                        .dashPathEffect(
+                                                        floatArrayOf(12f, 8f))))
+                                        }
+                                        .semantics(mergeDescendants = true) {
+                                            contentDescription =
+                                                "去发现页添加" }
+                                        .clickable { onAdd83() }) {
+                                    Column(horizontalAlignment =
+                                        Alignment.CenterHorizontally) {
+                                        Text(when (decor89) {
+                                                1 -> "暂无已读完书籍"
+                                                2 -> "暂无想读书籍"
+                                                else -> "暂无正在阅读书籍"
+                                            }, color = sub83,
+                                            fontSize = 12.sp, maxLines = 1)
+                                        Spacer(modifier = Modifier.height(
+                                            ReadingBaseSpacing64))
+                                        Text("去发现页添加",
+                                            color = ReadingShelfOrange83,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                            showAdd83 && lastRow87 &&
+                                ((slot87 == rowBooks87.size &&
+                                    books83.isNotEmpty()) ||
+                                    (books83.isEmpty() &&
+                                        slot87 == 2)) -> { // [64v97] 空阅读添加卡右移第3格""")
+# 4) 想读空组绿植装饰右2格底贴木板
+rep97("""                            decor89 == 2 && lastRow87 &&
+                                slot87 == rowBooks87.size &&
+                                rowBooks87.size < 4 -> { // [64v94] 想读剩余槽绿植""",
+"""                            decor89 == 2 && lastRow87 &&
+                                ((slot87 == rowBooks87.size &&
+                                    books83.isNotEmpty()) ||
+                                    (books83.isEmpty() &&
+                                        slot87 == 2)) &&
+                                rowBooks87.size < 4 -> { // [64v94] 想读剩余槽绿植 // [64v97] 空想读装饰右2格""")
+# 5) 整架空/搜索无果也固定三排,删整架空提示分支
+pat97 = re.compile(r"                        if \(shelfSorted83\.isEmpty\(\)\) item\(key = \"shelf-empty83\"\) \{.*?                        \} else \{\n(?=                            item\(key = \"shelf-reading83\"\) \{)", re.S)
+if len(pat97.findall(s)) != 1: die97("整架空分支锚点不符 "+str(len(pat97.findall(s))))
+s = pat97.sub("                        // [64v97] 整架空也固定三排\n", s, count=1)
+rep97("""                            }
+                        }
+                    }
+                    if (shelfManageAsk81)""",
+"""                            }
+                    }
+                    if (shelfManageAsk81)""")
+for need97, cnt97 in (("[64v97]", 6), ("0 until 4", 2),
+        ("固定三排始终渲染", 1), ("空状态虚线卡112", 1),
+        ("暂无已读完书籍", 1), ("暂无想读书籍", 1),
+        ("暂无正在阅读书籍", 1), ("去发现页添加", 2),
+        ("整架空也固定三排", 1), ("shelf-empty83", 0),
+        ("if (books83.isEmpty() && !showAdd83) return", 0),
+        ("收藏 · 已读完", 1), ("想读清单", 1)):
+    if s.count(need97) != cnt97:
+        die97("断言不符 "+need97+" 实际"+str(s.count(need97)))
+rep97("· v96", "· v97")
+rep97("[64v96]\n", "[64v96][64v97]\n")
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v97] OK")
+PY64V97
