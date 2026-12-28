@@ -16881,3 +16881,378 @@ rep76("[64v74][64v75]\n", "[64v74][64v75][64v76]\n")
 act.write_text(s, encoding="utf-8", newline="\n")
 print("[64v76] OK")
 PY64V76
+# === 64 v77 滚动模式隐藏翻页选项:小说分页/漫画左翻右翻才显示 [64v77] ===
+python3 << 'PY64V77'
+import pathlib, sys
+def die77(m): print("[64v77] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die77("缺失ReadingHomeActivity")
+s=act.read_text(encoding="utf-8")
+if "[64v77]" in s:
+    print("[64v77] 已应用，跳过"); sys.exit(0)
+if "[64v76]" not in s: die77("前置64v76未应用")
+def rep77(old,new,cnt=1):
+    global s
+    if s.count(old)!=cnt: die77("锚点计数不符 "+old[:70]+" 实际"+str(s.count(old)))
+    s=s.replace(old,new,cnt)
+old77 = '''                                Row(verticalAlignment = Alignment.CenterVertically, // [64v66] 等分格不横滑
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(ReadingCompactSpacing64)) {
+                                    Text("翻页", color = readerFg, maxLines = 1, softWrap = false,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        modifier = Modifier.width(ReadingSetLabel64)) // [64v66] 标签定宽64
+                                    listOf("无", "滑动", "覆盖", "仿真")
+                                        .forEachIndexed { i, s65 ->
+                                        TextButton(contentPadding = PaddingValues(horizontal = ReadingBaseSpacing64), onClick = { // [64v66] 胶囊内边距4防截断
+                                             turnStyle64 = i; savePrefs() },
+                                            modifier = Modifier.weight(1f).height(ReadingTouchMin64)
+                                                .clip(RoundedCornerShape(ReadingChipHeight64 / 2)).chipTouch57(if (turnStyle64 == i) readerFg else Color.Transparent, readerLine64, ReadingChipHeight64).semantics(mergeDescendants = true) { selected = (turnStyle64 == i) }) {
+                                            Text(s65, color = if (turnStyle64 == i) readerBg
+                                                else readerMuted64,
+                                                fontWeight = if (turnStyle64 == i)
+                                                    FontWeight.Bold else FontWeight.Normal)
+                                        }
+                                    }
+                                }
+                                Text("滚动模式不适用翻页动效，捕获失败自动降级覆盖", color = readerMuted64, // [64v69][64v74] 注释不吞逗号
+                                    style = MaterialTheme.typography.bodySmall) // [64v65]'''
+if s.count(old77)!=2: die77("翻页行计数不符 "+str(s.count(old77)))
+# 说明改:滚动已隐藏,只留降级说明
+new77 = old77.replace(
+    'Text("滚动模式不适用翻页动效，捕获失败自动降级覆盖"',
+    'Text("捕获失败自动降级覆盖"')
+# 第一处=漫画设置(comicMode64:0滚动/1左翻/2右翻),第二处=小说设置(novelPaged64)
+s=s.replace(old77,
+    "                                if (comicMode64 != 0) { // [64v77] 漫画滚动隐藏翻页选项\n"
+    + new77 + "\n                                }",1)
+if s.count(old77)!=1: die77("小说翻页行剩余计数不符 "+str(s.count(old77)))
+s=s.replace(old77,
+    "                                if (novelPaged64) { // [64v77] 小说滚动隐藏翻页选项\n"
+    + new77 + "\n                                }",1)
+for need77 in ("if (comicMode64 != 0) { // [64v77]",
+               "if (novelPaged64) { // [64v77]"):
+    if need77 not in s: die77("缺失 "+need77)
+if "滚动模式不适用翻页动效" in s: die77("旧说明残留")
+rep77("· v76","· v77")
+rep77("[64v75][64v76]\n","[64v75][64v76][64v77]\n")
+act.write_text(s,encoding="utf-8",newline="\n")
+print("[64v77] OK")
+PY64V77
+
+# === 64 v78 设置卡重排:单容器分段/右开关/背景圆点/亮度顶行,小说漫画同套 [64v78] ===
+python3 << 'PY64V78'
+import pathlib, sys
+def die78(m): print("[64v78] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die78("缺失ReadingHomeActivity")
+s=act.read_text(encoding="utf-8")
+if "[64v78]" in s:
+    print("[64v78] 已应用，跳过"); sys.exit(0)
+if "[64v77]" not in s: die78("前置64v77未应用")
+def rep78(old,new,cnt=1):
+    global s
+    if s.count(old)!=cnt: die78("锚点计数不符 "+old[:70]+" 实际"+str(s.count(old)))
+    s=s.replace(old,new,cnt)
+# 1) 尺寸token:卡内边距20/分段圆角/开关尺寸
+rep78("private val ReadingSetGroupGap64 = ReadingBaseSpacing64 * 4 // [64v66] 设置组间留白16\n",
+    "private val ReadingSetGroupGap64 = ReadingBaseSpacing64 * 4 // [64v66] 设置组间留白16\n"
+    "private val ReadingSetPad78 = ReadingBaseSpacing64 * 5 // [64v78] 设置卡内边距20\n"
+    "private val ReadingSegCorner78 = ReadingBaseSpacing64 * 3 // [64v78] 分段容器圆角12\n"
+    "private val ReadingSegInner78 = ReadingBaseSpacing64 * 2 // [64v78] 分段选中块圆角8\n"
+    "private val ReadingSwitchW78 = ReadingBaseSpacing64 * 13 // [64v78] 开关宽52\n"
+    "private val ReadingSwitchH78 = ReadingBaseSpacing64 * 8 // [64v78] 开关高32\n"
+    "private val ReadingKnob78 = ReadingBaseSpacing64 * 6 // [64v78] 开关圆钮24\n")
+# 2) 共用组件:分组标题/单容器分段/右开关/背景圆点/亮度太阳图标
+comp78 = '''// [64v78] 设置卡重排共用件:分组小字/单容器分段(选中深填白字)/右开关/背景圆点
+@Composable
+private fun ReadingGroup78(title78: String, muted78: Color) {
+    Text(title78, color = muted78, style = MaterialTheme.typography.labelMedium,
+        modifier = Modifier.padding(top = ReadingSetGroupGap64,
+            bottom = ReadingCompactSpacing64)) // [64v78] 组距16标题小字
+}
+@Composable
+private fun ReadingSeg78(label78: String, options78: List<String>, selected78: Int,
+    fg78: Color, bg78: Color, muted78: Color, box78: Color,
+    onSelect78: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, // [64v78] 行高48标签左对齐
+        modifier = Modifier.fillMaxWidth().height(ReadingTouchMin64),
+        horizontalArrangement = Arrangement.spacedBy(ReadingCompactSpacing64)) {
+        Text(label78, color = fg78, maxLines = 1, softWrap = false,
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.width(ReadingSetLabel64))
+        Row(modifier = Modifier.weight(1f).height(ReadingSegBox63) // [64v78] 浅底单容器40
+            .clip(RoundedCornerShape(ReadingSegCorner78)).background(box78)
+            .padding(ReadingBaseSpacing64),
+            horizontalArrangement = Arrangement.spacedBy(ReadingBaseSpacing64 / 2)) {
+            options78.forEachIndexed { i78, s78 ->
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()
+                    .clip(RoundedCornerShape(ReadingSegInner78))
+                    .background(if (selected78 == i78) fg78 else Color.Transparent)
+                    .clickable { onSelect78(i78) }
+                    .semantics(mergeDescendants = true) { selected = (selected78 == i78) },
+                    contentAlignment = Alignment.Center) {
+                    Text(s78, maxLines = 1, softWrap = false,
+                        color = if (selected78 == i78) bg78 else muted78,
+                        fontWeight = if (selected78 == i78) FontWeight.Bold
+                            else FontWeight.Normal,
+                        style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
+    }
+}
+@Composable
+private fun ReadingSwitch78(label78: String, checked78: Boolean,
+    fg78: Color, bg78: Color, line78: Color,
+    onChange78: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, // [64v78] 开关靠右行高48
+        modifier = Modifier.fillMaxWidth().height(ReadingTouchMin64)) {
+        Text(label78, color = fg78, maxLines = 1, softWrap = false,
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.width(ReadingSetLabel64))
+        Spacer(modifier = Modifier.weight(1f))
+        Box(modifier = Modifier.width(ReadingSwitchW78).height(ReadingTouchMin64)
+            .clickable { onChange78(!checked78) }
+            .semantics(mergeDescendants = true) { selected = checked78 },
+            contentAlignment = Alignment.CenterEnd) {
+            Box(modifier = Modifier.width(ReadingSwitchW78).height(ReadingSwitchH78)
+                .clip(RoundedCornerShape(ReadingSwitchH78 / 2))
+                .background(if (checked78) fg78 else line78)) {
+                Box(modifier = Modifier.size(ReadingKnob78)
+                    .offset(x = if (checked78) ReadingSwitchW78 - ReadingKnob78 -
+                        ReadingBaseSpacing64 else ReadingBaseSpacing64,
+                        y = ReadingBaseSpacing64)
+                    .clip(CircleShape).background(bg78))
+            }
+        }
+    }
+}
+@Composable
+private fun ReadingBgDots78(selected78: Int, fg78: Color, bg78: Color,
+    line78: Color, onSelect78: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, // [64v78] 背景色圆点行
+        modifier = Modifier.fillMaxWidth().height(ReadingTouchMin64),
+        horizontalArrangement = Arrangement.spacedBy(ReadingCompactSpacing64)) {
+        Text("背景", color = fg78, maxLines = 1, softWrap = false,
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.width(ReadingSetLabel64))
+        ReadingBgs64.forEachIndexed { i78, b78 ->
+            Box(modifier = Modifier.weight(1f).height(ReadingTouchMin64)
+                .clickable { onSelect78(i78) }
+                .semantics(mergeDescendants = true) { selected = (selected78 == i78) },
+                contentAlignment = Alignment.Center) {
+                Box(modifier = Modifier.size(ReadingChipHeight64).clip(CircleShape)
+                    .background(b78.bg ?: bg78)
+                    .border(if (selected78 == i78) ReadingBaseSpacing64 / 2
+                        else ReadingBaseSpacing64 / 4,
+                        if (selected78 == i78) fg78 else line78, CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    Text(if (b78.name == "跟随主题") "跟随" else b78.name,
+                        maxLines = 1, softWrap = false, color = b78.fg ?: fg78,
+                        fontWeight = if (selected78 == i78) FontWeight.Bold
+                            else FontWeight.Normal,
+                        style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+    }
+}
+@Composable
+private fun ReadingSun78(tint78: Color) {
+    Canvas(modifier = Modifier.size(ReadingErrorSpacing64)) { // [64v78] 亮度太阳图标24
+        val c78 = center
+        val r78 = size.minDimension / 5f
+        drawCircle(color = tint78, radius = r78, center = c78)
+        for (k78 in 0 until 8) {
+            val a78 = k78 * Math.PI / 4.0
+            drawLine(color = tint78,
+                start = androidx.compose.ui.geometry.Offset(
+                    c78.x + (r78 * 1.7f * kotlin.math.cos(a78)).toFloat(),
+                    c78.y + (r78 * 1.7f * kotlin.math.sin(a78)).toFloat()),
+                end = androidx.compose.ui.geometry.Offset(
+                    c78.x + (r78 * 2.4f * kotlin.math.cos(a78)).toFloat(),
+                    c78.y + (r78 * 2.4f * kotlin.math.sin(a78)).toFloat()),
+                strokeWidth = r78 / 2.5f)
+        }
+    }
+}
+'''
+rep78("// [64v57] 热区扩到48但视觉保持visual高:背景/边框内缩绘制,点击面为全高\n",
+    comp78 + "// [64v57] 热区扩到48但视觉保持visual高:背景/边框内缩绘制,点击面为全高\n")
+# 3) 卡内边距16->20(漫画限高*7/小说*9两处唯一上下文)
+rep78("Column(modifier = Modifier.padding(ReadingPageSpacing64)\n"
+      "                                        .heightIn(max = minOf(ReadingTouchMin64 * 7,",
+      "Column(modifier = Modifier.padding(ReadingSetPad78) // [64v78] 卡内边距20\n"
+      "                                        .heightIn(max = minOf(ReadingTouchMin64 * 7,")
+rep78("Column(modifier = Modifier.padding(ReadingPageSpacing64)\n"
+      "                                    .heightIn(max = minOf(ReadingTouchMin64 * 9,",
+      "Column(modifier = Modifier.padding(ReadingSetPad78) // [64v78] 卡内边距20\n"
+      "                                    .heightIn(max = minOf(ReadingTouchMin64 * 9,")
+# 括号/花括号平衡扫描(跳字符串与注释),供整行替换定位
+def scan78(txt, start, open_c, close_c):
+    depth = 0; i = start; n = len(txt)
+    while i < n:
+        ch = txt[i]
+        if ch == '"':
+            i += 1
+            while i < n and txt[i] != '"':
+                if txt[i] == '\\': i += 1
+                i += 1
+        elif ch == '/' and i + 1 < n and txt[i+1] == '/':
+            while i < n and txt[i] != '\n': i += 1
+            continue
+        elif ch == '/' and i + 1 < n and txt[i+1] == '*':
+            j = txt.find('*/', i + 2)
+            if j < 0: die78("块注释未闭合")
+            i = j + 2; continue
+        elif ch == open_c:
+            depth += 1
+        elif ch == close_c:
+            depth -= 1
+            if depth == 0: return i + 1
+        i += 1
+    die78("平衡扫描未闭合 "+open_c)
+def row_span78(anchor, occ=0):
+    idx = -1
+    for _ in range(occ + 1):
+        idx = s.find(anchor, idx + 1)
+        if idx < 0: die78("行锚点缺失 "+anchor)
+    start = s.rfind("Row(verticalAlignment", 0, idx)
+    if start < 0: die78("行首缺失 "+anchor)
+    brace = s.find("{", s.find("))", start))
+    if brace < 0: die78("行体缺失 "+anchor)
+    return start, scan78(s, brace, "{", "}")
+def indent78(start):
+    ls = s.rfind("\n", 0, start) + 1
+    pre = s[ls:start]
+    return pre[:len(pre) - len(pre.lstrip(" "))]
+def swap_row78(anchor, make, occ=0, expect=None):
+    global s
+    start, end = row_span78(anchor, occ)
+    if expect and expect not in s[start:end]: die78("行内容不符 "+anchor+" 缺 "+expect)
+    s = s[:start] + make(indent78(start)) + s[end:]
+SEG78 = "readerFg, readerBg, readerMuted64, readerSelBg64"
+def seg78(label, opts, sel, act):
+    return lambda ind: ('ReadingSeg78("' + label + '", listOf(' + opts + "), " +
+        sel + ", " + SEG78 + ") { " + act + " } // [64v78]")
+def sw78(label, var):
+    return lambda ind: ('ReadingSwitch78("' + label + '", ' + var +
+        ", readerFg, readerBg, readerLine64) { " + var + " = it; savePrefs() } // [64v78]")
+# 4) 漫画设置:模式/裁白边/缩放/背景(翻页与小说同形,后面统一)
+swap_row78('Text("模式", color = readerFg',
+    seg78("模式", '"滚动", "左翻", "右翻"', "comicMode64", "setComicMode64(it)"),
+    occ=0, expect="左翻")
+swap_row78('Text("裁白边", color = readerFg', sw78("裁白边", "comicCrop64"))
+swap_row78('Text("缩放", color = readerFg',
+    seg78("缩放", '"1x", "1.5x", "2x"',
+        "when (comicScale64) { 1.5f -> 1; 2f -> 2; else -> 0 }",
+        "comicScale64 = listOf(1f, 1.5f, 2f)[it]; comicPanX64 = 0f; comicPanY64 = 0f"))
+# 5) 小说设置:行距/边距/段距/缩进/对齐/音量键/常亮/自动滚/模式/字体/速度
+swap_row78('Text("行距", color = readerFg',
+    seg78("行距", '"紧凑", "标准", "宽松"', "lineIdx", "lineIdx = it; savePrefs()"))
+swap_row78('Text("边距", color = readerFg',
+    seg78("边距", '"窄", "宽"', "if (wideMargin) 1 else 0",
+        "wideMargin = it == 1; savePrefs()"))
+swap_row78('Text("段距", color = readerFg',
+    seg78("段距", '"紧凑", "标准", "宽松"', "paraGapIdx64", "paraGapIdx64 = it; savePrefs()"))
+swap_row78('Text("缩进", color = readerFg',
+    seg78("缩进", '"两字", "无"', "if (indent64) 0 else 1",
+        "indent64 = it == 0; savePrefs()"))
+swap_row78('Text("对齐", color = readerFg',
+    seg78("对齐", '"左对齐", "两端"', "if (justify64) 1 else 0",
+        "justify64 = it == 1; savePrefs()"))
+swap_row78('Text("音量键", color = readerFg', sw78("音量键", "volumeKey64"))
+swap_row78('Text("常亮", color = readerFg', sw78("常亮", "keepOn64"))
+swap_row78('Text("自动滚", color = readerFg', sw78("自动滚", "autoScroll64"))
+swap_row78('Text("模式", color = readerFg',
+    seg78("模式", '"滚动", "分页"', "if (novelPaged64) 1 else 0",
+        "setNovelPaged64(it == 1)"), occ=0, expect="分页")
+swap_row78('Text("字体", color = readerFg',
+    seg78("字体", '"系统", "衬线", "无衬线"', "fontIdx64", "fontIdx64 = it; savePrefs()"))
+swap_row78('Text("速度", color = readerFg',
+    seg78("速度", '"1", "2", "3", "4", "5"', "autoSpeed64 - 1",
+        "autoSpeed64 = it + 1; savePrefs()"))
+# 6) 背景圆点x2/翻页分段x2(同形两处,从后往前换保索引;v77滚动隐藏外层if保留)
+for occ78 in (1, 0):
+    swap_row78('Text("背景", color = readerFg',
+        lambda ind: "ReadingBgDots78(bgIdx, readerFg, readerBg, readerLine64) " +
+            "{ bgIdx = it; savePrefs() } // [64v78]", occ=occ78)
+for occ78 in (1, 0):
+    swap_row78('Text("翻页", color = readerFg',
+        seg78("翻页", '"无", "滑动", "覆盖", "仿真"', "turnStyle64",
+            "turnStyle64 = it; savePrefs()"), occ=occ78)
+# 7) 字号:标签+滑杆+数值单行
+start78, _ = row_span78('Text("字号", color = readerFg')
+sl78 = s.find("ReadingSlider64(", start78)
+if sl78 < 0: die78("字号滑杆缺失")
+end78 = scan78(s, s.find("(", sl78), "(", ")")
+ind78 = indent78(start78)
+font78 = ("Row(verticalAlignment = Alignment.CenterVertically, // [64v78] 字号滑杆单行\n" +
+    ind78 + "    modifier = Modifier.fillMaxWidth().height(ReadingTouchMin64),\n" +
+    ind78 + "    horizontalArrangement = Arrangement.spacedBy(ReadingCompactSpacing64)) {\n" +
+    ind78 + '    Text("字号", color = readerFg, maxLines = 1, softWrap = false,\n' +
+    ind78 + "        style = MaterialTheme.typography.labelLarge,\n" +
+    ind78 + "        modifier = Modifier.width(ReadingSetLabel64))\n" +
+    ind78 + '    ReadingSlider64(label58 = "字号", fg58 = readerFg, bg58 = readerBg, line58 = readerLine64, // [64v58][64v78]\n' +
+    ind78 + "        value = fontSp.coerceIn(16f, 24f),\n" +
+    ind78 + "        onValueChange = { fontSp = it.coerceIn(16f, 24f); savePrefs() },\n" +
+    ind78 + "        valueRange = 16f..24f, steps = 7,\n" +
+    ind78 + "        modifier = Modifier.weight(1f).semantics { // [64v57]\n" +
+    ind78 + '            contentDescription = "字号" })\n' +
+    ind78 + "    Text(fontSp.toInt().toString(), color = readerMuted64, maxLines = 1,\n" +
+    ind78 + "        softWrap = false, style = MaterialTheme.typography.labelLarge,\n" +
+    ind78 + "        modifier = Modifier.width(ReadingBaseSpacing64 * 8))\n" +
+    ind78 + "}")
+s = s[:start78] + font78 + s[end78:]
+# 8) 亮度移到卡顶部(预览后/排版前):图标+滑杆+数值,数值点按回跟随系统
+start78, _ = row_span78('Text("亮度", color = readerFg')
+sl78 = s.find("ReadingSlider64(", start78)
+if sl78 < 0: die78("亮度滑杆缺失")
+end78 = scan78(s, s.find("(", sl78), "(", ")")
+ind78 = indent78(start78)
+bright78 = ("Row(verticalAlignment = Alignment.CenterVertically, // [64v78] 顶部亮度图标滑杆数值\n" +
+    ind78 + "    modifier = Modifier.fillMaxWidth().height(ReadingTouchMin64),\n" +
+    ind78 + "    horizontalArrangement = Arrangement.spacedBy(ReadingCompactSpacing64)) {\n" +
+    ind78 + "    ReadingSun78(readerFg)\n" +
+    ind78 + '    ReadingSlider64(label58 = "亮度", fg58 = readerFg, bg58 = readerBg, line58 = readerLine64, // [64v58][64v78]\n' +
+    ind78 + "        value = if (brightness64 < 0f) systemBright64\n" +
+    ind78 + "            else brightness64.coerceIn(0.05f, 1f),\n" +
+    ind78 + "        onValueChange = { brightness64 = it.coerceIn(0.05f, 1f) },\n" +
+    ind78 + "        onValueChangeFinished = { savePrefs() },\n" +
+    ind78 + "        valueRange = 0.05f..1f, modifier = Modifier.weight(1f))\n" +
+    ind78 + '    Text(if (brightness64 < 0f) "跟随" else (brightness64 * 100).toInt().toString() + "%",\n' +
+    ind78 + "        color = readerMuted64, maxLines = 1, softWrap = false,\n" +
+    ind78 + "        style = MaterialTheme.typography.labelLarge,\n" +
+    ind78 + "        modifier = Modifier.width(ReadingTouchMin64)\n" +
+    ind78 + "            .clickable { brightness64 = -1f; savePrefs() }\n" +
+    ind78 + '            .semantics { contentDescription = "亮度跟随系统" })\n' +
+    ind78 + "}")
+s = s[:start78] + s[end78:]
+anchor78 = 'Text("排版", color = readerMuted64,'
+ai78 = s.find(anchor78)
+if ai78 < 0 or s.count(anchor78) != 1: die78("排版分组锚点不符")
+ls78 = s.rfind("\n", 0, ai78) + 1
+s = s[:ls78] + ind78 + bright78 + "\n" + s[ls78:]
+# 9) 分组标题统一小字(漫画阅读/排版/显示/阅读)
+for title78 in ("漫画阅读", "排版", "显示", "阅读"):
+    a78 = 'Text("' + title78 + '", color = readerMuted64,'
+    if s.count(a78) != 1: die78("分组标题计数不符 " + title78)
+    st78 = s.find(a78)
+    en78 = scan78(s, s.find("(", st78), "(", ")")
+    s = s[:st78] + 'ReadingGroup78("' + title78 + '", readerMuted64) // [64v78]' + s[en78:]
+# 10) 断言:组件调用数/旧胶囊行清零/v77隐藏保留
+for need78, cnt78 in (("ReadingSeg78(", 13), ("ReadingSwitch78(", 5),
+        ("ReadingBgDots78(", 3), ("ReadingGroup78(", 5), ("ReadingSun78(", 2),
+        ("if (comicMode64 != 0) { // [64v77]", 1),
+        ("if (novelPaged64) { // [64v77]", 1),
+        ("padding(ReadingSetPad78)", 2)):
+    if s.count(need78) != cnt78:
+        die78("断言不符 " + need78 + " 实际" + str(s.count(need78)))
+for gone78 in ('Text("音量键", color = readerFg', 'Text("背景", color = readerFg',
+        'Text("翻页", color = readerFg', 'Text("模式", color = readerFg'):
+    if gone78 in s: die78("旧胶囊行残留 " + gone78)
+rep78("· v77", "· v78")
+rep78("[64v76][64v77]\n", "[64v76][64v77][64v78]\n")
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v78] OK")
+PY64V78
