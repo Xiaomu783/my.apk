@@ -17256,3 +17256,108 @@ rep78("[64v76][64v77]\n", "[64v76][64v77][64v78]\n")
 act.write_text(s, encoding="utf-8", newline="\n")
 print("[64v78] OK")
 PY64V78
+
+# === 64 v79 修分页丢段落:测量渲染同一样式字距归零+段按渲染实测验算退行 [64v79] ===
+python3 << 'PY64V79'
+import pathlib, sys
+def die79(m): print("[64v79] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die79("缺失ReadingHomeActivity")
+s=act.read_text(encoding="utf-8")
+if "[64v79]" in s:
+    print("[64v79] 已应用，跳过"); sys.exit(0)
+if "[64v78]" not in s: die79("前置64v78未应用")
+def rep79(old,new,cnt=1):
+    global s
+    if s.count(old)!=cnt: die79("锚点计数不符 "+old[:70]+" 实际"+str(s.count(old)))
+    s=s.replace(old,new,cnt)
+# 1) 真因:分页测量TextStyle字距未设=0,渲染Text单参数走主题LocalTextStyle带字距,
+#    实际每行更宽折行更多,页底段落被Column裁掉看不到,翻页又跳过=丢段。
+#    修:测量与三处页渲染(下层/主层/覆盖层)统一显式TextStyle且letterSpacing=0。
+rep79("""        val style = TextStyle(fontSize = (if (isTitle) fontSp + 4f else fontSp).sp,
+            lineHeight = ((if (isTitle) fontSp + 4f else fontSp) * lineHeightMult).sp,
+            fontWeight = if (isTitle) FontWeight.Bold else FontWeight.Normal,
+            fontFamily = fontFamily,""",
+"""        val style = TextStyle(fontSize = (if (isTitle) fontSp + 4f else fontSp).sp, // [64v79] 测量渲染同一样式
+            lineHeight = ((if (isTitle) fontSp + 4f else fontSp) * lineHeightMult).sp,
+            fontWeight = if (isTitle) FontWeight.Bold else FontWeight.Normal,
+            fontFamily = fontFamily, letterSpacing = 0.sp,""")
+rep79("""                                Text(if (seg64.title) safeLatest64(seg64.text)
+                                        else seg64.text,
+                                    color = readerFg,
+                                    fontFamily = novelFontFamily64,
+                                    fontWeight = if (seg64.title) FontWeight.Bold
+                                        else FontWeight.Normal,
+                                    fontSize = (if (seg64.title) fontSp + 4f
+                                        else fontSp).sp,
+                                    lineHeight = ((if (seg64.title) fontSp + 4f
+                                        else fontSp) * novelLineMult64).sp,
+                                    textAlign = if (justify64 && !seg64.title)
+                                        TextAlign.Justify else TextAlign.Start,""",
+"""                                Text(if (seg64.title) safeLatest64(seg64.text)
+                                        else seg64.text,
+                                    color = readerFg,
+                                    style = TextStyle( // [64v79] 与分页测量同一样式,主题字距不漏入
+                                        fontFamily = novelFontFamily64,
+                                        fontWeight = if (seg64.title) FontWeight.Bold
+                                            else FontWeight.Normal,
+                                        fontSize = (if (seg64.title) fontSp + 4f
+                                            else fontSp).sp,
+                                        lineHeight = ((if (seg64.title) fontSp + 4f
+                                            else fontSp) * novelLineMult64).sp,
+                                        letterSpacing = 0.sp,
+                                        textAlign = if (justify64 && !seg64.title)
+                                            TextAlign.Justify else TextAlign.Start),""", cnt=3)
+# 2) 首面章标题:测量与三处渲染同样式字距归零,标题高不低估
+rep79("""            TextStyle(fontSize = (fontSp + 4f).sp,
+                lineHeight = ((fontSp + 4f) * novelLineMult64).sp,
+                fontWeight = FontWeight.Bold, fontFamily = novelFontFamily64),""",
+"""            TextStyle(fontSize = (fontSp + 4f).sp, // [64v79] 标题测量渲染同一样式
+                lineHeight = ((fontSp + 4f) * novelLineMult64).sp,
+                fontWeight = FontWeight.Bold, fontFamily = novelFontFamily64,
+                letterSpacing = 0.sp),""")
+rep79("""Text(safeLatest64(chapterTitle),
+                                color = readerFg, fontWeight = FontWeight.Bold,
+                                fontFamily = novelFontFamily64,
+                                fontSize = (fontSp + 4f).sp,""",
+"""Text(safeLatest64(chapterTitle),
+                                color = readerFg,
+                                style = TextStyle(fontWeight = FontWeight.Bold, // [64v79]
+                                    fontFamily = novelFontFamily64,
+                                    fontSize = (fontSp + 4f).sp,
+                                    lineHeight = ((fontSp + 4f) * novelLineMult64).sp,
+                                    letterSpacing = 0.sp),""", cnt=3)
+# 3) 每段按单独渲染实测高度验算:段单独成Text的字体padding/重折行与整段布局有差,
+#    超出本页剩余高度就退一行到下一页,保证页内每段完整可见不被裁;长段照常跨页拆分
+rep79("""            if (line == startLine) line += 1
+            val segText = text.substring(layout.getLineStart(startLine),
+                layout.getLineEnd(line - 1)).trimEnd()
+            if (segText.isNotBlank()) page.add(NovelPageSeg64(idx, segText, isTitle))
+            used += segH + paraGapPx // [64v54] 每段底padding都占高""",
+"""            if (line == startLine) line += 1
+            var segText79 = text.substring(layout.getLineStart(startLine),
+                layout.getLineEnd(line - 1)).trimEnd()
+            fun renderH79(): Int = if (segText79.isBlank()) 0 else // [64v79] 段单独渲染实测高
+                measurer.measure(segText79, style,
+                    constraints = Constraints(maxWidth = widthPx)).size.height
+            var segRenderH79 = renderH79()
+            while (line - startLine > 1 && // [64v79] 超页退行续下一页,不裁段
+                used + segRenderH79 + paraGapPx > pageHeight54()) {
+                line -= 1
+                segText79 = text.substring(layout.getLineStart(startLine),
+                    layout.getLineEnd(line - 1)).trimEnd()
+                segRenderH79 = renderH79()
+            }
+            if (segText79.isNotBlank()) page.add(NovelPageSeg64(idx, segText79, isTitle))
+            used += segRenderH79 + paraGapPx // [64v54][64v79] 按渲染实测占高""")
+# 4) 断言:字距归零测量2+渲染6处,验算退行在位,旧单参数渲染清零
+for need79, cnt79 in (("letterSpacing = 0.sp", 8),
+        ("segRenderH79", 4), ("renderH79()", 3),
+        ("与分页测量同一样式", 3)):
+    if s.count(need79) != cnt79:
+        die79("断言不符 "+need79+" 实际"+str(s.count(need79)))
+rep79("· v78", "· v79")
+rep79("[64v77][64v78]\n", "[64v77][64v78][64v79]\n")
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v79] OK")
+PY64V79
