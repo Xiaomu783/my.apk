@@ -13853,3 +13853,71 @@ s = s2
 act.write_text(s, encoding="utf-8", newline="\n")
 print("[64v59] OK")
 PY64V59
+
+# ---- 64v60 阅读单击弹收修复+上下遮挡:撤淡出层全屏消费/Initial观察/分页高扣状态行 ----
+python3 << 'PY64V60'
+import pathlib, sys
+def die60(m): print("[64v60] FAIL: "+m, file=sys.stderr); sys.exit(1)
+p60=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p60.exists(): die60("缺失ReadingHomeActivity")
+s=p60.read_text(encoding="utf-8")
+if "[64v60]" in s:
+    print("[64v60] 已应用，跳过"); sys.exit(0)
+def rep60(old,new,cnt=1):
+    global s
+    if s.count(old)!=cnt: die60("锚点计数"+str(s.count(old))+"!="+str(cnt)+": "+old[:70])
+    s=s.replace(old,new)
+# 1 真因:淡出层AnimatedVisibility modifier全屏pointerInput在barsOn=false时消费全部事件,正文永远收不到单击
+rep60("modifier = Modifier.fillMaxSize().pointerInput(barsOn) { if (!barsOn) awaitPointerEventScope { while (true) { awaitPointerEvent().changes.forEach { it.consume() } } } })",
+      "modifier = Modifier.fillMaxSize()) // [64v60] 撤淡出层全屏消费,单击直达正文")
+# 2 observeTap改Initial观察不查消费:按钮区不在正文命中路径,滑动靠位移取消,选字靠时长取消
+rep60("val downEv64 = awaitPointerEvent(PointerEventPass.Final)",
+      "val downEv64 = awaitPointerEvent(PointerEventPass.Initial) // [64v60] Initial先于子组件消费")
+rep60("var ok64 = downEv64.changes.size == 1 && !down64.isConsumed",
+      "var ok64 = downEv64.changes.size == 1 // [64v60] 不查消费防误杀正文单击")
+rep60("val ev64 = awaitPointerEvent(PointerEventPass.Final)",
+      "val ev64 = awaitPointerEvent(PointerEventPass.Initial) // [64v60]")
+rep60("                if (ch64 != null && ch64.pressed && ch64.isConsumed) ok64 = false // 按下中被滚动/选字消费不算点按,up消费不查防误杀正文单击\n",
+      "")
+# 3 小说分页单击改observeTap:段落双击探测器不再抢单击
+rep60("""                        .pointerInput(novelPages64.size) {
+                            detectTapGestures(onTap = {
+                                if (tocOn || setOn || bookmarkOn64 || novelSearchOn64 || highlightOn64)
+                                    return@detectTapGestures
+                                val now56 = System.currentTimeMillis() // [64v56]
+                                if (now56 - lastBarToggleAt64 > 400L) barsOn = !barsOn
+                                lastBarToggleAt64 = now56 // [64v56] 双击第二击不闪栏
+                            })
+                        }""",
+"""                        .pointerInput(novelPages64.size) { // [64v60] 分页单击观察不消费,双击划线保留
+                            observeTap64 {
+                                if (!tocOn && !setOn && !bookmarkOn64 &&
+                                    !novelSearchOn64 && !highlightOn64) barsOn = !barsOn
+                            }
+                        }""")
+# 4 分页高:上下padding加大(顶64底80含状态行),计算同步扣+多扣一行防末行裁切
+rep60("""                            .padding(top = ReadingTouchMin64 + ReadingCompactSpacing64,
+                                bottom = ReadingTouchMin64 + ReadingCompactSpacing64,""",
+"""                            .padding(top = ReadingTouchMin64 + ReadingPageSpacing64,
+                                bottom = ReadingTouchMin64 + ReadingPageSpacing64 * 2, // [64v60] 底留状态行位末行不切""")
+rep60("""                ((ReadingTouchMin64 + ReadingCompactSpacing64) * 2).roundToPx() } -
+                with(novelDensity64) {
+                    (fontSp * novelLineMult64).sp.roundToPx() }).coerceAtLeast(1)""",
+"""                ((ReadingTouchMin64 + ReadingPageSpacing64) +
+                    (ReadingTouchMin64 + ReadingPageSpacing64 * 2)).roundToPx() } -
+                with(novelDensity64) { // [64v60] 多扣一行防字体padding溢出裁末行
+                    (fontSp * novelLineMult64 * 2).sp.roundToPx() }).coerceAtLeast(1)""")
+# 5 滚动模式上下padding同口径(小说+漫画两处)
+rep60("top = ReadingTouchMin64 + ReadingCompactSpacing64,",
+      "top = ReadingTouchMin64 + ReadingPageSpacing64, // [64v60] 顶安全边距", cnt=2)
+# 页眉+包行双标记
+import re
+s2=re.sub(r"· v59", "· v60", s, count=1)
+if s2==s: die60("页眉锚点未命中")
+s=s2
+s2=re.sub(r"(\[64v59\])(?!\s*\[64v)", r"\1[64v60]", s, count=1)
+if s2==s: die60("包行标记锚点未命中")
+s=s2
+p60.write_text(s,encoding="utf-8",newline="\n")
+print("[64v60] OK")
+PY64V60
