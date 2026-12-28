@@ -11642,3 +11642,2075 @@ rep("[64v51][64v52]\n", "[64v51][64v52][64v53]\n")
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v53] OK")
 PY64V53
+
+# ---- 64v54 批1真伤人修复:预载身份/流式上限/裁剪分隔/分页实测/漫画窗口单图重试/点按消费/成人残留/搜索清旧 ----
+python3 << 'PY64V54'
+import pathlib, sys
+def die(m): print("[64v54] FAIL:", m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v54]" in s:
+    print("[64v54] 已应用，跳过"); sys.exit(0)
+def rep(old, new, cnt=1):
+    global s
+    if s.count(old) != cnt: die("锚点计数 %d != %d: %s" % (s.count(old), cnt, old[:70]))
+    s = s.replace(old, new, cnt)
+
+# 0) import key:单图重试局部重建
+rep("import androidx.compose.runtime.getValue",
+    "import androidx.compose.runtime.getValue\nimport androidx.compose.runtime.key // [64v54] 单图重试局部重建")
+
+# 6) observeTap64查消费:Final pass看子组件消费,slop用系统touchSlop不写死24dp
+rep("""private suspend fun PointerInputScope.observeTap64(onTap: () -> Unit) {
+    val slopPx64 = ReadingGestureSlop64.toPx()
+    awaitPointerEventScope {
+        while (true) {
+            val downEv64 = awaitPointerEvent(PointerEventPass.Initial)
+            val down64 = downEv64.changes.firstOrNull { it.pressed && !it.previousPressed }
+                ?: continue
+            var ok64 = downEv64.changes.size == 1
+            var done64 = false
+            while (!done64) {
+                val ev64 = awaitPointerEvent(PointerEventPass.Initial)
+                val ch64 = ev64.changes.firstOrNull { it.id == down64.id }
+                if (ev64.changes.size > 1) ok64 = false
+                if (ch64 == null || !ch64.pressed) {
+                    if (ok64 && ch64 != null &&
+                        ch64.uptimeMillis - down64.uptimeMillis <= 400L) onTap()
+                    done64 = true
+                } else if ((ch64.position - down64.position).getDistance() > slopPx64) {
+                    ok64 = false
+                }
+            }
+        }
+    }
+}""",
+"""private suspend fun PointerInputScope.observeTap64(onTap: () -> Unit) { // [64v54] 查消费防点按钮误弹栏
+    val slopPx64 = viewConfiguration.touchSlop
+    awaitPointerEventScope {
+        while (true) {
+            val downEv64 = awaitPointerEvent(PointerEventPass.Final)
+            val down64 = downEv64.changes.firstOrNull { it.pressed && !it.previousPressed }
+                ?: continue
+            var ok64 = downEv64.changes.size == 1 && !down64.isConsumed
+            var done64 = false
+            while (!done64) {
+                val ev64 = awaitPointerEvent(PointerEventPass.Final)
+                val ch64 = ev64.changes.firstOrNull { it.id == down64.id }
+                if (ev64.changes.size > 1) ok64 = false
+                if (ch64 != null && ch64.pressed && ch64.isConsumed) ok64 = false // 按下中被滚动/选字消费不算点按,up消费不查防误杀正文单击
+                if (ch64 == null || !ch64.pressed) {
+                    if (ok64 && ch64 != null &&
+                        ch64.uptimeMillis - down64.uptimeMillis <= 400L) onTap()
+                    done64 = true
+                } else if ((ch64.position - down64.position).getDistance() > slopPx64) {
+                    ok64 = false
+                }
+            }
+        }
+    }
+}""")
+
+# 7) 成人残留助手:被拦书封面不显,摘录命中强词/正文判定不显原文(只收紧)
+rep("""        AdultStrongNorm64.count { n.contains(it) } >= 3 // [64v42] 成人线:正文阈值收紧
+}""",
+"""        AdultStrongNorm64.count { n.contains(it) } >= 3 // [64v42] 成人线:正文阈值收紧
+}
+// [64v54] 成人残留收紧:被拦书不显封面,书签/划线/搜索摘录不显原文
+private fun safeCover64(title: String, author: String, category: String, cover: String): String =
+    if (adultBook64(title, author, category)) "" else cover
+private fun safeSnippet64(title: String, snippet: String): String =
+    if (adultChapter64(title) || adultStrongHit64(snippet) ||
+        adultContent64(snippet)) "该章已被拦截" else snippet""")
+
+# 2) 响应体流式上限:边读边计数超8MB abort,不全量读入后查;GBK嗅探口径不变
+rep("""private fun decodeBody43(resp: okhttp3.Response): String {
+    val b = resp.body ?: error("空响应")
+    if (b.contentLength() > 8_000_000L) error("源站页面过大，已拦截")
+    val bytes = b.bytes()
+    if (bytes.size > 8_000_000) error("源站页面过大，已拦截")""",
+"""private fun decodeBody43(resp: okhttp3.Response): String { // [64v54] 流式上限防OOM
+    val b = resp.body ?: error("空响应")
+    if (b.contentLength() > 8_000_000L) error("源站页面过大，已拦截")
+    val out54 = java.io.ByteArrayOutputStream()
+    b.byteStream().use { input54 ->
+        val buf54 = ByteArray(8192)
+        var total54 = 0
+        while (true) {
+            val n54 = input54.read(buf54)
+            if (n54 < 0) break
+            total54 += n54
+            if (total54 > 8_000_000) error("源站页面过大，已拦截")
+            out54.write(buf54, 0, n54)
+        }
+    }
+    val bytes = out54.toByteArray()""")
+
+# 4a) 分页:首页面高单独传(扣标题),每段gap都计数(UI每段都有padding底)
+rep("""    paraGapPx: Int, indent: Boolean, justify: Boolean,
+    fontFamily: FontFamily): List<List<NovelPageSeg64>> {""",
+"""    paraGapPx: Int, indent: Boolean, justify: Boolean,
+    fontFamily: FontFamily, firstHeightPx: Int = heightPx): List<List<NovelPageSeg64>> { // [64v54]""")
+rep("""    fun flush() { if (page.isNotEmpty()) { pages.add(page); page = ArrayList() }; used = 0 }""",
+"""    fun flush() { if (page.isNotEmpty()) { pages.add(page); page = ArrayList() }; used = 0 }
+    fun pageHeight54(): Int = if (pages.isEmpty()) firstHeightPx else heightPx // [64v54] 首面扣标题""")
+rep("""            val lineH: Int = ceil(layout.getLineBottom(line) - layout.getLineTop(line)).toInt()
+            val gap = if (line == layout.lineCount - 1) paraGapPx else 0
+            if (used > 0 && used + lineH + gap > heightPx) flush()""",
+"""            val lineH: Int = ceil(layout.getLineBottom(line) - layout.getLineTop(line)).toInt()
+            if (used > 0 && used + lineH + paraGapPx > pageHeight54()) flush() // [64v54]""")
+rep("""                val h: Int = ceil(layout.getLineBottom(line) - layout.getLineTop(line)).toInt()
+                val g = if (line == layout.lineCount - 1) paraGapPx else 0
+                if (used + segH + h + g > heightPx && line > startLine) break
+                segH += h + g; line += 1
+                if (used + segH >= heightPx) break""",
+"""                val h: Int = ceil(layout.getLineBottom(line) - layout.getLineTop(line)).toInt()
+                if (used + segH + h + paraGapPx > pageHeight54() && line > startLine) break
+                segH += h; line += 1
+                if (used + segH + paraGapPx >= pageHeight54()) break""")
+rep("""            if (segText.isNotBlank()) page.add(NovelPageSeg64(idx, segText, isTitle))
+            used += segH
+            if (used >= heightPx) flush()""",
+"""            if (segText.isNotBlank()) page.add(NovelPageSeg64(idx, segText, isTitle))
+            used += segH + paraGapPx // [64v54] 每段底padding都占高
+            if (used >= pageHeight54()) flush()""")
+
+# 1/5/8) 状态:缓存书籍身份/单图重试表/搜索拦截态/分页实测尺寸
+rep("""    var searching by remember { mutableStateOf(false) }""",
+"""    var searching by remember { mutableStateOf(false) }
+    var searchBlocked64 by remember { mutableStateOf(false) } // [64v54] 搜索拦截态,重试不死循环""")
+rep("""    var chapterCache64 by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }""",
+"""    var chapterCache64 by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    var chapterCacheBook64 by remember { mutableStateOf("") } // [64v54] 章节缓存书籍身份""")
+rep("""    var comicCache64 by remember { mutableStateOf<Map<Int, List<String>>>(emptyMap()) }
+    var comicImgRetry64 by remember { mutableStateOf(0) }""",
+"""    var comicCache64 by remember { mutableStateOf<Map<Int, List<String>>>(emptyMap()) }
+    var comicCacheBook64 by remember { mutableStateOf("") } // [64v54] 漫画缓存书籍身份
+    var comicImgRetryMap64 by remember { mutableStateOf<Map<String, Int>>(emptyMap()) } // [64v54] 单图重试""")
+rep("""    var novelDragX64 by remember { mutableStateOf(0f) }""",
+"""    var novelDragX64 by remember { mutableStateOf(0f) }
+    var novelPageBox64 by remember { mutableStateOf(IntSize.Zero) } // [64v54] 分页实测容器尺寸""")
+
+# 8) 切分类清搜索拦截态
+rep("""        loading = true; error = null; searching = false; screen = "home"; comic = false; tab = 1""",
+"""        loading = true; error = null; searching = false; searchBlocked64 = false // [64v54]
+        screen = "home"; comic = false; tab = 1""")
+rep("""        loading = true; error = null; searching = false; screen = "home"; comic = true; tab = 1""",
+"""        loading = true; error = null; searching = false; searchBlocked64 = false // [64v54]
+        screen = "home"; comic = true; tab = 1""")
+
+# 8) 搜索:快照词,拦截/失败清旧结果不冒充
+rep("""    fun search() {
+        if (query.isBlank()) return
+        if (adultQuery64(query.trim())) {
+            job?.cancel(); loadingMore = false
+            pendingChapter64 = -1; pendingUrl64 = ""
+            loading = false; screen = "home"; searching = true // [64v24] 拦截保留旧结果,横幅明说
+            tab = 1; error = "搜索词已被拦截，换个书名试试"
+            return
+        }
+        pendingChapter64 = -1; pendingUrl64 = ""
+        loading = true; error = null; screen = "home"; searching = true; tab = 1
+        job?.cancel(); loadingMore = false
+        val comicSearch64 = comic
+        job = scope.launch {
+            try {
+                val list = if (comicSearch64) parseComicListBg64(fetchComic64(
+                    COMIC_BASE64 + "/search?q=" + URLEncoder.encode(query.trim(), "UTF-8")))
+                else parseListBg64(fetch64(
+                    BASE64 + "/so/" + pathEncode42(query.trim())))
+                ensureActive() // [64v17] 旧搜索晚返回不回写
+                books = list; booksKind64 = if (comicSearch64) "comic" else ""
+                homeLoadedOnce64 = true // [64v24] 搜索成功才整表替换,失败保留旧结果
+                if (list.isEmpty()) error = "没搜到《" + query.trim() + "》，换个书名试试"
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { if (isActive) error = "搜索失败：" + (e.message ?: "网络错误") } // [64v39]
+            if (isActive) loading = false
+        }
+    }""",
+"""    fun search() { // [64v54] 拦截/失败清旧结果,快照搜索词
+        val q54 = query.trim()
+        if (q54.isEmpty()) return
+        if (adultQuery64(q54)) {
+            job?.cancel(); loadingMore = false
+            pendingChapter64 = -1; pendingUrl64 = ""
+            books = emptyList(); booksKind64 = if (comic) "comic" else ""
+            loading = false; screen = "home"; searching = true
+            tab = 1; searchBlocked64 = true
+            error = "搜索词已被拦截，换个书名试试"
+            return
+        }
+        searchBlocked64 = false
+        pendingChapter64 = -1; pendingUrl64 = ""
+        loading = true; error = null; screen = "home"; searching = true; tab = 1
+        job?.cancel(); loadingMore = false
+        val comicSearch64 = comic
+        job = scope.launch {
+            try {
+                val list = if (comicSearch64) parseComicListBg64(fetchComic64(
+                    COMIC_BASE64 + "/search?q=" + URLEncoder.encode(q54, "UTF-8")))
+                else parseListBg64(fetch64(
+                    BASE64 + "/so/" + pathEncode42(q54)))
+                ensureActive() // [64v17] 旧搜索晚返回不回写
+                books = list; booksKind64 = if (comicSearch64) "comic" else ""
+                homeLoadedOnce64 = true
+                if (list.isEmpty()) error = "没搜到《" + q54 + "》，换个书名试试"
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { // [64v54] 失败清旧结果不冒充当前搜索
+                if (isActive) {
+                    books = emptyList()
+                    booksKind64 = if (comicSearch64) "comic" else ""
+                    error = "搜索失败：" + (e.message ?: "网络错误")
+                }
+            }
+            if (isActive) loading = false
+        }
+    }""")
+
+# 1) openBook:被拦也清缓存,正常清缓存并登记身份
+rep("""            detail = null; loading = false; error = null; blocked64 = true
+            screen = "detail"
+            return""",
+"""            detail = null; loading = false; error = null; blocked64 = true
+            chapterCache64 = emptyMap(); comicCache64 = emptyMap() // [64v54]
+            chapterCacheBook64 = ""; comicCacheBook64 = ""
+            screen = "detail"
+            return""")
+rep("""        chapterCache64 = emptyMap(); comicCache64 = emptyMap(); comicImages64 = emptyList()""",
+"""        chapterCache64 = emptyMap(); comicCache64 = emptyMap(); comicImages64 = emptyList()
+        chapterCacheBook64 = book.url; comicCacheBook64 = book.url // [64v54] 缓存身份登记""")
+
+# 1) 预载:捕获书籍身份,切书旧预载不写新书,命中先验身份
+rep("""    suspend fun preloadNext64(fromIdx: Int) {
+        val d = detail ?: return
+        val nIdx = fromIdx + 1
+        val nCh = d.chapters.getOrNull(nIdx) ?: return
+        if (adultChapter64(nCh.first)) return
+        if (chapterCache64[nIdx] != null) return
+        try {
+            var u: String? = nCh.second
+            val seen = HashSet<String>()
+            var pre = ""
+            val deadline39 = System.currentTimeMillis() + 20000L // [64v39] 预载20秒封顶不拖当前章
+            while (u != null && seen.add(u)) {
+                if (System.currentTimeMillis() > deadline39) return
+                val (t, nx) = parseContentBg64(fetch64(u))
+                currentCoroutineContext().ensureActive()
+                if (adultContent64(t)) return
+                if (t.isNotBlank()) pre = if (pre.isEmpty()) t else pre + "\\n\\n" + t
+                u = nx
+                if (seen.size >= 30) break
+            }
+            // 只缓存完整章,分页截断的半章不入缓存冒充整章;预载不挤掉当前章
+            if (u == null && pre.isNotBlank()) {
+                chapterCache64 = cachePut64(chapterCache64, nIdx, pre, fromIdx)
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { }
+    }""",
+"""    suspend fun preloadNext64(fromIdx: Int) { // [64v54] 预载带书籍身份校验
+        val d = detail ?: return
+        val owner54 = currentBookUrl
+        if (owner54.isEmpty() || chapterCacheBook64 != owner54) return
+        val nIdx = fromIdx + 1
+        val nCh = d.chapters.getOrNull(nIdx) ?: return
+        if (adultChapter64(nCh.first)) return
+        if (chapterCache64[nIdx] != null) return
+        try {
+            var u: String? = nCh.second
+            val seen = HashSet<String>()
+            var pre = ""
+            val deadline39 = System.currentTimeMillis() + 20000L // [64v39] 预载20秒封顶不拖当前章
+            while (u != null && seen.add(u)) {
+                if (System.currentTimeMillis() > deadline39) return
+                if (currentBookUrl != owner54 || detail !== d) return
+                val (t, nx) = parseContentBg64(fetch64(u))
+                currentCoroutineContext().ensureActive()
+                if (currentBookUrl != owner54 || detail !== d ||
+                    chapterCacheBook64 != owner54) return
+                if (adultContent64(t)) return
+                if (t.isNotBlank()) pre = if (pre.isEmpty()) t else pre + "\\n\\n" + t
+                u = nx
+                if (seen.size >= 30) break
+            }
+            // 只缓存完整章;切书后旧预载绝不写进新书缓存
+            if (u == null && pre.isNotBlank() && currentBookUrl == owner54 &&
+                detail === d && chapterCacheBook64 == owner54) {
+                chapterCache64 = cachePut64(chapterCache64, nIdx, pre, fromIdx)
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { }
+    }""")
+
+# 5) 漫画append窗口上限240:丢最早章连分隔一起,起始/滚动同步平移
+rep("""        } else {
+            appendBaseParas64 = comicImages64.size
+            chapterIdx = idx; chapterTitle = ch.first
+            chapterStarts64 = chapterStarts64 + (idx to appendBaseParas64)
+        }""",
+"""        } else {
+            // [64v54] 漫画连续窗口上限240项,超限丢最早章防无限膨胀
+            var dropped54 = 0
+            while (comicImages64.size > 240 && chapterStarts64.size > 2) {
+                val drop54 = chapterStarts64[1].second
+                if (drop54 <= 0 || drop54 >= comicImages64.size) break
+                val sep54 = if (comicImages64.getOrNull(drop54)
+                    ?.startsWith("◆ ") == true) 1 else 0
+                val cut54 = drop54 + sep54
+                comicImages64 = comicImages64.drop(cut54)
+                chapterStarts64 = chapterStarts64.drop(1)
+                    .map { it.first to (it.second - cut54).coerceAtLeast(0) }
+                dropped54 += cut54
+            }
+            if (dropped54 > 0) readerState.requestScrollToItem(
+                (readerState.firstVisibleItemIndex - dropped54).coerceAtLeast(0))
+            appendBaseParas64 = comicImages64.size
+            chapterIdx = idx; chapterTitle = ch.first
+            chapterStarts64 = chapterStarts64 + (idx to appendBaseParas64)
+        }""")
+
+# 1) 漫画缓存命中/写入验身份, stale整表清掉不合并
+rep("""                val cached = comicCache64[idx]""",
+"""                val cached = if (comicCacheBook64 == currentBookUrl &&
+                    currentBookUrl.isNotEmpty()) comicCache64[idx] else null // [64v54]""")
+rep("""                    if (cached == null) comicCache64 = comicCache64 + (idx to imgs)""",
+"""                    if (cached == null) { // [64v54] 身份不符先清stale再写
+                        if (comicCacheBook64 != currentBookUrl) {
+                            comicCache64 = emptyMap(); comicCacheBook64 = currentBookUrl
+                        }
+                        comicCache64 = comicCache64 + (idx to imgs)
+                    }""")
+rep("""                // 预载下一章图片地址入缓存,不挤当前章
+                val nCh = d.chapters.getOrNull(idx + 1)
+                if (error == null && nCh != null && !adultChapter64(nCh.first) &&
+                    comicCache64[idx + 1] == null) {
+                    try {
+                        val nImgs = parseComicImagesBg64(fetchComic64(nCh.second))
+                        currentCoroutineContext().ensureActive()
+                        if (nImgs.isNotEmpty()) {""",
+"""                // 预载下一章图片地址入缓存,不挤当前章;切书旧预载不写新书 [64v54]
+                val owner54 = currentBookUrl
+                val nCh = d.chapters.getOrNull(idx + 1)
+                if (error == null && nCh != null && !adultChapter64(nCh.first) &&
+                    owner54.isNotEmpty() && comicCacheBook64 == owner54 &&
+                    comicCache64[idx + 1] == null) {
+                    try {
+                        val nImgs = parseComicImagesBg64(fetchComic64(nCh.second))
+                        currentCoroutineContext().ensureActive()
+                        if (nImgs.isNotEmpty() && currentBookUrl == owner54 &&
+                            detail === d && comicCacheBook64 == owner54) {""")
+
+# 3) 小说裁剪:连分隔段一起丢,首段无分隔与sep口径对齐,滚动平移不强制滚末尾
+rep("""        } else {
+            // [64v40] 累积上限:超12万字丢最早章防无限膨胀,chapterStarts同步平移
+            while (content.length > 120000 && chapterStarts64.size > 2) {
+                val dropParas64 = chapterStarts64[1].second
+                if (dropParas64 <= 0) break
+                val keptParas64 = content.split("\\n\\n").filter { it.isNotBlank() }
+                    .drop(dropParas64)
+                if (keptParas64.isEmpty()) break
+                content = keptParas64.joinToString("\\n\\n")
+                chapterStarts64 = chapterStarts64.drop(1)
+                    .map { it.first to (it.second - dropParas64).coerceAtLeast(0) }
+                readerScrollTarget64 = (keptParas64.size - 1).coerceAtLeast(0)
+            }
+            appendBaseParas64 = content.split("\\n\\n").filter { it.isNotBlank() }.size
+            chapterIdx = idx; chapterTitle = ch.first; chapterText64 = ""
+            chapterStarts64 = chapterStarts64 + (idx to appendBaseParas64)
+        }""",
+"""        } else {
+            // [64v40][64v54] 超12万字丢最早章;分隔段一起丢防首段错位一段
+            var dropped54 = 0
+            while (content.length > 120000 && chapterStarts64.size > 2) {
+                val dropParas64 = chapterStarts64[1].second
+                if (dropParas64 <= 0) break
+                val allParas54 = content.split("\\n\\n").filter { it.isNotBlank() }
+                if (dropParas64 >= allParas54.size) break
+                val sep54 = if (allParas54.getOrNull(dropParas64)
+                    ?.startsWith("◆ ") == true) 1 else 0
+                val cut54 = dropParas64 + sep54
+                val keptParas64 = allParas54.drop(cut54)
+                if (keptParas64.isEmpty()) break
+                content = keptParas64.joinToString("\\n\\n")
+                chapterStarts64 = chapterStarts64.drop(1)
+                    .map { it.first to (it.second - cut54).coerceAtLeast(0) }
+                dropped54 += cut54
+            }
+            if (dropped54 > 0) readerState.requestScrollToItem(
+                (readerState.firstVisibleItemIndex - dropped54).coerceAtLeast(0))
+            appendBaseParas64 = content.split("\\n\\n").filter { it.isNotBlank() }.size
+            chapterIdx = idx; chapterTitle = ch.first; chapterText64 = ""
+            chapterStarts64 = chapterStarts64 + (idx to appendBaseParas64)
+        }""")
+
+# 1) 小说缓存命中/写入验身份
+rep("""        val prevContent64 = content; val prevChapterIdx64 = chapterIdx""",
+"""        val owner54 = currentBookUrl // [64v54] 本章书籍身份
+        val prevContent64 = content; val prevChapterIdx64 = chapterIdx""")
+rep("""                val cached = chapterCache64[idx]""",
+"""                val cached = if (chapterCacheBook64 == owner54 &&
+                    owner54.isNotEmpty()) chapterCache64[idx] else null // [64v54]""")
+rep("""                    else if (url == null) chapterCache64 = cachePut64(chapterCache64, idx, full, idx)""",
+"""                    else if (url == null && currentBookUrl == owner54 &&
+                        owner54.isNotEmpty()) { // [64v54] 切书不写错书缓存
+                        if (chapterCacheBook64 != owner54) {
+                            chapterCache64 = emptyMap(); chapterCacheBook64 = owner54
+                        }
+                        chapterCache64 = cachePut64(chapterCache64, idx, full, idx)
+                    }""")
+rep("""    fun retryReaderTail64() {
+        val start = nextPage""",
+"""    fun retryReaderTail64() {
+        val owner54 = currentBookUrl // [64v54]
+        val start = nextPage""")
+rep("""                    chapterText64.isNotBlank() && chapterIdx >= 0 -> {
+                        chapterCache64 = cachePut64(chapterCache64, chapterIdx,
+                            chapterText64, chapterIdx)
+                        preloadNext64(chapterIdx)
+                    }""",
+"""                    chapterText64.isNotBlank() && chapterIdx >= 0 &&
+                        currentBookUrl == owner54 && owner54.isNotEmpty() -> {
+                        if (chapterCacheBook64 != owner54) {
+                            chapterCache64 = emptyMap(); chapterCacheBook64 = owner54
+                        }
+                        chapterCache64 = cachePut64(chapterCache64, chapterIdx,
+                            chapterText64, chapterIdx)
+                        preloadNext64(chapterIdx)
+                    }""")
+rep("""        chapterCache64.entries.sortedBy { it.key }.forEach { (idx64, text64) ->""",
+"""        (if (chapterCacheBook64 == currentBookUrl) chapterCache64
+            else emptyMap()).entries.sortedBy { it.key }
+            .forEach { (idx64, text64) -> // [64v54] 书内搜索不扫别书缓存""")
+
+# 4b) 分页实测容器高宽+fontScale+标题实测,不再写死184
+rep("""    val novelPages64 by produceState<List<List<NovelPageSeg64>>>(
+        emptyList(), paras, fontSp, lineIdx, paraGapIdx64, indent64,
+        justify64, fontIdx64, wideMargin, novelConfig64.screenWidthDp,
+        novelConfig64.screenHeightDp, novelPaged64) {
+        if (!novelPaged64) { value = emptyList(); return@produceState }
+        val marginDp64 = if (wideMargin) 20 else 16
+        val widthPx64 = ((novelConfig64.screenWidthDp - marginDp64 * 2) *
+            novelDensity64.density).toInt().coerceAtLeast(1)
+        val heightPx64 = ((novelConfig64.screenHeightDp - 184) *
+            novelDensity64.density).toInt().coerceAtLeast(1)
+        val gapPx64 = (when (paraGapIdx64) { 0 -> 8; 2 -> 24; else -> 12 } *
+            novelDensity64.density).toInt()
+        value = withContext(Dispatchers.Default) {
+            paginateNovel64(paras, novelMeasurer64, widthPx64, heightPx64, fontSp,
+                novelLineMult64, gapPx64, indent64, justify64, novelFontFamily64)
+        }
+    }""",
+"""    val novelPages64 by produceState<List<List<NovelPageSeg64>>>(
+        emptyList(), paras, fontSp, lineIdx, paraGapIdx64, indent64,
+        justify64, fontIdx64, wideMargin, novelConfig64.screenWidthDp,
+        novelConfig64.screenHeightDp, novelPaged64, novelPageBox64,
+        novelDensity64.fontScale, chapterTitle) { // [64v54] 实测尺寸重排
+        if (!novelPaged64) { value = emptyList(); return@produceState }
+        val marginDp64 = if (wideMargin) 20 else 16
+        val widthPx64 = if (novelPageBox64.width > 0)
+            (novelPageBox64.width -
+                (marginDp64 * 2 * novelDensity64.density).toInt()).coerceAtLeast(1)
+            else ((novelConfig64.screenWidthDp - marginDp64 * 2) *
+                novelDensity64.density).toInt().coerceAtLeast(1)
+        val heightPx64 = if (novelPageBox64.height > 0)
+            (novelPageBox64.height - with(novelDensity64) {
+                ((ReadingTouchMin64 + ReadingCompactSpacing64) * 2).roundToPx() } -
+                with(novelDensity64) {
+                    (fontSp * novelLineMult64).sp.roundToPx() }).coerceAtLeast(1)
+            else ((novelConfig64.screenHeightDp - 184) *
+                novelDensity64.density).toInt().coerceAtLeast(1)
+        val gapPx64 = (when (paraGapIdx64) { 0 -> 8; 2 -> 24; else -> 12 } *
+            novelDensity64.density).toInt()
+        val titleH54 = novelMeasurer64.measure(
+            safeLatest64(chapterTitle).ifBlank { " " },
+            TextStyle(fontSize = (fontSp + 4f).sp,
+                lineHeight = ((fontSp + 4f) * novelLineMult64).sp,
+                fontWeight = FontWeight.Bold, fontFamily = novelFontFamily64),
+            constraints = Constraints(maxWidth = widthPx64)).size.height +
+            with(novelDensity64) { (ReadingErrorSpacing64 * 2).roundToPx() }
+        val firstHeight54 = (heightPx64 - titleH54).coerceAtLeast(
+            with(novelDensity64) {
+                (fontSp * novelLineMult64 * 2).sp.roundToPx() })
+        value = withContext(Dispatchers.Default) {
+            paginateNovel64(paras, novelMeasurer64, widthPx64, heightPx64, fontSp,
+                novelLineMult64, gapPx64, indent64, justify64, novelFontFamily64,
+                firstHeight54)
+        }
+    }""")
+rep("""                    } else if (novelPaged64) Box(modifier = Modifier.fillMaxSize()
+                        // [64v33][64v50] 单击只弹收工具栏不翻页;左右滑切页""",
+"""                    } else if (novelPaged64) Box(modifier = Modifier.fillMaxSize()
+                        .onSizeChanged { novelPageBox64 = it } // [64v54] 分页实测容器
+                        // [64v33][64v50] 单击只弹收工具栏不翻页;左右滑切页""")
+
+# 7) 发现/书架/历史/继续阅读成人过滤+封面守卫
+rep("""    val shownBooks64 = if ((booksKind64 == "comic") == comic)
+        books.distinctBy { it.url } else emptyList() // [64v42] key防崩:同URL去重""",
+"""    val shownBooks64 = if ((booksKind64 == "comic") == comic)
+        books.distinctBy { it.url }
+            .filterNot { adultBook64(it.title, it.author, it.category) }
+        else emptyList() // [64v42][64v54] 去重+被拦书不显封面""")
+rep("""                    val shelfShown51 = shelf64.filter { (it.kind == "comic") == shelfComic64 }""",
+"""                    val shelfShown51 = shelf64.filter { (it.kind == "comic") == shelfComic64 }
+                        .filterNot { adultBook64(it.title, it.author, it.category) } // [64v54]""")
+rep("""                    val historyShown51 = history64.filter {
+                        (it.kind == "comic") == historyComic64 }""",
+"""                    val historyShown51 = history64.filter {
+                        (it.kind == "comic") == historyComic64 }
+                        .filterNot { adultBook64(it.title, it.author) } // [64v54]""")
+rep("""                                            AsyncImage(model = entry.cover,""",
+"""                                            AsyncImage(model = safeCover64(entry.title,
+                                                entry.author, entry.category, entry.cover), // [64v54]""")
+rep("""                                        AsyncImage(model = entry.cover,""",
+"""                                        AsyncImage(model = safeCover64(entry.title,
+                                            entry.author, "", entry.cover), // [64v54]""")
+rep("""                            if (history64.isNotEmpty()) item(key = "continue45") {
+                                val last45 = history64.first()""",
+"""                            if (history64.any { !adultBook64(it.title, it.author) })
+                                item(key = "continue45") { // [64v54] 继续阅读跳过被拦书
+                                val last45 = history64.first {
+                                    !adultBook64(it.title, it.author) }""")
+rep("""                                        AsyncImage(model = last45.cover,""",
+"""                                        AsyncImage(model = safeCover64(last45.title,
+                                            last45.author, "", last45.cover), // [64v54]""")
+rep("""                            Row(modifier = Modifier.fillMaxWidth().clickable { openBook(book) }
+                                .padding(vertical = ReadingContentSpacing64)) {
+                                AsyncImage(model = book.cover, contentDescription = book.title,""",
+"""                            Row(modifier = Modifier.fillMaxWidth().clickable { openBook(book) }
+                                .padding(vertical = ReadingContentSpacing64)) {
+                                AsyncImage(model = safeCover64(book.title, book.author,
+                                    book.category, book.cover),
+                                    contentDescription = book.title, // [64v54]""")
+rep("""                                    modifier = Modifier.width(ReadingErrorSpacing64))
+                                    AsyncImage(model = book.cover, contentDescription = book.title,""",
+"""                                    modifier = Modifier.width(ReadingErrorSpacing64))
+                                    AsyncImage(model = safeCover64(book.title, book.author,
+                                        book.category, book.cover),
+                                        contentDescription = book.title, // [64v54]""")
+
+# 7) 书签/划线/搜索摘录不显原文
+rep("""                                                Text(b.snippet, maxLines = 2,""",
+"""                                                Text(safeSnippet64(b.title, b.snippet),
+                                                    maxLines = 2, // [64v54]""")
+rep("""                                                Text(if (adultChapter64(h.title))
+                                                        "该章已被拦截" else h.snippet,""",
+"""                                                Text(safeSnippet64(h.title, h.snippet), // [64v54]""")
+rep("""                                            Text(h.snippet, maxLines = 2,""",
+"""                                            Text(safeSnippet64(h.title, h.snippet),
+                                                maxLines = 2, // [64v54]""")
+
+# 5) 漫画单图重试:key稳定,重试只刷该图(滚动+翻页)
+rep("""                        itemsIndexed(comicImages64,
+                            key = { index, _ -> "img" + index + ":" + comicImgRetry64 }) { _, img ->""",
+"""                        itemsIndexed(comicImages64,
+                            key = { index, img -> "img" + index + ":" + img }) { _, img -> // [64v54]""")
+rep("""                                var imgState64 by remember(img, comicImgRetry64) {
+                                    mutableStateOf(0) }""",
+"""                                val retry54 = comicImgRetryMap64[img] ?: 0
+                                var imgState64 by remember(img, retry54) {
+                                    mutableStateOf(0) }""")
+rep("""                                    AsyncImage(model = comicImageModel64(context, img, comicCrop64),
+                                        contentDescription = safeLatest64(chapterTitle),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentScale = ContentScale.FillWidth,
+                                        onSuccess = { imgState64 = 1 },
+                                        onError = { imgState64 = 2 })""",
+"""                                    key(retry54) { // [64v54] 只重建该图
+                                        AsyncImage(model = comicImageModel64(context, img, comicCrop64),
+                                            contentDescription = safeLatest64(chapterTitle),
+                                            modifier = Modifier.fillMaxWidth(),
+                                            contentScale = ContentScale.FillWidth,
+                                            onSuccess = { imgState64 = 1 },
+                                            onError = { imgState64 = 2 })
+                                    }""")
+rep("""                                    if (imgState64 == 2) TextButton(
+                                        onClick = { comicImgRetry64 += 1 },""",
+"""                                    if (imgState64 == 2) TextButton(
+                                        onClick = { comicImgRetryMap64 =
+                                            comicImgRetryMap64 + (img to retry54 + 1) },""")
+rep("""                            var imgState64 by remember(pageImg64, comicImgRetry64) {
+                                mutableStateOf(0) }
+                            AsyncImage(model = comicImageModel64(context, pageImg64, comicCrop64),
+                                contentDescription = safeLatest64(chapterTitle),
+                                modifier = Modifier.fillMaxSize()
+                                    .graphicsLayer(scaleX = comicScale64,
+                                        scaleY = comicScale64,
+                                        translationX = comicPanX64 + comicDragX64,
+                                        translationY = comicPanY64),
+                                contentScale = ContentScale.Fit,
+                                onSuccess = { imgState64 = 1 },
+                                onError = { imgState64 = 2 })
+                            if (imgState64 == 2) TextButton(
+                                onClick = { comicImgRetry64 += 1 },""",
+"""                            val retry54 = comicImgRetryMap64[pageImg64] ?: 0
+                            var imgState64 by remember(pageImg64, retry54) {
+                                mutableStateOf(0) }
+                            key(retry54) { // [64v54] 只重建该图
+                                AsyncImage(model = comicImageModel64(context, pageImg64, comicCrop64),
+                                    contentDescription = safeLatest64(chapterTitle),
+                                    modifier = Modifier.fillMaxSize()
+                                        .graphicsLayer(scaleX = comicScale64,
+                                            scaleY = comicScale64,
+                                            translationX = comicPanX64 + comicDragX64,
+                                            translationY = comicPanY64),
+                                    contentScale = ContentScale.Fit,
+                                    onSuccess = { imgState64 = 1 },
+                                    onError = { imgState64 = 2 })
+                            }
+                            if (imgState64 == 2) TextButton(
+                                onClick = { comicImgRetryMap64 =
+                                    comicImgRetryMap64 + (pageImg64 to retry54 + 1) },""")
+
+# 8) 搜索拦截重试改清除返回,空结果明示状态
+rep("""                        TextButton(onClick = { if (searching) search() else loadHome() },
+                            modifier = Modifier.height(ReadingTouchMin64)) { Text("重试") }""",
+"""                        TextButton(onClick = { // [64v54] 拦截词不重试死循环
+                            if (searchBlocked64) {
+                                query = ""; searchBlocked64 = false; loadHome()
+                            } else if (searching) search() else loadHome()
+                        }, modifier = Modifier.height(ReadingTouchMin64)) {
+                            Text(if (searchBlocked64) "清除并返回" else "重试") }""")
+rep("""                    if (searching && !audioOn64) LazyColumn(modifier = Modifier.fillMaxSize()
+                        .padding(horizontal = ReadingPageSpacing64)) {
+                        items(shownBooks64, key = { it.url }) { book ->""",
+"""                    if (searching && !audioOn64) LazyColumn(modifier = Modifier.fillMaxSize()
+                        .padding(horizontal = ReadingPageSpacing64)) {
+                        if (shownBooks64.isEmpty() && !loading)
+                            item(key = "search-empty54") { // [64v54] 空态明示不冒充旧结果
+                                Text(error ?: "暂无搜索结果，换个书名试试",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(ReadingPageSpacing64))
+                            }
+                        items(shownBooks64, key = { it.url }) { book ->""")
+
+# 页眉版本 v53->v54 保留双标记
+rep('" · v53", // [64v44][64v49][64v50][64v51][64v52][64v53]',
+    '" · v54", // [64v44][64v49][64v50][64v51][64v52][64v53][64v54]')
+rep("[64v53]\n", "[64v53][64v54]\n")
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v54] OK")
+PY64V54
+
+# ---- 64v55 批2假封顶修复:书架120s真取消/预载20s整链钳制/检查结果页面书籍身份/听书真断上限job ----
+python3 << 'PY64V55'
+import pathlib, sys
+def die(m): print("[64v55] FAIL:", m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v55]" in s:
+    print("[64v55] 已应用，跳过"); sys.exit(0)
+def rep(old, new, cnt=1):
+    global s
+    if s.count(old) != cnt: die("锚点计数 %d != %d: %s" % (s.count(old), cnt, old[:70]))
+    s = s.replace(old, new, cnt)
+
+# 0) 状态:书架/听书job句柄+身份令牌
+rep(r"""    var shelfChecking64 by remember { mutableStateOf(false) } // [64v20] 更新检查单飞""",
+r"""    var shelfChecking64 by remember { mutableStateOf(false) } // [64v20] 更新检查单飞
+    var shelfCheckJob64 by remember { mutableStateOf<Job?>(null) } // [64v55] 书架检查job句柄防叠加
+    var shelfCheckToken64 by remember { mutableStateOf<Any?>(null) } // [64v55] 检查身份令牌""")
+
+# 0b) 听书job状态
+rep(r"""    var audioFinished64 by remember { mutableStateOf(false) }""",
+r"""    var audioFinished64 by remember { mutableStateOf(false) }
+    var audioJob64 by remember { mutableStateOf<Job?>(null) } // [64v55] 听书请求job防旧回写
+    var audioJobToken64 by remember { mutableStateOf<Any?>(null) } // [64v55] 听书身份令牌""")
+
+# 1+3) 书架120s真取消整批async/Call+单飞不叠加+结果/错误页面书籍身份校验
+rep(r"""    // [64v20] 书架更新检查:同书6小时节流,并发上限3,失败静默不假报,章数变多才标更新
+    fun checkShelfUpdates64() {
+        if (shelfChecking64) return
+        val now = System.currentTimeMillis()
+        if (shelf64.any { isFinished64(it.status) && it.newChapters > 0 }) {
+            saveShelf64(shelf64.map {
+                if (isFinished64(it.status)) it.copy(newChapters = 0) else it
+            })
+        }
+        val due = shelf64.filter { !isFinished64(it.status) &&
+            now - it.checked >= 6L * 60L * 60L * 1000L }
+        if (due.isEmpty()) return
+        shelfChecking64 = true
+        scope.launch {
+            try {
+                val sem = Semaphore(3)
+                val results = due.map { entry ->
+                    async {
+                        sem.withPermit {
+                            try {
+                                val d = if (entry.kind == "comic")
+                                    parseComicDetailBg64(fetchComic64(entry.url), entry.url)
+                                    else parseDetailBg64(fetch64(entry.url))
+                                ensureActive()
+                                if (adultDetail64(d)) ShelfCheck64(entry.url, 0, true, true)
+                                else ShelfCheck64(entry.url, d.chapters.size, false, true,
+                                    d.updated, d.status, d.category, d.wordCount,
+                                    d.latestChapter)
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { ShelfCheck64(entry.url, 0, false, false) }
+                        }
+                    }
+                }.let { withTimeoutOrNull(120000L) { it.awaitAll() } } // [64v39] 整批120秒封顶
+                ensureActive()
+                if (results == null) { // [64v39] 超时明说,不写半成品检查结果
+                    error = "书架更新检查超时（120秒），已停止，下次打开再查"
+                    return@launch
+                }
+                val byUrl = results.associateBy { it.url }
+                val doneAt = System.currentTimeMillis()
+                saveShelf64(shelf64.mapNotNull { entry ->
+                    val r = byUrl[entry.url] ?: return@mapNotNull entry
+                    when {
+                        r.adult -> null
+                        r.ok -> {
+                            val baseline = entry.total - entry.newChapters
+                            val fresh = if (baseline > 0) (r.total - baseline).coerceAtLeast(0) else 0
+                            entry.copy(total = r.total, checked = doneAt,
+                                newChapters = if (isFinished64(r.status)) 0 else fresh,
+                                updated = r.updated.ifBlank { entry.updated },
+                                status = r.status.ifBlank { entry.status },
+                                category = r.category.ifBlank { entry.category },
+                                wordCount = r.wordCount.ifBlank { entry.wordCount },
+                                latestChapter = r.latestChapter.ifBlank { entry.latestChapter })
+                        }
+                        else -> entry.copy(checked = doneAt - 5L * 60L * 60L * 1000L)
+                    }
+                })
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { }
+            finally { shelfChecking64 = false }
+        }
+    }""",
+r"""    // [64v20][64v55] 书架更新检查:同书6小时节流,并发上限3,失败静默不假报,章数变多才标更新
+    fun checkShelfUpdates64() {
+        if (shelfChecking64 || shelfCheckJob64?.isActive == true) return // [64v55] 单飞不叠加
+        val now = System.currentTimeMillis()
+        if (shelf64.any { isFinished64(it.status) && it.newChapters > 0 }) {
+            saveShelf64(shelf64.map {
+                if (isFinished64(it.status)) it.copy(newChapters = 0) else it
+            })
+        }
+        val due = shelf64.filter { !isFinished64(it.status) &&
+            now - it.checked >= 6L * 60L * 60L * 1000L }
+        if (due.isEmpty()) return
+        val ownerScreen55 = screen // [64v55] 发起页身份,错误只回写发起页不污染当前页
+        val ownerTab55 = tab
+        val dueChecked55 = due.associate { it.url to it.checked } // [64v55] 书籍身份+版本快照
+        shelfChecking64 = true
+        val token55 = Any(); shelfCheckToken64 = token55
+        shelfCheckJob64 = scope.launch {
+            try {
+                val sem = Semaphore(3)
+                // [64v55] async建在withTimeout内的coroutineScope里:超时取消整批子协程、
+                // fetch64/fetchComic64的invokeOnCompletion随之真断Call;withTimeout等取消
+                // 真完成才返回,finally清状态时请求已真停,不报假停止不留僵尸
+                val results = withTimeoutOrNull(120000L) {
+                    coroutineScope {
+                        due.map { entry ->
+                            async {
+                                sem.withPermit {
+                                    try {
+                                        val d = if (entry.kind == "comic")
+                                            parseComicDetailBg64(fetchComic64(entry.url), entry.url)
+                                            else parseDetailBg64(fetch64(entry.url))
+                                        ensureActive()
+                                        if (adultDetail64(d)) ShelfCheck64(entry.url, 0, true, true)
+                                        else ShelfCheck64(entry.url, d.chapters.size, false, true,
+                                            d.updated, d.status, d.category, d.wordCount,
+                                            d.latestChapter)
+                                    } catch (e: CancellationException) { throw e }
+                                    catch (e: Exception) { ShelfCheck64(entry.url, 0, false, false) }
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                }
+                ensureActive()
+                if (results == null) { // [64v55] 超时已真取消整批,不写半成品
+                    if (screen == ownerScreen55 && tab == ownerTab55)
+                        error = "书架更新检查超时（120秒），已停止，下次打开再查"
+                    return@launch
+                }
+                val byUrl = results.associateBy { it.url }
+                val doneAt = System.currentTimeMillis()
+                saveShelf64(shelf64.mapNotNull { entry ->
+                    val r = byUrl[entry.url] ?: return@mapNotNull entry
+                    // [64v55] 检查期间被移除重加/checked已变的书不回写旧结果
+                    if (dueChecked55[entry.url] != entry.checked) return@mapNotNull entry
+                    when {
+                        r.adult -> null
+                        r.ok -> {
+                            val baseline = entry.total - entry.newChapters
+                            val fresh = if (baseline > 0) (r.total - baseline).coerceAtLeast(0) else 0
+                            entry.copy(total = r.total, checked = doneAt,
+                                newChapters = if (isFinished64(r.status)) 0 else fresh,
+                                updated = r.updated.ifBlank { entry.updated },
+                                status = r.status.ifBlank { entry.status },
+                                category = r.category.ifBlank { entry.category },
+                                wordCount = r.wordCount.ifBlank { entry.wordCount },
+                                latestChapter = r.latestChapter.ifBlank { entry.latestChapter })
+                        }
+                        else -> entry.copy(checked = doneAt - 5L * 60L * 60L * 1000L)
+                    }
+                })
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { }
+            finally {
+                if (shelfCheckToken64 === token55) { // [64v55] 只清自己,状态报真实
+                    shelfCheckToken64 = null; shelfCheckJob64 = null
+                    shelfChecking64 = false
+                }
+            }
+        }
+    }""")
+
+# 2) 预载20s整链封顶:单页抓取解析钳进剩余时长,超时真断Call
+rep(r"""            val deadline39 = System.currentTimeMillis() + 20000L // [64v39] 预载20秒封顶不拖当前章
+            while (u != null && seen.add(u)) {
+                if (System.currentTimeMillis() > deadline39) return
+                if (currentBookUrl != owner54 || detail !== d) return
+                val (t, nx) = parseContentBg64(fetch64(u))
+                currentCoroutineContext().ensureActive()
+                if (currentBookUrl != owner54 || detail !== d ||
+                    chapterCacheBook64 != owner54) return
+                if (adultContent64(t)) return
+                if (t.isNotBlank()) pre = if (pre.isEmpty()) t else pre + "\n\n" + t
+                u = nx
+                if (seen.size >= 30) break
+            }""",
+r"""            val deadline55 = System.currentTimeMillis() + 20000L // [64v55] 预载整链20秒真封顶
+            while (u != null && seen.add(u)) {
+                val remain55 = deadline55 - System.currentTimeMillis()
+                if (remain55 <= 0L) return
+                if (currentBookUrl != owner54 || detail !== d) return
+                val pageUrl55 = u
+                // [64v55] 单页抓取+解析钳进剩余时长:超时取消子协程真断Call,整链不超20秒
+                // 超时链:单请求connect8s/read12s/callTimeout20s,剩余<20s时以剩余为准
+                val page55 = withTimeoutOrNull(remain55) {
+                    parseContentBg64(fetch64(pageUrl55))
+                } ?: return
+                val (t, nx) = page55
+                currentCoroutineContext().ensureActive()
+                if (currentBookUrl != owner54 || detail !== d ||
+                    chapterCacheBook64 != owner54) return
+                if (adultContent64(t)) return
+                if (t.isNotBlank()) pre = if (pre.isEmpty()) t else pre + "\n\n" + t
+                u = nx
+                if (seen.size >= 30) break
+            }
+""")
+
+# 4a) 听书getJson真断Call+8MB流式上限(入口已撤不恢复)
+rep(r"""    private fun getJson64(url: String): JSONObject {
+        val req = Request.Builder().url(url)
+            .header("User-Agent", "HarBox/64v36 (LibriVox audiobook)").build()
+        http64.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw Exception("HTTP " + resp.code)
+            return JSONObject(resp.body?.string() ?: throw Exception("空响应"))
+        }
+    }""",
+r"""    private suspend fun getJson64(url: String): JSONObject =
+        withContext(Dispatchers.IO) { // [64v55] 听书fetch真断Call+响应体上限
+            val req = Request.Builder().url(url)
+                .header("User-Agent", "HarBox/64v36 (LibriVox audiobook)").build()
+            val call55 = http64.newCall(req)
+            currentCoroutineContext()[Job]?.invokeOnCompletion {
+                if (it is CancellationException) call55.cancel() // [64v55] 取消真断
+            }
+            call55.execute().use { resp ->
+                if (!resp.isSuccessful) throw Exception("HTTP " + resp.code)
+                val b55 = resp.body ?: throw Exception("空响应")
+                if (b55.contentLength() > 8_000_000L)
+                    throw Exception("听书数据过大，已拦截")
+                val out55 = java.io.ByteArrayOutputStream()
+                b55.byteStream().use { input55 ->
+                    val buf55 = ByteArray(8192)
+                    var total55 = 0
+                    while (true) {
+                        val n55 = input55.read(buf55)
+                        if (n55 < 0) break
+                        total55 += n55
+                        if (total55 > 8_000_000) // [64v55] 边读边计数超限即断
+                            throw Exception("听书数据过大，已拦截")
+                        out55.write(buf55, 0, n55)
+                    }
+                }
+                JSONObject(String(out55.toByteArray(), Charsets.UTF_8))
+            }
+        }""")
+
+# 4b) 听书列表整链60s封顶+不吞CancellationException
+rep(r"""    override suspend fun list(): Pair<List<AudioBook64>, Int> = coroutineScope {
+        val sem = Semaphore(4)
+        val results = seedIds64.map { id -> async(Dispatchers.IO) {
+            sem.withPermit { try {
+                val books = getJson64("https://librivox.org/api/feed/audiobooks/?id=" + id +
+                    "&format=json&coverart=1").optJSONArray("books")
+                books?.optJSONObject(0)?.let { parseBook64(it, false) }
+            } catch (e: Exception) { null } }
+        } }.awaitAll()
+        Pair(results.filterNotNull(), results.count { it == null })
+    }""",
+r"""    override suspend fun list(): Pair<List<AudioBook64>, Int> = coroutineScope {
+        // [64v55] 整链60秒封顶:28本并发4单请求callTimeout20s最坏约140s,超时真取消未完成
+        val sem = Semaphore(4)
+        val deferreds55 = seedIds64.map { id -> async(Dispatchers.IO) {
+            sem.withPermit { try {
+                val books = getJson64("https://librivox.org/api/feed/audiobooks/?id=" + id +
+                    "&format=json&coverart=1").optJSONArray("books")
+                books?.optJSONObject(0)?.let { parseBook64(it, false) }
+            } catch (e: CancellationException) { throw e } // [64v55] 不吞取消
+            catch (e: Exception) { null } }
+        } }
+        val all55 = withTimeoutOrNull(60000L) { deferreds55.awaitAll() }
+        val results = if (all55 != null) all55 else {
+            deferreds55.forEach { it.cancel() } // [64v55] 超时真取消,join等Call真断
+            deferreds55.forEach { it.join() }
+            deferreds55.map { d55 ->
+                if (d55.isCompleted && !d55.isCancelled)
+                    try { d55.await() } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { null }
+                else null
+            }
+        }
+        Pair(results.filterNotNull(), results.count { it == null })
+    }""")
+
+# 4c) stopAudio真取消听书job
+rep(r"""    fun stopAudio64() {
+        saveAudioProgress64()
+        audioPlayer64?.let { it.pause(); it.release() }
+        audioPlayer64 = null; audioPlaying64 = false; audioPendingSeek64 = -1L
+    }""",
+r"""    fun stopAudio64() {
+        saveAudioProgress64()
+        audioJob64?.cancel() // [64v55] 离开/切分段真取消听书请求,不留旧回写
+        audioJob64 = null; audioJobToken64 = null; audioLoading64 = false
+        audioPlayer64?.let { it.pause(); it.release() }
+        audioPlayer64 = null; audioPlaying64 = false; audioPendingSeek64 = -1L
+    }""")
+
+# 4d) 听书列表job管理防旧回写+不吞取消
+rep(r"""    fun loadAudioList64() {
+        if (audioLoading64) return
+        audioLoading64 = true; audioError64 = null
+        scope.launch {
+            try {
+                val (list, fails) = LibriVoxSource64.list()
+                audioBooks64 = list; audioFailCount64 = fails
+                if (list.isEmpty()) audioError64 = "书目加载失败，检查网络后重试"
+            } catch (e: Exception) {
+                if (audioBooks64.isEmpty()) audioError64 = "书目加载失败：" + (e.message ?: "网络错误")
+            }
+            audioLoading64 = false
+        }
+    }""",
+r"""    fun loadAudioList64() {
+        if (audioLoading64 || audioJob64?.isActive == true) return // [64v55] 单飞
+        audioLoading64 = true; audioError64 = null
+        val token55 = Any(); audioJobToken64 = token55 // [64v55] job身份防旧回写
+        audioJob64 = scope.launch {
+            try {
+                val (list, fails) = LibriVoxSource64.list()
+                if (audioJobToken64 !== token55 || !isActive) return@launch
+                audioBooks64 = list; audioFailCount64 = fails
+                if (list.isEmpty()) audioError64 = "书目加载失败，检查网络后重试"
+            } catch (e: CancellationException) { throw e } // [64v55] 不吞取消
+            catch (e: Exception) {
+                if (audioJobToken64 === token55 && audioBooks64.isEmpty())
+                    audioError64 = "书目加载失败：" + (e.message ?: "网络错误")
+            } finally {
+                if (audioJobToken64 === token55) { // [64v55] 只清自己
+                    audioJobToken64 = null; audioJob64 = null; audioLoading64 = false
+                }
+            }
+        }
+    }""")
+
+# 4e) 听书详情job管理+页面书籍身份+不吞取消
+rep(r"""    fun openAudioBook64(book: AudioBook64) {
+        stopAudio64(); audioDetail64 = null; audioChapter64 = -1
+        audioError64 = null; audioLoading64 = true; screen = "audioDetail"
+        scope.launch {
+            try {
+                val full = LibriVoxSource64.detail(book.id)
+                audioDetail64 = full
+                val savedCh = prefInt42(prefs, "audioChapter:" + full.id, 0)
+                audioChapter64 = savedCh.coerceIn(0, full.chapters.lastIndex)
+                audioPos64 = prefLong42(prefs, "audioPos:" + full.id, 0L).coerceAtLeast(0)
+                audioDur64 = full.chapters[audioChapter64].seconds * 1000
+                if (audioDur64 > 0 && audioPos64 >= audioDur64 - 3000) audioPos64 = 0L
+            } catch (e: Exception) {
+                audioError64 = "详情加载失败：" + (e.message ?: "网络错误")
+            }
+            audioLoading64 = false
+        }
+    }""",
+r"""    fun openAudioBook64(book: AudioBook64) {
+        stopAudio64(); audioDetail64 = null; audioChapter64 = -1
+        audioError64 = null; audioLoading64 = true; screen = "audioDetail"
+        val token55 = Any(); audioJobToken64 = token55 // [64v55] job身份防旧回写
+        val reqId55 = book.id // [64v55] 书籍身份快照
+        audioJob64 = scope.launch {
+            try {
+                val full = LibriVoxSource64.detail(reqId55)
+                if (audioJobToken64 !== token55 || !isActive ||
+                    screen != "audioDetail") return@launch // [64v55] 旧请求不回写新页
+                audioDetail64 = full
+                val savedCh = prefInt42(prefs, "audioChapter:" + full.id, 0)
+                audioChapter64 = savedCh.coerceIn(0, full.chapters.lastIndex)
+                audioPos64 = prefLong42(prefs, "audioPos:" + full.id, 0L).coerceAtLeast(0)
+                audioDur64 = full.chapters[audioChapter64].seconds * 1000
+                if (audioDur64 > 0 && audioPos64 >= audioDur64 - 3000) audioPos64 = 0L
+            } catch (e: CancellationException) { throw e } // [64v55] 不吞取消
+            catch (e: Exception) {
+                if (audioJobToken64 === token55 && screen == "audioDetail")
+                    audioError64 = "详情加载失败：" + (e.message ?: "网络错误")
+            } finally {
+                if (audioJobToken64 === token55) { // [64v55] 只清自己
+                    audioJobToken64 = null; audioJob64 = null; audioLoading64 = false
+                }
+            }
+        }
+    }""")
+
+# 页眉版本 v54->v55 保留双标记
+rep('" · v54", // [64v44][64v49][64v50][64v51][64v52][64v53][64v54]',
+    '" · v55", // [64v44][64v49][64v50][64v51][64v52][64v53][64v54][64v55]')
+
+# 包头标记
+rep("[64v53][64v54]\n", "[64v53][64v54][64v55]\n")
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v55] OK")
+PY64V55
+
+# ---- 64v56 批3成人+性能:正文整章弱词重复计数/书内搜索划线append移后台/双击不闪栏/漫画捏合互斥/分页同源快照 ----
+python3 << 'PY64V56'
+import pathlib, sys
+def die(m): print("[64v56] FAIL:", m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v56]" in s:
+    print("[64v56] 已应用，跳过"); sys.exit(0)
+def rep(old, new, cnt=1):
+    global s
+    if s.count(old) != cnt: die("锚点计数 %d != %d: %s" % (s.count(old), cnt, old[:70]))
+    s = s.replace(old, new, cnt)
+
+# 0) 状态:搜索job/令牌,漫画捏合时刻,分页单击时刻
+rep(r"""    var novelSearchMsg64 by remember { mutableStateOf("") }""",
+r"""    var novelSearchMsg64 by remember { mutableStateOf("") }
+    var novelSearchJob64 by remember { mutableStateOf<Job?>(null) } // [64v56] 书内搜索job可取消
+    var novelSearchToken64 by remember { mutableStateOf<Any?>(null) } // [64v56] 搜索身份防旧回写
+    var comicPinchAt64 by remember { mutableStateOf(0L) } // [64v56] 最近捏合时刻,翻页互斥
+    var lastBarToggleAt64 by remember { mutableStateOf(0L) } // [64v56] 分页单击时刻防双击闪栏""")
+
+# 0b) 分页快照/append裁剪结果类型
+rep(r"""private data class NovelPageSeg64(val para: Int, val text: String, val title: Boolean)""",
+r"""private data class NovelPageSeg64(val para: Int, val text: String, val title: Boolean)
+// [64v56] 页表与段表/章表/书籍同源快照,重算期旧页表不与新章表混用
+private data class NovelPagesSnap64(val pages: List<List<NovelPageSeg64>>,
+    val paras: List<String>, val starts: List<Pair<Int, Int>>, val bookUrl: String)
+private data class AppendTrim56(val content: String,
+    val starts: List<Pair<Int, Int>>, val base: Int, val cut: Int) // [64v56]""")
+
+# 1) 成人正文:弱词参与+同词重复计数(每词封顶3防通用词误杀)+组合阈值,只收紧
+rep(r"""private fun adultContent64(text: String): Boolean {
+    val n = normAdult64(text)
+    return AdultExplicitNorm64.count { n.contains(it) } >= 1 ||
+        AdultStrongNorm64.count { n.contains(it) } >= 3 // [64v42] 成人线:正文阈值收紧
+}""",
+r"""// [64v56] 词频计数:同词重复计分但每词封顶,防"成年人"等通用强词重复误杀正常章
+private fun adultOcc64(n: String, words: List<String>, cap: Int): Pair<Int, Int> {
+    var kinds56 = 0; var score56 = 0
+    for (w56 in words) {
+        if (w56.isEmpty()) continue
+        var at56 = n.indexOf(w56); var c56 = 0
+        while (at56 >= 0 && c56 < cap) {
+            c56++; at56 = n.indexOf(w56, at56 + w56.length)
+        }
+        if (c56 > 0) { kinds56++; score56 += c56 }
+    }
+    return kinds56 to score56
+}
+private fun adultContent64(text: String): Boolean {
+    val n = normAdult64(text)
+    if (AdultExplicitNorm64.any { n.contains(it) }) return true // [64v42] 露骨词1个即拦不变
+    val (strongKinds56, strongScore56) = adultOcc64(n, AdultStrongNorm64, 3)
+    if (strongKinds56 >= 3 || strongScore56 >= 5) return true // [64v56] 强词3种不变/重复累计5分新拦
+    val (weakKinds56, weakScore56) = adultOcc64(n, AdultWeakNorm64, 3)
+    // [64v56] 弱词参与:强2+弱9/强1+弱21(至少8种)/纯弱36(至少14种)才拦,总裁言情弱词群不误杀
+    return (strongScore56 >= 2 && weakScore56 >= 9) ||
+        (strongScore56 >= 1 && weakScore56 >= 21 && weakKinds56 >= 8) ||
+        (weakScore56 >= 36 && weakKinds56 >= 14)
+}""")
+
+# 1b) 预载整章合并判定(防拆页绕过),判定移后台
+rep(r"""                if (adultContent64(t)) return
+                if (t.isNotBlank()) pre = if (pre.isEmpty()) t else pre + "\n\n" + t""",
+r"""                val merged56 = if (t.isBlank()) pre // [64v56] 整章合并判定防拆页绕过
+                    else if (pre.isEmpty()) t else pre + "\n\n" + t
+                if (withContext(Dispatchers.Default) {
+                        adultContent64(merged56) }) return
+                pre = merged56""")
+
+# 1c) 缓存整章判定移后台
+rep(r"""                if (cached != null && adultContent64(cached)) {""",
+r"""                if (cached != null && withContext(Dispatchers.Default) {
+                        adultContent64(cached) }) { // [64v56] 整章判定后台算""")
+
+# 1d) 正文逐页改整章合并判定,判定通过前不显示新页
+rep(r"""                        val (text, next) = parseContentBg64(fetch64(url))
+                        ensureActive()
+                        if (adultContent64(text)) error("内容已被拦截")
+                        if (text.isNotBlank()) {
+                            full = if (full.isEmpty()) text else full + "\n\n" + text""",
+r"""                        val (text, next) = parseContentBg64(fetch64(url))
+                        ensureActive()
+                        val merged56 = if (text.isBlank()) full // [64v56] 整章合并判定防拆页
+                            else if (full.isEmpty()) text else full + "\n\n" + text
+                        if (withContext(Dispatchers.Default) {
+                                adultContent64(merged56) }) error("内容已被拦截")
+                        if (text.isNotBlank()) {
+                            full = merged56""")
+
+# 1e) 尾部重试整章合并判定,被拦页不追加
+rep(r"""                    val (text, next) = parseContentBg64(fetch64(url))
+                    ensureActive()
+                    if (adultContent64(text)) { blockedTail64 = true; break }
+                    if (text.isNotBlank()) {
+                        content = content + "\n\n" + text
+                        chapterText64 = if (chapterText64.isEmpty()) text
+                            else chapterText64 + "\n\n" + text
+                    }""",
+r"""                    val (text, next) = parseContentBg64(fetch64(url))
+                    ensureActive()
+                    val merged56 = if (text.isBlank()) chapterText64 // [64v56] 整章合并
+                        else if (chapterText64.isEmpty()) text
+                        else chapterText64 + "\n\n" + text
+                    if (withContext(Dispatchers.Default) {
+                            adultContent64(merged56) }) {
+                        blockedTail64 = true; break
+                    }
+                    if (text.isNotBlank()) {
+                        content = content + "\n\n" + text
+                        chapterText64 = merged56
+                    }""")
+
+# 2) append裁剪移后台:同步只登记章身份,split/join在job内Default算
+rep(r"""        } else {
+            // [64v40][64v54] 超12万字丢最早章;分隔段一起丢防首段错位一段
+            var dropped54 = 0
+            while (content.length > 120000 && chapterStarts64.size > 2) {
+                val dropParas64 = chapterStarts64[1].second
+                if (dropParas64 <= 0) break
+                val allParas54 = content.split("\n\n").filter { it.isNotBlank() }
+                if (dropParas64 >= allParas54.size) break
+                val sep54 = if (allParas54.getOrNull(dropParas64)
+                    ?.startsWith("◆ ") == true) 1 else 0
+                val cut54 = dropParas64 + sep54
+                val keptParas64 = allParas54.drop(cut54)
+                if (keptParas64.isEmpty()) break
+                content = keptParas64.joinToString("\n\n")
+                chapterStarts64 = chapterStarts64.drop(1)
+                    .map { it.first to (it.second - cut54).coerceAtLeast(0) }
+                dropped54 += cut54
+            }
+            if (dropped54 > 0) readerState.requestScrollToItem(
+                (readerState.firstVisibleItemIndex - dropped54).coerceAtLeast(0))
+            appendBaseParas64 = content.split("\n\n").filter { it.isNotBlank() }.size
+            chapterIdx = idx; chapterTitle = ch.first; chapterText64 = ""
+            chapterStarts64 = chapterStarts64 + (idx to appendBaseParas64)
+        }""",
+r"""        } else {
+            // [64v56] append裁剪移后台:同步只登记章身份,split/join在job内Default算完应用
+            chapterIdx = idx; chapterTitle = ch.first; chapterText64 = ""
+        }""")
+
+rep(r"""        job?.cancel(); loadingMore = false
+        job = scope.launch {
+            try {
+                val cached = if (chapterCacheBook64 == owner54 &&""",
+r"""        job?.cancel(); loadingMore = false
+        job = scope.launch {
+            try {
+                if (append) { // [64v56] 超12万字丢最早章(分隔段一起丢),后台单次split
+                    val trim56 = withContext(Dispatchers.Default) {
+                        val all56 = prevContent64.split("\n\n")
+                            .filter { it.isNotBlank() }
+                        var starts56 = prevStarts64; var cut56 = 0
+                        var remain56 = prevContent64.length
+                        while (remain56 > 120000 && starts56.size > 2) {
+                            val drop56 = starts56[1].second
+                            if (drop56 <= 0 || drop56 >= all56.size - cut56) break
+                            val sep56 = if (all56.getOrNull(cut56 + drop56)
+                                ?.startsWith("◆ ") == true) 1 else 0
+                            val thisCut56 = drop56 + sep56
+                            if (all56.size - cut56 - thisCut56 <= 0) break
+                            remain56 -= all56.subList(cut56, cut56 + thisCut56)
+                                .sumOf { it.length + 2 }
+                            cut56 += thisCut56
+                            starts56 = starts56.drop(1).map {
+                                it.first to (it.second - thisCut56).coerceAtLeast(0) }
+                        }
+                        val base56 = all56.size - cut56
+                        AppendTrim56(
+                            if (cut56 > 0) all56.drop(cut56).joinToString("\n\n")
+                                else prevContent64,
+                            starts56 + (idx to base56), base56, cut56)
+                    }
+                    ensureActive()
+                    content = trim56.content; chapterStarts64 = trim56.starts
+                    appendBaseParas64 = trim56.base
+                    if (trim56.cut > 0) readerState.requestScrollToItem(
+                        (readerState.firstVisibleItemIndex - trim56.cut)
+                            .coerceAtLeast(0))
+                }
+                val cached = if (chapterCacheBook64 == owner54 &&""")
+
+# 2b) 双击划线split移后台+内容身份校验
+rep(r"""    fun addHighlight64(globalPara64: Int) {
+        val d = detail ?: return
+        val text64 = content.split("\n\n").filter { it.isNotBlank() }
+            .getOrNull(globalPara64) ?: return
+        if (text64.startsWith("◆ ")) return
+        val entryIdx64 = chapterStarts64.indexOfLast { it.second <= globalPara64 }
+        val entry64 = chapterStarts64.getOrNull(entryIdx64) ?: (chapterIdx to 0)
+        val sep64 = if (entryIdx64 > 0) 1 else 0
+        val rel64 = (globalPara64 - entry64.second - sep64).coerceAtLeast(0)
+        val title64 = d.chapters.getOrNull(entry64.first)?.first ?: chapterTitle
+        if (adultChapter64(title64) || readerBlocked64 != null) {
+            highlightMsg64 = "该章已被拦截，不保存划线"; highlightOn64 = true; return
+        }
+        if (highlights64.any { it.chapter == entry64.first && it.para == rel64 }) {
+            highlightMsg64 = "这一段已经划过了"; highlightOn64 = true; return
+        }
+        saveHighlights64(highlights64 + NovelHighlight64(entry64.first, rel64, 0,
+            text64.length, safeLatest64(title64), text64.take(120),
+            System.currentTimeMillis()))
+        highlightMsg64 = "已划线，双击段落可再划" // [64v41]
+    }""",
+r"""    fun addHighlight64(globalPara64: Int) {
+        val d = detail ?: return
+        val content56 = content; val starts56 = chapterStarts64 // [64v56] 身份快照
+        val book56 = currentBookUrl; val chapter56 = chapterIdx
+        val titleNow56 = chapterTitle
+        scope.launch { // [64v56] split全文移后台,主线程不卡
+            val text64 = withContext(Dispatchers.Default) {
+                content56.split("\n\n").filter { it.isNotBlank() }
+                    .getOrNull(globalPara64) } ?: return@launch
+            if (currentBookUrl != book56 || content !== content56 ||
+                chapterStarts64 !== starts56) return@launch // [64v56] 内容已变不落错段
+            if (text64.startsWith("◆ ")) return@launch
+            val entryIdx64 = starts56.indexOfLast { it.second <= globalPara64 }
+            val entry64 = starts56.getOrNull(entryIdx64) ?: (chapter56 to 0)
+            val sep64 = if (entryIdx64 > 0) 1 else 0
+            val rel64 = (globalPara64 - entry64.second - sep64).coerceAtLeast(0)
+            val title64 = d.chapters.getOrNull(entry64.first)?.first ?: titleNow56
+            if (adultChapter64(title64) || readerBlocked64 != null) {
+                highlightMsg64 = "该章已被拦截，不保存划线"
+                highlightOn64 = true; return@launch
+            }
+            if (highlights64.any { it.chapter == entry64.first && it.para == rel64 }) {
+                highlightMsg64 = "这一段已经划过了"; highlightOn64 = true; return@launch
+            }
+            saveHighlights64(highlights64 + NovelHighlight64(entry64.first, rel64, 0,
+                text64.length, safeLatest64(title64), text64.take(120),
+                System.currentTimeMillis()))
+            highlightMsg64 = "已划线，双击段落可再划" // [64v41]
+        }
+    }""")
+
+# 2c) 书内搜索移后台+取消/竞态守卫+content单次split
+rep(r"""    fun runNovelSearch64() {
+        val q64 = novelSearchQuery64.trim()
+        novelSearchHits64 = emptyList()
+        if (q64.isEmpty()) { novelSearchMsg64 = "输入关键词搜索已缓存章节与章名"; return }
+        if (adultQuery64(q64)) { novelSearchMsg64 = "搜索词已被拦截"; return }
+        val d = detail ?: return
+        val hits64 = ArrayList<NovelSearchHit64>()
+        fun scan64(chapter: Int, title: String, paras64: List<String>) {
+            if (adultChapter64(title)) return
+            paras64.forEachIndexed { pi, p ->
+                if (hits64.size >= 100) return
+                val at64 = p.indexOf(q64)
+                if (at64 >= 0) hits64.add(NovelSearchHit64(chapter, pi,
+                    safeLatest64(title),
+                    p.substring((at64 - 18).coerceAtLeast(0),
+                        (at64 + q64.length + 30).coerceAtMost(p.length))))
+            }
+        }
+        val loadedChapters64 = chapterStarts64.map { it.first }.toSet()
+        chapterStarts64.forEachIndexed { i, entry64 ->
+            val sep64 = if (i > 0) 1 else 0
+            val end64 = chapterStarts64.getOrNull(i + 1)?.second
+                ?: content.split("\n\n").filter { it.isNotBlank() }.size
+            val slice64 = content.split("\n\n").filter { it.isNotBlank() }
+                .drop(entry64.second + sep64).take((end64 - entry64.second - sep64)
+                    .coerceAtLeast(0))
+            scan64(entry64.first,
+                d.chapters.getOrNull(entry64.first)?.first ?: "", slice64)
+        }
+        (if (chapterCacheBook64 == currentBookUrl) chapterCache64
+            else emptyMap()).entries.sortedBy { it.key }
+            .forEach { (idx64, text64) -> // [64v54] 书内搜索不扫别书缓存
+            if (idx64 !in loadedChapters64) scan64(idx64,
+                d.chapters.getOrNull(idx64)?.first ?: "",
+                text64.split("\n\n").filter { it.isNotBlank() })
+        }
+        d.chapters.forEachIndexed { i, ch ->
+            if (hits64.size < 100 && ch.first.contains(q64) && !adultChapter64(ch.first))
+                hits64.add(NovelSearchHit64(i, 0, safeLatest64(ch.first), "章名命中"))
+        }
+        novelSearchHits64 = hits64
+        novelSearchMsg64 = if (hits64.isEmpty())
+            "已缓存章节与章名无命中；全书抓取搜索未做，未缓存章节搜不到"
+            else "命中 " + hits64.size + " 处（已缓存章节+章名，全书抓取未做）"
+    }""",
+r"""    fun runNovelSearch64() {
+        val q64 = novelSearchQuery64.trim()
+        novelSearchJob64?.cancel() // [64v56] 新搜索取消旧搜索
+        novelSearchToken64 = null; novelSearchHits64 = emptyList()
+        if (q64.isEmpty()) { novelSearchMsg64 = "输入关键词搜索已缓存章节与章名"; return }
+        if (adultQuery64(q64)) { novelSearchMsg64 = "搜索词已被拦截"; return }
+        val d = detail ?: return
+        val book56 = currentBookUrl; val content56 = content // [64v56] 输入快照
+        val starts56 = chapterStarts64; val chapters56 = d.chapters
+        val cache56 = if (chapterCacheBook64 == book56) chapterCache64
+            else emptyMap()
+        val token56 = Any(); novelSearchToken64 = token56
+        novelSearchMsg64 = "搜索中…"
+        novelSearchJob64 = scope.launch {
+            try {
+                val hits64 = withContext(Dispatchers.Default) { // [64v56] 后台扫描
+                    val found56 = ArrayList<NovelSearchHit64>()
+                    fun scan64(chapter: Int, title: String, paras64: List<String>) {
+                        if (adultChapter64(title)) return
+                        paras64.forEachIndexed { pi, p ->
+                            if (found56.size >= 100) return
+                            val at64 = p.indexOf(q64)
+                            if (at64 >= 0) found56.add(NovelSearchHit64(chapter, pi,
+                                safeLatest64(title),
+                                p.substring((at64 - 18).coerceAtLeast(0),
+                                    (at64 + q64.length + 30).coerceAtMost(p.length))))
+                        }
+                    }
+                    val allParas56 = content56.split("\n\n") // [64v56] 全文只split一次
+                        .filter { it.isNotBlank() }
+                    val loaded56 = starts56.map { it.first }.toSet()
+                    starts56.forEachIndexed { i, entry64 ->
+                        currentCoroutineContext().ensureActive()
+                        val sep64 = if (i > 0) 1 else 0
+                        val end64 = starts56.getOrNull(i + 1)?.second
+                            ?: allParas56.size
+                        val slice64 = allParas56
+                            .drop(entry64.second + sep64)
+                            .take((end64 - entry64.second - sep64)
+                                .coerceAtLeast(0))
+                        scan64(entry64.first,
+                            chapters56.getOrNull(entry64.first)?.first ?: "", slice64)
+                    }
+                    cache56.entries.sortedBy { it.key }
+                        .forEach { (idx64, text64) -> // [64v54] 不扫别书缓存
+                            currentCoroutineContext().ensureActive()
+                            if (idx64 !in loaded56) scan64(idx64,
+                                chapters56.getOrNull(idx64)?.first ?: "",
+                                text64.split("\n\n").filter { it.isNotBlank() })
+                        }
+                    chapters56.forEachIndexed { i, ch ->
+                        if (found56.size < 100 && ch.first.contains(q64) &&
+                            !adultChapter64(ch.first))
+                            found56.add(NovelSearchHit64(i, 0,
+                                safeLatest64(ch.first), "章名命中"))
+                    }
+                    found56
+                }
+                if (novelSearchToken64 !== token56 || currentBookUrl != book56 ||
+                    novelSearchQuery64.trim() != q64) return@launch // [64v56] 旧结果不回写
+                novelSearchHits64 = hits64
+                novelSearchMsg64 = if (hits64.isEmpty())
+                    "已缓存章节与章名无命中；全书抓取搜索未做，未缓存章节搜不到"
+                    else "命中 " + hits64.size + " 处（已缓存章节+章名，全书抓取未做）"
+            } catch (e: CancellationException) { throw e }
+            finally {
+                if (novelSearchToken64 === token56) {
+                    novelSearchToken64 = null; novelSearchJob64 = null
+                }
+            }
+        }
+    }""")
+
+# 2d) 换书取消搜索
+rep(r"""        novelSearchHits64 = emptyList(); novelSearchMsg64 = ""
+    }""",
+r"""        novelSearchJob64?.cancel() // [64v56] 换书取消旧搜索
+        novelSearchToken64 = null
+        novelSearchHits64 = emptyList(); novelSearchMsg64 = ""
+    }""")
+
+# 3) 滚动模式双击不闪栏:400ms内近距离第二击不重复弹收,单击零延迟
+rep(r"""private suspend fun PointerInputScope.observeTap64(onTap: () -> Unit) { // [64v54] 查消费防点按钮误弹栏
+    val slopPx64 = viewConfiguration.touchSlop""",
+r"""private suspend fun PointerInputScope.observeTap64(onTap: () -> Unit) { // [64v54] 查消费防点按钮误弹栏
+    val slopPx64 = viewConfiguration.touchSlop
+    var lastTapAt56 = 0L; var lastTapX56 = -9999f; var lastTapY56 = -9999f // [64v56]""")
+rep(r"""                if (ch64 == null || !ch64.pressed) {
+                    if (ok64 && ch64 != null &&
+                        ch64.uptimeMillis - down64.uptimeMillis <= 400L) onTap()
+                    done64 = true""",
+r"""                if (ch64 == null || !ch64.pressed) {
+                    if (ok64 && ch64 != null &&
+                        ch64.uptimeMillis - down64.uptimeMillis <= 400L) {
+                        // [64v56] 双击第二击不重复弹收工具栏,单击不延迟
+                        val dx56 = ch64.position.x - lastTapX56
+                        val dy56 = ch64.position.y - lastTapY56
+                        val double56 = ch64.uptimeMillis - lastTapAt56 <= 400L &&
+                            dx56 * dx56 + dy56 * dy56 <=
+                                (slopPx64 * 6f) * (slopPx64 * 6f)
+                        if (!double56) onTap()
+                        lastTapAt56 = ch64.uptimeMillis
+                        lastTapX56 = ch64.position.x; lastTapY56 = ch64.position.y
+                    }
+                    done64 = true""")
+
+# 3b) 分页模式双击不闪栏:400ms内第二击不重复弹收
+rep(r"""                            detectTapGestures(onTap = {
+                                if (tocOn || setOn || bookmarkOn64 || novelSearchOn64 || highlightOn64)
+                                    return@detectTapGestures
+                                barsOn = !barsOn
+                            })""",
+r"""                            detectTapGestures(onTap = {
+                                if (tocOn || setOn || bookmarkOn64 || novelSearchOn64 || highlightOn64)
+                                    return@detectTapGestures
+                                val now56 = System.currentTimeMillis() // [64v56]
+                                if (now56 - lastBarToggleAt64 > 400L) barsOn = !barsOn
+                                lastBarToggleAt64 = now56 // [64v56] 双击第二击不闪栏
+                            })""")
+
+# 4) 漫画捏合互斥:捏合时刻登记,放大/捏合后350ms内不翻页不弹栏
+rep(r"""    val comicTransformState64 = rememberTransformableState { zoomChange, panChange, _ ->
+        val newScale64 = (comicScale64 * zoomChange).coerceIn(1f, 4f)""",
+r"""    val comicTransformState64 = rememberTransformableState { zoomChange, panChange, _ ->
+        if (zoomChange != 1f) comicPinchAt64 = System.currentTimeMillis() // [64v56] 捏合登记
+        val newScale64 = (comicScale64 * zoomChange).coerceIn(1f, 4f)""")
+rep(r"""                                onDoubleTap = { offset ->
+                                    if (comicSetOn64 || comicTocOn64) return@detectTapGestures""",
+r"""                                onDoubleTap = { offset ->
+                                    if (comicSetOn64 || comicTocOn64) return@detectTapGestures
+                                    if (System.currentTimeMillis() - comicPinchAt64 <
+                                        350L) return@detectTapGestures // [64v56] 捏合后不误触""")
+rep(r"""                                onTap = { // [64v50] 单击只弹收工具栏不翻页
+                                    if (comicSetOn64 || comicTocOn64) return@detectTapGestures
+                                    comicBarsOn64 = !comicBarsOn64
+                                })""",
+r"""                                onTap = { // [64v50] 单击只弹收工具栏不翻页
+                                    if (comicSetOn64 || comicTocOn64) return@detectTapGestures
+                                    if (System.currentTimeMillis() - comicPinchAt64 <
+                                        350L) return@detectTapGestures // [64v56] 捏合后不误触
+                                    comicBarsOn64 = !comicBarsOn64
+                                })""")
+rep(r"""                                    val dir64 = when {
+                                        comicSetOn64 || comicTocOn64 -> 0""",
+r"""                                    val dir64 = when {
+                                        comicSetOn64 || comicTocOn64 -> 0
+                                        comicScale64 > 1.01f -> 0 // [64v56] 放大不翻页
+                                        System.currentTimeMillis() - comicPinchAt64 <
+                                            350L -> 0 // [64v56] 捏合后不误翻""")
+rep(r"""                            ) { change, dragAmount ->
+                                change.consume(); comicDragX64 += dragAmount
+                            }""",
+r"""                            ) { change, dragAmount ->
+                                change.consume()
+                                // [64v56] 放大/捏合中横滑不积翻页位移
+                                if (comicScale64 > 1.01f ||
+                                    System.currentTimeMillis() - comicPinchAt64 < 350L)
+                                    comicDragX64 = 0f
+                                else comicDragX64 += dragAmount
+                            }""")
+
+# 5) 分页同源快照:重算期旧页表作废,落盘校验章身份
+rep(r"""    // [64v40] 分页仅分页模式计算且移后台,滚动模式零测量;算完前空表,定位effect等非空
+    val novelPages64 by produceState<List<List<NovelPageSeg64>>>(
+        emptyList(), paras, fontSp, lineIdx, paraGapIdx64, indent64,
+        justify64, fontIdx64, wideMargin, novelConfig64.screenWidthDp,
+        novelConfig64.screenHeightDp, novelPaged64, novelPageBox64,
+        novelDensity64.fontScale, chapterTitle) { // [64v54] 实测尺寸重排
+        if (!novelPaged64) { value = emptyList(); return@produceState }""",
+r"""    // [64v40] 分页仅分页模式计算且移后台,滚动模式零测量;算完前空表,定位effect等非空
+    // [64v56] 页表带段表/章表/书籍快照,任一变化旧页表立即作废防混用落错章
+    val novelPagesSnap64 by produceState<NovelPagesSnap64?>(
+        null, paras, chapterStarts64, currentBookUrl, fontSp, lineIdx,
+        paraGapIdx64, indent64, justify64, fontIdx64, wideMargin,
+        novelConfig64.screenWidthDp, novelConfig64.screenHeightDp,
+        novelPaged64, novelPageBox64, novelDensity64.fontScale,
+        chapterTitle) { // [64v54] 实测尺寸重排
+        if (!novelPaged64) { value = null; return@produceState }
+        val paras56 = paras; val starts56 = chapterStarts64
+        val book56 = currentBookUrl // [64v56] 同源快照""")
+rep(r"""        value = withContext(Dispatchers.Default) {
+            paginateNovel64(paras, novelMeasurer64, widthPx64, heightPx64, fontSp,
+                novelLineMult64, gapPx64, indent64, justify64, novelFontFamily64,
+                firstHeight54)
+        }
+    }""",
+r"""        val pages56 = withContext(Dispatchers.Default) {
+            paginateNovel64(paras56, novelMeasurer64, widthPx64, heightPx64, fontSp,
+                novelLineMult64, gapPx64, indent64, justify64, novelFontFamily64,
+                firstHeight54)
+        }
+        value = NovelPagesSnap64(pages56, paras56, starts56, book56) // [64v56]
+    }
+    val novelPages64 = novelPagesSnap64?.takeIf { // [64v56] 快照不一致旧页表作废
+        it.paras === paras && it.starts == chapterStarts64 &&
+            it.bookUrl == currentBookUrl }?.pages ?: emptyList()""")
+rep(r"""    // [64v33] 分页位置落盘:按页首段映射可见章与章内段
+    LaunchedEffect(novelPage64, novelPages64, screen, novelPaged64, loading) {
+        if (screen == "reader" && novelPaged64 && !loading &&
+            novelPages64.isNotEmpty() && currentBookUrl.isNotEmpty() && chapterIdx >= 0) {
+            val posPara64 = novelPageFirstPara64
+            val visIdx64 = chapterStarts64.indexOfLast { it.second <= posPara64 }
+            val visible64 = chapterStarts64.getOrNull(visIdx64) ?: (chapterIdx to 0)
+            val sep64 = if (visIdx64 > 0) 1 else 0
+            val rel64 = (posPara64 - visible64.second - sep64).coerceAtLeast(0)
+            savedChapterIdx64 = visible64.first; savedPos64 = rel64
+            prefs.edit().putInt("chapter:" + currentBookUrl, visible64.first)
+                .putInt("pos:" + currentBookUrl, rel64)
+                .putLong("time:" + currentBookUrl, System.currentTimeMillis()).apply()
+        }
+    }""",
+r"""    // [64v33] 分页位置落盘:按页首段映射可见章与章内段
+    LaunchedEffect(novelPage64, novelPages64, novelPagesSnap64, screen,
+        novelPaged64, loading) { // [64v56] 落盘校验同源快照章身份
+        if (screen != "reader" || !novelPaged64 || loading ||
+            novelPages64.isEmpty() || chapterIdx < 0) return@LaunchedEffect
+        val snap56 = novelPagesSnap64 ?: return@LaunchedEffect
+        if (snap56.paras !== paras || snap56.starts != chapterStarts64 ||
+            snap56.bookUrl != currentBookUrl || snap56.bookUrl.isEmpty())
+            return@LaunchedEffect // [64v56] 重算期不落盘防写错章
+        val posPara64 = novelPageFirstPara64
+        if (posPara64 !in snap56.paras.indices) return@LaunchedEffect
+        val visIdx64 = snap56.starts.indexOfLast { it.second <= posPara64 }
+        val visible64 = snap56.starts.getOrNull(visIdx64)
+            ?: return@LaunchedEffect // [64v56] 章身份必须来自同一快照
+        val sep64 = if (visIdx64 > 0) 1 else 0
+        val rel64 = (posPara64 - visible64.second - sep64).coerceAtLeast(0)
+        savedChapterIdx64 = visible64.first; savedPos64 = rel64
+        prefs.edit().putInt("chapter:" + snap56.bookUrl, visible64.first)
+            .putInt("pos:" + snap56.bookUrl, rel64)
+            .putLong("time:" + snap56.bookUrl, System.currentTimeMillis()).apply()
+    }""")
+
+# 页眉版本 v55->v56 保留双标记
+rep('" · v55", // [64v44][64v49][64v50][64v51][64v52][64v53][64v54][64v55]',
+    '" · v56", // [64v44][64v49][64v50][64v51][64v52][64v53][64v54][64v55][64v56]')
+
+# 包头标记
+rep("[64v54][64v55]\n", "[64v54][64v55][64v56]\n")
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v56] OK")
+PY64V56
+
+# ---- 64v57 批4 UI/P2:触摸热区48视觉不变/设置卡矮屏限高速度横滑/拖动条真拖关闭/移出删除确认/继续卡分kind钳进度/目录滚对端网格key封面占位/无障碍语义/P2小修 ----
+python3 << 'PY64V57'
+import pathlib, sys, re
+def die(m): print("[64v57] FAIL:", m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v57]" in s:
+    print("[64v57] 已应用，跳过"); sys.exit(0)
+def rep(old, new, cnt=1):
+    global s
+    if s.count(old) != cnt: die("锚点计数 %d != %d: %s" % (s.count(old), cnt, old[:70]))
+    s = s.replace(old, new, cnt)
+
+# 0) import:横滑/内缩背景/语义/封面占位色
+rep("import androidx.compose.foundation.verticalScroll\n",
+    "import androidx.compose.foundation.verticalScroll\n"
+    "import androidx.compose.foundation.horizontalScroll // [64v57] 速度行窄屏横滑\n")
+rep("import androidx.compose.ui.draw.clip\n",
+    "import androidx.compose.ui.draw.clip\n"
+    "import androidx.compose.ui.draw.drawBehind // [64v57] 热区48视觉内缩\n"
+    "import androidx.compose.ui.graphics.painter.ColorPainter // [64v57] 封面失败占位\n"
+    "import androidx.compose.ui.semantics.LiveRegionMode // [64v57]\n"
+    "import androidx.compose.ui.semantics.contentDescription // [64v57]\n"
+    "import androidx.compose.ui.semantics.liveRegion // [64v57]\n"
+    "import androidx.compose.ui.semantics.selected // [64v57]\n"
+    "import androidx.compose.ui.semantics.semantics // [64v57]\n"
+    "import androidx.compose.ui.semantics.stateDescription // [64v57]\n")
+
+# 0b) 内缩背景:布局48热区,背景只画中间visual高,视觉不撑
+rep('private val ReadingCatChipHeight64 = ReadingBaseSpacing64 * 8 // [64v53] 分类小胶囊高32\n',
+    'private val ReadingCatChipHeight64 = ReadingBaseSpacing64 * 8 // [64v53] 分类小胶囊高32\n'
+    '// [64v57] 热区扩到48但视觉保持visual高:背景/边框内缩绘制,点击面为全高\n'
+    'private fun Modifier.chipTouch57(fill: Color, line: Color,\n'
+    '    visual: androidx.compose.ui.unit.Dp): Modifier = drawBehind {\n'
+    '    val h57 = visual.toPx().coerceAtMost(size.height)\n'
+    '    val top57 = (size.height - h57) / 2f\n'
+    '    drawRoundRect(color = fill,\n'
+    '        topLeft = androidx.compose.ui.geometry.Offset(0f, top57),\n'
+    '        size = androidx.compose.ui.geometry.Size(size.width, h57),\n'
+    '        cornerRadius = androidx.compose.ui.geometry.CornerRadius(h57 / 2f))\n'
+    '    if (line != Color.Transparent) drawRoundRect(color = line,\n'
+    '        topLeft = androidx.compose.ui.geometry.Offset(0f, top57),\n'
+    '        size = androidx.compose.ui.geometry.Size(size.width, h57),\n'
+    '        cornerRadius = androidx.compose.ui.geometry.CornerRadius(h57 / 2f),\n'
+    '        style = androidx.compose.ui.graphics.drawscope.Stroke(\n'
+    '            (ReadingBaseSpacing64 / 4).toPx()))\n'
+    '}\n')
+
+# 0c) 确认状态:详情移出/网格移出/历史删除
+rep('    var clearHistoryAsk64 by remember { mutableStateOf(false) } // [64v20] 清空历史二次确认\n',
+    '    var clearHistoryAsk64 by remember { mutableStateOf(false) } // [64v20] 清空历史二次确认\n'
+    '    var detailRemoveAsk57 by remember { mutableStateOf(false) } // [64v57] 详情移出确认\n'
+    '    var shelfRemoveAsk57 by remember { mutableStateOf<Pair<String, String>?>(null) } // [64v57] url to 书名\n'
+    '    var historyDeleteAsk57 by remember { mutableStateOf<Pair<String, String>?>(null) } // [64v57] url to 书名\n')
+
+# 0d) 三确认弹窗(全局层,书架/历史/详情共用)
+rep('    Scaffold(\n        containerColor',
+    '    // [64v57] 移出/删除先确认,防误触丢书架与历史\n'
+    '    if (detailRemoveAsk57) AlertDialog(\n'
+    '        onDismissRequest = { detailRemoveAsk57 = false },\n'
+    '        title = { Text("移出书架") },\n'
+    '        text = { Text("确定把《" + (detail?.title ?: "") + "》移出书架？阅读进度不受影响。") },\n'
+    '        confirmButton = { TextButton(onClick = {\n'
+    '            detailRemoveAsk57 = false; toggleShelf64()\n'
+    '        }) { Text("移出") } },\n'
+    '        dismissButton = { TextButton(onClick = { detailRemoveAsk57 = false }) {\n'
+    '            Text("取消") } })\n'
+    '    shelfRemoveAsk57?.let { ask57 -> AlertDialog(\n'
+    '        onDismissRequest = { shelfRemoveAsk57 = null },\n'
+    '        title = { Text("移出书架") },\n'
+    '        text = { Text("确定把《" + ask57.second + "》移出书架？阅读进度不受影响。") },\n'
+    '        confirmButton = { TextButton(onClick = {\n'
+    '            saveShelf64(shelf64.filterNot { it.url == ask57.first })\n'
+    '            shelfRemoveAsk57 = null\n'
+    '        }) { Text("移出") } },\n'
+    '        dismissButton = { TextButton(onClick = { shelfRemoveAsk57 = null }) {\n'
+    '            Text("取消") } }) }\n'
+    '    historyDeleteAsk57?.let { ask57 -> AlertDialog(\n'
+    '        onDismissRequest = { historyDeleteAsk57 = null },\n'
+    '        title = { Text("删除记录") },\n'
+    '        text = { Text("确定删除《" + ask57.second + "》的阅读记录？书架和阅读进度不受影响。") },\n'
+    '        confirmButton = { TextButton(onClick = {\n'
+    '            saveHistory64(history64.filterNot { it.url == ask57.first })\n'
+    '            historyDeleteAsk57 = null\n'
+    '        }) { Text("删除") } },\n'
+    '        dismissButton = { TextButton(onClick = { historyDeleteAsk57 = null }) {\n'
+    '            Text("取消") } }) }\n'
+    '    Scaffold(\n        containerColor')
+
+# 1) 顶栏分段:外层48热区,内层32视觉,选中语义
+rep(r"""                            Surface(shape = CircleShape,
+                                color = if ((isComic == null && audioOn64) || (isComic != null && !audioOn64 && comic == isComic)) MaterialTheme.colorScheme.primaryContainer // [64v36]
+                                    else Color.Transparent,
+                                shadowElevation = ReadingBaseSpacing64 * 0,
+                                modifier = Modifier.height(ReadingTouchMin64 * 2 / 3) // [64v52] 分段高减1/3
+                                    .clip(CircleShape) // [64v24] 状态层裁成胶囊,无矩形阴影
+                                    .clickable { // [64v36] 切分段停播释放""",
+r"""                            Box(modifier = Modifier.height(ReadingTouchMin64) // [64v57] 热区48
+                                .clip(CircleShape)
+                                .semantics(mergeDescendants = true) { selected = (isComic == null && audioOn64) ||
+                                    (isComic != null && !audioOn64 && comic == isComic) }
+                                .clickable { // [64v36] 切分段停播释放""")
+# 分段点击lambda收尾:补内层Surface(32视觉)与闭合
+rep(r"""                                            }
+                                        }
+                                    }) {
+                                Box(modifier = Modifier.fillMaxHeight(),
+                                    contentAlignment = Alignment.Center) {
+                                    Text(label, modifier = Modifier.padding(
+                                        horizontal = ReadingErrorSpacing64),
+                                        color = if ((isComic == null && audioOn64) || (isComic != null && !audioOn64 && comic == isComic)) MaterialTheme.colorScheme.onPrimaryContainer // [64v36]
+                                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }""",
+r"""                                            }
+                                        }
+                                    }, contentAlignment = Alignment.Center) {
+                                Surface(shape = CircleShape, // [64v57] 视觉仍32
+                                    color = if ((isComic == null && audioOn64) || (isComic != null && !audioOn64 && comic == isComic)) MaterialTheme.colorScheme.primaryContainer
+                                        else Color.Transparent,
+                                    shadowElevation = ReadingBaseSpacing64 * 0,
+                                    modifier = Modifier.height(ReadingTouchMin64 * 2 / 3)) {
+                                Box(modifier = Modifier.fillMaxHeight(),
+                                    contentAlignment = Alignment.Center) {
+                                    Text(label, modifier = Modifier.padding(
+                                        horizontal = ReadingErrorSpacing64),
+                                        color = if ((isComic == null && audioOn64) || (isComic != null && !audioOn64 && comic == isComic)) MaterialTheme.colorScheme.onPrimaryContainer // [64v36]
+                                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                }
+                            }
+                        }""")
+
+# 1b) 底栏:图标不重复读标签,红点给语义
+rep(r"""                            Box {
+                                Icon(icon, contentDescription = label)
+                                if (i == 0 && shelf64.any { it.newChapters > 0 }) Box(
+                                    modifier = Modifier.align(Alignment.TopEnd)
+                                        .size(ReadingBaseSpacing64 * 2).clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.error))""",
+r"""                            Box {
+                                Icon(icon, contentDescription = null) // [64v57] 标签只读一遍
+                                if (i == 0 && shelf64.any { it.newChapters > 0 }) Box(
+                                    modifier = Modifier.align(Alignment.TopEnd)
+                                        .size(ReadingBaseSpacing64 * 2).clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.error)
+                                        .semantics { contentDescription = "书架有更新" })""")
+
+# 2) 设置选项18处:36视觉扩48热区+选中语义(正则批量,计数断言)
+chip_pat57 = re.compile(
+    r'\.height\(ReadingChipHeight64\)'
+    r'(\s*\.widthIn\(min = ReadingChipHeight64 \* 2\))?'
+    r'\s*\.clip\(RoundedCornerShape\(ReadingChipHeight64 / 2\)\)'
+    r'\s*\.border\(ReadingBaseSpacing64 / 4, readerLine64,'
+    r'\s*RoundedCornerShape\(ReadingChipHeight64 / 2\)\)'
+    r'\s*\.background\(if \((.*?)\)\s*readerFg\s*else Color\.Transparent\)', re.S)
+chip_hits57 = chip_pat57.findall(s)
+if len(chip_hits57) != 18: die("设置胶囊计数 %d != 18" % len(chip_hits57))
+def chip_sub57(m):
+    return ('.height(ReadingTouchMin64)' + (m.group(1) or '') +
+        '.clip(RoundedCornerShape(ReadingChipHeight64 / 2))'
+        '.chipTouch57(if (' + m.group(2) + ') readerFg else Color.Transparent,'
+        ' readerLine64, ReadingChipHeight64)'
+        '.semantics(mergeDescendants = true) { selected = (' + m.group(2) + ') } /* [64v57] 热区48视觉36 */')
+s = chip_pat57.sub(chip_sub57, s)
+
+# 3) 设置卡矮屏限高:漫画max min(336,屏高50%),小说min(432,屏高55%),内层已可滚动
+rep('.heightIn(max = ReadingTouchMin64 * 7)',
+    '.heightIn(max = minOf(ReadingTouchMin64 * 7, // [64v57] 横屏矮屏限高防溢出\n'
+    '                                            (LocalConfiguration.current.screenHeightDp * 0.5f).dp))')
+rep('.heightIn(max = ReadingTouchMin64 * 9)',
+    '.heightIn(max = minOf(ReadingTouchMin64 * 9, // [64v57] 横屏矮屏限高防溢出\n'
+    '                                            (LocalConfiguration.current.screenHeightDp * 0.55f).dp))')
+
+# 3b) 拖动条真拖:48高拖拽带,下滑超阈值关面板(漫画/小说各一)
+handle_old57 = r"""                                    Box(modifier = Modifier.align(Alignment.CenterHorizontally)
+                                        .padding(top = ReadingCompactSpacing64)
+                                        .width(ReadingTouchMin64)
+                                        .height(ReadingBaseSpacing64)
+                                        .clip(RoundedCornerShape(ReadingBaseSpacing64 / 2))
+                                        .background(readerLine64)) // [64v49] 拖动条"""
+handle_new57 = r"""                                    Box(modifier = Modifier.fillMaxWidth() // [64v57] 拖动条真拖下滑关闭
+                                        .height(ReadingTouchMin64)
+                                        .semantics { contentDescription = "下滑关闭设置" }
+                                        .pointerInput(Unit) {
+                                            var dragY57 = 0f
+                                            detectVerticalDragGestures(
+                                                onDragStart = { dragY57 = 0f },
+                                                onDragEnd = { if (dragY57 > 80f) CLOSE57 },
+                                                onDragCancel = { dragY57 = 0f }
+                                            ) { change, dragAmount ->
+                                                change.consume(); dragY57 += dragAmount
+                                            }
+                                        }, contentAlignment = Alignment.Center) {
+                                        Box(modifier = Modifier.width(ReadingTouchMin64)
+                                            .height(ReadingBaseSpacing64)
+                                            .clip(RoundedCornerShape(ReadingBaseSpacing64 / 2))
+                                            .background(readerLine64))
+                                    }"""
+# 漫画面板缩进深一层,小说面板浅一层,分别替换
+rep(handle_old57, handle_new57.replace("CLOSE57", "comicSetOn64 = false"))
+handle_old_novel57 = "\n".join(
+    line[4:] if line.startswith("    ") else line
+    for line in handle_old57.split("\n"))
+handle_new_novel57 = "\n".join(
+    line[4:] if line.startswith("    ") else line
+    for line in handle_new57.split("\n"))
+rep(handle_old_novel57, handle_new_novel57.replace("CLOSE57", "setOn = false"))
+
+# 3c) 速度行窄屏横滑不挤
+rep(r"""                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("速度", color = readerFg,""",
+r"""                                Row(verticalAlignment = Alignment.CenterVertically, // [64v57] 窄屏横滑
+                                    modifier = Modifier.fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())) {
+                                    Text("速度", color = readerFg,""")
+
+# 4) 详情已在书架再点先确认;目录到最新章按正倒序滚对端;被拦章不可点明示
+rep('OutlinedButton(onClick = { toggleShelf64() },',
+    'OutlinedButton(onClick = { // [64v57] 已在书架移出先确认\n'
+    '                                        if (shelf64.any { it.url == currentBookUrl })\n'
+    '                                            detailRemoveAsk57 = true else toggleShelf64() },')
+rep(r"""                                TextButton(onClick = {
+                                    scope.launch {
+                                        detailState.scrollToItem(d.chapters.size.coerceAtLeast(0))
+                                    }
+                                }) { Text("到最新章") }""",
+r"""                                TextButton(onClick = {
+                                    scope.launch { // [64v57] 倒序最新章在目录首行,正序在末行
+                                        detailState.scrollToItem(
+                                            if (descOrder) 1 else d.chapters.size)
+                                    }
+                                }) { Text("到最新章") }""")
+rep(r"""                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth().height(ReadingTouchMin64)
+                                        .clickable { openChapter(iv.index, false) }) {""",
+r"""                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth().height(ReadingTouchMin64)
+                                        .clickable(enabled = !adultChapter64(iv.value.first)) {
+                                            openChapter(iv.index, false) }) { // [64v57] 被拦章不可点""")
+rep(r"""                                    if (iv.index == savedChapterIdx64) Text("读到这里", // [64v46]""",
+r"""                                    if (adultChapter64(iv.value.first)) Text("已拦截", // [64v57]
+                                        color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.labelMedium)
+                                    else if (iv.index == savedChapterIdx64) Text("读到这里", // [64v46]""")
+# 详情元信息单行省略防行数失控
+rep(r"""                                    else Text(d.author,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)""",
+r"""                                    else Text(d.author, maxLines = 1, // [64v57]
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)""")
+rep(r"""                                        Text(metaLine64(d.status, d.category, d.wordCount),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,""",
+r"""                                        Text(metaLine64(d.status, d.category, d.wordCount),
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis, // [64v57]
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,""")
+
+# 5) 书架/历史分段:48热区32视觉+选中语义(两处)
+for click57 in ("shelfComic64 = isComic51", "historyComic64 = isComic51"):
+    rep(r"""                                modifier = Modifier.clip(RoundedCornerShape(ReadingCardCorner64))
+                                    .background(if (sel51) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.surfaceContainer)
+                                    .clickable { CLICK57 }
+                                    .padding(horizontal = ReadingPageSpacing64,
+                                        vertical = ReadingBaseSpacing64 * 3 / 2))""".replace("CLICK57", click57),
+r"""                                modifier = Modifier.height(ReadingTouchMin64) // [64v57] 热区48视觉32
+                                    .chipTouch57(if (sel51) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.surfaceContainer,
+                                        Color.Transparent, ReadingCatChipHeight64)
+                                    .clip(RoundedCornerShape(ReadingCardCorner64))
+                                    .semantics(mergeDescendants = true) { selected = sel51 }
+                                    .clickable { CLICK57 }
+                                    .padding(horizontal = ReadingPageSpacing64,
+                                        vertical = ReadingBaseSpacing64 * 7 / 2))""".replace("CLICK57", click57))
+
+# 5b) 网格行key按行位稳定+长按标签+菜单移出/删除走确认+进度文案钳制
+rep('items(shelfShown51.chunked(4), key = { it.first().url }) { row51 ->',
+    'itemsIndexed(shelfShown51.chunked(4), // [64v57] 行key按行位,增删不整行重建\n'
+    '                            key = { i57, _ -> "shelf-row57-" + i57 }) { _, row51 ->')
+rep(r"""                        items(historyShown51.chunked(4),
+                            key = { it.first().url + ":" + it.first().time }) { row51 ->""",
+r"""                        itemsIndexed(historyShown51.chunked(4), // [64v57] 行key按行位
+                            key = { i57, _ -> "history-row57-" + i57 }) { _, row51 ->""")
+rep('onLongClick = { menu51 = true }))', 'onLongClickLabel = "更多操作", // [64v57] 长按语义\n'
+    '                                            onLongClick = { menu51 = true }))', cnt=2)
+rep(r"""                                            DropdownMenuItem(text = { Text("移出书架") },
+                                                onClick = {
+                                                    menu51 = false
+                                                    saveShelf64(shelf64.filterNot {
+                                                        it.url == entry.url })
+                                                })""",
+r"""                                            DropdownMenuItem(text = { Text("移出书架") },
+                                                onClick = { // [64v57] 先确认
+                                                    menu51 = false
+                                                    shelfRemoveAsk57 = entry.url to entry.title
+                                                })""")
+rep(r"""                                            DropdownMenuItem(text = { Text("删除记录") },
+                                                onClick = {
+                                                    menu51 = false
+                                                    saveHistory64(history64.filterNot {
+                                                        it.url == entry.url })
+                                                })""",
+r"""                                            DropdownMenuItem(text = { Text("删除记录") },
+                                                onClick = { // [64v57] 先确认
+                                                    menu51 = false
+                                                    historyDeleteAsk57 = entry.url to entry.title
+                                                })""")
+rep(r"""                                            Text((frac51 * 100).toInt().toString() + "% · 第" +
+                                                (readIdx + 1) + "/" + entry.total + "章",""",
+r"""                                            Text((frac51 * 100).toInt().toString() + "% · 第" +
+                                                (readIdx + 1).coerceAtMost(entry.total) + // [64v57] 进度钳制
+                                                "/" + entry.total + "章",""")
+# 空态给去发现入口
+rep(r"""                        Text(if (shelfComic64) "漫画书架还是空的，去发现页挑一本加入"
+                            else "小说书架还是空的，去发现页挑一本加入",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)""",
+r"""                        Text(if (shelfComic64) "漫画书架还是空的，去发现页挑一本加入"
+                            else "小说书架还是空的，去发现页挑一本加入",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        TextButton(onClick = { tab = 1 }, // [64v57] 空态入口
+                            modifier = Modifier.height(ReadingTouchMin64)) { Text("去发现") }""")
+rep(r"""                        Text(if (historyComic64) "还没有漫画阅读历史，打开一章就会记在这里"
+                            else "还没有小说阅读历史，打开一章就会记在这里",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)""",
+r"""                        Text(if (historyComic64) "还没有漫画阅读历史，打开一章就会记在这里"
+                            else "还没有小说阅读历史，打开一章就会记在这里",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        TextButton(onClick = { tab = 1 }, // [64v57] 空态入口
+                            modifier = Modifier.height(ReadingTouchMin64)) { Text("去发现") }""")
+
+# 6) 分类pill:48热区32视觉+选中语义,行高56居中;小说搜索态不高亮
+rep(r"""                    if (comic && !audioOn64) LazyRow( // [64v36][64v53] 分类行收紧
+                        modifier = Modifier.fillMaxWidth().height(ReadingBaseSpacing64 * 12)
+                            .padding(horizontal = ReadingPageSpacing64, vertical = ReadingCompactSpacing64),""",
+r"""                    if (comic && !audioOn64) LazyRow( // [64v36][64v53][64v57] 热区48
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                            .height(ReadingTouchMin64 + ReadingCompactSpacing64)
+                            .padding(horizontal = ReadingPageSpacing64),""")
+rep(r"""                    if (!comic && !audioOn64) LazyRow( // [64v36][64v53] 分类行收紧
+                        modifier = Modifier.fillMaxWidth().height(ReadingBaseSpacing64 * 12)
+                            .padding(horizontal = ReadingPageSpacing64, vertical = ReadingCompactSpacing64),""",
+r"""                    if (!comic && !audioOn64) LazyRow( // [64v36][64v53][64v57] 热区48
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                            .height(ReadingTouchMin64 + ReadingCompactSpacing64)
+                            .padding(horizontal = ReadingPageSpacing64),""")
+rep(r"""                            Surface(shape = CircleShape,
+                                color = if (comicCatName64 == name && !searching)
+                                    MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainer,
+                                shadowElevation = ReadingBaseSpacing64 * 0,
+                                modifier = Modifier.height(ReadingCatChipHeight64) // [64v53] 小胶囊32
+                                    .clip(CircleShape)
+                                    .clickable { loadComicCategory(name, path) }) {
+                                Box(modifier = Modifier.fillMaxHeight(),
+                                    contentAlignment = Alignment.Center) {""",
+r"""                            Box(modifier = Modifier.height(ReadingTouchMin64) // [64v57] 热区48
+                                .clip(CircleShape)
+                                .semantics(mergeDescendants = true) { selected = comicCatName64 == name && !searching }
+                                .clickable { loadComicCategory(name, path) },
+                                contentAlignment = Alignment.Center) {
+                            Surface(shape = CircleShape, // [64v57] 视觉32
+                                color = if (comicCatName64 == name && !searching)
+                                    MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainer,
+                                shadowElevation = ReadingBaseSpacing64 * 0,
+                                modifier = Modifier.height(ReadingCatChipHeight64)) {
+                                Box(modifier = Modifier.fillMaxHeight(),
+                                    contentAlignment = Alignment.Center) {""")
+rep(r"""                                        color = if (comicCatName64 == name && !searching)
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }""",
+r"""                                        color = if (comicCatName64 == name && !searching)
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            }
+                        }
+                    }""")
+rep(r"""                            Surface(shape = CircleShape,
+                                color = if (catName == name) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainer,
+                                shadowElevation = ReadingBaseSpacing64 * 0,
+                                modifier = Modifier.height(ReadingCatChipHeight64) // [64v53] 小胶囊32
+                                    .clip(CircleShape) // [64v24] 分类pill同口径裁状态层
+                                    .clickable { loadCategory(name, path) }) {
+                                Box(modifier = Modifier.fillMaxHeight(),
+                                    contentAlignment = Alignment.Center) {""",
+r"""                            Box(modifier = Modifier.height(ReadingTouchMin64) // [64v57] 热区48
+                                .clip(CircleShape)
+                                .semantics(mergeDescendants = true) { selected = catName == name && !searching }
+                                .clickable { loadCategory(name, path) },
+                                contentAlignment = Alignment.Center) {
+                            Surface(shape = CircleShape, // [64v57] 视觉32,搜索态不高亮
+                                color = if (catName == name && !searching) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainer,
+                                shadowElevation = ReadingBaseSpacing64 * 0,
+                                modifier = Modifier.height(ReadingCatChipHeight64)) {
+                                Box(modifier = Modifier.fillMaxHeight(),
+                                    contentAlignment = Alignment.Center) {""")
+rep(r"""                                        color = if (catName == name) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }""",
+r"""                                        color = if (catName == name && !searching) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            }
+                        }
+                    }""")
+
+# 6b) 搜索:可见搜索键+输入框语义,图标不重复读
+rep(r"""                            Icon(Icons.Filled.Search, contentDescription = "搜索",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant)""",
+r"""                            IconButton(onClick = { search() }) { // [64v57] 可见搜索键
+                                Icon(Icons.Filled.Search, contentDescription = "搜索",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }""")
+rep('modifier = Modifier.fillMaxWidth())\n                            }\n                            if (query.isNotEmpty())',
+    'modifier = Modifier.fillMaxWidth() // [64v57] 输入框语义\n'
+    '                                        .semantics { contentDescription = "搜书名或作者" })\n'
+    '                            }\n                            if (query.isNotEmpty())')
+
+# 7) 继续卡按当前分段kind+进度钳制+涟漪裁圆角
+rep(r"""                            if (history64.any { !adultBook64(it.title, it.author) })
+                                item(key = "continue45") { // [64v54] 继续阅读跳过被拦书
+                                val last45 = history64.first {
+                                    !adultBook64(it.title, it.author) }""",
+r"""                            if (history64.any { (it.kind == "comic") == comic && // [64v57] 分kind
+                                    !adultBook64(it.title, it.author) })
+                                item(key = "continue45") { // [64v54] 继续阅读跳过被拦书
+                                val last45 = history64.first {
+                                    (it.kind == "comic") == comic &&
+                                        !adultBook64(it.title, it.author) }""")
+rep(r"""                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(vertical = ReadingCompactSpacing64)
+                                        .clickable {""",
+r"""                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(vertical = ReadingCompactSpacing64)
+                                        .clip(RoundedCornerShape(ReadingPageSpacing64)) // [64v57] 涟漪不出圆角
+                                        .clickable {""")
+rep(r"""                                                Text("已读 " + (last45.chapterIdx + 1) + "/" + total45 + " 章",""",
+r"""                                                Text("已读 " + (last45.chapterIdx + 1) // [64v57] 进度钳制
+                                                    .coerceIn(1, total45) + "/" + total45 + " 章",""")
+
+# 8) 封面失败占位:8处封面图error色块(背景同色+标题语义已在)
+rep('contentScale = ContentScale.Crop)',
+    'error = ColorPainter(MaterialTheme.colorScheme.surfaceContainerHigh), // [64v57] 封面失败占位\n'
+    '                                        contentScale = ContentScale.Crop)', cnt=8)
+
+# 9) 无障碍:阅读底栏图标不重复读,滑杆标签,拦截提示liveRegion
+rep('Icon(icon47, contentDescription = label47,',
+    'Icon(icon47, contentDescription = null, // [64v57] 标签只读一遍', cnt=2)
+rep(r"""                                Slider(value = fontSp.coerceIn(16f, 24f),""",
+r"""                                Slider(value = fontSp.coerceIn(16f, 24f),
+                                    modifier = Modifier.semantics { // [64v57]
+                                        contentDescription = "字号" },""")
+rep(r"""                                Slider(value = if (brightness64 < 0f) systemBright64""",
+r"""                                Slider(modifier = Modifier.semantics { // [64v57]
+                                        contentDescription = "亮度" },
+                                    value = if (brightness64 < 0f) systemBright64""")
+rep(r"""                                        modifier = Modifier.weight(1f)
+                                            .height(ReadingTouchMin64),""",
+r"""                                        modifier = Modifier.weight(1f)
+                                            .height(ReadingTouchMin64)
+                                            .semantics { contentDescription = "阅读进度" }, // [64v57]""")
+rep(r"""                            Text(readerBlocked64 ?: "", color = readerError64,
+                                modifier = Modifier.weight(1f))""",
+r"""                            Text(readerBlocked64 ?: "", color = readerError64,
+                                modifier = Modifier.weight(1f).semantics { // [64v57]
+                                    liveRegion = LiveRegionMode.Polite })""", cnt=2)
+
+# 10) P2小修:书签/划线/搜索key去序号,榜单序号宽
+rep('key = { i, b -> b.time.toString() + ":" + i }) { _, b ->',
+    'key = { _, b -> b.chapter.toString() + ":" + b.para + ":" + b.time }) { _, b -> // [64v57]')
+rep('key = { i, h -> h.time.toString() + ":" + i }) { _, h ->',
+    'key = { _, h -> h.chapter.toString() + ":" + h.para + ":" + h.time }) { _, h -> // [64v57]')
+rep(r"""                                        key = { i, h -> h.chapter.toString() + ":" +
+                                            h.para + ":" + i }) { _, h ->""",
+r"""                                        key = { _, h -> h.chapter.toString() + ":" +
+                                            h.para }) { _, h -> // [64v57] key去序号""")
+rep('modifier = Modifier.width(ReadingErrorSpacing64))',
+    'modifier = Modifier.width(ReadingBaseSpacing64 * 10)) // [64v57] 三位数序号不挤')
+
+# 页眉版本 v56->v57 保留双标记
+rep('" · v56", // [64v44][64v49][64v50][64v51][64v52][64v53][64v54][64v55][64v56]',
+    '" · v57", // [64v44][64v49][64v50][64v51][64v52][64v53][64v54][64v55][64v56][64v57]')
+rep("[64v55][64v56]\n", "[64v55][64v56][64v57]\n")
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v57] OK")
+PY64V57
