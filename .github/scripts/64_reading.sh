@@ -16700,3 +16700,69 @@ rep74("[64v72][64v73]\n","[64v72][64v73][64v74]\n")
 act.write_text(s,encoding="utf-8",newline="\n")
 print("[64v74] OK")
 PY64V74
+
+# === 64 v75 修仿真闪白:卷曲目标页下层完整渲染不alpha0+背面变暗+进度提前收尾 [64v75] ===
+# 真因:v69卷曲/回弹时主页面alpha=0,切页后目标页已是主页面却被隐藏,卷曲揭开只剩readerBg空白底闪白
+# 拖动卷曲预览才需alpha0露出下层目标页;动画期主页面=目标页必须完整渲染,快照卷曲只揭开
+python3 << 'PY64V75'
+import pathlib, sys
+def die75(m): print("[64v75] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die75("缺失ReadingHomeActivity")
+s=act.read_text(encoding="utf-8")
+if "[64v75]" in s:
+    print("[64v75] 已应用，跳过"); sys.exit(0)
+if "[64v74]" not in s: die75("前置64v74未应用")
+def rep75(old,new,cnt=1):
+    global s
+    if s.count(old)!=cnt: die75("锚点计数不符 "+old[:70]+" 实际"+str(s.count(old)))
+    s=s.replace(old,new)
+# 1) 小说:动画期目标页不隐藏,仅拖动预览alpha0露下层;跨章拖动无下层时不隐藏防空白
+rep75("""                                val curlDrag69 = turnStyle64 == 3 &&
+                                    novelPreSnap69 != null &&
+                                    novelDragX64 != 0f && turnSnap69 == null""",
+      """                                val curlDrag69 = turnStyle64 == 3 &&
+                                    novelPreSnap69 != null &&
+                                    novelDragX64 != 0f && turnSnap69 == null &&
+                                    underPage69 in novelPages64.indices // [64v75] 无下层不隐藏防闪白""")
+rep75("""                                alpha = if ((snap69 && (turnStyle64 == 3 ||
+                                    turnRebound69)) || curlDrag69) 0f else 1f""",
+      """                                alpha = if (curlDrag69) 0f else 1f // [64v75] 卷曲动画目标页下层完整渲染只揭开不闪白""")
+# 2) 漫画:同理,动画期目标图完整渲染,仅拖动预览且有下层图时隐藏
+rep75("""                                            alpha = if ((turnSnap69 != null &&
+                                                turnComic69 &&
+                                                (turnStyle64 == 3 ||
+                                                    turnRebound69)) ||
+                                                (turnStyle64 == 3 &&
+                                                    comicPreSnap69 != null &&
+                                                    comicDragX64 != 0f &&
+                                                    turnSnap69 == null))
+                                                0f else 1f,""",
+      """                                            alpha = if (turnStyle64 == 3 &&
+                                                comicPreSnap69 != null &&
+                                                comicDragX64 != 0f &&
+                                                turnSnap69 == null &&
+                                                comicUnder69 != null)
+                                                0f else 1f, // [64v75] 卷曲目标图完整渲染不闪白""")
+# 3) 背面变暗不透字过强:0.78->0.60,弯曲段同步加深
+rep75("""                        shade69 = if (a69 <= kotlin.math.PI.toFloat() / 2f)
+                            1f - 0.35f * kotlin.math.sin(a69)
+                        else 0.78f""",
+      """                        shade69 = if (a69 <= kotlin.math.PI.toFloat() / 2f)
+                            1f - 0.42f * kotlin.math.sin(a69)
+                        else 0.60f // [64v75] 背面变暗镜像字不抢""")
+# 4) 进度>0.85提前收尾:三档动画到0.92即交接,尾段快照近乎离屏不露空白
+rep75("turnProg69.animateTo(1f, tween(300, easing = FastOutSlowInEasing))",
+      "turnProg69.animateTo(0.92f, tween(300, easing = FastOutSlowInEasing)) // [64v75] 提前收尾无缝交接")
+rep75("turnProg69.animateTo(1f, tween(280, easing = FastOutSlowInEasing))",
+      "turnProg69.animateTo(0.92f, tween(280, easing = FastOutSlowInEasing)) // [64v75] 提前收尾无缝交接")
+rep75("turnProg69.animateTo(1f, tween(380, easing = FastOutSlowInEasing))",
+      "turnProg69.animateTo(0.92f, tween(380, easing = FastOutSlowInEasing)) // [64v75] 提前收尾无缝交接")
+# 残留断言:动画期alpha0旧写法清零
+if "snap69 && (turnStyle64 == 3" in s: die75("小说动画alpha0残留")
+if "turnRebound69)) ||" in s: die75("漫画动画alpha0残留")
+rep75("· v74","· v75")
+rep75("[64v73][64v74]\n","[64v73][64v74][64v75]\n")
+act.write_text(s,encoding="utf-8",newline="\n")
+print("[64v75] OK")
+PY64V75
