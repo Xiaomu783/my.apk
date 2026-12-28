@@ -22580,3 +22580,56 @@ rep90("[64v89]\n", "[64v89][64v90]\n")
 act.write_text(s, encoding="utf-8", newline="\n")
 print("[64v90] OK")
 PY64V90
+
+# === 64 v91 修构建红:base64 const折叠超65535,拆listOf分段join [64v91] ===
+python3 << 'PY64V91'
+import pathlib, re, sys
+def die91(m): print("[64v91] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die91("缺失ReadingHomeActivity")
+s=act.read_text(encoding="utf-8")
+if "[64v91]" in s:
+    print("[64v91] 已应用，跳过"); sys.exit(0)
+if "[64v90]" not in s: die91("前置64v90未应用")
+def rep91(old, new):
+    global s
+    if s.count(old) != 1: die91("锚点不唯一 "+old[:60]+" 实际"+str(s.count(old)))
+    s = s.replace(old, new, 1)
+# 真因:private const val的100字符字面量+拼接被编译器常量折叠成单个UTF8常量,
+# 花瓶72588字符超65535上限致UTF8 string too large。改非const lazy listOf分段join,
+# 每段20000字符(<30000),总长逐一断言不变,解码处引用名不变
+for name91, len91 in (("ReadingShelfWoodB64_85", 20176),
+        ("ReadingShelfDecorVaseB64_89", 72588),
+        ("ReadingShelfDecorPlantB64_89", 55184)):
+    pat91 = re.compile(r'private const val ' + name91 + r' =\n'
+        r'((?:    "[A-Za-z0-9+/=]+" \+\n)*    "[A-Za-z0-9+/=]+")\n')
+    hits91 = pat91.findall(s)
+    if len(hits91) != 1: die91("常量锚点不唯一 "+name91+" 实际"+str(len(hits91)))
+    b64_91 = "".join(re.findall(r'"([A-Za-z0-9+/=]+)"', hits91[0]))
+    if len(b64_91) != len91:
+        die91("常量长度不符 "+name91+" 实际"+str(len(b64_91)))
+    chunks91 = [b64_91[i:i+20000] for i in range(0, len(b64_91), 20000)]
+    body91 = ",\n".join('        "' + c + '"' for c in chunks91)
+    new91 = ("private val " + name91 + ": String by lazy { // [64v91] 分段join防UTF8超限\n"
+        "    listOf(\n" + body91 + "\n"
+        "    ).joinToString(\"\")\n"
+        "}\n")
+    s = pat91.sub(lambda m: new91, s, count=1)
+# 全产物字符串字面量长度核对:任一超30000即大声失败
+long91 = [len(x) for x in re.findall(r'"([^"\\\n]*)"', s) if len(x) > 30000]
+if long91: die91("仍有超30000字面量 "+str(long91))
+for need91, cnt91 in (("private const val ReadingShelfWoodB64_85", 0),
+        ("private const val ReadingShelfDecorVaseB64_89", 0),
+        ("private const val ReadingShelfDecorPlantB64_89", 0),
+        ("by lazy { // [64v91] 分段join防UTF8超限", 3),
+        (").joinToString(\"\")", 3),
+        ("ReadingShelfWoodB64_85", 3),
+        ("ReadingShelfDecorVaseB64_89", 2),
+        ("ReadingShelfDecorPlantB64_89", 2)):
+    if s.count(need91) != cnt91:
+        die91("断言不符 "+need91+" 实际"+str(s.count(need91)))
+rep91("· v90", "· v91")
+rep91("[64v90]\n", "[64v90][64v91]\n")
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v91] OK")
+PY64V91
