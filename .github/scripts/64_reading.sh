@@ -13714,3 +13714,116 @@ rep("[64v55][64v56]\n", "[64v55][64v56][64v57]\n")
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v57] OK")
 PY64V57
+# ---- 64v58 修构建红:Slider无thumb参数,自研圆手柄滑杆三处共用 ----
+python3 << 'PY64V58'
+import pathlib, re, sys
+def die58(m): print("[64v58] FAIL: " + m, file=sys.stderr); sys.exit(1)
+act = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die58("缺失ReadingHomeActivity")
+s = act.read_text(encoding="utf-8")
+if "[64v58]" in s:
+    print("[64v58] 已应用，跳过"); sys.exit(0)
+def rep58(old, new, cnt=1):
+    global s
+    if s.count(old) != cnt: die58("锚点计数 " + str(s.count(old)) + " != " + str(cnt) + " : " + old[:60])
+    s = s.replace(old, new, cnt)
+# import 补三行
+rep58("import androidx.compose.ui.semantics.semantics // [64v57]",
+      "import androidx.compose.ui.semantics.semantics // [64v57]\n"
+      "import androidx.compose.ui.semantics.ProgressBarRangeInfo // [64v58]\n"
+      "import androidx.compose.ui.semantics.progressBarRangeInfo // [64v58]\n"
+      "import androidx.compose.ui.semantics.setProgress // [64v58]\n"
+      "import androidx.compose.ui.unit.IntOffset // [64v58]")
+# 自研滑杆 composable 插在手柄 token 后
+slider58 = '''
+// [64v58] 自研圆手柄滑杆:本仓Material3 Slider无thumb参数,不依赖版本API
+@Composable
+private fun ReadingSlider64(value: Float, onValueChange: (Float) -> Unit,
+    valueRange: ClosedFloatingPointRange<Float>, steps: Int = 0,
+    onValueChangeFinished: (() -> Unit)? = null,
+    fg58: Color, bg58: Color, line58: Color, label58: String,
+    modifier: Modifier = Modifier) {
+    val change58 = androidx.compose.runtime.rememberUpdatedState(onValueChange)
+    val finish58 = androidx.compose.runtime.rememberUpdatedState(onValueChangeFinished)
+    var width58 by remember { mutableStateOf(0) }
+    val density58 = LocalDensity.current
+    val thumbPx58 = with(density58) { ReadingThumbSize64.toPx() }
+    fun emit58(raw58: Float) {
+        var v58 = raw58.coerceIn(valueRange.start, valueRange.endInclusive)
+        if (steps > 0) {
+            val inc58 = (valueRange.endInclusive - valueRange.start) / (steps + 1)
+            v58 = valueRange.start +
+                (kotlin.math.round((v58 - valueRange.start) / inc58) * inc58)
+            v58 = v58.coerceIn(valueRange.start, valueRange.endInclusive)
+        }
+        change58.value(v58)
+    }
+    fun fromX58(x58: Float) {
+        if (width58 <= thumbPx58) return
+        val frac58 = ((x58 - thumbPx58 / 2f) / (width58 - thumbPx58)).coerceIn(0f, 1f)
+        emit58(valueRange.start + frac58 * (valueRange.endInclusive - valueRange.start))
+    }
+    val fracNow58 = if (valueRange.endInclusive > valueRange.start)
+        ((value - valueRange.start) /
+            (valueRange.endInclusive - valueRange.start)).coerceIn(0f, 1f) else 0f
+    Box(modifier = modifier.fillMaxWidth().height(ReadingTouchMin64)
+        .onSizeChanged { width58 = it.width }
+        .semantics {
+            contentDescription = label58
+            progressBarRangeInfo = ProgressBarRangeInfo(value, valueRange, steps)
+            setProgress { target58 -> emit58(target58); finish58.value?.invoke(); true }
+        }
+        .pointerInput(valueRange, steps) {
+            detectTapGestures { off58 -> fromX58(off58.x); finish58.value?.invoke() }
+        }
+        .pointerInput(valueRange, steps) {
+            detectHorizontalDragGestures(
+                onDragStart = { off58 -> fromX58(off58.x) },
+                onDragEnd = { finish58.value?.invoke() },
+                onDragCancel = { finish58.value?.invoke() }) { changeDrag58, _ ->
+                changeDrag58.consume(); fromX58(changeDrag58.position.x)
+            }
+        }, contentAlignment = Alignment.CenterStart) {
+        Box(modifier = Modifier.fillMaxWidth()
+            .height(ReadingBaseSpacing64).clip(CircleShape).background(line58))
+        if (fracNow58 > 0f) Box(modifier = Modifier.fillMaxWidth(fracNow58)
+            .height(ReadingBaseSpacing64).clip(CircleShape).background(fg58))
+        Box(modifier = Modifier
+            .offset { IntOffset(
+                (fracNow58 * (width58 - thumbPx58).coerceAtLeast(0f)).toInt(), 0) }
+            .size(ReadingThumbSize64).clip(CircleShape).background(fg58)
+            .border(ReadingBaseSpacing64 / 4, bg58, CircleShape))
+    }
+}
+'''
+rep58("private val ReadingThumbSize64 = ReadingBaseSpacing64 * 5 // [64v49] 滑杆圆手柄20",
+      "private val ReadingThumbSize64 = ReadingBaseSpacing64 * 5 // [64v49] 滑杆圆手柄20" + slider58)
+# 三处 Slider 改自研:字号/亮度/进度
+rep58("Slider(value = fontSp.coerceIn(16f, 24f),",
+      "ReadingSlider64(label58 = \"字号\", fg58 = readerFg, bg58 = readerBg, " +
+      "line58 = readerLine64, value = fontSp.coerceIn(16f, 24f), // [64v58]")
+rep58("Slider(modifier = Modifier.semantics { // [64v57]\n                                        contentDescription = \"亮度\" },",
+      "ReadingSlider64(label58 = \"亮度\", fg58 = readerFg, bg58 = readerBg, " +
+      "line58 = readerLine64, // [64v58]")
+rep58("Slider(\n                                        value = if (dragProgress64 >= 0f) dragProgress64",
+      "ReadingSlider64(label58 = \"阅读进度\", fg58 = readerFg, bg58 = readerBg, " +
+      "line58 = readerLine64, // [64v58]\n" +
+      "                                        value = if (dragProgress64 >= 0f) dragProgress64")
+# 删三处 thumb 参数
+thumb58 = re.compile(r"\n[ ]*thumb = \{ Box\(modifier = Modifier\.size\(ReadingThumbSize64\)[^\n]*\n[^\n]*\n[^\n]*\) \},")
+s, n58 = thumb58.subn("", s)
+if n58 != 3: die58("thumb删除计数 " + str(n58) + " != 3")
+# 删三处 colors 参数
+colors58 = re.compile(r",( //[^\n]*)?\n[ ]*colors = SliderDefaults\.colors\(thumbColor = readerFg,\n[^\n]*\n[^\n]*\n[^\n]*\n[^\n]*\)\)")
+s, n58 = colors58.subn(")", s)
+if n58 != 3: die58("colors删除计数 " + str(n58) + " != 3")
+# 字号处旧 semantics modifier 与 label 重复,保留无害;进度处同
+if "thumb = {" in s: die58("thumb残留")
+if s.count("ReadingSlider64(") != 4: die58("自研滑杆引用计数不符")
+rep58("· v57\"", "· v58\"")
+s2 = re.sub(r"(\[64v57\])(?!\s*\[64v)", r"\1[64v58]", s, count=1)
+if s2 == s: die58("包行双标记未加")
+s = s2
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v58] OK")
+PY64V58
