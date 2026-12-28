@@ -14332,3 +14332,154 @@ s = s2
 act.write_text(s, encoding="utf-8", newline="\n")
 print("[64v65] OK")
 PY64V65
+
+# ---- 64v66 设置卡大厂排版:标签定宽64/选项等分格/分组分割/滑杆数值右对齐,小说漫画同口径只排版 ----
+python3 << 'PY64V66'
+import pathlib, sys, re
+act = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+s = act.read_text(encoding="utf-8")
+if "[64v66]" in s:
+    print("[64v66] 已应用，跳过"); sys.exit(0)
+def rep66(old, new, cnt=1):
+    global s
+    if s.count(old) != cnt:
+        print("[64v66] FAIL 锚点次数", s.count(old), old[:70]); sys.exit(1)
+    s = s.replace(old, new, cnt)
+# tokens: 标签定宽64, 组间留白16
+rep66("private val ReadingStatusRow64 = ReadingBaseSpacing64 * 7 // [64v61] 底部只留时间电量状态行28",
+ "private val ReadingStatusRow64 = ReadingBaseSpacing64 * 7 // [64v61] 底部只留时间电量状态行28\nprivate val ReadingSetLabel64 = ReadingBaseSpacing64 * 16 // [64v66] 设置标签定宽64\nprivate val ReadingSetGroupGap64 = ReadingBaseSpacing64 * 4 // [64v66] 设置组间留白16")
+
+SHORT66 = {"音量键滚屏": "音量键", "屏幕常亮": "常亮", "自动滚动": "自动滚",
+           "阅读模式": "模式", "翻页动效": "翻页"}
+def panel66(seg, name):
+    orig = seg
+    # 1) 标签定宽64左对齐,长标签短称完整显示
+    def lab66(m):
+        t = SHORT66.get(m.group(1), m.group(1))
+        return ('Text("' + t + '", color = readerFg, maxLines = 1, softWrap = false,\n'
+                + m.group(2) + 'style = MaterialTheme.typography.labelLarge,\n'
+                + m.group(2) + 'modifier = Modifier.width(ReadingSetLabel64)) // [64v66] 标签定宽64')
+    seg, n = re.subn(r'Text\("([^"]+)", color = readerFg,\n(\s*)style = MaterialTheme\.typography\.labelLarge\)', lab66, seg)
+    print("[64v66]", name, "标签", n)
+    if n < 4: print("[64v66] FAIL 标签过少", name, n); sys.exit(1)
+    # 2) 行统一:整宽+选项间隔8(视觉行距=热区48-胶囊36=12)
+    seg = seg.replace("Row(verticalAlignment = Alignment.CenterVertically) {",
+        "Row(verticalAlignment = Alignment.CenterVertically, // [64v66] 设置行统一\n"
+        "                                    modifier = Modifier.fillMaxWidth(),\n"
+        "                                    horizontalArrangement = Arrangement.spacedBy(ReadingCompactSpacing64)) {")
+    seg = re.sub(r"Row\(verticalAlignment = Alignment\.CenterVertically,\s*\n\s*modifier = Modifier\.fillMaxWidth\(\)\s*\n\s*\.horizontalScroll\(rememberScrollState\(\)\)\) \{[^\n]*",
+        "Row(verticalAlignment = Alignment.CenterVertically, // [64v66] 等分格不横滑\n"
+        "                                    modifier = Modifier.fillMaxWidth(),\n"
+        "                                    horizontalArrangement = Arrangement.spacedBy(ReadingCompactSpacing64)) {", seg)
+    seg = re.sub(r"Row\(verticalAlignment = Alignment\.CenterVertically,\s*\n\s*modifier = Modifier\.fillMaxWidth\(\)\) \{",
+        "Row(verticalAlignment = Alignment.CenterVertically, // [64v66] 设置行统一\n"
+        "                                    modifier = Modifier.fillMaxWidth(),\n"
+        "                                    horizontalArrangement = Arrangement.spacedBy(ReadingCompactSpacing64)) {", seg)
+    # 3) 选项等分格:去最小宽,加weight;已有weight(背景)不重复
+    seg = seg.replace(".widthIn(min = ReadingChipHeight64 * 2)", "")
+    seg, n = re.subn(r"modifier = Modifier\.height\(ReadingTouchMin64\)",
+                     "modifier = Modifier.weight(1f).height(ReadingTouchMin64)", seg)
+    print("[64v66]", name, "等分格", n)
+    # 4) 选项内边距收小防截断:删旧contentPadding,统一加
+    seg = re.sub(r"contentPadding = PaddingValues\(\s*\n?\s*horizontal = Reading(?:Base|Compact)Spacing64\),\s*\n\s*", "", seg)
+    seg = seg.replace("TextButton(onClick = {",
+        "TextButton(contentPadding = PaddingValues(horizontal = ReadingBaseSpacing64), onClick = { // [64v66] 胶囊内边距4防截断\n"
+        "                                            ")
+    # 5) 背景名短称+字号14
+    seg = seg.replace("Text(b.name, maxLines = 1, softWrap = false,",
+        "Text(if (b.name == \"跟随主题\") \"跟随\" else b.name, maxLines = 1, softWrap = false, // [64v66] 短称完整显示")
+    seg = seg.replace("style = MaterialTheme.typography.labelMedium)\n                                                }\n                                            }\n                                        }\n                                    }\n                                }",
+        "style = MaterialTheme.typography.labelLarge)\n                                                }\n                                            }\n                                        }\n                                    }\n                                }")
+    if seg == orig:
+        print("[64v66] FAIL 面板未改", name); sys.exit(1)
+    return seg
+
+# 漫画面板切片
+c0 = s.find("if (comicSetOn64) Surface(")
+c1 = s.find("Surface(color = readerBg, contentColor = readerFg,\n                                shadowElevation", c0)
+if c0 < 0 or c1 < 0: print("[64v66] FAIL 漫画面板切片"); sys.exit(1)
+s = s[:c0] + panel66(s[c0:c1], "漫画") + s[c1:]
+# 小说面板切片
+n0 = s.find("if (setOn) Surface(")
+n1 = s.find("Surface(color = readerBg, contentColor = readerFg,\n                            shadowElevation", n0)
+if n0 < 0 or n1 < 0: print("[64v66] FAIL 小说面板切片"); sys.exit(1)
+s = s[:n0] + panel66(s[n0:n1], "小说") + s[n1:]
+
+# 亮度单按钮不拉满:恢复定宽靠右
+rep66("TextButton(contentPadding = PaddingValues(horizontal = ReadingBaseSpacing64), onClick = { // [64v66] 胶囊内边距4防截断\n"
+      "                                             brightness64 = -1f; savePrefs() },\n"
+      "                                        modifier = Modifier.weight(1f).height(ReadingTouchMin64)",
+      "Spacer(modifier = Modifier.weight(1f)) // [64v66] 亮度跟随靠右不定宽拉满\n"
+      "                                    TextButton(contentPadding = PaddingValues(horizontal = ReadingContentSpacing64), onClick = { brightness64 = -1f; savePrefs() },\n"
+      "                                        modifier = Modifier.height(ReadingTouchMin64)")
+
+# 分组标题:组间留白16+底距8,显示/阅读前加分割线
+for g in ["排版", "显示", "阅读"]:
+    rep66('Text("' + g + '", color = readerMuted64, // [64v48] 设置分组\n'
+          '                                    style = MaterialTheme.typography.labelMedium,\n'
+          '                                    modifier = Modifier.padding(top = ReadingContentSpacing64))',
+          ('HorizontalDivider(color = readerLine64, // [64v66] 组间分割线\n'
+           '                                    modifier = Modifier.padding(top = ReadingSetGroupGap64))\n'
+           '                                ' if g != "排版" else '') +
+          'Text("' + g + '", color = readerMuted64, // [64v48][64v66] 设置分组\n'
+          '                                    style = MaterialTheme.typography.labelMedium,\n'
+          '                                    modifier = Modifier.padding(top = ReadingSetGroupGap64,\n'
+          '                                        bottom = ReadingCompactSpacing64))')
+rep66('Text("漫画阅读", color = readerMuted64, // [64v48] 设置分组\n'
+      '                                            style = MaterialTheme.typography.labelMedium)',
+      'Text("漫画阅读", color = readerMuted64, // [64v48][64v66] 设置分组\n'
+      '                                            style = MaterialTheme.typography.labelMedium,\n'
+      '                                            modifier = Modifier.padding(bottom = ReadingCompactSpacing64))')
+
+# 滑杆行:字号标签+数值右对齐
+rep66('Text("字号 " + fontSp.toInt(), color = readerFg,\n'
+      '                                    style = MaterialTheme.typography.labelLarge)',
+      'Row(verticalAlignment = Alignment.CenterVertically, // [64v66] 滑杆标签数值右对齐\n'
+      '                                    modifier = Modifier.fillMaxWidth()) {\n'
+      '                                    Text("字号", color = readerFg, maxLines = 1,\n'
+      '                                        style = MaterialTheme.typography.labelLarge,\n'
+      '                                        modifier = Modifier.width(ReadingSetLabel64))\n'
+      '                                    Spacer(modifier = Modifier.weight(1f))\n'
+      '                                    Text(fontSp.toInt().toString(), color = readerMuted64,\n'
+      '                                        style = MaterialTheme.typography.labelLarge)\n'
+      '                                }')
+# 亮度数值:滑杆上方右对齐百分比/跟随
+rep66('ReadingSlider64(label58 = "亮度"',
+      'Row(verticalAlignment = Alignment.CenterVertically, // [64v66] 亮度数值右对齐\n'
+      '                                    modifier = Modifier.fillMaxWidth()) {\n'
+      '                                    Spacer(modifier = Modifier.weight(1f))\n'
+      '                                    Text(if (brightness64 < 0f) "跟随系统"\n'
+      '                                        else (brightness64 * 100).toInt().toString() + "%",\n'
+      '                                        color = readerMuted64,\n'
+      '                                        style = MaterialTheme.typography.labelLarge)\n'
+      '                                }\n'
+      '                                ReadingSlider64(label58 = "亮度"')
+
+# 面板内滚底部留白不切行:两面板滚动列底加Spacer(锚速度行/漫画背景行后闭合)
+rep66("                                }\n                                }\n                            }\n                        }\n                        Surface(color = readerBg, contentColor = readerFg,\n                            shadowElevation",
+      "                                }\n                                Spacer(modifier = Modifier.height(ReadingContentSpacing64)) // [64v66] 底部不切行\n                                }\n                            }\n                        }\n                        Surface(color = readerBg, contentColor = readerFg,\n                            shadowElevation")
+# 小说背景字号14(漫画已由面板变换命中)
+s2, n66 = re.subn(r"(Text\(if \(b\.name == \"跟随主题\"\).{0,600}?style = MaterialTheme\.typography\.)labelMedium", r"\1labelLarge", s, flags=re.S)
+# 上式跨段风险:只允许紧邻背景文本的style,计数须1(漫画已是labelLarge)
+if n66 != 1: print("[64v66] FAIL 背景字号", n66); sys.exit(1)
+s = s2
+# 漫画面板底部留白不切行
+rep66("                                        }\n                                    }\n                                }\n                            }\n                            Surface(color = readerBg, contentColor = readerFg,\n                                shadowElevation",
+      "                                        }\n                                    Spacer(modifier = Modifier.height(ReadingContentSpacing64)) // [64v66] 底部不切行\n                                    }\n                                }\n                            }\n                            Surface(color = readerBg, contentColor = readerFg,\n                                shadowElevation")
+# 速度行去横滑(等分格weight与横滑冲突)
+rep66("Row(verticalAlignment = Alignment.CenterVertically, // [64v57] 窄屏横滑\n"
+      "                                    modifier = Modifier.fillMaxWidth()\n"
+      "                                        .horizontalScroll(rememberScrollState())) {",
+      "Row(verticalAlignment = Alignment.CenterVertically, // [64v57][64v66] 速度等分格不横滑\n"
+      "                                    modifier = Modifier.fillMaxWidth(),\n"
+      "                                    horizontalArrangement = Arrangement.spacedBy(ReadingCompactSpacing64)) {")
+# 页眉版本
+s2 = re.sub(r"· v65", "· v66", s, count=1)
+if s2 == s: print("[64v66] FAIL 页眉"); sys.exit(1)
+s = s2
+s2 = re.sub(r"(\[64v65\])(?!\s*\[64v)", r"\1[64v66]", s, count=1)
+if s2 == s: print("[64v66] FAIL 包行"); sys.exit(1)
+s = s2
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v66] OK")
+PY64V66
