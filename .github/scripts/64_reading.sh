@@ -16573,3 +16573,130 @@ rep73("[64v70][64v71][64v72]\n","[64v70][64v71][64v72][64v73]\n")
 act.write_text(s,encoding="utf-8",newline="\n")
 print("[64v73] OK")
 PY64V73
+
+# ---- 64v74 修构建红:Picture捕获替代rememberGraphicsLayer/animateCover前移/Text注释吞逗号 ----
+python3 << 'PY64V74'
+import pathlib, sys
+def die74(m): print("[64v74] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die74("缺失ReadingHomeActivity")
+s=act.read_text(encoding="utf-8")
+if "[64v74]" in s:
+    print("[64v74] 已应用，跳过"); sys.exit(0)
+if "[64v73]" not in s: die74("前置64v73未应用")
+def rep74(old,new,cnt=1):
+    global s
+    if s.count(old)!=cnt: die74("锚点计数不符 "+old[:70]+" 实际"+str(s.count(old)))
+    s=s.replace(old,new)
+# 1) import:删1.7+ graphicsLayer两行,加asImageBitmap(62先例)
+rep74("import androidx.compose.ui.graphics.layer.drawLayer // [64v69]\nimport androidx.compose.ui.graphics.layer.rememberGraphicsLayer // [64v69]\n",
+      "import androidx.compose.ui.graphics.asImageBitmap // [64v74] Picture捕获转位图\n")
+# 2) 捕获层状态改请求计数+完成标记(非state防draw期写state循环)
+rep74("""    val novelLayer69 = rememberGraphicsLayer() // [64v69] 小说页捕获层
+    val comicLayer69 = rememberGraphicsLayer() // [64v69] 漫画页捕获层""",
+      """    var novelCapReq74 by remember { mutableStateOf(0) } // [64v74] 小说捕获请求计数
+    var comicCapReq74 by remember { mutableStateOf(0) } // [64v74] 漫画捕获请求计数
+    val novelCapDone74 = remember { intArrayOf(0) } // [64v74] 已捕获请求号
+    val comicCapDone74 = remember { intArrayOf(0) } // [64v74]""")
+# 3) 顶层捕获助手:Picture记录+drawContext.canvas换画布,框架API不依赖Compose版本
+rep74("// [64v69] 真卷页:位图网格弯曲(drawBitmapMesh),折线推进/圆柱卷曲/背面变暗/折痕高光/投影",
+      """// [64v74] 页面捕获:android Picture记录drawContent再转位图,替代1.7+图形层捕获
+private fun capturePicture74(
+    scope74: androidx.compose.ui.graphics.drawscope.ContentDrawScope): ImageBitmap? {
+    return try {
+        val w74 = scope74.size.width.toInt(); val h74 = scope74.size.height.toInt()
+        if (w74 <= 0 || h74 <= 0) return null
+        val pic74 = android.graphics.Picture()
+        val rec74 = androidx.compose.ui.graphics.Canvas(
+            pic74.beginRecording(w74, h74))
+        val orig74 = scope74.drawContext.canvas
+        scope74.drawContext.canvas = rec74
+        try { scope74.drawContent() }
+        finally { scope74.drawContext.canvas = orig74 }
+        pic74.endRecording()
+        val bmp74 = android.graphics.Bitmap.createBitmap(w74, h74,
+            android.graphics.Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(bmp74).drawPicture(pic74)
+        bmp74.asImageBitmap()
+    } catch (e74: Exception) { null }
+}
+
+// [64v69] 真卷页:位图网格弯曲(drawBitmapMesh),折线推进/圆柱卷曲/背面变暗/折痕高光/投影""")
+# 4) captureTurn69:用预捕获,缺失时发请求等一帧再取,仍缺降级覆盖
+rep74("""    suspend fun captureTurn69(comic: Boolean): ImageBitmap? {
+        return try {
+            (if (comic) comicLayer69 else novelLayer69).toImageBitmap()
+        } catch (e69: Exception) {
+            if (comic) comicPreSnap69 else novelPreSnap69
+        }
+    }""",
+      """    suspend fun captureTurn69(comic: Boolean): ImageBitmap? {
+        val pre74 = if (comic) comicPreSnap69 else novelPreSnap69
+        if (pre74 != null) return pre74
+        if (comic) comicCapReq74++ else novelCapReq74++ // [64v74] 请求draw期捕获
+        delay(90)
+        return if (comic) comicPreSnap69 else novelPreSnap69
+    }""")
+# 5) animateCover69前移到animateSlide69之前(局部函数不可前向引用)
+start74=s.find("    // 覆盖:旧页快照静止作底")
+end74=s.find("    // 仿真:旧页位图网格卷曲揭开目标页")
+slide74=s.find("    // 滑动:旧页快照滑出")
+if start74<0 or end74<0 or slide74<0 or not (slide74<start74<end74):
+    die74("animateCover69段定位失败")
+cover74=s[start74:end74]
+s=s[:start74]+s[end74:]
+slide74=s.find("    // 滑动:旧页快照滑出")
+s=s[:slide74]+cover74+s[slide74:]
+if not (s.find("fun animateCover69") < s.find("fun animateSlide69") < s.find("fun animateCurl69")):
+    die74("animateCover69前移后顺序不符")
+# 6) 预捕获LaunchedEffect改发请求(先清旧快照防过期页)
+rep74("""            delay(400)
+            novelPreSnap69 = try { novelLayer69.toImageBitmap() }
+                catch (e69: Exception) { null }""",
+      """            delay(400)
+            novelPreSnap69 = null; novelCapReq74++ // [64v74] 清旧快照发捕获请求""")
+rep74("""            delay(400)
+            comicPreSnap69 = try { comicLayer69.toImageBitmap() }
+                catch (e69: Exception) { null }""",
+      """            delay(400)
+            comicPreSnap69 = null; comicCapReq74++ // [64v74] 清旧快照发捕获请求""")
+# 7) drawWithContent两处:请求号变化时Picture捕获,平时只drawContent
+rep74("""                                        .drawWithContent { // [64v69] 捕获含底色
+                                            comicLayer69.record {
+                                                this@drawWithContent
+                                                    .drawContent() }
+                                            drawLayer(comicLayer69)
+                                        }""",
+      """                                        .drawWithContent { // [64v74] 请求时Picture捕获
+                                            val req74 = comicCapReq74
+                                            if (req74 != comicCapDone74[0]) {
+                                                comicCapDone74[0] = req74
+                                                comicPreSnap69 =
+                                                    capturePicture74(this)
+                                            }
+                                            drawContent()
+                                        }""")
+rep74("""                            .drawWithContent { // [64v69] 捕获含页身底色
+                                novelLayer69.record {
+                                    this@drawWithContent.drawContent() }
+                                drawLayer(novelLayer69)
+                            }""",
+      """                            .drawWithContent { // [64v74] 请求时Picture捕获含底色
+                                val req74 = novelCapReq74
+                                if (req74 != novelCapDone74[0]) {
+                                    novelCapDone74[0] = req74
+                                    novelPreSnap69 = capturePicture74(this)
+                                }
+                                drawContent()
+                            }""")
+# 8) Text行尾注释吞逗号两处:注释移行尾闭合后
+rep74('Text("滚动模式不适用翻页动效，捕获失败自动降级覆盖" // [64v69], color = readerMuted64,',
+      'Text("滚动模式不适用翻页动效，捕获失败自动降级覆盖", color = readerMuted64, // [64v69][64v74] 注释不吞逗号',2)
+# 残留断言
+for bad74 in ("rememberGraphicsLayer","toImageBitmap","drawLayer(","Layer69"):
+    if bad74 in s: die74("残留 "+bad74)
+rep74("· v73","· v74")
+rep74("[64v72][64v73]\n","[64v72][64v73][64v74]\n")
+act.write_text(s,encoding="utf-8",newline="\n")
+print("[64v74] OK")
+PY64V74
