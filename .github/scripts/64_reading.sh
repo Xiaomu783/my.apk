@@ -9728,3 +9728,26 @@ if len(imports37) != len(set(imports37)): die37("import重复")
 p.write_text(s)
 print("[64v37] OK")
 PYEOF37
+
+# ---- 64v38 切章不弹控制栏:保持切章前显隐(用户2026-12-28报切章控制栏弹出) ----
+python3 - << 'PYEOF38'
+import pathlib, sys
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+s = p.read_text()
+if "[64v38]" in s:
+    print("[64v38] 已应用，跳过"); sys.exit(0)
+def die38(m):
+    print("[64v38] FAIL:", m); sys.exit(1)
+def rep38(old, new):
+    global s
+    if s.count(old) != 1: die38("锚点数!=1: " + old[:60] + " count=" + str(s.count(old)))
+    s = s.replace(old, new)
+rep38('screen = "reader"; tocOn = false; setOn = false; barsOn = !append',
+      'screen = "reader"; tocOn = false; setOn = false // [64v38] 切章保持控制栏显隐,不强制弹出')
+rep38("[64v35][64v36][64v37]", "[64v35][64v36][64v37][64v38]")
+if "barsOn = !append" in s: die38("切章弹栏残留")
+imports38 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imports38) != len(set(imports38)): die38("import重复")
+p.write_text(s)
+print("[64v38] OK")
+PYEOF38
