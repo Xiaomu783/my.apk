@@ -25720,3 +25720,151 @@ for lit111 in re.findall(r'"([A-Za-z0-9+/=]{1000,})"', s):
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v111] OK")
 PY64V111
+
+# === 64 v112 书轮廓去假:厚边收窄渐变融封面折痕细描边去投影柔 [64v112] ===
+python3 << 'PY64V112'
+import pathlib, sys
+
+def die112(m):
+    print("[64v112] FAIL: " + m, file=sys.stderr)
+    sys.exit(1)
+
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists():
+    die112("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v112]" in s:
+    print("[64v112] 已应用，跳过")
+    sys.exit(0)
+if "[64v111]" not in s:
+    die112("前置64v111未应用")
+
+def rep(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt:
+        die112("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:80])
+    s = s.replace(old, new)
+
+# 1) 投影柔和:7dp改4dp,环境/点光源阴影降一档,不再硬黑框感
+rep(r"""        .shadow(ReadingBaseSpacing64 * 7 / 4, // [64v109] 书轮廓加厚投影7dp // [64v107] 书封抬升5dp投影更实 // [64v106] 书封圆角3像书不像图标
+            RoundedCornerShape(ReadingBaseSpacing64 * 3 / 4), clip = false,
+            ambientColor = Color(0x52000000),
+            spotColor = Color(0x66000000))""",
+r"""        .shadow(ReadingBaseSpacing64, // [64v112] 书投影柔和4dp // [64v109] 书轮廓加厚投影7dp // [64v107] 书封抬升5dp投影更实 // [64v106] 书封圆角3像书不像图标
+            RoundedCornerShape(ReadingBaseSpacing64 * 3 / 4), clip = false,
+            ambientColor = Color(0x2E000000),
+            spotColor = Color(0x3D000000))""")
+
+# 2) 受光层降一档:上下/横向都收,封面本身颜色透出来,不糊塑料膜
+rep(r"""        Box(modifier = Modifier.matchParentSize() // [64v109] 封面受光加实下暗 // [64v107] 封面受光上亮下暗
+            .background(Brush.verticalGradient(listOf(
+                Color(0x24FFF4E4), Color.Transparent,
+                Color(0x26000000)))))
+        Box(modifier = Modifier.matchParentSize() // [64v110] 光源右上:横向左暗右亮
+            .background(Brush.horizontalGradient(listOf(
+                Color(0x1F000000), Color.Transparent,
+                Color(0x1FFFF4E4)))))""",
+r"""        Box(modifier = Modifier.matchParentSize() // [64v112] 封面受光收一档 // [64v109] 封面受光加实下暗 // [64v107] 封面受光上亮下暗
+            .background(Brush.verticalGradient(listOf(
+                Color(0x14FFF4E4), Color.Transparent,
+                Color(0x18000000)))))
+        Box(modifier = Modifier.matchParentSize() // [64v112] 横向光收一档 // [64v110] 光源右上:横向左暗右亮
+            .background(Brush.horizontalGradient(listOf(
+                Color(0x14000000), Color.Transparent,
+                Color(0x14FFF4E4)))))""")
+
+# 3) 厚边去贴条:7dp实色三段改3dp半透明渐变,右缘融进封面不留硬界
+#    脊面高光线1dp/0.45改0.5dp/0.25,折痕2dp/0.38实线改2dp渐隐影
+rep(r"""        Box(modifier = Modifier.align(Alignment.CenterStart) // [64v109] 左侧书页厚边7dp实色 // [64v107] 左侧书页厚边
+            .width(ReadingBaseSpacing64 * 7 / 4)
+            .fillMaxHeight()
+            .background(Brush.horizontalGradient(listOf(
+                Color(0xFFF3E7CE), Color(0xFFE2C99E),
+                Color(0xFFB98F5E)))))
+        Box(modifier = Modifier.align(Alignment.CenterStart) // [64v109] 脊面高光线
+            .padding(start = ReadingBaseSpacing64 / 4)
+            .width(ReadingBaseSpacing64 / 4)
+            .fillMaxHeight()
+            .background(Color.White.copy(alpha = 0.45f)))
+        Box(modifier = Modifier.align(Alignment.CenterStart) // [64v109] 书页折痕2dp加深 // [64v107] 书页折痕
+            .padding(start = ReadingBaseSpacing64 * 7 / 4)
+            .width(ReadingBaseSpacing64 / 2)
+            .fillMaxHeight()
+            .background(Color.Black.copy(alpha = 0.38f)))""",
+r"""        Box(modifier = Modifier.align(Alignment.CenterStart) // [64v112] 书脊厚边3dp渐变融封面 // [64v109] 左侧书页厚边7dp实色 // [64v107] 左侧书页厚边
+            .width(ReadingBaseSpacing64 * 3 / 4)
+            .fillMaxHeight()
+            .background(Brush.horizontalGradient(listOf(
+                Color(0xBFEADFC2), Color(0x66D8BE96),
+                Color.Transparent))))
+        Box(modifier = Modifier.align(Alignment.CenterStart) // [64v112] 脊面高光细线 // [64v109] 脊面高光线
+            .padding(start = ReadingBaseSpacing64 / 4)
+            .width(ReadingBaseSpacing64 / 8)
+            .fillMaxHeight()
+            .background(Color.White.copy(alpha = 0.25f)))
+        Box(modifier = Modifier.align(Alignment.CenterStart) // [64v112] 书页折痕渐隐影 // [64v109] 书页折痕2dp加深 // [64v107] 书页折痕
+            .padding(start = ReadingBaseSpacing64 * 3 / 4)
+            .width(ReadingBaseSpacing64 / 2)
+            .fillMaxHeight()
+            .background(Brush.horizontalGradient(listOf(
+                Color(0x2E000000), Color.Transparent))))""")
+
+# 4) 书顶边/右缘亮边/书底暗带全收细收淡,整圈描边去掉
+rep(r"""        Box(modifier = Modifier.align(Alignment.TopCenter) // [64v110] 书顶受光边右亮 // [64v109] 书顶受光边1dp // [64v107] 书顶受光边
+            .fillMaxWidth()
+            .height(ReadingBaseSpacing64 / 4)
+            .background(Brush.horizontalGradient(listOf(
+                Color.Transparent, Color.White.copy(alpha = 0.42f)))))
+        Box(modifier = Modifier.align(Alignment.CenterEnd) // [64v110] 右缘受光亮边 // [64v109] 右侧弯面暗部5dp // [64v107] 右侧弯面暗部
+            .width(ReadingBaseSpacing64 * 5 / 4)
+            .fillMaxHeight()
+            .background(Brush.horizontalGradient(listOf(
+                Color.Transparent, Color(0x4DFFF4E4)))))
+        Box(modifier = Modifier.align(Alignment.BottomCenter) // [64v109] 书底厚度暗带
+            .fillMaxWidth()
+            .height(ReadingBaseSpacing64 / 2)
+            .background(Brush.verticalGradient(listOf(
+                Color.Transparent, Color.Black.copy(alpha = 0.30f)))))
+        Box(modifier = Modifier.matchParentSize() // [64v109] 书轮廓整圈描边
+            .border(ReadingBaseSpacing64 / 4, Color.Black.copy(alpha = 0.24f),
+                RoundedCornerShape(ReadingBaseSpacing64 * 3 / 4)))""",
+r"""        Box(modifier = Modifier.align(Alignment.TopCenter) // [64v112] 书顶边细淡 // [64v110] 书顶受光边右亮 // [64v109] 书顶受光边1dp // [64v107] 书顶受光边
+            .fillMaxWidth()
+            .height(ReadingBaseSpacing64 / 8)
+            .background(Brush.horizontalGradient(listOf(
+                Color.Transparent, Color.White.copy(alpha = 0.28f)))))
+        Box(modifier = Modifier.align(Alignment.CenterEnd) // [64v112] 右缘亮边收窄收淡 // [64v110] 右缘受光亮边 // [64v109] 右侧弯面暗部5dp // [64v107] 右侧弯面暗部
+            .width(ReadingBaseSpacing64 * 3 / 4)
+            .fillMaxHeight()
+            .background(Brush.horizontalGradient(listOf(
+                Color.Transparent, Color(0x2EFFF4E4)))))
+        Box(modifier = Modifier.align(Alignment.BottomCenter) // [64v112] 书底暗带细淡 // [64v109] 书底厚度暗带
+            .fillMaxWidth()
+            .height(ReadingBaseSpacing64 / 4)
+            .background(Brush.verticalGradient(listOf(
+                Color.Transparent, Color.Black.copy(alpha = 0.18f)))))
+        // [64v112] 去整圈描边 // [64v109] 书轮廓整圈描边""")
+
+# 5) 版本号与包标记
+rep('(if (comic) "cn.bzmanga.com" else "bqquge.org") + " · v111", // [64v111] // [64v110] // [64v109] // [64v108] // [64v107] // [64v44]',
+    '(if (comic) "cn.bzmanga.com" else "bqquge.org") + " · v112", // [64v112] // [64v111] // [64v110] // [64v109] // [64v108] // [64v107] // [64v44]')
+rep('[64v110][64v111]\n', '[64v110][64v111][64v112]\n')
+
+# 终态断言
+imp112 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp112) != len(set(imp112)):
+    die112("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b):
+        die112("括号不平衡 " + a + b)
+for k in ["书投影柔和4dp", "封面受光收一档", "书脊厚边3dp渐变融封面",
+          "脊面高光细线", "书页折痕渐隐影", "书顶边细淡",
+          "右缘亮边收窄收淡", "书底暗带细淡", "去整圈描边", "· v112"]:
+    if s.count(k) != 1:
+        die112(k + " 数量异常 " + str(s.count(k)))
+if ".border(ReadingBaseSpacing64 / 4, Color.Black.copy(alpha = 0.24f)" in s:
+    die112("整圈描边未去净")
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v112] OK")
+PY64V112
