@@ -27732,3 +27732,87 @@ for lit123 in re.findall(r'"([A-Za-z0-9+/=]{1000,})"', s):
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v123] OK")
 PY64V123
+
+# === 64 v124 简介卡缩小三分之二展开三点删底部行 [64v124] ===
+python3 << 'PY64V124'
+import pathlib, sys, re
+def die124(m):
+    print("[64v124] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die124("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v124]" in s:
+    print("[64v124] 已应用，跳过"); sys.exit(0)
+if "[64v123]" not in s: die124("前置64v123未应用")
+def rep124(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die124("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:80])
+    s = s.replace(old, new)
+# 1) 整卡替换:内边距16->8,标题16->14,正文折叠3行->1行13sp,展开v->三点,删底部章数状态字数行
+old124 = """                                Column(modifier = Modifier.padding(ReadingPageSpacing64)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("简介", fontFamily = FontFamily.Serif,
+                                            fontWeight = FontWeight.Bold, fontSize = 16.sp,
+                                            color = Color(0xFF2B2118),
+                                            modifier = Modifier.weight(1f))
+                                        if (d.intro.length > 90) TextButton(
+                                            onClick = { introOpen = !introOpen }) {
+                                            Text(if (introOpen) "收起 ∧" else "展开 ∨")
+                                        }
+                                    }
+                                    Box(modifier = Modifier.width(ReadingBaseSpacing64 * 6)
+                                        .height(ReadingBaseSpacing64 / 2)
+                                        .clip(RoundedCornerShape(ReadingBaseSpacing64 / 4))
+                                        .background(ReadingShelfOrange83))
+                                    Spacer(modifier = Modifier.height(ReadingCompactSpacing64))
+                                    Text(if (d.intro.isBlank()) "源站未提供简介" else d.intro,
+                                        maxLines = if (introOpen) Int.MAX_VALUE else 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = Color(0xFF5D5043))
+                                    Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                                    Row(modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("共 " + d.chapters.size + " 章",
+                                            fontSize = 12.sp, color = Color(0xFF5D5043))
+                                        if (d.status.isNotBlank()) Text(d.status,
+                                            fontSize = 12.sp, color = Color(0xFF5D5043))
+                                        if (d.wordCount.isNotBlank()) Text(d.wordCount,
+                                            fontSize = 12.sp, color = Color(0xFF5D5043))
+                                    }
+                                }"""
+new124 = """                                Column(modifier = Modifier.padding( // [64v124] 简介卡缩小三分之二
+                                    horizontal = ReadingContentSpacing64,
+                                    vertical = ReadingCompactSpacing64)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("简介", fontFamily = FontFamily.Serif,
+                                            fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                                            color = Color(0xFF2B2118),
+                                            modifier = Modifier.weight(1f))
+                                        if (d.intro.length > 30) Text(
+                                            if (introOpen) "收起" else "···", // [64v124] 展开换三个点
+                                            fontSize = 16.sp, color = Color(0xFF8A7C6E),
+                                            modifier = Modifier.clickable {
+                                                introOpen = !introOpen })
+                                    }
+                                    Spacer(modifier = Modifier.height(ReadingBaseSpacing64))
+                                    Text(if (d.intro.isBlank()) "源站未提供简介" else d.intro,
+                                        maxLines = if (introOpen) Int.MAX_VALUE else 1,
+                                        overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
+                                        color = Color(0xFF5D5043))
+                                }"""
+rep124(old124, new124)
+rep124('" · v123", // [64v123]', '" · v124", // [64v124] // [64v123]')
+rep124('[64v122][64v123]\n', '[64v122][64v123][64v124]\n')
+for k in ["简介卡缩小三分之二", "展开换三个点", "···", "· v124"]:
+    if s.count(k) < 1: die124(k + " 缺失")
+if "展开 ∨" in s: die124("展开v残留")
+imp124 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp124) != len(set(imp124)): die124("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die124("括号不平衡 " + a + b)
+for lit124 in re.findall(r'"([A-Za-z0-9+/=]{1000,})"', s):
+    if len(lit124) > 20000: die124("字面量超20000")
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v124] OK")
+PY64V124
