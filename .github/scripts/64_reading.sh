@@ -24599,3 +24599,86 @@ if max103>20000: die103("最大字面量超20000 "+str(max103))
 act.write_text(s, encoding="utf-8", newline="\n")
 print("[64v103] OK 最大字面量"+str(max103))
 PY64V103
+
+# === 64 v104 装饰固定尺寸外层Box叠加不weight挤压每排3本 [64v104] ===
+python3 << 'PY64V104'
+import pathlib, sys, re
+def die104(m): print("[64v104] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die104("缺失ReadingHomeActivity")
+s=act.read_text(encoding="utf-8")
+if "[64v104]" in s:
+    print("[64v104] 已应用，跳过"); sys.exit(0)
+if "[64v103]" not in s: die104("前置64v103未应用")
+def rep104(old,new):
+    global s
+    if s.count(old)!=1: die104("锚点不符 "+old[:60]+" 实际"+str(s.count(old)))
+    s=s.replace(old,new,1)
+rep104("else books83.chunked(if (decor89 == 2) 4 else 3) // [64v87] 每行5本 // [64v89] 想读4本留2格装饰 // [64v94] 4槽:阅读收藏3本想读4本",
+       "else books83.chunked(3) // [64v87] 每行5本 // [64v89] 想读4本留2格装饰 // [64v94] 4槽:阅读收藏3本想读4本 // [64v104] 每排最多3本超3分页装饰固定位")
+patw=re.compile(r'                        modifier = Modifier\.weight\( // \[64v97\].*?else 1f\)', re.S)
+if len(patw.findall(s))!=1: die104("weight锚点异常")
+s=patw.sub("                        modifier = Modifier.weight(1f) // [64v104] 槽位等分装饰不参与weight挤压", s, count=1)
+patplant=re.compile(r'                            decor89 == 2 && lastRow87 &&\n                                \(\(slot87 == rowBooks87\.size &&.*?// \[64v94\] 150x92靠右底对齐\n', re.S)
+if len(patplant.findall(s))!=1: die104("绿植槽内分支锚点异常")
+s=patplant.sub("", s, count=1)
+patvase=re.compile(r'                            decor89 == 1 && slot87 == 3 -> \{ // \[64v94\] 收藏第4格花瓶.*?// \[64v94\] 花瓶76x108底贴木板\n', re.S)
+if len(patvase.findall(s))!=1: die104("花瓶槽内分支锚点异常")
+s=patvase.sub("", s, count=1)
+rep104("""            // [64v87] 上半:封面立着,6列weight与木板区共用
+            Row(verticalAlignment = Alignment.Bottom,""",
+"""            // [64v87] 上半:封面立着,6列weight与木板区共用
+            Box(modifier = Modifier.fillMaxWidth()) { // [64v104] 外层Box叠加固定装饰
+            Row(verticalAlignment = Alignment.Bottom,""")
+overlay104 = """            }
+            if (lastRow87 && decor89 != 0) { // [64v104] 装饰只末行固定尺寸不随书数缩放
+                val decorBmp104 = remember(decor89) { runCatching {
+                    val bytes104 = android.util.Base64.decode(
+                        if (decor89 == 1) ReadingShelfDecorVaseB64_89
+                        else ReadingShelfDecorPlantB64_89,
+                        android.util.Base64.DEFAULT)
+                    android.graphics.BitmapFactory
+                        .decodeByteArray(bytes104, 0,
+                            bytes104.size)?.asImageBitmap()
+                }.getOrNull() } // [64v104] 解码装饰失败留空不占位
+                if (decorBmp104 != null) {
+                    Box(modifier = Modifier // [64v104] 装饰接触阴影6贴木板上沿
+                        .align(Alignment.BottomEnd)
+                        .padding(end = ReadingBaseSpacing64 * 2)
+                        .width(ReadingBaseSpacing64 *
+                            if (decor89 == 1) 16 else 30)
+                        .height(ReadingBaseSpacing64 * 3 / 2)
+                        .background(Brush.verticalGradient(
+                            listOf(Color.Transparent,
+                                Color(0x33000000)))))
+                    Image(bitmap = decorBmp104,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        alignment = Alignment.BottomEnd,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = ReadingBaseSpacing64 * 2)
+                            .width(ReadingBaseSpacing64 *
+                                if (decor89 == 1) 16 else 30)
+                            .height(ReadingBaseSpacing64 *
+                                if (decor89 == 1) 24 else 37 / 2))
+                    // [64v104] 花瓶64x96绿植120x74固定右留8底贴木板
+                }
+            }
+            }
+            // [64v87] 下半:木板正面承载书名/进度/状态,同6列weight对齐封面"""
+rep104("""            }
+            // [64v87] 下半:木板正面承载书名/进度/状态,同6列weight对齐封面""",
+       overlay104)
+rep104("· v103", "· v104")
+rep104("[64v101][64v102][64v103]\n", "[64v101][64v102][64v103][64v104]\n")
+for txt104,cnt104 in [("chunked(3)",1),("chunked(if (decor89",0),
+    ("(4 - rowBooks87.size).toFloat()",0),
+    ("完结推荐",0),("书架有更新",0),
+    ("decorBmp104",3),("ReadingShelfDecorVaseB64_89",2),
+    ("ReadingShelfDecorPlantB64_89",2)]:
+    if s.count(txt104)!=cnt104:
+        die104("断言不符 "+txt104+" 实际"+str(s.count(txt104))+" 期望"+str(cnt104))
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v104] OK")
+PY64V104
