@@ -27816,3 +27816,139 @@ for lit124 in re.findall(r'"([A-Za-z0-9+/=]{1000,})"', s):
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v124] OK")
 PY64V124
+
+# === 64 v125 热门标签调小+源站真实标签:胶囊等宽两行放得下 [64v125] ===
+python3 << 'PY64V125'
+import pathlib, sys, re
+def die125(m):
+    print("[64v125] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die125("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v125]" in s:
+    print("[64v125] 已应用，跳过"); sys.exit(0)
+if "[64v124]" not in s: die125("前置64v124未应用")
+def rep125(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die125("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:80])
+    s = s.replace(old, new)
+# 1) 假标签换源站真实标签:当前书目category词频优先,源站分类表补齐
+rep125("""                                val allTags114 = listOf("治愈", "先婚后爱", "重生", "异世大陆",
+                                    "无限流", "职场", "甜宠", "仙侠", "宅门", "群像")
+                                val tags114 = allTags114.drop(tagSeed114 % allTags114.size) +
+                                    allTags114.take(tagSeed114 % allTags114.size)""",
+"""                                val catPool125 = if (comic) ReadingComicCats64
+                                    else ReadingCats64 // [64v125] 源站真实分类池
+                                val freq125 = shownBooks64.flatMap { bk125 ->
+                                    bk125.category.split(' ', '·', '/', '，', ',')
+                                        .map { it.trim().removeSuffix("小说") }
+                                        .filter { it.length in 2..4 }
+                                }.groupingBy { it }.eachCount()
+                                val realTags125 = freq125.entries
+                                    .filter { it.key !in listOf("连载中", "已完结",
+                                        "完结", "连载") }
+                                    .sortedByDescending { it.value }.map { it.key }
+                                val allTags114 = (realTags125 + catPool125.map { it.first }
+                                    .filter { it != "推荐" && it != "全部" })
+                                    .distinct().take(20) // [64v125] 真实标签优先分类补齐
+                                val tags114 = if (allTags114.isEmpty()) emptyList()
+                                    else allTags114.drop(tagSeed114 % allTags114.size) +
+                                        allTags114.take(tagSeed114 % allTags114.size)""")
+# 2) 标题行调小
+rep125("""                                        Canvas(modifier = Modifier
+                                            .size(ReadingPageSpacing64)) {""",
+"""                                        Canvas(modifier = Modifier
+                                            .size(ReadingPageSpacing64 * 7 / 8)) { // [64v125] 火焰图标调小""")
+rep125('Text("热门标签", fontSize = 16.sp,',
+    'Text("热门标签", fontSize = 15.sp, // [64v125] 标题调小')
+rep125("""                                        Text("换一换 ↻", fontSize = 12.sp, color = sub114,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(ReadingCompactSpacing64))
+                                                .clickable { tagSeed114 += 3 }
+                                                .padding(ReadingCompactSpacing64))""",
+"""                                        Text("换一换 ↻", fontSize = 11.sp, color = sub114,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(ReadingCompactSpacing64))
+                                                .clickable { tagSeed114 += 5 }
+                                                .padding(horizontal = ReadingCompactSpacing64,
+                                                    vertical = ReadingBaseSpacing64)) // [64v125] 换一换调小""")
+# 3) 胶囊等宽两行:每行5个weight均分,字号11单行不换行,padding收窄
+rep125("""                                    listOf(tags114.take(5), tags114.drop(5).take(5))
+                                        .forEach { row114 ->
+                                        Row(horizontalArrangement =
+                                            Arrangement.spacedBy(ReadingCompactSpacing64),
+                                            modifier = Modifier.padding(
+                                                vertical = ReadingBaseSpacing64)) {
+                                            row114.forEach { tag114 ->
+                                                Box(modifier = Modifier
+                                                    .clip(RoundedCornerShape(
+                                                        ReadingPageSpacing64))
+                                                    .background(if (dark114) card114
+                                                        else Color(0xFFF2E7D8))
+                                                    .clickable {
+                                                        query = tag114; search() }
+                                                    .padding(horizontal =
+                                                        ReadingContentSpacing64,
+                                                        vertical = ReadingCompactSpacing64)) {
+                                                    Text(tag114, fontSize = 12.sp,
+                                                        color = if (dark114) ink114
+                                                            else Color(0xFF5D5043))
+                                                }
+                                            }
+                                        }
+                                    }""",
+"""                                    listOf(tags114.take(5), tags114.drop(5).take(5))
+                                        .forEach { row114 ->
+                                        Row(horizontalArrangement = Arrangement
+                                            .spacedBy(ReadingBaseSpacing64 * 3 / 2),
+                                            modifier = Modifier.fillMaxWidth().padding(
+                                                vertical = ReadingBaseSpacing64 * 3 / 4)) {
+                                            row114.forEach { tag114 ->
+                                                Box(modifier = Modifier.weight(1f) // [64v125] 胶囊等宽放得下
+                                                    .clip(RoundedCornerShape(
+                                                        ReadingPageSpacing64))
+                                                    .background(if (dark114) card114
+                                                        else Color(0xFFF2E7D8))
+                                                    .clickable {
+                                                        val hit125 = catPool125
+                                                            .firstOrNull { it.first == tag114 }
+                                                        if (hit125 != null) {
+                                                            if (comic) loadComicCategory(
+                                                                hit125.first, hit125.second)
+                                                            else loadCategory(
+                                                                hit125.first, hit125.second)
+                                                        } else { query = tag114; search() }
+                                                    }
+                                                    .padding(horizontal =
+                                                        ReadingBaseSpacing64 / 2,
+                                                        vertical =
+                                                        ReadingBaseSpacing64 * 3 / 2),
+                                                    contentAlignment = Alignment.Center) {
+                                                    Text(tag114, fontSize = 11.sp,
+                                                        maxLines = 1, softWrap = false,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        color = if (dark114) ink114
+                                                            else Color(0xFF5D5043))
+                                                }
+                                            }
+                                        }
+                                    }""")
+# 4) 版本与包标记(双标记保留旧版)
+rep125('" · v124", // [64v124] // [64v123]',
+    '" · v125", // [64v125] // [64v124] // [64v123]')
+rep125('[64v122][64v123][64v124]\n', '[64v122][64v123][64v124][64v125]\n')
+# 终态断言
+for k in ["源站真实分类池", "真实标签优先分类补齐", "胶囊等宽放得下", "· v125"]:
+    if s.count(k) != 1: die125(k + " 数量异常 " + str(s.count(k)))
+for k in ["先婚后爱", "异世大陆", "无限流", "宅门"]:
+    if k in s: die125("假标签残留 " + k)
+imp125 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp125) != len(set(imp125)): die125("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die125("括号不平衡 " + a + b)
+for lit125 in re.findall(r'"([A-Za-z0-9+/=]{1000,})"', s):
+    if len(lit125) > 20000: die125("字面量超20000")
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v125] OK")
+PY64V125
