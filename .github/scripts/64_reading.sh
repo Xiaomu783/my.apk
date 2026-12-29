@@ -25904,3 +25904,867 @@ for lit113 in re.findall(r'"([A-Za-z0-9+/=]{1000,})"', s):
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v113] OK")
 PY64V113
+
+# === 64 v114 发现页重构:暖奶油渐变频道Banner水墨分类圆标签榜单书单猜你喜欢真实数据 [64v114] ===
+python3 << 'PY64V114'
+import pathlib, sys
+def die114(m): print("[64v114] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die114("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v114]" in s:
+    print("[64v114] 已应用，跳过"); sys.exit(0)
+if "[64v113]" not in s: die114("前置64v113未应用")
+def rep114(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die114("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:80])
+    s = s.replace(old, new)
+# 1) 发现页状态
+rep114("    val homeGridState = rememberLazyListState() // [64v45] 发现页榜单行列表",
+    "    val homeGridState = rememberLazyListState() // [64v45] 发现页榜单行列表\n"
+    "    var discoverChannel114 by remember { mutableStateOf(0) } // [64v114] 频道Tab\n"
+    "    var discoverMoreCats114 by remember { mutableStateOf(false) } // [64v114] 分类展开\n"
+    "    var tagSeed114 by remember { mutableStateOf(0) } // [64v114] 标签换一换\n"
+    "    var guessSeed114 by remember { mutableStateOf(0) } // [64v114] 猜你喜欢换一批")
+# 2) 搜索胶囊42圆角21奶油底+提示+历史时钟钮
+rep114("""                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = ReadingPageSpacing64, vertical = ReadingCompactSpacing64)) {""",
+"""                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = ReadingPageSpacing64,
+                                vertical = ReadingCompactSpacing64)) {
+                    Surface(shape = RoundedCornerShape(ReadingBaseSpacing64 * 21 / 4), // [64v114] 搜索胶囊42高圆角21
+                        color = if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
+                            MaterialTheme.colorScheme.surfaceContainerHigh else Color(0xFFEFE5D7),
+                        modifier = Modifier.weight(1f)
+                            .height(ReadingBaseSpacing64 * 21 / 2)) {""")
+rep114('if (query.isEmpty()) Text("搜书名或作者",',
+    'if (query.isEmpty()) Text("搜索 书名 / 作者 / 标签", // [64v114] 搜索提示')
+rep114('.semantics { contentDescription = "搜书名或作者" })',
+    '.semantics { contentDescription = "搜索 书名 / 作者 / 标签" }) // [64v114]')
+rep114("""                            if (query.isNotEmpty()) IconButton(onClick = { query = ""; loadHome() }) {
+                                Icon(Icons.Filled.Close, contentDescription = "清除")
+                            }
+                        }
+                    }""",
+"""                            if (query.isNotEmpty()) IconButton(onClick = { query = ""; loadHome() }) {
+                                Icon(Icons.Filled.Close, contentDescription = "清除")
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(ReadingCompactSpacing64))
+                    Box(modifier = Modifier.size(ReadingBaseSpacing64 * 21 / 2) // [64v114] 历史时钟圆钮
+                        .clip(CircleShape)
+                        .background(if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
+                            MaterialTheme.colorScheme.surfaceContainerHigh else Color(0xFFF2E7D8))
+                        .clickable { tab = 2 }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.History, contentDescription = "历史",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    }""")
+# 3) 小说分类pill行改分类展开时才显(圆图标行接管常用分类)
+rep114("                    if (!comic && !audioOn64) LazyRow( // [64v36][64v53][64v57] 热区48",
+    "                    if (!comic && !audioOn64 && discoverMoreCats114) LazyRow( // [64v114] 分类展开行 // [64v36][64v53][64v57] 热区48")
+# 4) 发现页整段替换:旧标题行+榜单列 -> 新发现页
+start114 = "                    } else Column(modifier = Modifier.fillMaxSize()) {\n                        Row(verticalAlignment = Alignment.CenterVertically,"
+if s.count(start114) != 1: die114("发现页起点锚点异常 " + str(s.count(start114)))
+i114 = s.index(start114)
+tail114 = 'item(key = "home-tail45")'
+if s.count(tail114) != 1: die114("发现页尾锚点异常")
+j114 = s.index(tail114)
+end114 = "\n                        }\n                    }\n                }"
+k114 = s.find(end114, j114)
+if k114 < 0: die114("发现页终点锚点缺失")
+new114 = r'''
+                    } else Column(modifier = Modifier.fillMaxSize() // [64v114] 发现页重构暖奶油渐变与书架统一
+                        .background(if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
+                            Brush.verticalGradient(listOf(MaterialTheme.colorScheme.background,
+                                MaterialTheme.colorScheme.background))
+                            else Brush.verticalGradient(listOf(Color(0xFFFDF9F3),
+                                Color(0xFFF7EFE3), Color(0xFFF1E4D2))))) {
+                        val dark114 = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                        val ink114 = if (dark114) Color(0xFFF3E7D3) else Color(0xFF2B2118)
+                        val sub114 = if (dark114) Color(0xFFC9B79C) else Color(0xFF8A7C6E)
+                        val card114 = if (dark114) Color(0xFF2E2620) else Color(0xFFFFFCF6)
+                        LazyColumn(state = homeGridState, modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = ReadingBaseSpacing64 * 7)) {
+                            item(key = "channel114") {
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(horizontal = ReadingPageSpacing64)) {
+                                    listOf("推荐", "榜单", "书单", "分类").forEachIndexed { ci114, ch114 ->
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier.padding(end = ReadingErrorSpacing64)
+                                                .clip(RoundedCornerShape(ReadingCompactSpacing64))
+                                                .clickable {
+                                                    discoverChannel114 = ci114
+                                                    when (ci114) {
+                                                        0 -> scope.launch {
+                                                            homeGridState.animateScrollToItem(0) }
+                                                        1 -> scope.launch {
+                                                            homeGridState.animateScrollToItem(4) }
+                                                        2 -> scope.launch {
+                                                            homeGridState.animateScrollToItem(5) }
+                                                        else -> discoverMoreCats114 =
+                                                            !discoverMoreCats114
+                                                    }
+                                                }
+                                                .padding(vertical = ReadingCompactSpacing64)) {
+                                            Text(ch114, fontSize = 16.sp,
+                                                fontWeight = if (discoverChannel114 == ci114)
+                                                    FontWeight.Bold else FontWeight.Normal,
+                                                color = if (discoverChannel114 == ci114)
+                                                    ink114 else sub114)
+                                            Spacer(modifier = Modifier.height(ReadingBaseSpacing64))
+                                            Box(modifier = Modifier
+                                                .width(ReadingBaseSpacing64 * 11 / 2)
+                                                .height(ReadingBaseSpacing64 * 5 / 8)
+                                                .clip(RoundedCornerShape(ReadingBaseSpacing64 / 4))
+                                                .background(if (discoverChannel114 == ci114)
+                                                    ReadingShelfOrange83 else Color.Transparent))
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.weight(1f))
+                                    Box(modifier = Modifier.size(ReadingTouchMin64 * 3 / 4)
+                                        .clip(CircleShape)
+                                        .clickable { discoverMoreCats114 = !discoverMoreCats114 },
+                                        contentAlignment = Alignment.Center) {
+                                        Canvas(modifier = Modifier.size(ReadingErrorSpacing64)) {
+                                            val c114 = sub114
+                                            drawLine(c114, androidx.compose.ui.geometry.Offset(
+                                                size.width * 0.15f, size.height * 0.3f),
+                                                androidx.compose.ui.geometry.Offset(
+                                                    size.width * 0.85f, size.height * 0.3f),
+                                                strokeWidth = size.width * 0.08f)
+                                            drawLine(c114, androidx.compose.ui.geometry.Offset(
+                                                size.width * 0.15f, size.height * 0.55f),
+                                                androidx.compose.ui.geometry.Offset(
+                                                    size.width * 0.85f, size.height * 0.55f),
+                                                strokeWidth = size.width * 0.08f)
+                                            drawLine(c114, androidx.compose.ui.geometry.Offset(
+                                                size.width * 0.15f, size.height * 0.8f),
+                                                androidx.compose.ui.geometry.Offset(
+                                                    size.width * 0.85f, size.height * 0.8f),
+                                                strokeWidth = size.width * 0.08f)
+                                            drawCircle(c114, size.width * 0.09f,
+                                                androidx.compose.ui.geometry.Offset(
+                                                    size.width * 0.65f, size.height * 0.3f))
+                                            drawCircle(c114, size.width * 0.09f,
+                                                androidx.compose.ui.geometry.Offset(
+                                                    size.width * 0.35f, size.height * 0.55f))
+                                            drawCircle(c114, size.width * 0.09f,
+                                                androidx.compose.ui.geometry.Offset(
+                                                    size.width * 0.7f, size.height * 0.8f))
+                                        }
+                                    }
+                                }
+                            }
+                            if (history64.any { (it.kind == "comic") == comic &&
+                                    !adultBook64(it.title, it.author) })
+                                item(key = "continue114") {
+                                val last114 = history64.first {
+                                    (it.kind == "comic") == comic &&
+                                        !adultBook64(it.title, it.author) }
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(horizontal = ReadingPageSpacing64,
+                                            vertical = ReadingBaseSpacing64)
+                                        .clip(RoundedCornerShape(ReadingContentSpacing64))
+                                        .background(card114)
+                                        .clickable {
+                                            openBook(Book64(last114.title, last114.author,
+                                                last114.cover, last114.url, kind = last114.kind))
+                                            pendingChapter64 = last114.chapterIdx
+                                            pendingUrl64 = last114.url
+                                        }
+                                        .padding(ReadingContentSpacing64)) {
+                                    Text("继续阅读", fontSize = 12.sp,
+                                        color = ReadingShelfOrange83,
+                                        fontWeight = FontWeight.Bold)
+                                    Spacer(modifier = Modifier.width(ReadingCompactSpacing64))
+                                    Text(last114.title + " · 第" + (last114.chapterIdx + 1) + "章",
+                                        fontSize = 13.sp, color = ink114, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f))
+                                    Text("›", fontSize = 16.sp, color = sub114)
+                                }
+                            }
+                            item(key = "banner114") {
+                                val feat114 = shownBooks64.firstOrNull()
+                                Box(modifier = Modifier.fillMaxWidth()
+                                    .padding(horizontal = ReadingPageSpacing64,
+                                        vertical = ReadingCompactSpacing64)
+                                    .height(ReadingBaseSpacing64 * 42)
+                                    .shadow(ReadingCompactSpacing64,
+                                        RoundedCornerShape(ReadingBaseSpacing64 * 9 / 2),
+                                        clip = false, ambientColor = Color(0x2E7A4A21),
+                                        spotColor = Color(0x3D7A4A21))
+                                    .clip(RoundedCornerShape(ReadingBaseSpacing64 * 9 / 2))) {
+                                    Canvas(modifier = Modifier.fillMaxSize()) { // [64v114] Banner水墨山水太阳小舟
+                                        drawRect(brush = Brush.horizontalGradient(listOf(
+                                            Color(0xFFF3E3C8), Color(0xFFD9B98C),
+                                            Color(0xFF5E7A86), Color(0xFF2E4A56))))
+                                        drawCircle(Color(0xFFF6D9A8), size.height * 0.16f,
+                                            androidx.compose.ui.geometry.Offset(
+                                                size.width * 0.72f, size.height * 0.42f))
+                                        drawCircle(Color(0xFFF9E7C4), size.height * 0.12f,
+                                            androidx.compose.ui.geometry.Offset(
+                                                size.width * 0.72f, size.height * 0.42f))
+                                        val m114 = androidx.compose.ui.graphics.Path().apply {
+                                            moveTo(size.width * 0.3f, size.height * 0.62f)
+                                            lineTo(size.width * 0.48f, size.height * 0.22f)
+                                            lineTo(size.width * 0.62f, size.height * 0.5f)
+                                            lineTo(size.width * 0.76f, size.height * 0.18f)
+                                            lineTo(size.width, size.height * 0.55f)
+                                            lineTo(size.width, size.height * 0.68f)
+                                            lineTo(size.width * 0.3f, size.height * 0.68f)
+                                            close()
+                                        }
+                                        drawPath(m114, Color(0xB32E4A56))
+                                        val m214 = androidx.compose.ui.graphics.Path().apply {
+                                            moveTo(size.width * 0.45f, size.height * 0.68f)
+                                            lineTo(size.width * 0.63f, size.height * 0.34f)
+                                            lineTo(size.width * 0.8f, size.height * 0.6f)
+                                            lineTo(size.width * 0.92f, size.height * 0.36f)
+                                            lineTo(size.width, size.height * 0.62f)
+                                            lineTo(size.width, size.height * 0.72f)
+                                            lineTo(size.width * 0.45f, size.height * 0.72f)
+                                            close()
+                                        }
+                                        drawPath(m214, Color(0xCC223C46))
+                                        drawRect(brush = Brush.verticalGradient(listOf(
+                                            Color.Transparent, Color(0xFF8FB0B5),
+                                            Color(0xFF3E646E))),
+                                            topLeft = androidx.compose.ui.geometry.Offset(
+                                                0f, size.height * 0.68f),
+                                            size = androidx.compose.ui.geometry.Size(
+                                                size.width, size.height * 0.32f))
+                                        for (wi114 in 0..5) {
+                                            val wy114 = size.height * (0.74f + wi114 * 0.045f)
+                                            drawLine(Color(0x99F6D9A8),
+                                                androidx.compose.ui.geometry.Offset(
+                                                    size.width * (0.55f + wi114 * 0.03f), wy114),
+                                                androidx.compose.ui.geometry.Offset(
+                                                    size.width * (0.85f - wi114 * 0.02f), wy114),
+                                                strokeWidth = size.height * 0.008f)
+                                        }
+                                        val boat114 = androidx.compose.ui.graphics.Path().apply {
+                                            moveTo(size.width * 0.62f, size.height * 0.82f)
+                                            lineTo(size.width * 0.72f, size.height * 0.82f)
+                                            lineTo(size.width * 0.7f, size.height * 0.86f)
+                                            lineTo(size.width * 0.64f, size.height * 0.86f)
+                                            close()
+                                        }
+                                        drawPath(boat114, Color(0xFF223C46))
+                                        drawLine(Color(0xFF223C46),
+                                            androidx.compose.ui.geometry.Offset(
+                                                size.width * 0.67f, size.height * 0.82f),
+                                            androidx.compose.ui.geometry.Offset(
+                                                size.width * 0.67f, size.height * 0.74f),
+                                            strokeWidth = size.height * 0.01f)
+                                    }
+                                    Box(modifier = Modifier.fillMaxSize()
+                                        .background(Brush.horizontalGradient(listOf(
+                                            Color(0xCCF7EFE3), Color(0x66F7EFE3),
+                                            Color.Transparent))))
+                                    Column(modifier = Modifier.align(Alignment.CenterStart)
+                                        .padding(start = ReadingErrorSpacing64)) {
+                                        Box(modifier = Modifier
+                                            .clip(RoundedCornerShape(ReadingContentSpacing64))
+                                            .background(ReadingShelfOrange83)
+                                            .padding(horizontal = ReadingCompactSpacing64,
+                                                vertical = ReadingBaseSpacing64)) {
+                                            Text("编辑力荐", fontSize = 10.sp,
+                                                color = Color.White, fontWeight = FontWeight.Bold)
+                                        }
+                                        Spacer(modifier = Modifier.height(ReadingCompactSpacing64))
+                                        Text(feat114?.title ?: catName, fontSize = 26.sp,
+                                            fontFamily = FontFamily.Serif,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF2B2118), maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.fillMaxWidth(0.62f))
+                                        Text(metaLine64(feat114?.category ?: "",
+                                            feat114?.status ?: ""), fontSize = 12.sp,
+                                            color = Color(0xFF5D5043), maxLines = 1)
+                                        if ((feat114?.author ?: "").isNotBlank())
+                                            Text(feat114!!.author + " 著", fontSize = 11.sp,
+                                                color = Color(0xFF5D5043), maxLines = 1)
+                                        Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                                        Box(modifier = Modifier
+                                            .clip(RoundedCornerShape(ReadingErrorSpacing64))
+                                            .background(Color(0xFF2B2118))
+                                            .clickable(enabled = feat114 != null) {
+                                                if (feat114 != null) openBook(feat114) }
+                                            .padding(horizontal = ReadingPageSpacing64,
+                                                vertical = ReadingCompactSpacing64)) {
+                                            Text("立即阅读 ›", fontSize = 12.sp,
+                                                color = Color(0xFFF7EFE3))
+                                        }
+                                    }
+                                    Row(modifier = Modifier.align(Alignment.BottomEnd)
+                                        .padding(ReadingContentSpacing64),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement =
+                                            Arrangement.spacedBy(ReadingBaseSpacing64)) {
+                                        Box(modifier = Modifier
+                                            .width(ReadingPageSpacing64)
+                                            .height(ReadingBaseSpacing64 * 3 / 4)
+                                            .clip(RoundedCornerShape(ReadingBaseSpacing64 / 2))
+                                            .background(ReadingShelfOrange83))
+                                        repeat(4) {
+                                            Box(modifier = Modifier.size(ReadingBaseSpacing64)
+                                                .clip(CircleShape)
+                                                .background(Color.White.copy(alpha = 0.55f)))
+                                        }
+                                    }
+                                }
+                            }
+                            item(key = "cats114") {
+                                val catCircles114 = listOf("都市", "玄幻", "言情", "悬疑",
+                                    "科幻", "历史", "更多")
+                                Row(modifier = Modifier.fillMaxWidth()
+                                    .padding(horizontal = ReadingPageSpacing64,
+                                        vertical = ReadingContentSpacing64),
+                                    horizontalArrangement = Arrangement.SpaceBetween) {
+                                    catCircles114.forEachIndexed { ci114, name114 ->
+                                        Column(horizontalAlignment =
+                                            Alignment.CenterHorizontally,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(ReadingContentSpacing64))
+                                                .clickable {
+                                                    if (name114 == "更多")
+                                                        discoverMoreCats114 = !discoverMoreCats114
+                                                    else if (!comic) {
+                                                        val p114 = ReadingCats64
+                                                            .firstOrNull { it.first == name114 }
+                                                        if (p114 != null)
+                                                            loadCategory(p114.first, p114.second)
+                                                    } else discoverMoreCats114 = true
+                                                }
+                                                .padding(ReadingBaseSpacing64)) {
+                                            Box(modifier = Modifier
+                                                .size(ReadingBaseSpacing64 * 11)
+                                                .shadow(ReadingBaseSpacing64 / 2, CircleShape,
+                                                    clip = false,
+                                                    ambientColor = Color(0x1F7A4A21),
+                                                    spotColor = Color(0x2E7A4A21))
+                                                .clip(CircleShape)
+                                                .background(if (dark114) card114
+                                                    else Color(0xFFFFF6E8)),
+                                                contentAlignment = Alignment.Center) {
+                                                Canvas(modifier = Modifier
+                                                    .size(ReadingErrorSpacing64)) {
+                                                    val c114 = Color(0xFF8A6A45)
+                                                    val sw114 = size.width * 0.07f
+                                                    when (ci114) {
+                                                        0 -> {
+                                                            drawRect(c114, androidx.compose.ui
+                                                                .geometry.Offset(size.width * 0.2f,
+                                                                    size.height * 0.3f),
+                                                                androidx.compose.ui.geometry.Size(
+                                                                    size.width * 0.25f,
+                                                                    size.height * 0.55f),
+                                                                style = androidx.compose.ui.graphics
+                                                                    .drawscope.Stroke(sw114))
+                                                            drawRect(c114, androidx.compose.ui
+                                                                .geometry.Offset(size.width * 0.5f,
+                                                                    size.height * 0.15f),
+                                                                androidx.compose.ui.geometry.Size(
+                                                                    size.width * 0.3f,
+                                                                    size.height * 0.7f),
+                                                                style = androidx.compose.ui.graphics
+                                                                    .drawscope.Stroke(sw114))
+                                                        }
+                                                        1 -> {
+                                                            drawLine(c114, androidx.compose.ui
+                                                                .geometry.Offset(size.width * 0.1f,
+                                                                    size.height * 0.85f),
+                                                                androidx.compose.ui.geometry.Offset(
+                                                                    size.width * 0.45f,
+                                                                    size.height * 0.25f), sw114)
+                                                            drawLine(c114, androidx.compose.ui
+                                                                .geometry.Offset(size.width * 0.45f,
+                                                                    size.height * 0.25f),
+                                                                androidx.compose.ui.geometry.Offset(
+                                                                    size.width * 0.65f,
+                                                                    size.height * 0.6f), sw114)
+                                                            drawLine(c114, androidx.compose.ui
+                                                                .geometry.Offset(size.width * 0.65f,
+                                                                    size.height * 0.6f),
+                                                                androidx.compose.ui.geometry.Offset(
+                                                                    size.width * 0.9f,
+                                                                    size.height * 0.3f), sw114)
+                                                        }
+                                                        2 -> {
+                                                            val hp114 = androidx.compose.ui
+                                                                .graphics.Path().apply {
+                                                                moveTo(size.width * 0.5f,
+                                                                    size.height * 0.88f)
+                                                                cubicTo(size.width * 0.05f,
+                                                                    size.height * 0.55f,
+                                                                    size.width * 0.18f,
+                                                                    size.height * 0.12f,
+                                                                    size.width * 0.5f,
+                                                                    size.height * 0.34f)
+                                                                cubicTo(size.width * 0.82f,
+                                                                    size.height * 0.12f,
+                                                                    size.width * 0.95f,
+                                                                    size.height * 0.55f,
+                                                                    size.width * 0.5f,
+                                                                    size.height * 0.88f)
+                                                                close()
+                                                            }
+                                                            drawPath(hp114, c114, style =
+                                                                androidx.compose.ui.graphics
+                                                                    .drawscope.Stroke(sw114))
+                                                        }
+                                                        3 -> {
+                                                            drawCircle(c114, size.width * 0.3f,
+                                                                androidx.compose.ui.geometry.Offset(
+                                                                    size.width * 0.42f,
+                                                                    size.height * 0.42f),
+                                                                style = androidx.compose.ui.graphics
+                                                                    .drawscope.Stroke(sw114))
+                                                            drawLine(c114, androidx.compose.ui
+                                                                .geometry.Offset(size.width * 0.64f,
+                                                                    size.height * 0.64f),
+                                                                androidx.compose.ui.geometry.Offset(
+                                                                    size.width * 0.88f,
+                                                                    size.height * 0.88f),
+                                                                sw114 * 1.4f)
+                                                        }
+                                                        4 -> {
+                                                            drawCircle(c114, size.width * 0.14f,
+                                                                center)
+                                                            drawCircle(c114, size.width * 0.34f,
+                                                                center, style = androidx.compose.ui
+                                                                    .graphics.drawscope
+                                                                    .Stroke(sw114 * 0.8f))
+                                                        }
+                                                        5 -> {
+                                                            drawLine(c114, androidx.compose.ui
+                                                                .geometry.Offset(size.width * 0.15f,
+                                                                    size.height * 0.3f),
+                                                                androidx.compose.ui.geometry.Offset(
+                                                                    size.width * 0.85f,
+                                                                    size.height * 0.3f), sw114)
+                                                            drawLine(c114, androidx.compose.ui
+                                                                .geometry.Offset(size.width * 0.15f,
+                                                                size.height * 0.85f),
+                                                                androidx.compose.ui.geometry.Offset(
+                                                                    size.width * 0.85f,
+                                                                    size.height * 0.85f), sw114)
+                                                            for (pi114 in 0..2) drawLine(c114,
+                                                                androidx.compose.ui.geometry.Offset(
+                                                                    size.width * (0.3f + pi114 * 0.2f),
+                                                                    size.height * 0.3f),
+                                                                androidx.compose.ui.geometry.Offset(
+                                                                    size.width * (0.3f + pi114 * 0.2f),
+                                                                    size.height * 0.85f), sw114)
+                                                        }
+                                                        else -> {
+                                                            for (di114 in 0..2) drawCircle(c114,
+                                                                size.width * 0.07f,
+                                                                androidx.compose.ui.geometry.Offset(
+                                                                    size.width * (0.25f + di114 * 0.25f),
+                                                                    size.height * 0.5f))
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier
+                                                .height(ReadingBaseSpacing64))
+                                            Text(name114, fontSize = 12.sp, color = ink114)
+                                        }
+                                    }
+                                }
+                            }
+                            item(key = "tags114") {
+                                val allTags114 = listOf("治愈", "先婚后爱", "重生", "异世大陆",
+                                    "无限流", "职场", "甜宠", "仙侠", "宅门", "群像")
+                                val tags114 = allTags114.drop(tagSeed114 % allTags114.size) +
+                                    allTags114.take(tagSeed114 % allTags114.size)
+                                Column(modifier = Modifier.padding(
+                                    horizontal = ReadingPageSpacing64)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Canvas(modifier = Modifier
+                                            .size(ReadingPageSpacing64)) {
+                                            val fp114 = androidx.compose.ui.graphics
+                                                .Path().apply {
+                                                moveTo(size.width * 0.5f, size.height * 0.05f)
+                                                cubicTo(size.width * 0.85f, size.height * 0.4f,
+                                                    size.width * 0.8f, size.height * 0.8f,
+                                                    size.width * 0.5f, size.height * 0.95f)
+                                                cubicTo(size.width * 0.2f, size.height * 0.8f,
+                                                    size.width * 0.15f, size.height * 0.45f,
+                                                    size.width * 0.5f, size.height * 0.05f)
+                                                close()
+                                            }
+                                            drawPath(fp114, ReadingShelfOrange83)
+                                        }
+                                        Spacer(modifier = Modifier.width(ReadingBaseSpacing64))
+                                        Text("热门标签", fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold, color = ink114,
+                                            modifier = Modifier.weight(1f))
+                                        Text("换一换 ↻", fontSize = 12.sp, color = sub114,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(ReadingCompactSpacing64))
+                                                .clickable { tagSeed114 += 3 }
+                                                .padding(ReadingCompactSpacing64))
+                                    }
+                                    listOf(tags114.take(5), tags114.drop(5).take(5))
+                                        .forEach { row114 ->
+                                        Row(horizontalArrangement =
+                                            Arrangement.spacedBy(ReadingCompactSpacing64),
+                                            modifier = Modifier.padding(
+                                                vertical = ReadingBaseSpacing64)) {
+                                            row114.forEach { tag114 ->
+                                                Box(modifier = Modifier
+                                                    .clip(RoundedCornerShape(
+                                                        ReadingPageSpacing64))
+                                                    .background(if (dark114) card114
+                                                        else Color(0xFFF2E7D8))
+                                                    .clickable {
+                                                        query = tag114; search() }
+                                                    .padding(horizontal =
+                                                        ReadingContentSpacing64,
+                                                        vertical = ReadingCompactSpacing64)) {
+                                                    Text(tag114, fontSize = 12.sp,
+                                                        color = if (dark114) ink114
+                                                            else Color(0xFF5D5043))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            item(key = "rank114") {
+                                val hot114 = shownBooks64.take(3)
+                                val fresh114 = shownBooks64.drop(3).take(3)
+                                val done114 = shownBooks64.filter {
+                                    it.status.contains("完结") }.take(3)
+                                    .ifEmpty { shownBooks64.drop(6).take(3) }
+                                Column(modifier = Modifier.fillMaxWidth()
+                                    .padding(horizontal = ReadingPageSpacing64,
+                                        vertical = ReadingContentSpacing64)
+                                    .shadow(ReadingBaseSpacing64,
+                                        RoundedCornerShape(ReadingPageSpacing64),
+                                        clip = false, ambientColor = Color(0x1F7A4A21),
+                                        spotColor = Color(0x2E7A4A21))
+                                    .clip(RoundedCornerShape(ReadingPageSpacing64))
+                                    .background(card114)
+                                    .padding(ReadingContentSpacing64)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(modifier = Modifier.width(ReadingBaseSpacing64)
+                                            .height(ReadingPageSpacing64)
+                                            .clip(RoundedCornerShape(ReadingBaseSpacing64 / 2))
+                                            .background(ReadingShelfOrange83))
+                                        Spacer(modifier = Modifier.width(ReadingCompactSpacing64))
+                                        Text("热门榜单.", fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold, color = ink114,
+                                            modifier = Modifier.weight(1f))
+                                        Text("查看全部 ›", fontSize = 12.sp, color = sub114,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(ReadingCompactSpacing64))
+                                                .clickable { discoverChannel114 = 1;
+                                                    scope.launch { homeGridState
+                                                        .animateScrollToItem(6) } }
+                                                .padding(ReadingCompactSpacing64))
+                                    }
+                                    Spacer(modifier = Modifier.height(ReadingCompactSpacing64))
+                                    Row(horizontalArrangement =
+                                        Arrangement.spacedBy(ReadingCompactSpacing64)) {
+                                        listOf(Triple("热搜榜", hot114, Color(0xFFD97736)),
+                                            Triple("新书榜", fresh114, Color(0xFF4E7A51)),
+                                            Triple("完结榜", done114, Color(0xFF8A6A45)))
+                                            .forEach { (colName114, colBooks114, colColor114) ->
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Box(modifier = Modifier.fillMaxWidth()
+                                                    .clip(RoundedCornerShape(
+                                                        ReadingCompactSpacing64))
+                                                    .background(colColor114.copy(alpha = 0.12f))
+                                                    .padding(vertical = ReadingBaseSpacing64),
+                                                    contentAlignment = Alignment.Center) {
+                                                    Text(colName114, fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = colColor114)
+                                                }
+                                                colBooks114.forEachIndexed { ri114, book114 ->
+                                                    Row(verticalAlignment =
+                                                        Alignment.CenterVertically,
+                                                        modifier = Modifier.fillMaxWidth()
+                                                            .clip(RoundedCornerShape(
+                                                                ReadingCompactSpacing64))
+                                                            .clickable { openBook(book114) }
+                                                            .padding(vertical =
+                                                                ReadingBaseSpacing64)) {
+                                                        Text((ri114 + 1).toString(),
+                                                            fontSize = 14.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = colColor114)
+                                                        Spacer(modifier = Modifier.width(
+                                                            ReadingBaseSpacing64))
+                                                        AsyncImage(model = safeCover64(
+                                                            book114.title, book114.author,
+                                                            book114.category, book114.cover),
+                                                            contentDescription = book114.title,
+                                                            modifier = Modifier
+                                                                .width(ReadingBaseSpacing64 * 9)
+                                                                .height(ReadingBaseSpacing64 * 12)
+                                                                .clip(RoundedCornerShape(
+                                                                    ReadingBaseSpacing64))
+                                                                .background(Color(0xFFD9C7A8)),
+                                                            error = ColorPainter(
+                                                                Color(0xFFD9C7A8)),
+                                                            contentScale = ContentScale.Crop)
+                                                        Spacer(modifier = Modifier.width(
+                                                            ReadingBaseSpacing64))
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(book114.title, fontSize = 12.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = ink114, maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis)
+                                                            Text(metaLine64(book114.category,
+                                                                book114.status.ifBlank {
+                                                                    fmtUpdated64(book114.updated) }),
+                                                                fontSize = 10.sp, color = sub114,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            item(key = "booklist114") {
+                                Column(modifier = Modifier.padding(top = ReadingBaseSpacing64)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(
+                                            horizontal = ReadingPageSpacing64)) {
+                                        Box(modifier = Modifier.width(ReadingBaseSpacing64)
+                                            .height(ReadingPageSpacing64)
+                                            .clip(RoundedCornerShape(ReadingBaseSpacing64 / 2))
+                                            .background(ReadingShelfOrange83))
+                                        Spacer(modifier = Modifier.width(ReadingCompactSpacing64))
+                                        Text("编辑精选书单.", fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold, color = ink114,
+                                            modifier = Modifier.weight(1f))
+                                        Text("更多书单 ›", fontSize = 12.sp, color = sub114)
+                                    }
+                                    Spacer(modifier = Modifier.height(ReadingCompactSpacing64))
+                                    LazyRow(contentPadding = PaddingValues(
+                                        horizontal = ReadingPageSpacing64),
+                                        horizontalArrangement =
+                                            Arrangement.spacedBy(ReadingContentSpacing64)) {
+                                        items(shownBooks64.drop(9).take(6),
+                                            key = { it.url }) { book114 ->
+                                            Column(modifier = Modifier
+                                                .width(ReadingBaseSpacing64 * 45)
+                                                .shadow(ReadingBaseSpacing64,
+                                                    RoundedCornerShape(ReadingContentSpacing64),
+                                                    clip = false,
+                                                    ambientColor = Color(0x1F7A4A21),
+                                                    spotColor = Color(0x2E7A4A21))
+                                                .clip(RoundedCornerShape(ReadingContentSpacing64))
+                                                .background(card114)
+                                                .clickable { openBook(book114) }) {
+                                                Box(modifier = Modifier.fillMaxWidth()
+                                                    .height(ReadingBaseSpacing64 * 22)) {
+                                                    AsyncImage(model = safeCover64(book114.title,
+                                                        book114.author, book114.category,
+                                                        book114.cover),
+                                                        contentDescription = book114.title,
+                                                        modifier = Modifier.fillMaxSize()
+                                                            .background(Color(0xFFD9C7A8)),
+                                                        error = ColorPainter(Color(0xFFD9C7A8)),
+                                                        contentScale = ContentScale.Crop)
+                                                    Box(modifier = Modifier.fillMaxSize()
+                                                        .background(Brush.verticalGradient(
+                                                            listOf(Color.Transparent,
+                                                                Color(0x66000000)))))
+                                                    Text(metaLine64(book114.status,
+                                                        book114.wordCount),
+                                                        fontSize = 10.sp, color = Color.White,
+                                                        maxLines = 1,
+                                                        modifier = Modifier
+                                                            .align(Alignment.BottomStart)
+                                                            .padding(ReadingCompactSpacing64))
+                                                }
+                                                Row(verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier.padding(
+                                                        ReadingContentSpacing64)) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(book114.title, fontSize = 13.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = ink114, maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis)
+                                                        Text(metaLine64(book114.author,
+                                                            book114.category), fontSize = 11.sp,
+                                                            color = sub114, maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis)
+                                                    }
+                                                    val inShelf114 = shelf64.any {
+                                                        it.url == book114.url }
+                                                    Icon(Icons.Filled.Bookmark,
+                                                        contentDescription = if (inShelf114)
+                                                            "移出书架" else "加入书架",
+                                                        tint = if (inShelf114)
+                                                            ReadingShelfOrange83 else sub114,
+                                                        modifier = Modifier
+                                                            .size(ReadingErrorSpacing64)
+                                                            .clip(CircleShape)
+                                                            .clickable {
+                                                                if (inShelf114) saveShelf64(
+                                                                    shelf64.filterNot {
+                                                                        it.url == book114.url })
+                                                                else {
+                                                                    val now114 =
+                                                                        System.currentTimeMillis()
+                                                                    saveShelf64(shelf64 + Shelf64(
+                                                                        book114.url, book114.title,
+                                                                        book114.author,
+                                                                        book114.cover, 0, 0L,
+                                                                        now114, now114, 0,
+                                                                        book114.updated,
+                                                                        book114.status,
+                                                                        book114.category,
+                                                                        book114.wordCount,
+                                                                        book114.latestChapter,
+                                                                        book114.kind))
+                                                                }
+                                                            })
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            item(key = "guess-head114") {
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(
+                                        horizontal = ReadingPageSpacing64,
+                                        vertical = ReadingContentSpacing64)) {
+                                    Box(modifier = Modifier.width(ReadingBaseSpacing64)
+                                        .height(ReadingPageSpacing64)
+                                        .clip(RoundedCornerShape(ReadingBaseSpacing64 / 2))
+                                        .background(ReadingShelfOrange83))
+                                    Spacer(modifier = Modifier.width(ReadingCompactSpacing64))
+                                    Text("猜你喜欢", fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold, color = ink114,
+                                        modifier = Modifier.weight(1f))
+                                    Text("换一批 ↻", fontSize = 12.sp, color = sub114,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(ReadingCompactSpacing64))
+                                            .clickable { guessSeed114 += 4 }
+                                            .padding(ReadingCompactSpacing64))
+                                }
+                            }
+                            val guess114 = if (shownBooks64.isEmpty()) emptyList()
+                                else (shownBooks64.drop(guessSeed114 % shownBooks64.size) +
+                                    shownBooks64.take(guessSeed114 % shownBooks64.size))
+                                    .take(8).chunked(2)
+                            itemsIndexed(guess114, key = { gi114, _ -> "guess114-" + gi114 }) {
+                                    _, pair114 ->
+                                Row(horizontalArrangement =
+                                    Arrangement.spacedBy(ReadingContentSpacing64),
+                                    modifier = Modifier.padding(
+                                        horizontal = ReadingPageSpacing64,
+                                        vertical = ReadingBaseSpacing64)) {
+                                    pair114.forEach { book114 ->
+                                        Row(modifier = Modifier.weight(1f)
+                                            .shadow(ReadingBaseSpacing64,
+                                                RoundedCornerShape(ReadingBaseSpacing64 * 7 / 2),
+                                                clip = false, ambientColor = Color(0x1F7A4A21),
+                                                spotColor = Color(0x2E7A4A21))
+                                            .clip(RoundedCornerShape(ReadingBaseSpacing64 * 7 / 2))
+                                            .background(card114)
+                                            .clickable { openBook(book114) }
+                                            .padding(ReadingCompactSpacing64)) {
+                                            AsyncImage(model = safeCover64(book114.title,
+                                                book114.author, book114.category, book114.cover),
+                                                contentDescription = book114.title,
+                                                modifier = Modifier
+                                                    .width(ReadingBaseSpacing64 * 14)
+                                                    .height(ReadingBaseSpacing64 * 39 / 2)
+                                                    .clip(RoundedCornerShape(
+                                                        ReadingBaseSpacing64 * 3 / 2))
+                                                    .background(Color(0xFFD9C7A8)),
+                                                error = ColorPainter(Color(0xFFD9C7A8)),
+                                                contentScale = ContentScale.Crop)
+                                            Spacer(modifier = Modifier.width(
+                                                ReadingCompactSpacing64))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(book114.title, fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold, color = ink114,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis)
+                                                Text(book114.author, fontSize = 10.5.sp,
+                                                    color = sub114, maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis)
+                                                Text(metaLine64(book114.category,
+                                                    book114.status), fontSize = 10.sp,
+                                                    color = ReadingShelfOrange83, maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis)
+                                                Spacer(modifier = Modifier.weight(1f))
+                                                Box(modifier = Modifier
+                                                    .align(Alignment.End)
+                                                    .clip(RoundedCornerShape(
+                                                        ReadingContentSpacing64))
+                                                    .background(if (dark114) card114
+                                                        else Color(0xFFF2E7D8))
+                                                    .padding(horizontal =
+                                                        ReadingContentSpacing64,
+                                                        vertical = ReadingBaseSpacing64)) {
+                                                    Text("阅读", fontSize = 11.sp,
+                                                        color = ink114)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (pair114.size == 1)
+                                        Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                            item(key = "home-tail114") {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(ReadingPageSpacing64)) {
+                                    Text(shownBooks64.size.toString() + "部 · " +
+                                        (if (comic) "cn.bzmanga.com" else "bqquge.org") +
+                                        " · v114", // [64v114]
+                                        fontSize = 11.sp, color = sub114)
+                                    if (shownBooks64.isEmpty()) Text(
+                                        if (loading) "加载中…（超过20秒会自动报错，可重试）"
+                                        else "暂无内容", color = sub114, fontSize = 12.sp)
+                                    else if (loadingMore) Text("加载中…",
+                                        color = sub114, fontSize = 12.sp)
+                                    else if (moreError != null) Button(onClick = {
+                                        if (comic) loadMoreComic() else loadMore() },
+                                        modifier = Modifier.fillMaxWidth()) {
+                                        Text(moreError ?: "重试") }
+                                    else if (!(if (comic) comicHasMore64 else hasMore))
+                                        Text("没有更多了", color = sub114, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+'''
+s = s[:i114] + new114 + s[k114 + len("\n                        }\n                    }"):]
+# 5) 包标记
+rep114("[64v112][64v113]\n", "[64v112][64v113][64v114]\n")
+imp114 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp114) != len(set(imp114)): die114("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die114("括号不平衡 " + a + b)
+for kk in ["发现页重构暖奶油渐变", "Banner水墨山水太阳小舟", "编辑力荐", "热门标签",
+        "热门榜单.", "编辑精选书单.", "猜你喜欢", "· v114"]:
+    if s.count(kk) < 1: die114(kk + " 缺失")
+if "home-tail45" in s: die114("旧发现尾残留")
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v114] OK")
+PY64V114
