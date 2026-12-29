@@ -28937,3 +28937,134 @@ for lit127 in re.findall(r'"([A-Za-z0-9+/=]{1000,})"', s):
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v127] OK")
 PY64V127
+
+# === 64 v128 全页连续奶油背景单层光晕去接缝 [64v128] ===
+python3 << 'PY64V128'
+import pathlib, sys, re
+def die128(m):
+    print("[64v128] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die128("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v128]" in s:
+    print("[64v128] 已应用，跳过"); sys.exit(0)
+if "[64v127]" not in s: die128("前置64v127未应用")
+def rep128(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die128("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:80])
+    s = s.replace(old, new)
+# 1) 书架背景上移到最外层Column:整页连续四段渐变+单层径向光晕
+rep128("tab == 0 -> Column(modifier = Modifier.fillMaxSize()) { // [64v83] 书架照第二份代码奶油橙木",
+"""tab == 0 -> Column(modifier = Modifier.fillMaxSize() // [64v128] 背景在最外层整页连续
+                    .background(if (MaterialTheme.colorScheme.background
+                            .luminance() < 0.5f)
+                        Brush.verticalGradient(listOf(
+                            ReadingShelfDarkBg83, ReadingShelfDarkBg83))
+                        else Brush.verticalGradient(
+                            0f to Color(0xFFFDF9F3),
+                            0.35f to Color(0xFFFAF3E8),
+                            0.68f to Color(0xFFF6ECDD),
+                            1f to Color(0xFFF2E4D2))) // [64v128] 四段连续渐变
+                    .drawBehind { // [64v128] 整页只一层暖金光晕
+                        if (MaterialTheme.colorScheme.background
+                                .luminance() >= 0.5f) drawRect(
+                            brush = Brush.radialGradient(
+                                listOf(Color(0x24F3D3A7),
+                                    Color(0x0CF3D3A7),
+                                    Color.Transparent),
+                                center = androidx.compose.ui.geometry
+                                    .Offset(size.width * 0.72f,
+                                        size.height * 0.52f),
+                                radius = size.width * 1.05f))
+                    }) { // [64v83] 书架照第二份代码奶油橙木""")
+# 2) 书架LazyColumn透明:删自带背景与三层光晕,item透出整页背景
+rep128("""else LazyColumn(modifier = Modifier.fillMaxSize().weight(1f)
+                        .background(if (dark83) Brush.verticalGradient(
+                            listOf(bg83, bg83)) else Brush.verticalGradient(
+                            listOf(Color(0xFFFDF9F3),
+                                Color(0xFFF7EFE3),
+                                Color(0xFFF1E4D2)))) // [64v105] 背景上亮下暖分层
+                        .drawBehind { if (!dark83) { // [64v107] 右上来光+中部金晕+边缘暖暗角
+                            drawRect(brush = Brush.radialGradient(
+                                listOf(Color(0x2CFFE7C4),
+                                    Color(0x10FFE7C4),
+                                    Color.Transparent),
+                                center = androidx.compose.ui.geometry
+                                    .Offset(size.width * 0.9f,
+                                        -size.height * 0.02f),
+                                radius = size.width * 0.9f))
+                            drawRect(brush = Brush.radialGradient( // [64v105] 书架区暖金径向光晕
+                                listOf(Color(0x26F3D3A7),
+                                    Color(0x0CF3D3A7),
+                                    Color.Transparent),
+                                center = androidx.compose.ui.geometry
+                                    .Offset(size.width * 0.5f,
+                                        size.height * 0.55f),
+                                radius = size.width * 1.1f))
+                            drawRect(brush = Brush.radialGradient(
+                                listOf(Color.Transparent, Color.Transparent,
+                                    Color(0x14A06C3F)),
+                                center = androidx.compose.ui.geometry
+                                    .Offset(size.width * 0.5f,
+                                        size.height * 0.45f),
+                                radius = maxOf(size.width, size.height) * 0.85f))
+                        } },
+                        """,
+"""else LazyColumn(modifier = Modifier.fillMaxSize().weight(1f), // [64v128] 列表透明透出整页背景无每排背景
+                        """)
+# 3) 其余奶油页统一四段渐变(全部页/详情/历史/发现)
+rep128("""        .background(Brush.verticalGradient(listOf(
+            Color(0xFFFDF9F3), Color(0xFFF7EFE3), Color(0xFFF1E4D2))))) {""",
+"""        .background(Brush.verticalGradient( // [64v128] 全部页同四段渐变
+            0f to Color(0xFFFDF9F3), 0.35f to Color(0xFFFAF3E8),
+            0.68f to Color(0xFFF6ECDD), 1f to Color(0xFFF2E4D2)))) {""")
+rep128(".background(Brush.verticalGradient(listOf(\n                            Color(0xFFFDF9F3), Color(0xFFF7EFE3), Color(0xFFF1E4D2)))),",
+""".background(Brush.verticalGradient( // [64v128] 详情同四段渐变\n                            0f to Color(0xFFFDF9F3), 0.35f to Color(0xFFFAF3E8),
+                            0.68f to Color(0xFFF6ECDD),
+                            1f to Color(0xFFF2E4D2))),""")
+rep128("""                        else listOf(Color(0xFFFDF9F3), Color(0xFFF7EFE3),
+                            Color(0xFFF1E4D2))))""",
+"""                        else listOf(Color(0xFFFDF9F3), Color(0xFFFAF3E8),
+                            Color(0xFFF6ECDD), Color(0xFFF2E4D2)))) // [64v128] 历史同四段渐变""")
+rep128("""                            else Brush.verticalGradient(listOf(Color(0xFFFDF9F3),
+                                Color(0xFFF7EFE3), Color(0xFFF1E4D2))))) {""",
+"""                            else Brush.verticalGradient( // [64v128] 发现同四段渐变
+                                0f to Color(0xFFFDF9F3),
+                                0.35f to Color(0xFFFAF3E8),
+                                0.68f to Color(0xFFF6ECDD),
+                                1f to Color(0xFFF2E4D2)))) {""")
+# 4) 最近卡F7E4C8/历史最近卡同/底栏FFFDF9(普通卡已FFFBF4)
+rep128("Color(0xFFF7E3C8)))) // [64v105] 最近阅读FFFCF6到F7E3C8",
+    "Color(0xFFF7E4C8)))) // [64v128] 最近卡FFFCF6到F7E4C8 // [64v105] 最近阅读FFFCF6到F7E3C8")
+rep128("Color(0xFFF8E5CB))))",
+    "Color(0xFFF7E4C8)))) // [64v128] 历史最近卡同色")
+rep128("color = Color(0xFFFDF7EE)) { // [64v84] 底栏顶部圆角 // [64v93] 底栏暖色",
+    "color = Color(0xFFFFFDF9)) { // [64v128] 底栏FFFDF9 // [64v84] 底栏顶部圆角 // [64v93] 底栏暖色")
+# 4b) Scaffold容器同奶油顶色,无自带背景页不露异色,阅读区除外
+rep128("containerColor = if (inReader64) readerBg else MaterialTheme.colorScheme.background, // [64v16] 状态栏带与正文同色",
+    "containerColor = if (inReader64) readerBg else if (MaterialTheme.colorScheme.background.luminance() < 0.5f) MaterialTheme.colorScheme.background else Color(0xFFFDF9F3), // [64v128] 全小说页容器奶油阅读区除外 // [64v16] 状态栏带与正文同色")
+# 5) 版本与包标记(双标记保留旧版)
+rep128('" · v127", // [64v127] // [64v126] // [64v125] // [64v124] // [64v123]',
+    '" · v128", // [64v128] // [64v127] // [64v126] // [64v125] // [64v124] // [64v123]')
+rep128("[64v123][64v124][64v125][64v126][64v127]\n",
+    "[64v123][64v124][64v125][64v126][64v127][64v128]\n")
+# 终态断言
+for k in ["背景在最外层整页连续", "整页只一层暖金光晕",
+          "列表透明透出整页背景无每排背景", "0xFFFAF3E8",
+          "0xFFF6ECDD", "0xFFF2E4D2", "0x24F3D3A7",
+          "0xFFF7E4C8", "0xFFFFFDF9", "· v128"]:
+    if s.count(k) < 1: die128(k + " 缺失")
+shelf128 = s.split("tab == 0 -> Column")[1].split("tab == 2 -> Column")[0]
+if "0x2CFFE7C4" in shelf128: die128("旧右上光晕残留")
+if "0x14A06C3F" in shelf128: die128("旧暗角残留")
+if shelf128.count("0x24F3D3A7") != 1: die128("光晕层数不符")
+imp128 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp128) != len(set(imp128)): die128("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die128("括号不平衡 " + a + b)
+for lit128 in re.findall(r'"([A-Za-z0-9+/=]{1000,})"', s):
+    if len(lit128) > 20000: die128("字面量超20000")
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v128] OK")
+PY64V128
