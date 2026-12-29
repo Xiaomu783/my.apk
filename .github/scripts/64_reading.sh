@@ -27021,3 +27021,143 @@ for lit116 in re.findall(r'"([A-Za-z0-9+/=]{1000,})"', s):
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v116] OK")
 PY64V116
+
+# === 64 v117 发现页去重:取消分类圆行真实分类pill挪Banner下+小说漫画切换挪设置 [64v117] ===
+python3 << 'PY64V117'
+import pathlib, sys, re
+def die117(m): print("[64v117] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die117("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v117]" in s:
+    print("[64v117] 已应用，跳过"); sys.exit(0)
+if "[64v116]" not in s: die117("前置64v116未应用")
+def rep117(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die117("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:80])
+    s = s.replace(old, new)
+# 1) 抽出顶部真实分类pill行(推荐/连载/完结/玄幻...),稍后挪到Banner下
+pill_start117 = "                    // [64v9] ReadingCatsBar64"
+pill_end117 = "                    if (searching && !audioOn64) LazyColumn"
+if s.count(pill_start117) != 1: die117("分类pill起点锚点异常 " + str(s.count(pill_start117)))
+if s.count(pill_end117) != 1: die117("分类pill终点锚点异常 " + str(s.count(pill_end117)))
+i117 = s.index(pill_start117)
+j117 = s.index(pill_end117)
+if j117 <= i117: die117("分类pill区间异常")
+pill117 = s[i117:j117]
+if "items(ReadingCats64" not in pill117: die117("分类pill内容异常")
+s = s[:i117] + s[j117:]
+# pill行改常显(不再靠展开开关),旧标记保留
+if pill117.count("if (!comic && !audioOn64 && discoverMoreCats114) LazyRow( // [64v114] 分类展开行") != 1:
+    die117("分类pill条件锚点异常")
+pill117 = pill117.replace(
+    "if (!comic && !audioOn64 && discoverMoreCats114) LazyRow( // [64v114] 分类展开行",
+    "if (!comic && !audioOn64) LazyRow( // [64v117] 真实分类挪Banner下常显 // [64v114] 分类展开行")
+# 2) 取消Banner下分类圆行(cats114整项),原位换真实分类pill行
+pat117 = re.compile(r'                            item\(key = "cats114"\) \{.*?'
+    r'                            item\(key = "tags114"\) \{', re.S)
+if len(pat117.findall(s)) != 1: die117("分类圆行锚点异常 " + str(len(pat117.findall(s))))
+s = pat117.sub(lambda m: '                            item(key = "cats-pill117") { // [64v117] 真实分类pill在Banner下\n'
+    + pill117
+    + '                            }\n'
+    + '                            item(key = "tags114") {', s, count=1)
+# 3) 分类频道/筛选图标改滚到Banner下pill行(展开开关退役,不留假控件)
+rep117("                                                        else -> discoverMoreCats114 =\n"
+    "                                                            !discoverMoreCats114",
+    "                                                        else -> scope.launch {\n"
+    "                                                            homeGridState.animateScrollToItem(2) } // [64v117] 分类滚到Banner下pill行")
+rep117("                                        .clickable { discoverMoreCats114 = !discoverMoreCats114 },",
+    "                                        .clickable { scope.launch {\n"
+    "                                            homeGridState.animateScrollToItem(2) } }, // [64v117] 筛选滚到分类pill行")
+rep117("    var discoverMoreCats114 by remember { mutableStateOf(false) } // [64v114] 分类展开\n", "")
+# 4) 小说/漫画切换挪进设置(配置弹窗),顶部不再显示分段只留齿轮
+seg_start117 = ("                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh,\n"
+    "                    shadowElevation = ReadingBaseSpacing64 * 0, // [64v24] ReadingKeepList64 分段容器零阴影")
+seg_end117 = "                IconButton(onClick = { configOn64 = true; configMsg64 = \"\" }, // [64v64] 配置入口与分段对齐"
+if s.count(seg_start117) != 1: die117("顶部分段起点锚点异常 " + str(s.count(seg_start117)))
+if s.count(seg_end117) != 1: die117("顶部分段终点锚点异常 " + str(s.count(seg_end117)))
+i117 = s.index(seg_start117)
+j117 = s.index(seg_end117)
+if j117 <= i117: die117("顶部分段区间异常")
+if 'listOf("小说" to false, "漫画" to true)' not in s[i117:j117]: die117("顶部分段内容异常")
+s = s[:i117] + "                // [64v117] 小说漫画切换挪设置顶部不显分段\n" + s[j117:]
+rep117("                Text(\"配置\", style = MaterialTheme.typography.titleMedium,\n"
+    "                    fontWeight = FontWeight.Bold)\n"
+    "                Spacer(modifier = Modifier.height(ReadingContentSpacing64))",
+    "                Text(\"配置\", style = MaterialTheme.typography.titleMedium,\n"
+    "                    fontWeight = FontWeight.Bold)\n"
+    "                Spacer(modifier = Modifier.height(ReadingContentSpacing64))\n"
+    "                Row(verticalAlignment = Alignment.CenterVertically, // [64v117] 设置里小说漫画切换\n"
+    "                    modifier = Modifier.fillMaxWidth()\n"
+    "                        .padding(vertical = ReadingCompactSpacing64)) {\n"
+    "                    Text(\"阅读类型\", style = MaterialTheme.typography.bodyMedium,\n"
+    "                        fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))\n"
+    "                    Surface(shape = CircleShape,\n"
+    "                        color = MaterialTheme.colorScheme.surfaceContainer,\n"
+    "                        shadowElevation = ReadingBaseSpacing64 * 0) {\n"
+    "                        Row(modifier = Modifier.padding(horizontal = ReadingBaseSpacing64)) {\n"
+    "                            listOf(\"小说\" to false, \"漫画\" to true).forEach { (label117, isComic117) ->\n"
+    "                                Box(modifier = Modifier.height(ReadingSegBox63)\n"
+    "                                    .clip(CircleShape)\n"
+    "                                    .semantics(mergeDescendants = true) {\n"
+    "                                        selected = !audioOn64 && comic == isComic117 }\n"
+    "                                    .clickable {\n"
+    "                                        if (audioOn64) { stopAudio64(); audioOn64 = false }\n"
+    "                                        if (comic != isComic117) {\n"
+    "                                            if (isComic117) loadComicCategory(\n"
+    "                                                comicCatName64, comicCatPath64)\n"
+    "                                            else loadCategory(catName, catPath)\n"
+    "                                        }\n"
+    "                                        configOn64 = false\n"
+    "                                    }, contentAlignment = Alignment.Center) {\n"
+    "                                    Surface(shape = CircleShape,\n"
+    "                                        color = if (!audioOn64 && comic == isComic117)\n"
+    "                                            MaterialTheme.colorScheme.primaryContainer\n"
+    "                                            else Color.Transparent,\n"
+    "                                        shadowElevation = ReadingBaseSpacing64 * 0,\n"
+    "                                        modifier = Modifier.height(ReadingTouchMin64 * 2 / 3)) {\n"
+    "                                        Box(modifier = Modifier.fillMaxHeight(),\n"
+    "                                            contentAlignment = Alignment.Center) {\n"
+    "                                            Text(label117, modifier = Modifier.padding(\n"
+    "                                                horizontal = ReadingErrorSpacing64),\n"
+    "                                                color = if (!audioOn64 && comic == isComic117)\n"
+    "                                                    MaterialTheme.colorScheme.onPrimaryContainer\n"
+    "                                                    else MaterialTheme.colorScheme.onSurfaceVariant)\n"
+    "                                        }\n"
+    "                                    }\n"
+    "                                }\n"
+    "                            }\n"
+    "                        }\n"
+    "                    }\n"
+    "                }")
+rep117('Triple("小说源", BASE64.removePrefix("https://"), true),',
+    'Triple("小说源", BASE64.removePrefix("https://"), !comic), // [64v117] 当前源随阅读类型')
+rep117('Triple("漫画源", COMIC_BASE64.removePrefix("https://"), true)',
+    'Triple("漫画源", COMIC_BASE64.removePrefix("https://"), comic) // [64v117] 当前源随阅读类型')
+# 5) 版本与包标记(双标记保留旧版)
+rep117('" · v116", // [64v116] // [64v115] // [64v114]',
+    '" · v117", // [64v117] // [64v116] // [64v115] // [64v114]')
+rep117('[64v114][64v115][64v116]\n', '[64v114][64v115][64v116][64v117]\n')
+# 终态断言
+if "cats114" in s: die117("分类圆行残留cats114")
+if "catCircles114" in s: die117("分类圆行残留catCircles114")
+if "discoverMoreCats114" in s: die117("分类展开开关残留")
+if "分段挪顶栏标题位" in s: die117("顶部分段残留")
+for k in ['item(key = "banner114")', 'item(key = "cats-pill117")',
+        'item(key = "tags114")', "真实分类挪Banner下常显",
+        "小说漫画切换挪设置顶部不显分段", "设置里小说漫画切换",
+        'listOf("小说" to false, "漫画" to true)', "· v117"]:
+    if s.count(k) != 1: die117(k + " 数量异常 " + str(s.count(k)))
+if not (s.index('item(key = "banner114")') < s.index('item(key = "cats-pill117")')
+        < s.index('item(key = "tags114")')):
+    die117("分类pill不在Banner与热门标签之间")
+imp117 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp117) != len(set(imp117)): die117("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die117("括号不平衡 " + a + b)
+for lit117 in re.findall(r'"([A-Za-z0-9+/=]{1000,})"', s):
+    if len(lit117) > 20000: die117("字面量超20000")
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v117] OK")
+PY64V117
