@@ -27531,3 +27531,204 @@ for lit122 in re.findall(r'"([A-Za-z0-9+/=]{1000,})"',s):
 p.write_text(s,encoding="utf-8",newline="\n")
 print("[64v122] OK")
 PY64V122
+
+# === 64 v123 书架三排固定本数全部第二页横滑网格 [64v123] ===
+python3 << 'PY64V123'
+import pathlib, sys, re
+def die123(m):
+    print("[64v123] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die123("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v123]" in s:
+    print("[64v123] 已应用，跳过"); sys.exit(0)
+if "[64v122]" not in s: die123("前置64v122未应用")
+def rep123(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die123("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:90])
+    s = s.replace(old, new)
+
+# 1) 全部页状态:-1书架 0正在阅读 1收藏 2想读,三排区分不混
+rep123("    var shelfManage81 by remember { mutableStateOf(false) } // [64v81] 管理多选",
+"""    var shelfManage81 by remember { mutableStateOf(false) } // [64v81] 管理多选
+    var shelfAll123 by remember { mutableStateOf(-1) } // [64v123] 全部第二页分区""")
+# 返回先退全部页
+rep123('            searching -> { query = ""; loadHome() }',
+"""            shelfAll123 >= 0 -> shelfAll123 = -1 // [64v123] 返回退全部页
+            searching -> { query = ""; loadHome() }""")
+
+# 2) 全部第二页组件:网格行每排可见4本,超4左滑,行间纵排
+all123 = r'''
+// [64v123] 全部第二页:单分区网格行,每排可见4本超4左滑看更多
+@Composable
+private fun ReadingShelfAll123(title123: String, books123: List<Shelf64>,
+    prefs123: SharedPreferences, manage123: Boolean, picked123: Set<String>,
+    wish123: Boolean, ink123: Color, sub123: Color,
+    onBack123: () -> Unit, onOpen123: (Shelf64) -> Unit,
+    onToggle123: (Shelf64) -> Unit, onRemove123: (Shelf64) -> Unit) {
+    Column(modifier = Modifier.fillMaxSize() // [64v123] 全部页占书架区
+        .background(Brush.verticalGradient(listOf(
+            Color(0xFFFDF9F3), Color(0xFFF7EFE3), Color(0xFFF1E4D2))))) {
+        Row(verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = ReadingPageSpacing64,
+                    vertical = ReadingContentSpacing64)) {
+            Text("‹", color = ink123, fontSize = 26.sp,
+                modifier = Modifier.clickable { onBack123() }
+                    .padding(horizontal = ReadingCompactSpacing64))
+            Text(title123, color = ink123, fontSize = 20.sp, // [64v123] 分区标题
+                fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif,
+                modifier = Modifier.weight(1f))
+            Text(books123.size.toString() + " 本", color = sub123,
+                fontSize = 12.sp)
+        }
+        if (books123.isEmpty()) Text("暂无书籍", color = sub123,
+            modifier = Modifier.padding(ReadingPageSpacing64))
+        LazyColumn(modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = ReadingBaseSpacing64 * 7),
+            verticalArrangement = Arrangement.spacedBy(
+                ReadingPageSpacing64)) {
+            items(books123.chunked(8), // [64v123] 每行8本横滑可见4本
+                key = { it.first().url }) { row123 ->
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val cell123 = (maxWidth - ReadingPageSpacing64 * 2 -
+                        ReadingContentSpacing64 * 3) / 4 // [64v123] 每排4本宽
+                    LazyRow(contentPadding = PaddingValues(
+                            horizontal = ReadingPageSpacing64),
+                        horizontalArrangement = Arrangement.spacedBy(
+                            ReadingContentSpacing64)) {
+                        items(row123, key = { it.url }) { entry123 ->
+                            var menu123 by remember(entry123.url) {
+                                mutableStateOf(false) }
+                            val idx123 = prefInt42(prefs123,
+                                "chapter:" + entry123.url, -1)
+                            val pct123 = if (entry123.total > 0 && idx123 >= 0)
+                                ((idx123 + 1) * 100 / entry123.total)
+                                    .coerceAtMost(100) else 0
+                            Column(modifier = Modifier.width(cell123)
+                                .combinedClickable(onClick = {
+                                    if (manage123) onToggle123(entry123)
+                                    else onOpen123(entry123) },
+                                    onLongClickLabel = "更多操作",
+                                    onLongClick = {
+                                        if (!manage123) menu123 = true })) {
+                                Box {
+                                    ReadingShelfCover83(entry123,
+                                        modifier = Modifier.fillMaxWidth()
+                                            .aspectRatio(
+                                                ReadingCoverAspectRatio64),
+                                        manage83 = manage123,
+                                        picked83 = entry123.url in picked123,
+                                        wishTag101 = wish123)
+                                    DropdownMenu(expanded = menu123,
+                                        onDismissRequest = { menu123 = false }) {
+                                        DropdownMenuItem(
+                                            text = { Text("查看详情") },
+                                            onClick = { menu123 = false
+                                                onOpen123(entry123) })
+                                        DropdownMenuItem(
+                                            text = { Text("移出书架") },
+                                            onClick = { menu123 = false
+                                                onRemove123(entry123) })
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(
+                                    ReadingCompactSpacing64))
+                                Text(entry123.title, color = ink123,
+                                    fontSize = 12.sp, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                                Text(when {
+                                    isFinished64(entry123.status) &&
+                                        pct123 >= 100 -> "已读完 · 完结"
+                                    entry123.newChapters > 0 ->
+                                        pct123.toString() + "% · 更新" +
+                                            entry123.newChapters + "章"
+                                    idx123 >= 0 -> pct123.toString() +
+                                        "% · 已读" + (idx123 + 1) + "章"
+                                    else -> "未开始阅读"
+                                }, color = sub123, fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+'''
+rep123("// [64v83] 分区层板", all123 + "// [64v83] 分区层板")
+
+# 3) 分区固定本数+全部可点
+rep123("""    chip83: Color, // [64v89] 装饰模式0无1花瓶2绿植书堆
+    onAdd83: () -> Unit, onOpen83: (Shelf64) -> Unit,""",
+"""    chip83: Color, // [64v89] 装饰模式0无1花瓶2绿植书堆
+    limit123: Int, onAll123: () -> Unit, // [64v123] 固定本数全部入口
+    onAdd83: () -> Unit, onOpen83: (Shelf64) -> Unit,""")
+rep123("""    val rows87 = if (books83.isEmpty()) listOf<List<Shelf64>>(emptyList())
+        else books83.chunked(3) // [64v87] 每行5本 // [64v89] 想读4本留2格装饰 // [64v94] 4槽:阅读收藏3本想读4本 // [64v104] 每排最多3本超3分页装饰固定位""",
+"""    val rows87 = listOf(books83.take(limit123)) // [64v123] 一二排固定3本第三排固定2本多了收全部""")
+rep123('            Text("全部 ›", color = sub83, fontSize = 12.sp)',
+"""            Text("全部 ›", color = sub83, fontSize = 12.sp, // [64v123] 全部进第二页
+                modifier = Modifier.clickable { onAll123() }
+                    .padding(horizontal = ReadingCompactSpacing64,
+                        vertical = ReadingCompactSpacing64))""")
+
+# 4) 三排调用传固定本数与各自分区全部
+rep123("""                                ReadingShelfSection83("正在阅读", reading83, prefs,
+                                    shelfManage81, shelfPicked81, true, 0,
+                                    ink83, sub83, chip83,""",
+"""                                ReadingShelfSection83("正在阅读", reading83, prefs,
+                                    shelfManage81, shelfPicked81, true, 0,
+                                    ink83, sub83, chip83, 3, { shelfAll123 = 0 },""")
+rep123("""                                ReadingShelfSection83("收藏 · 已读完", done83, prefs,
+                                    shelfManage81, shelfPicked81, false, 1,
+                                    ink83, sub83, chip83,""",
+"""                                ReadingShelfSection83("收藏 · 已读完", done83, prefs,
+                                    shelfManage81, shelfPicked81, false, 1,
+                                    ink83, sub83, chip83, 3, { shelfAll123 = 1 },""")
+rep123("""                                ReadingShelfSection83("想读清单", wish83, prefs,
+                                    shelfManage81, shelfPicked81, false, 2,
+                                    ink83, sub83, chip83,""",
+"""                                ReadingShelfSection83("想读清单", wish83, prefs,
+                                    shelfManage81, shelfPicked81, false, 2,
+                                    ink83, sub83, chip83, 2, { shelfAll123 = 2 },""")
+
+# 5) 全部页渲染:单分区数据不混,书架列表else
+rep123("                    LazyColumn(modifier = Modifier.fillMaxSize().weight(1f)",
+"""                    if (shelfAll123 >= 0) ReadingShelfAll123( // [64v123] 全部第二页单分区
+                        when (shelfAll123) { 1 -> "收藏"; 2 -> "想读"
+                            else -> "正在阅读" },
+                        when (shelfAll123) { 1 -> done83; 2 -> wish83
+                            else -> reading83 },
+                        prefs, shelfManage81, shelfPicked81,
+                        shelfAll123 == 2, ink83, sub83,
+                        onBack123 = { shelfAll123 = -1 },
+                        onOpen123 = { open83(it) },
+                        onToggle123 = { e83 -> shelfPicked81 =
+                            if (e83.url in shelfPicked81)
+                                shelfPicked81 - e83.url
+                            else shelfPicked81 + e83.url },
+                        onRemove123 = { e83 ->
+                            shelfRemoveAsk57 = e83.url to e83.title })
+                    else LazyColumn(modifier = Modifier.fillMaxSize().weight(1f)""")
+
+# 6) 版本
+rep123('" · v122", // [64v122]', '" · v123", // [64v123] // [64v122]')
+rep123('[64v121][64v122]\n', '[64v121][64v122][64v123]\n')
+for k in ["全部第二页单分区", "一二排固定3本第三排固定2本", "每排4本宽",
+        "chunked(8)", "shelfAll123 = 0", "shelfAll123 = 1",
+        "shelfAll123 = 2", "· v123"]:
+    if s.count(k) < 1: die123(k + " 缺失")
+imp123 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp123) != len(set(imp123)): die123("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die123("括号不平衡 " + a + b)
+for lit123 in re.findall(r'"([A-Za-z0-9+/=]{1000,})"', s):
+    if len(lit123) > 20000: die123("字面量超20000")
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v123] OK")
+PY64V123
