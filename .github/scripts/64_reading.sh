@@ -24454,3 +24454,50 @@ rep101("[64v100]\n", "[64v100][64v101]\n")
 act.write_text(s, encoding="utf-8", newline="\n")
 print("[64v101] OK")
 PY64V101
+
+# === 64 v102 修v101装饰base64分段缺逗号:20000字面量后跟段必逗号 [64v102] ===
+python3 << 'PY64V102'
+import pathlib, sys, re
+def die102(m): print("[64v102] "+m, file=sys.stderr); sys.exit(1)
+act=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not act.exists(): die102("缺失ReadingHomeActivity")
+s=act.read_text(encoding="utf-8")
+if "[64v102]" in s:
+    print("[64v102] 已应用，跳过"); sys.exit(0)
+if "[64v101]" not in s: die102("前置64v101未应用")
+seg102=re.compile(r'^(\s*)"([A-Za-z0-9+/=]{20000})"(,?)$')
+any102=re.compile(r'^\s*"[A-Za-z0-9+/=]+"(,?)$')
+lines102=s.split("\n")
+fixed102=0
+for i102, line102 in enumerate(lines102):
+    m102=seg102.match(line102)
+    if not m102 or m102.group(3): continue
+    nxt102=lines102[i102+1] if i102+1 < len(lines102) else ""
+    if any102.match(nxt102):
+        lines102[i102]=line102+","
+        fixed102+=1
+if fixed102!=5: die102("分段缺逗号数不符 实际"+str(fixed102)+" 期望5")
+s="\n".join(lines102)
+# 全产物扫:20000字面量后跟分段行尾必逗号,最大字面量不超20000
+bad102=0
+max102=0
+lines102=s.split("\n")
+for i102, line102 in enumerate(lines102):
+    m102=seg102.match(line102)
+    if m102:
+        nxt102=lines102[i102+1] if i102+1 < len(lines102) else ""
+        if any102.match(nxt102) and not m102.group(3): bad102+=1
+    for lit102 in re.findall(r'"([^"\\]{1000,})"', line102):
+        if len(lit102)>max102: max102=len(lit102)
+if bad102!=0: die102("仍有20000分段缺逗号 "+str(bad102))
+if max102>20000: die102("最大字面量超20000 实际"+str(max102))
+def rep102(old,new,cnt=1):
+    global s
+    if s.count(old)!=cnt: die102("锚点不符 实际"+str(s.count(old))+" 期望"+str(cnt)+" : "+old[:70])
+    s=s.replace(old,new)
+rep102("· v101", "· v102")
+rep102("[64v100][64v101]\n", "[64v100][64v101][64v102]\n")
+if s.count("[64v102]")!=1: die102("标记数异常 实际"+str(s.count("[64v102]")))
+act.write_text(s, encoding="utf-8", newline="\n")
+print("[64v102] OK 补逗号"+str(fixed102)+" 最大字面量"+str(max102))
+PY64V102
