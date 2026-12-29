@@ -27213,3 +27213,55 @@ for lit118 in re.findall(r'"([A-Za-z0-9+/=]{1000,})"', s):
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v118] OK")
 PY64V118
+
+# === 64 v119 发现频道行删筛选图标:分类保留筛选与分类重复 [64v119] ===
+python3 << 'PY64V119'
+import pathlib, sys, re
+def die119(m): print("[64v119] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die119("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v119]" in s:
+    print("[64v119] 已应用，跳过"); sys.exit(0)
+if "[64v118]" not in s: die119("前置64v118未应用")
+def rep119(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die119("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:80])
+    s = s.replace(old, new)
+# 1) 删除频道行右侧筛选图标(Spacer+Box+Canvas整段),分类频道保留
+mark119 = "// [64v117] 筛选滚到分类pill行"
+if s.count(mark119) != 1: die119("筛选锚点异常 " + str(s.count(mark119)))
+m119 = s.index(mark119)
+start119 = "                                    Spacer(modifier = Modifier.weight(1f))\n"
+i119 = s.rfind(start119, 0, m119)
+if i119 < 0: die119("筛选起点锚点缺失")
+end119 = "\n                            if (history64.any { (it.kind == \"comic\") == comic &&"
+j119 = s.find(end119, m119)
+if j119 < 0: die119("筛选终点锚点缺失")
+seg119 = s[i119:j119]
+if "drawCircle(c114" not in seg119: die119("筛选内容异常")
+if seg119.count("Box(modifier = Modifier.size(ReadingTouchMin64 * 3 / 4)") != 1:
+    die119("筛选Box数量异常")
+tail119 = "                                    }\n                                }\n                            }"
+if not seg119.endswith(tail119): die119("筛选段尾结构异常")
+s = s[:i119] + "                                    // [64v119] 筛选图标删除与分类重复\n                                }\n                            }" + s[j119:]
+# 2) 版本与包标记(双标记保留旧版)
+rep119('" · v118", // [64v118] // [64v117] // [64v116] // [64v115] // [64v114]',
+    '" · v119", // [64v119] // [64v118] // [64v117] // [64v116] // [64v115] // [64v114]')
+rep119('[64v114][64v115][64v116][64v117][64v118]\n', '[64v114][64v115][64v116][64v117][64v118][64v119]\n')
+# 终态断言
+if "筛选滚到分类pill行" in s: die119("筛选图标残留")
+if "drawCircle(c114" in s: die119("筛选Canvas残留")
+for k in ['listOf("推荐", "榜单", "书单", "分类")', "分类滚到Banner下pill行",
+        "筛选图标删除与分类重复", "· v119"]:
+    if s.count(k) != 1: die119(k + " 数量异常 " + str(s.count(k)))
+imp119 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp119) != len(set(imp119)): die119("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die119("括号不平衡 " + a + b)
+for lit119 in re.findall(r'"([A-Za-z0-9+/=]{1000,})"', s):
+    if len(lit119) > 20000: die119("字面量超20000")
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v119] OK")
+PY64V119
