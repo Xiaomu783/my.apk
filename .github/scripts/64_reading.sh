@@ -27161,3 +27161,55 @@ for lit117 in re.findall(r'"([A-Za-z0-9+/=]{1000,})"', s):
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v117] OK")
 PY64V117
+
+# === 64 v118 底栏历史tab换设置:右上齿轮挪底栏搜索旁历史时钟保留 [64v118] ===
+python3 << 'PY64V118'
+import pathlib, sys, re
+def die118(m): print("[64v118] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die118("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v118]" in s:
+    print("[64v118] 已应用，跳过"); sys.exit(0)
+if "[64v117]" not in s: die118("前置64v117未应用")
+def rep118(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die118("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:80])
+    s = s.replace(old, new)
+# 1) 去右上角齿轮顶栏(发现页顶栏整段撤,设置挪底栏)
+top_start118 = '            if (!inReader64 && screen == "home" && tab == 1) Box( // [64v63] 发现顶栏收矮48,不再TopAppBar64'
+top_end118 = '            } else if (!inReader64 && !(screen == "home" && tab != 1)) TopAppBar(title = { // [64v63] 详情听书顶栏不变'
+if s.count(top_start118) != 1: die118("顶栏起点锚点异常 " + str(s.count(top_start118)))
+if s.count(top_end118) != 1: die118("顶栏终点锚点异常 " + str(s.count(top_end118)))
+i118 = s.index(top_start118); j118 = s.index(top_end118)
+if j118 <= i118: die118("顶栏区间异常")
+if "配置入口与分段对齐" not in s[i118:j118]: die118("顶栏内容异常")
+s = s[:i118] + "            // [64v118] 右上齿轮挪底栏设置,发现页无顶栏\n" + s[j118:].replace('} else if (!inReader64 && !(screen == "home" && tab != 1))', 'if (!inReader64 && screen != "home")', 1)
+# 2) 底栏历史tab换设置:书架/发现/设置,设置点击开配置弹窗不切页
+rep118('                val tabs = listOf("书架" to Icons.Filled.Book, "发现" to Icons.Filled.Explore, "历史" to Icons.Filled.History)',
+    '                val tabs = listOf("书架" to Icons.Filled.Book, "发现" to Icons.Filled.Explore, "设置" to Icons.Filled.Settings) // [64v118] 底栏历史换设置')
+rep118("                    NavigationBarItem(selected = tab == i, onClick = { tab = i },",
+    "                    NavigationBarItem(selected = if (i == 2) configOn64 else tab == i, // [64v118] 设置选中随弹窗\n"
+    "                        onClick = { if (i == 2) { configOn64 = true; configMsg64 = \"\" } else tab = i }, // [64v118] 设置开配置弹窗")
+rep118("                            if (tab == i) Box(modifier = Modifier",
+    "                            if (if (i == 2) configOn64 else tab == i) Box(modifier = Modifier // [64v118] 设置橙短线随弹窗")
+# 3) 版本与包标记(双标记保留旧版)
+rep118('" · v117", // [64v117] // [64v116] // [64v115] // [64v114]',
+    '" · v118", // [64v118] // [64v117] // [64v116] // [64v115] // [64v114]')
+rep118('[64v114][64v115][64v116][64v117]\n', '[64v114][64v115][64v116][64v117][64v118]\n')
+# 终态断言
+if "配置入口与分段对齐" in s: die118("右上齿轮残留")
+for k in ['"设置" to Icons.Filled.Settings', "底栏历史换设置", "右上齿轮挪底栏设置",
+        "设置开配置弹窗", ".clickable { tab = 2 }", "历史时钟圆钮", "· v118"]:
+    if s.count(k) != 1: die118(k + " 数量异常 " + str(s.count(k)))
+if '"历史" to Icons.Filled.History' in s: die118("底栏历史tab残留")
+imp118 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp118) != len(set(imp118)): die118("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die118("括号不平衡 " + a + b)
+for lit118 in re.findall(r'"([A-Za-z0-9+/=]{1000,})"', s):
+    if len(lit118) > 20000: die118("字面量超20000")
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v118] OK")
+PY64V118
