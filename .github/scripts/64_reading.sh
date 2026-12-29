@@ -25249,3 +25249,93 @@ if "· v107" not in s:
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v107] OK")
 PY64V107
+
+# === 64 v108 书下挪8压木板顶面受光区接触阴影椭圆添加装饰同基线 [64v108] ===
+python3 << 'PY64V108'
+import pathlib, sys
+
+def die108(m):
+    print("[64v108] FAIL: " + m, file=sys.stderr)
+    sys.exit(1)
+
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists():
+    die108("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v108]" in s:
+    print("[64v108] 已应用，跳过")
+    sys.exit(0)
+if "[64v107]" not in s:
+    die108("前置64v107未应用")
+
+def rep(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt:
+        die108("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:80])
+    s = s.replace(old, new)
+
+# 1) zIndex import:书行下移后须压在层板之上绘制,否则层板后绘盖住书底8dp
+rep("import androidx.compose.foundation.layout.offset // [64v59] 修构建红offset未import",
+    "import androidx.compose.foundation.layout.offset // [64v59] 修构建红offset未import\n"
+    "import androidx.compose.ui.zIndex // [64v108] 书行压层板绘制")
+
+# 2) 封面行外层Box抬z序,Row整体下移8dp(base4x2)压进顶面受光区
+#    添加卡在Row内同步下移;层板文字top内缩10dp,书底压8dp不压文字
+rep("            Box(modifier = Modifier.fillMaxWidth()) { // [64v104] 外层Box叠加固定装饰",
+    "            Box(modifier = Modifier.fillMaxWidth().zIndex(1f)) { // [64v104] 外层Box叠加固定装饰 // [64v108] 书行压层板上绘制")
+rep("                    .padding(horizontal = ReadingBaseSpacing64 * 3)) { // [64v94] 左右padding12",
+    "                    .offset(y = ReadingBaseSpacing64 * 2) // [64v108] 封面行下移8压顶面添加卡同步\n"
+    "                    .padding(horizontal = ReadingBaseSpacing64 * 3)) { // [64v94] 左右padding12")
+
+# 3) 装饰三处(阴影/图/压暗)offset 2dp改8dp,与书底同基线压顶面
+rep(".offset(y = ReadingBaseSpacing64 / 2)",
+    ".offset(y = ReadingBaseSpacing64 * 2) // [64v108] 装饰同步下移8同基线", 3)
+
+# 4) 每本书底接触阴影椭圆:高8,底落在层板顶面下沿(顶面区0~10内),不进文字区
+rep("""                                                onRemove83(entry87) })
+                                    }
+                                }
+                            }
+                            showAdd83 && lastRow87 && // [64v103] 空排不放占位色块""",
+"""                                                onRemove83(entry87) })
+                                    }
+                                }
+                                Box(modifier = Modifier // [64v108] 书底接触阴影椭圆落顶面
+                                    .align(Alignment.BottomCenter)
+                                    .offset(y = ReadingBaseSpacing64 / 2)
+                                    .fillMaxWidth(0.98f)
+                                    .height(ReadingBaseSpacing64 * 2)
+                                    .background(Brush.radialGradient(
+                                        listOf(Color(0x66000000),
+                                            Color(0x22000000),
+                                            Color.Transparent)),
+                                        shape = RoundedCornerShape(50)))
+                            }
+                            showAdd83 && lastRow87 && // [64v103] 空排不放占位色块""")
+
+# 5) 版本号与包标记
+rep('(if (comic) "cn.bzmanga.com" else "bqquge.org") + " · v107", // [64v107] // [64v44]',
+    '(if (comic) "cn.bzmanga.com" else "bqquge.org") + " · v108", // [64v108] // [64v107] // [64v44]')
+rep('[64v106][64v107]\n', '[64v106][64v107][64v108]\n')
+
+# 终态断言
+imp108 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp108) != len(set(imp108)):
+    die108("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b):
+        die108("括号不平衡 " + a + b)
+if s.count("书底接触阴影椭圆落顶面") != 1:
+    die108("书底椭圆数量异常")
+if s.count("装饰同步下移8同基线") != 3:
+    die108("装饰下移数量异常")
+if s.count("封面行下移8压顶面添加卡同步") != 1:
+    die108("封面行下移数量异常")
+if s.count("import androidx.compose.ui.zIndex") != 1:
+    die108("zIndex import异常")
+if "· v108" not in s:
+    die108("版本号未更新")
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v108] OK")
+PY64V108
