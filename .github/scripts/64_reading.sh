@@ -27952,3 +27952,671 @@ for lit125 in re.findall(r'"([A-Za-z0-9+/=]{1000,})"', s):
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v125] OK")
 PY64V125
+
+# === 64 v126 阅读历史页:渐变光晕/筛选胶囊/最近大卡/分组卡片 [64v126] ===
+python3 << 'PY64V126'
+import pathlib, sys, re
+def die126(m):
+    print("[64v126] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die126("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v126]" in s:
+    print("[64v126] 已应用，跳过"); sys.exit(0)
+if "[64v125]" not in s: die126("前置64v125未应用")
+def rep126(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die126("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:80])
+    s = s.replace(old, new)
+# 1) 历史页整段重构:顶栏/筛选/最近大卡/分组/卡片,真实历史+书架进度
+pat126 = re.compile(r'                tab == 2 -> Column\(modifier = Modifier\.fillMaxSize\(\)\) \{ // \[64v51\] 历史四列网格\n.*?\n                else -> Column', re.S)
+if len(pat126.findall(s)) != 1: die126("历史页整段锚点不符 " + str(len(pat126.findall(s))))
+new126 = r'''                tab == 2 -> Column(modifier = Modifier.fillMaxSize() // [64v126] 阅读历史页渐变光晕
+                    .background(Brush.verticalGradient(
+                        if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
+                            listOf(Color(0xFF1E1915), Color(0xFF2A211A),
+                                Color(0xFF33271E))
+                        else listOf(Color(0xFFFDF9F3), Color(0xFFF7EFE3),
+                            Color(0xFFF1E4D2))))
+                    .drawBehind {
+                        drawRect(brush = Brush.radialGradient(
+                            listOf(Color(0x2CF3D3A7), Color.Transparent),
+                            center = androidx.compose.ui.geometry.Offset(
+                                size.width * 0.92f, size.height * 0.04f),
+                            radius = size.width * 0.75f))
+                    }) {
+                    val dark126 = MaterialTheme.colorScheme.background
+                        .luminance() < 0.5f
+                    val ink126 = if (dark126) Color(0xFFF3E7D3)
+                        else Color(0xFF2B2118)
+                    val sub126 = if (dark126) Color(0xFFC9B79C)
+                        else Color(0xFF8A7C6E)
+                    val card126 = if (dark126) Color(0xFF2E2620)
+                        else Color(0xFFFFFBF4)
+                    val chip126 = if (dark126) Color(0xFF3A2F26)
+                        else Color(0xFFEFE5D7)
+                    var filter126 by remember { mutableStateOf(0) }
+                    var manage126 by remember { mutableStateOf(false) }
+                    var picked126 by remember {
+                        mutableStateOf(emptySet<String>()) }
+                    val shelfByUrl126 = shelf64.associateBy { it.url }
+                    fun progress126(e126: History64): Int {
+                        val total126 = shelfByUrl126[e126.url]?.total ?: 0
+                        return if (total126 > 0)
+                            ((e126.chapterIdx + 1) * 100 / total126)
+                                .coerceIn(0, 100) else -1
+                    }
+                    fun finished126(e126: History64): Boolean =
+                        isFinished64(shelfByUrl126[e126.url]?.status ?: "") ||
+                            progress126(e126) >= 100
+                    val cal126 = Calendar.getInstance()
+                    cal126.set(Calendar.HOUR_OF_DAY, 0)
+                    cal126.set(Calendar.MINUTE, 0)
+                    cal126.set(Calendar.SECOND, 0)
+                    cal126.set(Calendar.MILLISECOND, 0)
+                    val today126 = cal126.timeInMillis
+                    fun bucket126(e126: History64): Int = when {
+                        e126.time >= today126 -> 0
+                        e126.time >= today126 - 86400000L -> 1
+                        else -> 2
+                    }
+                    fun open126(e126: History64) {
+                        openBook(Book64(e126.title, e126.author, e126.cover,
+                            e126.url, kind = e126.kind))
+                        pendingChapter64 = e126.chapterIdx
+                        pendingUrl64 = e126.url
+                    }
+                    fun shelfOf126(e126: History64): Shelf64 {
+                        val sh126 = shelfByUrl126[e126.url]
+                        return Shelf64(url = e126.url, title = e126.title,
+                            author = e126.author, cover = e126.cover,
+                            total = sh126?.total ?: 0, lastRead = e126.time,
+                            added = 0L, checked = 0L, newChapters = 0,
+                            status = sh126?.status ?: "",
+                            category = sh126?.category ?: "",
+                            kind = e126.kind)
+                    }
+                    val base126 = history64.filter {
+                        (it.kind == "comic") == historyComic64 }
+                        .filterNot { adultBook64(it.title, it.author) }
+                    val shown126 = if (filter126 == 0) base126
+                        else base126.filter { bucket126(it) == filter126 - 1 }
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                            .height(ReadingBaseSpacing64 * 14)
+                            .padding(horizontal = ReadingPageSpacing64)) {
+                        Box(modifier = Modifier
+                            .size(ReadingBaseSpacing64 * 9)
+                            .clip(CircleShape).background(chip126)
+                            .clickable { tab = 1 },
+                            contentAlignment = Alignment.Center) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "返回", tint = ink126,
+                                modifier = Modifier
+                                    .size(ReadingBaseSpacing64 * 5))
+                        }
+                        Box(modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.Center) {
+                            Row {
+                                Text("阅读历史", fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Serif,
+                                    color = ink126)
+                                Text(".", fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Serif,
+                                    color = Color(0xFFD9783B))
+                            }
+                        }
+                        Text(if (manage126) "完成" else "管理",
+                            fontSize = 14.sp, color = ink126,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(
+                                    ReadingCompactSpacing64))
+                                .clickable {
+                                    manage126 = !manage126
+                                    if (!manage126) picked126 = emptySet()
+                                }
+                                .padding(ReadingCompactSpacing64))
+                        if (history64.isNotEmpty()) Text("清空",
+                            fontSize = 14.sp, color = Color(0xFFD9783B),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(
+                                    ReadingCompactSpacing64))
+                                .clickable { clearHistoryAsk64 = true }
+                                .padding(ReadingCompactSpacing64))
+                    }
+                    Row(modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = ReadingPageSpacing64)
+                        .clip(RoundedCornerShape(ReadingBaseSpacing64 * 5))
+                        .background(chip126)
+                        .padding(ReadingBaseSpacing64)) {
+                        listOf("全部", "今天", "昨天", "更早")
+                            .forEachIndexed { idx126, label126 ->
+                                val sel126 = filter126 == idx126
+                                Column(horizontalAlignment =
+                                    Alignment.CenterHorizontally,
+                                    modifier = Modifier.weight(1f)
+                                        .clip(RoundedCornerShape(
+                                            ReadingBaseSpacing64 * 4))
+                                        .clickable { filter126 = idx126 }
+                                        .padding(vertical =
+                                            ReadingBaseSpacing64 * 2)) {
+                                    Text(label126, fontSize = 14.sp,
+                                        fontWeight = if (sel126)
+                                            FontWeight.Bold
+                                            else FontWeight.Normal,
+                                        color = if (sel126) ink126
+                                            else sub126)
+                                    Spacer(modifier = Modifier.height(
+                                        ReadingBaseSpacing64))
+                                    Box(modifier = Modifier
+                                        .width(ReadingBaseSpacing64 * 9 / 2)
+                                        .height(ReadingBaseSpacing64 / 2)
+                                        .clip(RoundedCornerShape(
+                                            ReadingBaseSpacing64 / 4))
+                                        .background(if (sel126)
+                                            Color(0xFFD9783B)
+                                            else Color.Transparent))
+                                }
+                            }
+                    }
+                    Row(horizontalArrangement = Arrangement
+                        .spacedBy(ReadingCompactSpacing64),
+                        modifier = Modifier.padding(
+                            horizontal = ReadingPageSpacing64,
+                            vertical = ReadingCompactSpacing64)) {
+                        listOf(false to "小说", true to "漫画")
+                            .forEach { (isComic126, label126) ->
+                                val cnt126 = history64.count {
+                                    (it.kind == "comic") == isComic126 }
+                                val sel126 = historyComic64 == isComic126
+                                Text(label126 + " " + cnt126, maxLines = 1,
+                                    softWrap = false, fontSize = 12.sp,
+                                    color = if (sel126) Color.White
+                                        else sub126,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(
+                                            ReadingBaseSpacing64 * 4))
+                                        .background(if (sel126)
+                                            Color(0xFFD9783B) else chip126)
+                                        .clickable {
+                                            historyComic64 = isComic126 }
+                                        .padding(horizontal =
+                                            ReadingContentSpacing64,
+                                            vertical =
+                                            ReadingBaseSpacing64 * 3 / 2))
+                            }
+                        Spacer(modifier = Modifier.weight(1f))
+                        if (manage126) Text(
+                            "已选 " + picked126.size + " · 删除选中",
+                            fontSize = 12.sp,
+                            color = if (picked126.isEmpty()) sub126
+                                else Color(0xFFD9783B),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(
+                                    ReadingCompactSpacing64))
+                                .clickable(enabled =
+                                    picked126.isNotEmpty()) {
+                                    saveHistory64(history64.filterNot {
+                                        it.url in picked126 })
+                                    picked126 = emptySet()
+                                    manage126 = false
+                                }
+                                .padding(ReadingCompactSpacing64))
+                    }
+                    if (shown126.isEmpty()) Column(
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = ReadingPageSpacing64,
+                                vertical = ReadingPageSpacing64 * 2),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Filled.History, contentDescription = null,
+                            modifier = Modifier.size(ReadingTouchMin64),
+                            tint = sub126)
+                        Spacer(modifier = Modifier
+                            .height(ReadingContentSpacing64))
+                        Text(if (base126.isEmpty())
+                            if (historyComic64)
+                                "还没有漫画阅读历史，打开一章就会记在这里"
+                            else "还没有小说阅读历史，打开一章就会记在这里"
+                            else "这个时间段没有阅读记录",
+                            color = sub126, textAlign = TextAlign.Center)
+                        TextButton(onClick = { tab = 1 },
+                            modifier = Modifier.height(ReadingTouchMin64)) {
+                            Text("去发现")
+                        }
+                    } else LazyColumn(modifier = Modifier.fillMaxWidth()
+                        .weight(1f),
+                        contentPadding = PaddingValues(
+                            start = ReadingPageSpacing64,
+                            end = ReadingPageSpacing64,
+                            bottom = ReadingBaseSpacing64 * 7),
+                        verticalArrangement = Arrangement
+                            .spacedBy(ReadingContentSpacing64)) {
+                        val recent126 = if (filter126 == 0)
+                            shown126.firstOrNull() else null
+                        if (recent126 != null) item(
+                            key = "recent126-" + recent126.url) {
+                            val pct126 = progress126(recent126)
+                            Row(verticalAlignment =
+                                Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                                    .shadow(ReadingBaseSpacing64 * 2,
+                                        RoundedCornerShape(
+                                            ReadingBaseSpacing64 * 9 / 2),
+                                        clip = false,
+                                        ambientColor = Color(0x33A06C3F),
+                                        spotColor = Color(0x33A06C3F))
+                                    .clip(RoundedCornerShape(
+                                        ReadingBaseSpacing64 * 9 / 2))
+                                    .background(Brush.horizontalGradient(
+                                        if (dark126) listOf(card126,
+                                            Color(0xFF3A2C20))
+                                        else listOf(Color(0xFFFFFCF6),
+                                            Color(0xFFF8E5CB))))
+                                    .clickable {
+                                        if (manage126) picked126 =
+                                            if (recent126.url in picked126)
+                                                picked126 - recent126.url
+                                            else picked126 + recent126.url
+                                        else open126(recent126)
+                                    }
+                                    .padding(ReadingPageSpacing64)) {
+                                ReadingShelfCover83(shelfOf126(recent126),
+                                    modifier = Modifier
+                                        .width(ReadingBaseSpacing64 * 21)
+                                        .height(ReadingBaseSpacing64 * 59 / 2))
+                                Spacer(modifier = Modifier
+                                    .width(ReadingContentSpacing64))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("最近阅读", fontSize = 11.sp,
+                                        color = Color(0xFFD9783B),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(
+                                                ReadingBaseSpacing64 * 3))
+                                            .background(Color(0x26D9783B))
+                                            .padding(horizontal =
+                                                ReadingCompactSpacing64,
+                                                vertical =
+                                                ReadingBaseSpacing64))
+                                    Spacer(modifier = Modifier.height(
+                                        ReadingCompactSpacing64))
+                                    Text(recent126.title, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontSize = 17.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Serif,
+                                        color = ink126)
+                                    Text(listOf(recent126.author,
+                                        shelfByUrl126[recent126.url]
+                                            ?.category ?: "")
+                                        .filter { it.isNotBlank() }
+                                        .joinToString(" · "),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontSize = 12.sp, color = sub126)
+                                    Spacer(modifier = Modifier.height(
+                                        ReadingCompactSpacing64))
+                                    if (pct126 >= 0) Row(
+                                        verticalAlignment =
+                                            Alignment.CenterVertically) {
+                                        Box(modifier = Modifier.weight(1f)
+                                            .height(ReadingBaseSpacing64)
+                                            .clip(RoundedCornerShape(
+                                                ReadingBaseSpacing64 / 2))
+                                            .background(chip126)) {
+                                            Box(modifier = Modifier
+                                                .fillMaxWidth(
+                                                    pct126 / 100f)
+                                                .fillMaxHeight()
+                                                .clip(RoundedCornerShape(
+                                                    ReadingBaseSpacing64 / 2))
+                                                .background(
+                                                    Color(0xFFD9783B)))
+                                        }
+                                        Spacer(modifier = Modifier.width(
+                                            ReadingCompactSpacing64))
+                                        Text(pct126.toString() + "%",
+                                            fontSize = 12.sp, color = sub126)
+                                    }
+                                    Text("上次读到 " +
+                                        if (adultChapter64(
+                                            recent126.chapterTitle))
+                                            "该章已被拦截"
+                                        else recent126.chapterTitle,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontSize = 12.sp, color = sub126,
+                                        modifier = Modifier.padding(top =
+                                            ReadingBaseSpacing64))
+                                    Row(verticalAlignment =
+                                        Alignment.CenterVertically,
+                                        modifier = Modifier.padding(top =
+                                            ReadingCompactSpacing64)) {
+                                        Text(fmtTime64(recent126.time),
+                                            fontSize = 11.sp, color = sub126,
+                                            modifier = Modifier.weight(1f))
+                                        Text(if (finished126(recent126))
+                                            "再次阅读 ›" else "继续阅读 ›",
+                                            fontSize = 12.sp,
+                                            color = Color(0xFFFFF8EE),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(
+                                                    ReadingBaseSpacing64 * 4))
+                                                .background(
+                                                    Color(0xFF2B2118))
+                                                .clickable {
+                                                    open126(recent126) }
+                                                .padding(horizontal =
+                                                    ReadingContentSpacing64,
+                                                    vertical =
+                                                    ReadingBaseSpacing64 * 3 / 2))
+                                    }
+                                }
+                            }
+                        }
+                        listOf(0 to "今天", 1 to "昨天", 2 to "更早")
+                            .forEach { (bucketIdx126, bucketLabel126) ->
+                                if (filter126 == 0 ||
+                                    filter126 - 1 == bucketIdx126) {
+                                    val group126 = shown126.filter {
+                                        bucket126(it) == bucketIdx126 &&
+                                            it.url != recent126?.url }
+                                    if (group126.isNotEmpty()) {
+                                        item(key = "group126-" +
+                                            bucketIdx126) {
+                                            Row(verticalAlignment =
+                                                Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(top =
+                                                        ReadingCompactSpacing64)) {
+                                                Box(modifier = Modifier
+                                                    .width(ReadingBaseSpacing64)
+                                                    .height(
+                                                        ReadingBaseSpacing64 * 4)
+                                                    .clip(RoundedCornerShape(
+                                                        ReadingBaseSpacing64 / 2))
+                                                    .background(
+                                                        Color(0xFFD9783B)))
+                                                Spacer(modifier = Modifier
+                                                    .width(
+                                                        ReadingCompactSpacing64))
+                                                Text(bucketLabel126,
+                                                    fontSize = 16.sp,
+                                                    fontWeight =
+                                                        FontWeight.Bold,
+                                                    color = ink126)
+                                                Spacer(modifier = Modifier
+                                                    .weight(1f))
+                                                Text((if (bucketIdx126 == 2)
+                                                    "更早记录"
+                                                    else SimpleDateFormat(
+                                                        "M月d日", Locale.CHINA)
+                                                        .format(Date(today126 -
+                                                            bucketIdx126 *
+                                                            86400000L))) +
+                                                    " · 共" + group126.size +
+                                                    "本",
+                                                    fontSize = 12.sp,
+                                                    color = sub126)
+                                            }
+                                        }
+                                        itemsIndexed(group126,
+                                            key = { _, e126 ->
+                                                "history126-" + e126.url
+                                            }) { _, entry126 ->
+                                            var menu126 by remember(
+                                                entry126.url) {
+                                                mutableStateOf(false) }
+                                            val pct126 =
+                                                progress126(entry126)
+                                            Row(verticalAlignment =
+                                                Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .shadow(
+                                                        ReadingBaseSpacing64,
+                                                        RoundedCornerShape(
+                                                            ReadingBaseSpacing64 * 7 / 2),
+                                                        clip = false,
+                                                        ambientColor =
+                                                            Color(0x26A06C3F),
+                                                        spotColor =
+                                                            Color(0x26A06C3F))
+                                                    .clip(RoundedCornerShape(
+                                                        ReadingBaseSpacing64 * 7 / 2))
+                                                    .background(card126)
+                                                    .combinedClickable(
+                                                        onClick = {
+                                                            if (manage126)
+                                                                picked126 =
+                                                                    if (entry126.url in picked126)
+                                                                        picked126 - entry126.url
+                                                                    else picked126 + entry126.url
+                                                            else open126(
+                                                                entry126)
+                                                        },
+                                                        onLongClickLabel =
+                                                            "更多操作",
+                                                        onLongClick = {
+                                                            menu126 = true })
+                                                    .padding(
+                                                        ReadingContentSpacing64)) {
+                                                ReadingShelfCover83(
+                                                    shelfOf126(entry126),
+                                                    modifier = Modifier
+                                                        .width(
+                                                            ReadingBaseSpacing64 * 12)
+                                                        .height(
+                                                            ReadingBaseSpacing64 * 17))
+                                                Spacer(modifier = Modifier
+                                                    .width(
+                                                        ReadingContentSpacing64))
+                                                Column(modifier = Modifier
+                                                    .weight(1f)) {
+                                                    Text(entry126.title,
+                                                        maxLines = 1,
+                                                        overflow =
+                                                            TextOverflow.Ellipsis,
+                                                        fontSize = 15.sp,
+                                                        fontWeight =
+                                                            FontWeight.Bold,
+                                                        color = ink126)
+                                                    Text(listOf(
+                                                        entry126.author,
+                                                        shelfByUrl126[
+                                                            entry126.url]
+                                                            ?.category ?: "")
+                                                        .filter {
+                                                            it.isNotBlank() }
+                                                        .joinToString(" · "),
+                                                        maxLines = 1,
+                                                        overflow =
+                                                            TextOverflow.Ellipsis,
+                                                        fontSize = 12.sp,
+                                                        color = sub126)
+                                                    Text(if (adultChapter64(
+                                                        entry126.chapterTitle))
+                                                        "该章已被拦截"
+                                                        else entry126.chapterTitle,
+                                                        maxLines = 1,
+                                                        overflow =
+                                                            TextOverflow.Ellipsis,
+                                                        fontSize = 12.sp,
+                                                        color = sub126)
+                                                    if (pct126 >= 0) Row(
+                                                        verticalAlignment =
+                                                            Alignment.CenterVertically,
+                                                        modifier = Modifier
+                                                            .padding(top =
+                                                                ReadingBaseSpacing64)) {
+                                                        Box(modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(
+                                                                ReadingBaseSpacing64)
+                                                            .clip(
+                                                                RoundedCornerShape(
+                                                                    ReadingBaseSpacing64 / 2))
+                                                            .background(chip126)) {
+                                                            Box(modifier =
+                                                                Modifier
+                                                                    .fillMaxWidth(
+                                                                        pct126 / 100f)
+                                                                    .fillMaxHeight()
+                                                                    .clip(
+                                                                        RoundedCornerShape(
+                                                                            ReadingBaseSpacing64 / 2))
+                                                                    .background(
+                                                                        Color(0xFFD9783B)))
+                                                        }
+                                                        Spacer(modifier =
+                                                            Modifier.width(
+                                                                ReadingCompactSpacing64))
+                                                        Text(pct126.toString() +
+                                                            "%",
+                                                            fontSize = 11.sp,
+                                                            color = sub126)
+                                                    }
+                                                    Text(fmtTime64(
+                                                        entry126.time),
+                                                        maxLines = 1,
+                                                        fontSize = 11.sp,
+                                                        color = sub126,
+                                                        modifier = Modifier
+                                                            .padding(top =
+                                                                ReadingBaseSpacing64))
+                                                }
+                                                Spacer(modifier = Modifier
+                                                    .width(
+                                                        ReadingCompactSpacing64))
+                                                Column(horizontalAlignment =
+                                                    Alignment.End) {
+                                                    if (manage126) Box(
+                                                        modifier = Modifier
+                                                            .size(
+                                                                ReadingBaseSpacing64 * 6)
+                                                            .clip(CircleShape)
+                                                            .background(
+                                                                if (entry126.url in picked126)
+                                                                    Color(0xFFD9783B)
+                                                                else chip126),
+                                                        contentAlignment =
+                                                            Alignment.Center) {
+                                                        if (entry126.url in
+                                                            picked126) Icon(
+                                                            Icons.Filled.Check,
+                                                            contentDescription =
+                                                                "已选",
+                                                            tint = Color.White,
+                                                            modifier = Modifier
+                                                                .size(
+                                                                    ReadingBaseSpacing64 * 4))
+                                                    } else {
+                                                        if (finished126(
+                                                            entry126)) Text(
+                                                            "已读完",
+                                                            fontSize = 11.sp,
+                                                            color =
+                                                                Color(0xFFD9783B),
+                                                            modifier = Modifier
+                                                                .padding(bottom =
+                                                                    ReadingBaseSpacing64))
+                                                        Text(if (finished126(
+                                                            entry126))
+                                                            "再次阅读 ›"
+                                                            else "继续阅读 ›",
+                                                            fontSize = 12.sp,
+                                                            color = ink126,
+                                                            maxLines = 1,
+                                                            softWrap = false,
+                                                            modifier = Modifier
+                                                                .clip(
+                                                                    RoundedCornerShape(
+                                                                        ReadingBaseSpacing64 * 4))
+                                                                .background(chip126)
+                                                                .clickable {
+                                                                    open126(
+                                                                        entry126) }
+                                                                .padding(
+                                                                    horizontal =
+                                                                        ReadingContentSpacing64,
+                                                                    vertical =
+                                                                        ReadingBaseSpacing64 * 3 / 2))
+                                                    }
+                                                }
+                                                Box {
+                                                    DropdownMenu(
+                                                        expanded = menu126,
+                                                        onDismissRequest = {
+                                                            menu126 = false }) {
+                                                        DropdownMenuItem(
+                                                            text = {
+                                                                Text("查看详情") },
+                                                            onClick = {
+                                                                menu126 = false
+                                                                openBook(Book64(
+                                                                    entry126.title,
+                                                                    entry126.author,
+                                                                    entry126.cover,
+                                                                    entry126.url,
+                                                                    kind =
+                                                                        entry126.kind))
+                                                            })
+                                                        DropdownMenuItem(
+                                                            text = {
+                                                                Text("删除记录") },
+                                                            onClick = {
+                                                                menu126 = false
+                                                                historyDeleteAsk57 =
+                                                                    entry126.url to
+                                                                        entry126.title
+                                                            })
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                    if (clearHistoryAsk64) AlertDialog(
+                        onDismissRequest = { clearHistoryAsk64 = false },
+                        title = { Text("清空阅读历史") },
+                        text = { Text("只删历史记录，书架和阅读进度不受影响。确定清空？") },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                saveHistory64(emptyList())
+                                clearHistoryAsk64 = false
+                            }) { Text("清空") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = {
+                                clearHistoryAsk64 = false
+                            }) { Text("取消") }
+                        })
+                }
+                else -> Column'''
+s = pat126.sub(lambda m: new126, s, count=1)
+# 1.5) 管理勾选图标import
+rep126("import androidx.compose.material.icons.filled.History",
+    "import androidx.compose.material.icons.filled.History\nimport androidx.compose.material.icons.filled.Check // [64v126] 管理勾选")
+# 2) 版本与包标记(双标记保留旧版)
+rep126('" · v125", // [64v125] // [64v124] // [64v123]',
+    '" · v126", // [64v126] // [64v125] // [64v124] // [64v123]')
+rep126('[64v122][64v123][64v124][64v125]\n',
+    '[64v122][64v123][64v124][64v125][64v126]\n')
+# 终态断言
+for k in ["阅读历史页渐变光晕", "最近阅读", "· v126"]:
+    if s.count(k) < 1: die126(k + " 缺失")
+if s.count("tab == 2 -> Column") != 1: die126("历史页数量异常")
+imp126 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp126) != len(set(imp126)): die126("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die126("括号不平衡 " + a + b)
+for lit126 in re.findall(r'"([A-Za-z0-9+/=]{1000,})"', s):
+    if len(lit126) > 20000: die126("字面量超20000")
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v126] OK")
+PY64V126
