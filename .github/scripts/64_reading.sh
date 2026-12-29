@@ -25461,3 +25461,176 @@ if "· v109" not in s:
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v109] OK")
 PY64V109
+
+
+# === 64 v110 书间阴影:光源右上往左下,右缘受光左下投影落缝隙 [64v110] ===
+python3 << 'PY64V110'
+import pathlib, sys
+
+def die110(m):
+    print("[64v110] FAIL: " + m, file=sys.stderr)
+    sys.exit(1)
+
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists():
+    die110("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v110]" in s:
+    print("[64v110] 已应用，跳过")
+    sys.exit(0)
+if "[64v109]" not in s:
+    die110("前置64v109未应用")
+
+def rep(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt:
+        die110("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:80])
+    s = s.replace(old, new)
+
+# 1) 封面光向:右上受光左下压暗。原上下受光层后叠横向层,
+#    左暗右亮,与上下层叠加后右上角最亮、左下角最暗
+rep(r"""        Box(modifier = Modifier.matchParentSize() // [64v109] 封面受光加实下暗 // [64v107] 封面受光上亮下暗
+            .background(Brush.verticalGradient(listOf(
+                Color(0x24FFF4E4), Color.Transparent,
+                Color(0x26000000)))))""",
+r"""        Box(modifier = Modifier.matchParentSize() // [64v109] 封面受光加实下暗 // [64v107] 封面受光上亮下暗
+            .background(Brush.verticalGradient(listOf(
+                Color(0x24FFF4E4), Color.Transparent,
+                Color(0x26000000)))))
+        Box(modifier = Modifier.matchParentSize() // [64v110] 光源右上:横向左暗右亮
+            .background(Brush.horizontalGradient(listOf(
+                Color(0x1F000000), Color.Transparent,
+                Color(0x1FFFF4E4)))))""")
+
+# 2) 书顶受光边高光翻到右侧(光从右上來,顶边右段最亮)
+rep(r"""        Box(modifier = Modifier.align(Alignment.TopCenter) // [64v109] 书顶受光边1dp // [64v107] 书顶受光边
+            .fillMaxWidth()
+            .height(ReadingBaseSpacing64 / 4)
+            .background(Brush.horizontalGradient(listOf(
+                Color.White.copy(alpha = 0.38f), Color.Transparent))))""",
+r"""        Box(modifier = Modifier.align(Alignment.TopCenter) // [64v110] 书顶受光边右亮 // [64v109] 书顶受光边1dp // [64v107] 书顶受光边
+            .fillMaxWidth()
+            .height(ReadingBaseSpacing64 / 4)
+            .background(Brush.horizontalGradient(listOf(
+                Color.Transparent, Color.White.copy(alpha = 0.42f)))))""")
+
+# 3) 右侧弯面暗部翻成受光亮边:光源在右,右缘是亮边不是暗边
+rep(r"""        Box(modifier = Modifier.align(Alignment.CenterEnd) // [64v109] 右侧弯面暗部5dp // [64v107] 右侧弯面暗部
+            .width(ReadingBaseSpacing64 * 5 / 4)
+            .fillMaxHeight()
+            .background(Brush.horizontalGradient(listOf(
+                Color.Transparent, Color.Black.copy(alpha = 0.24f)))))""",
+r"""        Box(modifier = Modifier.align(Alignment.CenterEnd) // [64v110] 右缘受光亮边 // [64v109] 右侧弯面暗部5dp // [64v107] 右侧弯面暗部
+            .width(ReadingBaseSpacing64 * 5 / 4)
+            .fillMaxHeight()
+            .background(Brush.horizontalGradient(listOf(
+                Color.Transparent, Color(0x4DFFF4E4)))))""")
+
+# 4) 书间落影:每本书左侧缝隙(8dp)加投影条,靠书一侧最暗向左渐隐,
+#    下半段再叠一层,影子越往下越实(光从右上,影落左下)。
+#    后槽绘制在先槽之上,影子自然压到左书右缘
+rep(r"""                            entry87 != null -> {
+                                var menu87 by remember(entry87.url) {
+                                    mutableStateOf(false) }""",
+r"""                            entry87 != null -> {
+                                Box(modifier = Modifier // [64v110] 书间落影条落左缝
+                                    .align(Alignment.BottomStart)
+                                    .offset(x = -ReadingBaseSpacing64 * 2)
+                                    .width(ReadingBaseSpacing64 * 5 / 2)
+                                    .height(ReadingBaseSpacing64 * 26)
+                                    .background(Brush.horizontalGradient(
+                                        listOf(Color.Transparent,
+                                            Color(0x2E000000)))))
+                                Box(modifier = Modifier // [64v110] 落影下半加实
+                                    .align(Alignment.BottomStart)
+                                    .offset(x = -ReadingBaseSpacing64 * 2)
+                                    .width(ReadingBaseSpacing64 * 5 / 2)
+                                    .height(ReadingBaseSpacing64 * 13)
+                                    .background(Brush.horizontalGradient(
+                                        listOf(Color.Transparent,
+                                            Color(0x33000000)))))
+                                var menu87 by remember(entry87.url) {
+                                    mutableStateOf(false) }""")
+
+# 5) 书底接触椭圆左移6dp:影心偏左下,不再正中
+rep(r"""                                Box(modifier = Modifier // [64v108] 书底接触阴影椭圆落顶面
+                                    .align(Alignment.BottomCenter)
+                                    .offset(y = ReadingBaseSpacing64 / 2)""",
+r"""                                Box(modifier = Modifier // [64v110] 书底椭圆影心左移 // [64v108] 书底接触阴影椭圆落顶面
+                                    .align(Alignment.BottomCenter)
+                                    .offset(x = -ReadingBaseSpacing64 * 3 / 2,
+                                        y = ReadingBaseSpacing64 / 2)""")
+
+# 7) 装饰阴影同光向:椭圆影心偏移左下加宽加实,右侧受光暖晕,底压暗同步左下
+rep(r"""                    Box(modifier = Modifier // [64v105] 装饰椭圆接触阴影落木板顶面
+                        .align(Alignment.BottomEnd)
+                        .padding(end = ReadingBaseSpacing64 * 2)
+                        .offset(y = ReadingBaseSpacing64 * 2) // [64v108] 装饰同步下移8同基线
+                        .width(ReadingBaseSpacing64 *
+                            if (decor89 == 1) 14 else 28)
+                        .height(ReadingBaseSpacing64 * 5 / 2)
+                        .background(Brush.radialGradient( // [64v106] 接触阴影66到22椭圆
+                            listOf(Color(0x66000000),
+                                Color(0x22000000),
+                                Color.Transparent)),
+                            shape = RoundedCornerShape(50)))""",
+r"""                    Box(modifier = Modifier // [64v110] 装饰投影椭圆偏左下 // [64v105] 装饰椭圆接触阴影落木板顶面
+                        .align(Alignment.BottomEnd)
+                        .padding(end = ReadingBaseSpacing64 * 2)
+                        .offset(x = -ReadingBaseSpacing64 * 5 / 2,
+                            y = ReadingBaseSpacing64 * 5 / 2) // [64v108] 装饰同步下移8同基线
+                        .width(ReadingBaseSpacing64 *
+                            if (decor89 == 1) 17 else 32)
+                        .height(ReadingBaseSpacing64 * 5 / 2)
+                        .background(Brush.radialGradient( // [64v106] 接触阴影66到22椭圆
+                            listOf(Color(0x73000000),
+                                Color(0x2E000000),
+                                Color.Transparent)),
+                            shape = RoundedCornerShape(50)))""")
+rep(r"""                    Box(modifier = Modifier // [64v105] 装饰底部暖棕环境压暗融合木板
+                        .align(Alignment.BottomEnd)
+                        .padding(end = ReadingBaseSpacing64 * 2)
+                        .offset(y = ReadingBaseSpacing64 * 2) // [64v108] 装饰同步下移8同基线""",
+r"""                    Box(modifier = Modifier // [64v110] 装饰右侧受光暖晕
+                        .align(Alignment.BottomEnd)
+                        .padding(end = ReadingBaseSpacing64 * 2)
+                        .offset(y = ReadingBaseSpacing64 * 2)
+                        .width(ReadingBaseSpacing64 *
+                            if (decor89 == 1) 16 else 30)
+                        .height(ReadingBaseSpacing64 *
+                            if (decor89 == 1)
+                                if (books83.isEmpty()) 39 / 2 else 24
+                            else 37 / 2)
+                        .background(Brush.horizontalGradient(
+                            listOf(Color.Transparent,
+                                Color(0x26FFF4E4)))))
+                    Box(modifier = Modifier // [64v110] 装饰底压暗偏左下 // [64v105] 装饰底部暖棕环境压暗融合木板
+                        .align(Alignment.BottomEnd)
+                        .padding(end = ReadingBaseSpacing64 * 2)
+                        .offset(x = -ReadingBaseSpacing64 * 3 / 2,
+                            y = ReadingBaseSpacing64 * 5 / 2) // [64v108] 装饰同步下移8同基线""")
+
+
+# 8) 版本号与包标记
+rep('(if (comic) "cn.bzmanga.com" else "bqquge.org") + " · v109", // [64v109] // [64v108] // [64v107] // [64v44]',
+    '(if (comic) "cn.bzmanga.com" else "bqquge.org") + " · v110", // [64v110] // [64v109] // [64v108] // [64v107] // [64v44]')
+rep('[64v108][64v109]\n', '[64v108][64v109][64v110]\n')
+
+# 终态断言
+imp110 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp110) != len(set(imp110)):
+    die110("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b):
+        die110("括号不平衡 " + a + b)
+for k in ["光源右上:横向左暗右亮", "书顶受光边右亮", "右缘受光亮边",
+          "书间落影条落左缝", "落影下半加实", "书底椭圆影心左移",
+          "装饰投影椭圆偏左下", "装饰右侧受光暖晕", "装饰底压暗偏左下"]:
+    if s.count(k) != 1:
+        die110(k + " 数量异常")
+if "· v110" not in s:
+    die110("版本号未更新")
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v110] OK")
+PY64V110
