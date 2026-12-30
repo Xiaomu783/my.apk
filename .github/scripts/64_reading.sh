@@ -32870,3 +32870,277 @@ for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v149] OK")
 PY64V149
+
+# === 64 v150 阅读设置弹窗浅暖控件暖奶油玻璃固定头 [64v150] ===
+python3 << 'PY64V150'
+import pathlib, sys, re
+def die150(m):
+    print("[64v150] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die150("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v150]" in s:
+    print("[64v150] 已应用，跳过"); sys.exit(0)
+if "[64v149]" not in s: die150("前置64v149未应用")
+def rep150(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die150("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:90])
+    s = s.replace(old, new)
+# 开关小号尺寸
+rep150("private val ReadingSwitchW78 = ReadingBaseSpacing64 * 13 // [64v78] 开关宽52",
+       "private val ReadingSwitchW78 = ReadingBaseSpacing64 * 11 // [64v78][64v150] 开关宽44小号")
+rep150("private val ReadingSwitchH78 = ReadingBaseSpacing64 * 8 // [64v78] 开关高32",
+       "private val ReadingSwitchH78 = ReadingBaseSpacing64 * 7 // [64v78][64v150] 开关高28")
+rep150("private val ReadingKnob78 = ReadingBaseSpacing64 * 6 // [64v78] 开关圆钮24",
+       "private val ReadingKnob78 = ReadingBaseSpacing64 * 5 // [64v78][64v150] 开关圆钮20")
+# 分组小标题暖灰
+rep150("""    Text(title78, color = muted78, style = MaterialTheme.typography.labelMedium,""",
+       """    Text(title78, color = Color(0xFF8B7C6D), // [64v150] 分组小标题暖灰
+        style = MaterialTheme.typography.labelMedium,""")
+# 分段浅米轨暖白选中块橙边删深炭玻璃
+rep150("""        Row(modifier = Modifier.weight(1f).height(ReadingSegBox63) // [64v78] 浅底单容器40
+            .clip(RoundedCornerShape(ReadingSegCorner78))
+            .readingGlass141(RoundedCornerShape(ReadingSegCorner78),
+                box78.copy(alpha = 0.55f)) // [64v141] 分段容器玻璃
+            .padding(ReadingBaseSpacing64),""",
+       """        Row(modifier = Modifier.weight(1f).height(ReadingSegBox63) // [64v78][64v150] 浅米轨40无深炭
+            .clip(RoundedCornerShape(ReadingSegCorner78))
+            .background(if (bg78.luminance() > 0.5f) Color(0xFFEFE5D7)
+                else Color(0xFF33291F))
+            .padding(ReadingBaseSpacing64),""")
+rep150("""                Box(modifier = Modifier.weight(1f).fillMaxHeight()
+                    .clip(RoundedCornerShape(ReadingSegInner78))
+                    .background(if (selected78 == i78) fg78 else Color.Transparent)""",
+       """                Box(modifier = Modifier.weight(1f).fillMaxHeight()
+                    .then(if (selected78 == i78) Modifier.shadow(
+                        ReadingBaseSpacing64 / 2,
+                        RoundedCornerShape(ReadingSegInner78),
+                        ambientColor = Color(0xFFD9783B).copy(alpha = 0.35f),
+                        spotColor = Color(0xFFD9783B).copy(alpha = 0.35f))
+                        else Modifier) // [64v150] 选中块轻暖阴影
+                    .clip(RoundedCornerShape(ReadingSegInner78))
+                    .background(if (selected78 == i78)
+                        if (bg78.luminance() > 0.5f) Color(0xFFFFFBF4)
+                        else Color(0xFF4A3826) else Color.Transparent)
+                    .then(if (selected78 == i78) Modifier.border(
+                        ReadingBaseSpacing64 / 4, Color(0xFFD9783B),
+                        RoundedCornerShape(ReadingSegInner78)) else Modifier)""")
+rep150("""                    Text(s78, maxLines = 1, softWrap = false,
+                        color = if (selected78 == i78) bg78 else muted78,""",
+       """                    Text(s78, maxLines = 1, softWrap = false, // [64v150] 选中深棕未选暖灰
+                        color = if (selected78 == i78)
+                            if (bg78.luminance() > 0.5f) Color(0xFF241C15)
+                            else Color(0xFFFFFBF4)
+                            else if (bg78.luminance() > 0.5f) Color(0xFF6D5F51)
+                            else Color(0xFFC9B79C),""")
+# 开关小暖橙开浅米关白钮
+rep150("""                .background(if (checked78) fg78 else line78)) {""",
+       """                .background(if (checked78) Color(0xFFD9783B) // [64v150] 开关开启橙
+                    else if (bg78.luminance() > 0.5f) Color(0xFFE3D8C6)
+                    else Color(0xFF4A4038))) {""")
+rep150("""                    .clip(CircleShape).background(bg78))""",
+       """                    .clip(CircleShape).background(Color(0xFFFFFBF4))) // [64v150] 开关暖白钮""")
+# 背景圆点橙边小对勾去粗黑环
+rep150("""                Box(modifier = Modifier.size(ReadingChipHeight64).clip(CircleShape)
+                    .background(b78.bg ?: bg78)
+                    .border(if (selected78 == i78) ReadingBaseSpacing64 / 2
+                        else ReadingBaseSpacing64 / 4,
+                        if (selected78 == i78) fg78 else line78, CircleShape),
+                    contentAlignment = Alignment.Center) {""",
+       """                Box(modifier = Modifier.size(ReadingChipHeight64).clip(CircleShape)
+                    .background(b78.bg ?: bg78)
+                    .border(if (selected78 == i78) ReadingBaseSpacing64 / 2
+                        else ReadingBaseSpacing64 / 4,
+                        if (selected78 == i78) Color(0xFFD9783B) // [64v150] 圆点橙边无黑环
+                        else line78, CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    if (selected78 == i78) Text("✓", fontSize = 9.sp, // [64v150] 圆点小对勾
+                        color = Color(0xFFD9783B), fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.TopEnd)
+                            .padding(end = ReadingBaseSpacing64 / 2))""")
+# 滑块浅米轨橙填充暖白橙心钮删玻璃
+rep150("""        Box(modifier = Modifier.fillMaxWidth()
+            .height(ReadingBaseSpacing64).clip(CircleShape).background(line58))
+        if (fracNow58 > 0f) Box(modifier = Modifier.fillMaxWidth(fracNow58)
+            .height(ReadingBaseSpacing64).clip(CircleShape).background(fg58))""",
+       """        Box(modifier = Modifier.fillMaxWidth()
+            .height(ReadingBaseSpacing64).clip(CircleShape)
+            .background(if (bg58.luminance() > 0.5f) Color(0xFFEFE5D7) // [64v150] 滑块浅米轨
+                else line58))
+        if (fracNow58 > 0f) Box(modifier = Modifier.fillMaxWidth(fracNow58)
+            .height(ReadingBaseSpacing64).clip(CircleShape)
+            .background(Color(0xFFD9783B))) // [64v150] 滑块橙填充""")
+rep150("""            .size(ReadingThumbSize64).clip(CircleShape)
+            .readingGlass141(CircleShape, fg58.copy(alpha = 0.85f)) // [64v141] 滑杆拇指玻璃
+            .border(ReadingBaseSpacing64 / 4, bg58, CircleShape))""",
+       """            .size(ReadingThumbSize64).clip(CircleShape)
+            .background(Color(0xFFFFFBF4)) // [64v150] 滑块暖白钮
+            .border(ReadingBaseSpacing64 / 2, Color(0xFFD9783B), CircleShape))""")
+# 遮罩淡暖压暗底层小说漫画同口径
+rep150("""                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.35f))
+                        .clickable(interactionSource = readerTapSource64, indication = null) { comicSetOn64 = false }) // [64v49] 设置罩点关""",
+       """                        .background(Color(0xFF3A2A1C).copy(alpha = 0.32f)) // [64v150] 淡暖遮罩压暗底层
+                        .clickable(interactionSource = readerTapSource64, indication = null) { comicSetOn64 = false }) // [64v49] 设置罩点关""")
+rep150("""                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.35f))
+                        .clickable(interactionSource = readerTapSource64, indication = null) { setOn = false }) // [64v49] 设置罩点关""",
+       """                        .background(Color(0xFF3A2A1C).copy(alpha = 0.32f)) // [64v150] 淡暖遮罩压暗底层
+                        .clickable(interactionSource = readerTapSource64, indication = null) { setOn = false }) // [64v49] 设置罩点关""")
+# 弹窗暖奶油面alpha弹窗档小说漫画
+rep150("readerBg.copy(alpha = 0.6f), backdropOverride141 = readerBackdrop141)) { // [64v141][64v142] 设置悬浮卡玻璃 [64v49] 设置悬浮卡左右留边",
+       "(if (readerBg.luminance() > 0.5f) Color(0xFFFFFBF4).copy(alpha = 0.82f) else Color(0xFF241C15).copy(alpha = 0.88f)), backdropOverride141 = readerBackdrop141)) { // [64v141][64v142][64v150] 暖奶油弹窗面 [64v49] 设置悬浮卡左右留边", cnt=2)
+# 固定头阅读设置完成小说弹窗
+rep150("""                                Column(modifier = Modifier.padding(ReadingSetPad78) // [64v78] 卡内边距20
+                                    .heightIn(max = minOf(ReadingTouchMin64 * 9, // [64v57] 横屏矮屏限高防溢出
+                                            (LocalConfiguration.current.screenHeightDp * 0.55f).dp))
+                                    .verticalScroll(rememberScrollState())) {""",
+       """                                Row(verticalAlignment = Alignment.CenterVertically, // [64v150] 固定头阅读设置完成
+                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(horizontal = ReadingSetPad78,
+                                            vertical = ReadingCompactSpacing64)) {
+                                    Text("阅读设置", color = readerFg,
+                                        fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        modifier = Modifier.weight(1f))
+                                    Box(modifier = Modifier.clip(CircleShape)
+                                        .background(Color(0xFFD9783B))
+                                        .clickable { setOn = false }
+                                        .padding(horizontal = ReadingContentSpacing64,
+                                            vertical = ReadingCompactSpacing64)) {
+                                        Text("完成", color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
+                                Column(modifier = Modifier.padding(
+                                        start = ReadingSetPad78, end = ReadingSetPad78,
+                                        top = ReadingCompactSpacing64,
+                                        bottom = ReadingErrorSpacing64) // [64v150] 内容滚动底部安全留白
+                                    .heightIn(max = minOf(ReadingTouchMin64 * 10, // [64v57] 横屏矮屏限高防溢出
+                                            (LocalConfiguration.current.screenHeightDp * 0.62f).dp))
+                                    .verticalScroll(rememberScrollState())) {""")
+# 预览卡当前背景暖纸白轻影
+rep150("""                                Box(modifier = Modifier.fillMaxWidth()
+                                    .clip(RoundedCornerShape(ReadingCoverCorner64))
+                                    .background(readerSelBg64)
+                                    .padding(ReadingContentSpacing64)) {""",
+       """                                Box(modifier = Modifier.fillMaxWidth()
+                                    .shadow(ReadingBaseSpacing64,
+                                        RoundedCornerShape(ReadingCoverCorner64)) // [64v150] 预览轻影跟当前背景
+                                    .clip(RoundedCornerShape(ReadingCoverCorner64))
+                                    .background(readerBg)
+                                    .border(ReadingBaseSpacing64 / 4, readerLine64,
+                                        RoundedCornerShape(ReadingCoverCorner64))
+                                    .padding(ReadingContentSpacing64)) {""")
+# 亮度跟随小胶囊
+rep150("""                                    Text(if (brightness64 < 0f) "跟随" else (brightness64 * 100).toInt().toString() + "%",
+                                        color = readerMuted64, maxLines = 1, softWrap = false,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        modifier = Modifier.width(ReadingTouchMin64)
+                                            .clickable { brightness64 = -1f; savePrefs() }
+                                            .semantics { contentDescription = "亮度跟随系统" })""",
+       """                                    Box(modifier = Modifier.clip(CircleShape) // [64v150] 跟随小胶囊
+                                        .background(if (readerBg.luminance() > 0.5f)
+                                            Color(0xFFEFE5D7) else Color(0xFF33291F))
+                                        .clickable { brightness64 = -1f; savePrefs() }
+                                        .semantics { contentDescription = "亮度跟随系统" }
+                                        .padding(horizontal = ReadingContentSpacing64,
+                                            vertical = ReadingCompactSpacing64)) {
+                                        Text(if (brightness64 < 0f) "跟随"
+                                            else (brightness64 * 100).toInt().toString() + "%",
+                                            color = readerFg, maxLines = 1, softWrap = false,
+                                            style = MaterialTheme.typography.labelLarge)
+                                    }""")
+# 字号减值加控件
+rep150("""                                    Text(fontSp.toInt().toString(), color = readerMuted64, maxLines = 1,
+                                        softWrap = false, style = MaterialTheme.typography.labelLarge,
+                                        modifier = Modifier.width(ReadingBaseSpacing64 * 8))""",
+       """                                    Row(verticalAlignment = Alignment.CenterVertically) { // [64v150] 字号减值加
+                                        Text("−", color = readerFg, fontSize = 18.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.clickable {
+                                                fontSp = (fontSp - 1f).coerceIn(16f, 24f)
+                                                savePrefs() }
+                                                .padding(horizontal = ReadingCompactSpacing64))
+                                        Text(fontSp.toInt().toString(), color = readerFg,
+                                            maxLines = 1, softWrap = false,
+                                            fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.labelLarge)
+                                        Text("+", color = readerFg, fontSize = 18.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.clickable {
+                                                fontSp = (fontSp + 1f).coerceIn(16f, 24f)
+                                                savePrefs() }
+                                                .padding(horizontal = ReadingCompactSpacing64))
+                                    }""")
+# 翻页分组小标题
+rep150("""                                if (novelPaged64) { // [64v77] 小说滚动隐藏翻页选项
+                                ReadingSeg78("翻页\"""",
+       """                                if (novelPaged64) { // [64v77] 小说滚动隐藏翻页选项
+                                ReadingGroup78("翻页", readerMuted64) // [64v150] 翻页分组
+                                ReadingSeg78("翻页\"""")
+# 提示浅米小胶囊小说漫画
+rep150("""                                Text("捕获失败自动降级覆盖", color = readerMuted64, // [64v69][64v74] 注释不吞逗号
+                                    style = MaterialTheme.typography.bodySmall) // [64v65]""",
+       """                                Box(modifier = Modifier.clip(CircleShape) // [64v150] 提示浅米胶囊
+                                    .background(if (readerBg.luminance() > 0.5f)
+                                        Color(0xFFF6EADB) else Color(0xFF33291F))
+                                    .padding(horizontal = ReadingContentSpacing64,
+                                        vertical = ReadingBaseSpacing64)) {
+                                    Text("捕获失败自动降级覆盖", color = readerMuted64,
+                                        style = MaterialTheme.typography.bodySmall)
+                                }""", cnt=2)
+# 底部安全留白加大小说
+rep150("""                                ReadingSeg78("速度", listOf("1", "2", "3", "4", "5"), autoSpeed64 - 1, readerFg, readerBg, readerMuted64, readerSelBg64) { autoSpeed64 = it + 1; savePrefs() } // [64v78]
+                                Spacer(modifier = Modifier.height(ReadingContentSpacing64)) // [64v66] 底部不切行""",
+       """                                ReadingSeg78("速度", listOf("1", "2", "3", "4", "5"), autoSpeed64 - 1, readerFg, readerBg, readerMuted64, readerSelBg64) { autoSpeed64 = it + 1; savePrefs() } // [64v78]
+                                Spacer(modifier = Modifier.height(ReadingErrorSpacing64)) // [64v66][64v150] 底部不硬切""")
+# 底栏设置线性齿轮选中橙小说漫画
+rep150("""                                            Icon(icon47, contentDescription = null, // [64v57] 标签只读一遍
+                                                tint = readerFg)""",
+       """                                            if (label47 == "设置") Canvas( // [64v150] 设置线性齿轮
+                                                modifier = Modifier.size(ReadingErrorSpacing64)) {
+                                                val c150 = if (setOn) Color(0xFFD9783B)
+                                                    else readerFg
+                                                drawCircle(c150, size.minDimension * 0.18f,
+                                                    style = androidx.compose.ui.graphics
+                                                        .drawscope.Stroke(width = 2.2f))
+                                                for (k150 in 0 until 8) {
+                                                    val a150 = k150 * Math.PI / 4.0
+                                                    drawLine(c150,
+                                                        start = androidx.compose.ui.geometry.Offset(
+                                                            center.x + (size.minDimension * 0.30f *
+                                                                kotlin.math.cos(a150)).toFloat(),
+                                                            center.y + (size.minDimension * 0.30f *
+                                                                kotlin.math.sin(a150)).toFloat()),
+                                                        end = androidx.compose.ui.geometry.Offset(
+                                                            center.x + (size.minDimension * 0.44f *
+                                                                kotlin.math.cos(a150)).toFloat(),
+                                                            center.y + (size.minDimension * 0.44f *
+                                                                kotlin.math.sin(a150)).toFloat()),
+                                                        strokeWidth = 2.6f)
+                                                }
+                                            } else Icon(icon47, contentDescription = null, // [64v57] 标签只读一遍
+                                                tint = readerFg)""")
+rep150('\" · v149\", // [64v149]', '\" · v150\", // [64v150] // [64v149]')
+rep150("[64v148][64v149]\n", "[64v148][64v149][64v150]\n")
+for bad150 in ("box78.copy(alpha = 0.55f)", "background(if (selected78 == i78) fg78",
+               "background(if (checked78) fg78", "fg58.copy(alpha = 0.85f)",
+               "readerBg.copy(alpha = 0.6f)"):
+    if bad150 in s: die150("残留 " + bad150[:40])
+for k150 in ("浅米轨40无深炭", "固定头阅读设置完成", "淡暖遮罩压暗底层",
+             "预览轻影跟当前背景", "跟随小胶囊", "字号减值加", "圆点小对勾",
+             "提示浅米胶囊", "设置线性齿轮", "· v150"):
+    if s.count(k150) < 1: die150(k150 + " 缺失")
+for ln in s.splitlines():
+    if "[64v150]" in ln:
+        c = ln.split("//", 1)[1] if "//" in ln else ""
+        if re.search(r"[{}()]", c): die150("注释吞代码: " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die150("非法#行: " + ln.strip()[:100])
+imp150 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp150) != len(set(imp150)): die150("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die150("括号不平衡 " + a + b)
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v150] OK")
+PY64V150
