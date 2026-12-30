@@ -37457,3 +37457,79 @@ for m in re.finditer(r"\.padding\(([^)]*)\)", s):
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v161] OK")
 PY64V161
+
+# === 64 v162 修825 ReadingSun78缺Composable注解 [64v162] ===
+python3 << 'PY64V162'
+import pathlib, re, sys
+def die162(m): print("[64v162] " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die162("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v162]" in s:
+    print("[64v162] 已应用，跳过"); sys.exit(0)
+if "[64v161]" not in s: die162("前置64v161未应用")
+def rep162(old, new, name, cnt=1):
+    global s
+    if s.count(old) != cnt:
+        die162(name + "锚点数 " + str(s.count(old)) + " 期望 " + str(cnt))
+    s = s.replace(old, new)
+
+# 825: ReadingSun78函数体内调用Canvas(Composable),函数本身缺注解;
+# 该组件已无调用点,但Kotlin仍编译函数体,故补注解不删组件
+rep162("private fun ReadingSun78(tint78: Color) {",
+       "@Composable\nprivate fun ReadingSun78(tint78: Color) { // [64v162]",
+       "ReadingSun78补Composable注解")
+
+rep162("[64v161]\n", "[64v161][64v162]\n", "包行标记")
+rep162('" 部 · v161"', '" 部 · v162"', "页眉版本")
+rep162('DesignRow157("版本", "v161", dark157)',
+       'DesignRow157("版本", "v162", dark157)', "设置版本行")
+
+# 强扫描:顶层函数体内直接调用Canvas/Text/Box等Composable而函数缺注解清零
+lines162 = s.splitlines()
+for m162 in re.finditer(
+        r"(?m)^(@Composable\s*\n)?private fun ([A-Za-z0-9_]+)\(", s):
+    if m162.group(1):
+        continue
+    # 跳过参数表后判函数体形态:表达式体(=)不扫,避免误吞下一函数
+    pd162 = 1; q162 = m162.end()
+    while q162 < len(s) and pd162:
+        if s[q162] == "(": pd162 += 1
+        elif s[q162] == ")": pd162 -= 1
+        q162 += 1
+    brace162 = s.find("{", q162)
+    eq162 = s.find("=", q162)
+    if brace162 < 0 or (0 <= eq162 < brace162):
+        continue
+    depth162 = 0; j162 = brace162
+    while j162 < len(s):
+        if s[j162] == "{": depth162 += 1
+        elif s[j162] == "}":
+            depth162 -= 1
+            if depth162 == 0:
+                break
+        j162 += 1
+    body162 = s[brace162:j162]
+    hit162 = re.search(
+        r"(?<![A-Za-z0-9_.])(Canvas|Text|Box|Column|Row|Spacer|"
+        r"Surface|Button|TextButton|Icon|AsyncImage)\s*[({]", body162)
+    if hit162:
+        die162("缺Composable注解 " + m162.group(2) + " 调用 " +
+               hit162.group(1) + " 行 " +
+               str(s[:m162.start()].count("\n") + 1))
+for k162 in ("· v162", "[64v162]"):
+    if s.count(k162) < 1: die162(k162 + " 缺失")
+for ln in lines162:
+    if "[64v162]" in ln:
+        c = ln.split("//", 1)[1] if "//" in ln else ""
+        if re.search(r"[{}()]", c): die162("注释吞代码 " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die162("非法#行 " + ln.strip()[:100])
+imp162 = [l for l in lines162 if l.startswith("import ")]
+if len(imp162) != len(set(imp162)): die162("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b):
+        die162("括号不平衡 " + a + b + " " +
+               str(s.count(a)) + "/" + str(s.count(b)))
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v162] OK")
+PY64V162
