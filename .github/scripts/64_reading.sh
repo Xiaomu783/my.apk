@@ -35527,3 +35527,770 @@ for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v157] OK")
 PY64V157
+
+# === 64 v158 历史详情按设计稿纸墨重做 [64v158] ===
+python3 << 'PY64V158'
+import pathlib, re, sys
+def die158(m): print("[64v158] " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die158("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v158]" in s:
+    print("[64v158] 已应用，跳过"); sys.exit(0)
+if "[64v157]" not in s: die158("前置64v157未应用")
+def span158(start, end, new, name):
+    global s
+    if s.count(start) != 1: die158(name + "起点不唯一 " + str(s.count(start)))
+    if s.count(end) != 1: die158(name + "终点不唯一 " + str(s.count(end)))
+    a = s.index(start); b = s.index(end)
+    if b <= a: die158(name + "跨度倒置")
+    s = s[:a] + new + s[b:]
+def rep158(old, new, name):
+    global s
+    if s.count(old) != 1: die158(name + "锚点不唯一 " + str(s.count(old)))
+    s = s.replace(old, new, 1)
+
+# 详情顶栏改纸面无标题只留返回
+rep158('''            if (!inReader64 && screen != "home") TopAppBar(
+                modifier = Modifier.readingGlass141(RoundedCornerShape(
+                    bottomStart = ReadingBaseSpacing64 * 9 / 2,
+                    bottomEnd = ReadingBaseSpacing64 * 9 / 2),
+                    MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)), // [64v141] 顶栏玻璃
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent),
+                title = { // [64v63] 详情听书顶栏不变
+                Text(when (screen) {
+                    "detail" -> detail?.title ?: "详情"
+                    else -> audioDetail64?.title ?: "听书" // [64v36]
+                }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }, navigationIcon = {
+                IconButton(onClick = { returnHome64() }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                }
+            })''',
+'''            if (!inReader64 && screen != "home") TopAppBar(
+                modifier = Modifier.background(paper157(dark141)),
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = paper157(dark141),
+                    navigationIconContentColor = ink157(dark141),
+                    titleContentColor = ink157(dark141)),
+                title = {
+                Text(if (screen == "detail") ""
+                    else audioDetail64?.title ?: "听书",
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }, navigationIcon = {
+                IconButton(onClick = { returnHome64() }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                }
+            })''', "详情顶栏纸面")
+
+detail158 = '''                screen == "detail" -> ReadingChunk143 {
+                    val dark158 = MaterialTheme.colorScheme.background
+                        .luminance() < 0.5f
+                    val d = detail
+                    if (blocked64) Column(modifier = Modifier
+                        .align(Alignment.Center).padding(24.dp),
+                        horizontalAlignment =
+                            Alignment.CenterHorizontally) {
+                        Text("内容已被拦截", fontSize = 17.sp,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                            color = ink157(dark158))
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text("这本书命中成人内容拦截规则，不显示封面和简介；已从书架移除，历史记录保留，可在历史页删除",
+                            color = ink2_157(dark158), fontSize = 13.sp,
+                            lineHeight = 20.sp)
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text("返回", color = accent157, fontSize = 14.sp,
+                            modifier = Modifier.clickable {
+                                blocked64 = false; returnHome64() }
+                                .padding(12.dp))
+                    }
+                    else if (d == null) Text("无数据",
+                        color = ink2_157(dark158),
+                        modifier = Modifier.align(Alignment.Center))
+                    else LazyColumn(state = detailState,
+                        modifier = Modifier.fillMaxSize()
+                            .background(paper157(dark158)),
+                        contentPadding = PaddingValues(bottom = 28.dp)) {
+                        item(key = "detail-head158") {
+                            Row(modifier = Modifier.fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)) {
+                                DesignCover157(d.title, d.cover,
+                                    modifier = Modifier.width(96.dp)
+                                        .height(128.dp))
+                                Column(modifier = Modifier.weight(1f)
+                                    .padding(start = 14.dp, top = 8.dp)) {
+                                    Text(d.title, fontSize = 19.sp,
+                                        lineHeight = 25.sp,
+                                        fontFamily = FontFamily.Serif,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = ink157(dark158))
+                                    if (d.author.isNotBlank() ||
+                                        d.category.isNotBlank()) Text(
+                                        metaLine64(d.author, d.category),
+                                        fontSize = 12.sp, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = if (d.kind == "comic" &&
+                                            d.author.isNotBlank()) accent157
+                                            else ink2_157(dark158),
+                                        modifier = Modifier
+                                            .padding(top = 5.dp)
+                                            .then(if (d.kind == "comic" &&
+                                                d.author.isNotBlank())
+                                                Modifier.clickable {
+                                                    query = d.author
+                                                    comic = true; search() }
+                                                else Modifier))
+                                    if (metaLine64(d.wordCount,
+                                        "共" + d.chapters.size + "章",
+                                        d.status).isNotEmpty()) Text(
+                                        metaLine64(d.wordCount,
+                                            "共" + d.chapters.size + "章",
+                                            d.status),
+                                        fontSize = 11.sp, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = ink3_157(dark158),
+                                        modifier = Modifier
+                                            .padding(top = 9.dp))
+                                    if (d.updated.isNotBlank() ||
+                                        d.latestChapter.isNotBlank()) Text(
+                                        metaLine64(
+                                            if (d.updated.isNotBlank())
+                                                fmtUpdated64(d.updated)
+                                                else "",
+                                            safeLatest64(d.latestChapter)),
+                                        fontSize = 11.sp, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = ink3_157(dark158),
+                                        modifier = Modifier
+                                            .padding(top = 3.dp))
+                                }
+                            }
+                            Row(horizontalArrangement =
+                                Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                                    .padding(horizontal = 16.dp,
+                                        vertical = 15.dp)) {
+                                Box(contentAlignment = Alignment.Center,
+                                    modifier = Modifier.weight(1f)
+                                        .height(40.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (d.chapters
+                                            .isEmpty()) line157(dark158)
+                                            else accent157)
+                                        .clickable(enabled =
+                                            d.chapters.isNotEmpty()) {
+                                            openChapter(
+                                                if (savedChapterIdx64 in
+                                                    d.chapters.indices)
+                                                    savedChapterIdx64
+                                                    else 0, false) }) {
+                                    Text(when {
+                                        d.chapters.isEmpty() -> "暂无章节"
+                                        savedChapterIdx64 in
+                                            d.chapters.indices ->
+                                            "继续阅读 第" +
+                                                (savedChapterIdx64 + 1) + "章"
+                                        else -> "开始阅读" },
+                                        fontSize = 14.sp,
+                                        color = Color(0xFFF3EFE6))
+                                }
+                                Box(contentAlignment = Alignment.Center,
+                                    modifier = Modifier.weight(1f)
+                                        .height(40.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .border(1.dp, line157(dark158),
+                                            RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            if (shelf64.any {
+                                                it.url == currentBookUrl })
+                                                detailRemoveAsk57 = true
+                                            else toggleShelf64() }) {
+                                    Text(if (shelf64.any {
+                                        it.url == currentBookUrl })
+                                        "已在书架" else "加入书架",
+                                        fontSize = 14.sp,
+                                        color = ink157(dark158))
+                                }
+                            }
+                            Column(modifier = Modifier
+                                .padding(horizontal = 16.dp)) {
+                                Text("简介", fontSize = 11.sp,
+                                    letterSpacing = 2.sp,
+                                    color = ink3_157(dark158))
+                                Text(if (d.intro.isBlank())
+                                    "源站未提供简介" else d.intro,
+                                    fontSize = 13.sp, lineHeight = 22.sp,
+                                    color = ink2_157(dark158),
+                                    maxLines = if (introOpen)
+                                        Int.MAX_VALUE else 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(top = 6.dp))
+                                if (d.intro.length > 90) Text(
+                                    if (introOpen) "收起" else "展开",
+                                    fontSize = 12.sp, color = accent157,
+                                    modifier = Modifier.clickable {
+                                        introOpen = !introOpen }
+                                        .padding(vertical = 6.dp))
+                            }
+                            Row(verticalAlignment =
+                                Alignment.CenterVertically,
+                                horizontalArrangement =
+                                    Arrangement.spacedBy(18.dp),
+                                modifier = Modifier.fillMaxWidth()
+                                    .padding(horizontal = 16.dp,
+                                        vertical = 10.dp)) {
+                                val fav158 = shelf64.any {
+                                    it.url == currentBookUrl }
+                                listOf("目录", "评论", "书单",
+                                    if (fav158) "已收藏" else "收藏")
+                                    .forEachIndexed { i158, t158 ->
+                                    Column(horizontalAlignment =
+                                        Alignment.CenterHorizontally,
+                                        modifier = Modifier.clickable {
+                                            if (i158 == 3) {
+                                                if (fav158)
+                                                    detailRemoveAsk57 = true
+                                                else toggleShelf64()
+                                            } else detailTab120 = i158
+                                        }.padding(vertical = 4.dp)) {
+                                        Text(t158, fontSize = 14.sp,
+                                            fontWeight =
+                                                if (detailTab120 == i158)
+                                                    FontWeight.SemiBold
+                                                    else FontWeight.Normal,
+                                            color = if (detailTab120 == i158)
+                                                ink157(dark158)
+                                                else ink2_157(dark158))
+                                        Spacer(modifier =
+                                            Modifier.height(5.dp))
+                                        Box(modifier = Modifier.width(18.dp)
+                                            .height(2.dp)
+                                            .background(
+                                                if (detailTab120 == i158)
+                                                    accent157
+                                                    else Color.Transparent))
+                                    }
+                                }
+                                Spacer(modifier = Modifier.weight(1f))
+                                Text("全部章节", fontSize = 12.sp,
+                                    color = ink3_157(dark158),
+                                    modifier = Modifier.clickable {
+                                        detailTab120 = 0
+                                        scope.launch {
+                                            detailState.scrollToItem(
+                                                if (descOrder) 1
+                                                else d.chapters.size + 2)
+                                        }
+                                    }.padding(6.dp))
+                            }
+                            HorizontalDivider(color = line157(dark158),
+                                modifier = Modifier
+                                    .padding(horizontal = 16.dp))
+                            if (detailTab120 == 1) Text(
+                                "源站未提供评论数据", fontSize = 13.sp,
+                                color = ink3_157(dark158),
+                                modifier = Modifier.padding(16.dp))
+                            if (detailTab120 == 2) Text(
+                                "源站未提供书单数据，相似推荐见下方",
+                                fontSize = 13.sp,
+                                color = ink3_157(dark158),
+                                modifier = Modifier.padding(16.dp))
+                            if (detailTab120 == 0) {
+                                Row(verticalAlignment =
+                                    Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(horizontal = 16.dp,
+                                            vertical = 6.dp)) {
+                                    Text("目录", fontSize = 11.sp,
+                                        letterSpacing = 2.sp,
+                                        color = ink3_157(dark158),
+                                        modifier = Modifier.weight(1f))
+                                    Text(if (descOrder) "倒序" else "正序",
+                                        fontSize = 12.sp, color = accent157,
+                                        modifier = Modifier.clickable {
+                                            descOrder = !descOrder }
+                                            .padding(8.dp))
+                                    Text("到最新章", fontSize = 12.sp,
+                                        color = accent157,
+                                        modifier = Modifier.clickable {
+                                            scope.launch {
+                                                detailState.scrollToItem(
+                                                    if (descOrder) 1
+                                                    else d.chapters.size + 2)
+                                            }
+                                        }.padding(8.dp))
+                                }
+                                if (d.chapters.isEmpty()) Text(
+                                    "目录为空，源站可能改版或暂无章节",
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme
+                                        .colorScheme.error,
+                                    modifier = Modifier
+                                        .padding(horizontal = 16.dp))
+                            }
+                        }
+                        if (detailTab120 == 0) {
+                        val shown = if (descOrder)
+                            d.chapters.withIndex().reversed()
+                            else d.chapters.withIndex().toList()
+                        items(shown, key = { it.value.second + ":" +
+                            it.index }) { iv ->
+                            Column(modifier = Modifier
+                                .padding(horizontal = 16.dp)) {
+                                Row(verticalAlignment =
+                                    Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .heightIn(min = 44.dp)
+                                        .clickable(enabled =
+                                            !adultChapter64(
+                                                iv.value.first)) {
+                                            openChapter(iv.index, false) }
+                                        .padding(vertical = 9.dp)) {
+                                    Text(safeLatest64(iv.value.first),
+                                        fontSize = 13.sp, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontWeight =
+                                            if (iv.index ==
+                                                savedChapterIdx64)
+                                                FontWeight.SemiBold
+                                                else FontWeight.Normal,
+                                        color = when {
+                                            iv.index ==
+                                                savedChapterIdx64 ->
+                                                accent157
+                                            iv.index < savedChapterIdx64 ->
+                                                ink3_157(dark158)
+                                            else -> ink157(dark158) },
+                                        modifier = Modifier.weight(1f))
+                                    Text(when {
+                                        adultChapter64(iv.value.first) ->
+                                            "已拦截"
+                                        iv.index == savedChapterIdx64 ->
+                                            "正在读"
+                                        iv.index < savedChapterIdx64 ->
+                                            "已读"
+                                        else -> "" },
+                                        fontSize = 11.sp,
+                                        color = if (adultChapter64(
+                                            iv.value.first))
+                                            MaterialTheme.colorScheme.error
+                                            else ink3_157(dark158),
+                                        modifier = Modifier
+                                            .padding(start = 12.dp))
+                                }
+                                HorizontalDivider(
+                                    color = line157(dark158))
+                            }
+                        }
+                        }
+                        item(key = "detail-similar158") {
+                            val similar158 = books.filter {
+                                it.url != currentBookUrl &&
+                                (it.kind == "comic") ==
+                                    (d.kind == "comic") &&
+                                !adultBook64(it.title, it.author,
+                                    it.category)
+                            }.take(4)
+                            if (similar158.isNotEmpty()) {
+                                Column(modifier = Modifier
+                                    .padding(horizontal = 16.dp,
+                                        vertical = 14.dp)) {
+                                    Row(verticalAlignment =
+                                        Alignment.CenterVertically) {
+                                        Text("相似推荐", fontSize = 11.sp,
+                                            letterSpacing = 2.sp,
+                                            color = ink3_157(dark158),
+                                            modifier = Modifier.weight(1f))
+                                        Text("全部", fontSize = 12.sp,
+                                            color = accent157,
+                                            modifier = Modifier.clickable {
+                                                screen = "home"; tab = 1 }
+                                                .padding(6.dp))
+                                    }
+                                    Spacer(modifier =
+                                        Modifier.height(10.dp))
+                                    Row(horizontalArrangement =
+                                        Arrangement.spacedBy(12.dp)) {
+                                        similar158.forEach { b158 ->
+                                            Column(modifier = Modifier
+                                                .weight(1f)
+                                                .clickable {
+                                                    openBook(b158) }) {
+                                                DesignCover157(b158.title,
+                                                    b158.cover,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .aspectRatio(0.75f))
+                                                Text(b158.title,
+                                                    fontSize = 12.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow
+                                                        .Ellipsis,
+                                                    color = ink157(dark158),
+                                                    modifier = Modifier
+                                                        .padding(top = 6.dp))
+                                                Text(metaLine64(b158.category,
+                                                    b158.status),
+                                                    fontSize = 10.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow
+                                                        .Ellipsis,
+                                                    color = ink3_157(dark158))
+                                            }
+                                        }
+                                        repeat(4 - similar158.size) {
+                                            Spacer(modifier =
+                                                Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+'''
+span158('                screen == "detail" -> ReadingChunk143 {',
+        '                tab == 0 -> ReadingChunk143 {', detail158, "详情页")
+
+history158 = '''                tab == 3 -> ReadingChunk143 { Column(
+                    modifier = Modifier.fillMaxSize()
+                        .background(paper157(
+                            MaterialTheme.colorScheme.background
+                                .luminance() < 0.5f))) {
+                    val dark158 = MaterialTheme.colorScheme.background
+                        .luminance() < 0.5f
+                    var filter158 by remember { mutableStateOf(0) }
+                    var manage158 by remember { mutableStateOf(false) }
+                    var picked158 by remember {
+                        mutableStateOf(emptySet<String>()) }
+                    val shelfByUrl158 = shelf64.associateBy { it.url }
+                    fun progress158(e158: History64): Int {
+                        val total158 = shelfByUrl158[e158.url]?.total ?: 0
+                        return if (total158 > 0)
+                            ((e158.chapterIdx + 1) * 100 / total158)
+                                .coerceIn(0, 100) else -1
+                    }
+                    fun finished158(e158: History64): Boolean =
+                        isFinished64(shelfByUrl158[e158.url]?.status
+                            ?: "") || progress158(e158) >= 100
+                    val cal158 = Calendar.getInstance()
+                    cal158.set(Calendar.HOUR_OF_DAY, 0)
+                    cal158.set(Calendar.MINUTE, 0)
+                    cal158.set(Calendar.SECOND, 0)
+                    cal158.set(Calendar.MILLISECOND, 0)
+                    val today158 = cal158.timeInMillis
+                    fun bucket158(e158: History64): Int = when {
+                        e158.time >= today158 -> 0
+                        e158.time >= today158 - 86400000L -> 1
+                        else -> 2
+                    }
+                    fun open158(e158: History64) {
+                        openBook(Book64(e158.title, e158.author,
+                            e158.cover, e158.url, kind = e158.kind))
+                        pendingChapter64 = e158.chapterIdx
+                        pendingUrl64 = e158.url
+                    }
+                    fun time158(e158: History64): String =
+                        SimpleDateFormat(
+                            if (bucket158(e158) == 0) "HH:mm"
+                            else "MM-dd", Locale.CHINA)
+                            .format(Date(e158.time))
+                    val base158 = history64.filter {
+                        (it.kind == "comic") == historyComic64 }
+                        .filterNot { adultBook64(it.title, it.author) }
+                    val shown158 = if (filter158 == 0) base158
+                        else base158.filter {
+                            bucket158(it) == filter158 - 1 }
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "返回",
+                            tint = ink2_157(dark158),
+                            modifier = Modifier.size(44.dp)
+                                .clickable { tab = 1 }.padding(11.dp))
+                        Text("历史", fontSize = 22.sp,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                            color = ink157(dark158),
+                            modifier = Modifier.weight(1f))
+                        Text(if (manage158) "完成" else "管理",
+                            fontSize = 13.sp, color = ink2_157(dark158),
+                            modifier = Modifier.clickable {
+                                manage158 = !manage158
+                                if (!manage158) picked158 = emptySet()
+                            }.padding(8.dp))
+                        if (history64.isNotEmpty()) Text("清空",
+                            fontSize = 13.sp, color = ink2_157(dark158),
+                            modifier = Modifier.clickable {
+                                clearHistoryAsk64 = true }
+                                .padding(8.dp))
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement =
+                            Arrangement.spacedBy(18.dp),
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = 16.dp)) {
+                        listOf("全部", "今天", "昨天", "更早")
+                            .forEachIndexed { idx158, label158 ->
+                            Column(horizontalAlignment =
+                                Alignment.CenterHorizontally,
+                                modifier = Modifier.clickable {
+                                    filter158 = idx158 }
+                                    .padding(vertical = 4.dp)) {
+                                Text(label158, fontSize = 14.sp,
+                                    fontWeight = if (filter158 == idx158)
+                                        FontWeight.SemiBold
+                                        else FontWeight.Normal,
+                                    color = if (filter158 == idx158)
+                                        ink157(dark158)
+                                        else ink2_157(dark158))
+                                Spacer(modifier = Modifier.height(5.dp))
+                                Box(modifier = Modifier.width(18.dp)
+                                    .height(2.dp)
+                                    .background(if (filter158 == idx158)
+                                        accent157 else Color.Transparent))
+                            }
+                        }
+                        Spacer(modifier = Modifier.weight(1f))
+                        listOf(false to "小说", true to "漫画")
+                            .forEach { (isComic158, label158) ->
+                            val cnt158 = history64.count {
+                                (it.kind == "comic") == isComic158 }
+                            Text(label158 + " " + cnt158, fontSize = 12.sp,
+                                color = if (historyComic64 == isComic158)
+                                    accent157 else ink3_157(dark158),
+                                fontWeight =
+                                    if (historyComic64 == isComic158)
+                                        FontWeight.SemiBold
+                                        else FontWeight.Normal,
+                                modifier = Modifier.clickable {
+                                    historyComic64 = isComic158 }
+                                    .padding(6.dp))
+                        }
+                    }
+                    HorizontalDivider(color = line157(dark158),
+                        modifier = Modifier.padding(horizontal = 16.dp))
+                    if (manage158) Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Text("已选 " + picked158.size + " 本",
+                            fontSize = 12.sp, color = ink3_157(dark158),
+                            modifier = Modifier.weight(1f))
+                        Text("删除选中", fontSize = 13.sp,
+                            color = if (picked158.isEmpty())
+                                ink3_157(dark158) else accent157,
+                            modifier = Modifier.clickable(
+                                enabled = picked158.isNotEmpty()) {
+                                saveHistory64(history64.filterNot {
+                                    it.url in picked158 })
+                                picked158 = emptySet()
+                                manage158 = false
+                            }.padding(8.dp))
+                    }
+                    if (shown158.isEmpty()) Column(
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 48.dp),
+                        horizontalAlignment =
+                            Alignment.CenterHorizontally) {
+                        Text(if (base158.isEmpty())
+                            if (historyComic64)
+                                "还没有漫画阅读历史，打开一章就会记在这里"
+                            else "还没有小说阅读历史，打开一章就会记在这里"
+                            else "这个时间段没有阅读记录",
+                            fontSize = 13.sp, color = ink3_157(dark158),
+                            textAlign = TextAlign.Center)
+                        Text("去发现", fontSize = 14.sp, color = accent157,
+                            modifier = Modifier.clickable { tab = 1 }
+                                .padding(12.dp))
+                    } else LazyColumn(modifier = Modifier.fillMaxWidth()
+                        .weight(1f),
+                        contentPadding = PaddingValues(bottom = 24.dp)) {
+                        listOf(0 to "今天", 1 to "昨天", 2 to "更早")
+                            .forEach { (bucketIdx158, bucketLabel158) ->
+                            if (filter158 == 0 ||
+                                filter158 - 1 == bucketIdx158) {
+                                val group158 = shown158.filter {
+                                    bucket158(it) == bucketIdx158 }
+                                if (group158.isNotEmpty()) {
+                                    item(key = "group158-" + bucketIdx158) {
+                                        DesignGroup157(bucketLabel158,
+                                            dark158)
+                                    }
+                                    itemsIndexed(group158,
+                                        key = { _, e158 ->
+                                            "history158-" + e158.url
+                                        }) { _, entry158 ->
+                                        var menu158 by remember(
+                                            entry158.url) {
+                                            mutableStateOf(false) }
+                                        val pct158 = progress158(entry158)
+                                        Column(modifier = Modifier
+                                            .padding(horizontal = 16.dp)) {
+                                            Row(verticalAlignment =
+                                                Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .combinedClickable(
+                                                        onClick = {
+                                                            if (manage158)
+                                                                picked158 =
+                                                                    if (entry158.url in picked158)
+                                                                        picked158 - entry158.url
+                                                                    else picked158 + entry158.url
+                                                            else open158(
+                                                                entry158)
+                                                        },
+                                                        onLongClickLabel =
+                                                            "更多操作",
+                                                        onLongClick = {
+                                                            menu158 = true })
+                                                    .padding(vertical = 11.dp)) {
+                                                DesignCover157(entry158.title,
+                                                    entry158.cover,
+                                                    modifier = Modifier
+                                                        .width(38.dp)
+                                                        .height(51.dp))
+                                                Column(modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(start = 11.dp)) {
+                                                    Text(entry158.title,
+                                                        fontSize = 13.sp,
+                                                        fontWeight =
+                                                            FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow
+                                                            .Ellipsis,
+                                                        color = ink157(dark158))
+                                                    Text(when {
+                                                        finished158(entry158) ->
+                                                            "已读完"
+                                                        pct158 >= 0 ->
+                                                            "读到 " + pct158 +
+                                                                "% · " +
+                                                                if (adultChapter64(entry158.chapterTitle))
+                                                                    "该章已被拦截"
+                                                                    else entry158.chapterTitle
+                                                        else ->
+                                                            if (adultChapter64(entry158.chapterTitle))
+                                                                "该章已被拦截"
+                                                                else entry158.chapterTitle },
+                                                        fontSize = 11.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow
+                                                            .Ellipsis,
+                                                        color = ink3_157(dark158),
+                                                        modifier = Modifier
+                                                            .padding(top = 2.dp))
+                                                }
+                                                if (manage158) Box(
+                                                    contentAlignment =
+                                                        Alignment.Center,
+                                                    modifier = Modifier
+                                                        .size(24.dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            if (entry158.url in picked158)
+                                                                accent157
+                                                                else line157(dark158))) {
+                                                    if (entry158.url in
+                                                        picked158) Icon(
+                                                        Icons.Filled.Check,
+                                                        contentDescription =
+                                                            "已选",
+                                                        tint = Color.White,
+                                                        modifier = Modifier
+                                                            .size(16.dp))
+                                                } else Text(time158(entry158),
+                                                    fontSize = 11.sp,
+                                                    color = ink3_157(dark158),
+                                                    modifier = Modifier
+                                                        .padding(start = 12.dp))
+                                                Box {
+                                                    DropdownMenu(
+                                                        expanded = menu158,
+                                                        onDismissRequest = {
+                                                            menu158 = false }) {
+                                                        DropdownMenuItem(
+                                                            text = {
+                                                                Text("查看详情") },
+                                                            onClick = {
+                                                                menu158 = false
+                                                                openBook(Book64(
+                                                                    entry158.title,
+                                                                    entry158.author,
+                                                                    entry158.cover,
+                                                                    entry158.url,
+                                                                    kind = entry158.kind))
+                                                            })
+                                                        DropdownMenuItem(
+                                                            text = {
+                                                                Text("删除记录") },
+                                                            onClick = {
+                                                                menu158 = false
+                                                                historyDeleteAsk57 =
+                                                                    entry158.url to
+                                                                        entry158.title
+                                                            })
+                                                    }
+                                                }
+                                            }
+                                            HorizontalDivider(
+                                                color = line157(dark158))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (clearHistoryAsk64) AlertDialog(
+                        containerColor = paper157(dark158),
+                        onDismissRequest = { clearHistoryAsk64 = false },
+                        title = { Text("清空阅读历史",
+                            color = ink157(dark158)) },
+                        text = { Text("只删历史记录，书架和阅读进度不受影响。确定清空？",
+                            color = ink2_157(dark158)) },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                saveHistory64(emptyList())
+                                clearHistoryAsk64 = false
+                            }) { Text("清空", color = accent157) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = {
+                                clearHistoryAsk64 = false
+                            }) { Text("取消", color = ink2_157(dark158)) }
+                        })
+                } }
+'''
+span158('                tab == 3 -> ReadingChunk143 {',
+        '                else -> ReadingChunk143 {', history158, "历史页")
+rep158("[64v157]\n", "[64v157][64v158]\n", "包行标记")
+rep158('" 部 · v157"', '" 部 · v158"', "页眉版本")
+rep158('DesignRow157("版本", "v157", dark157)',
+       'DesignRow157("版本", "v158", dark157)', "设置版本行")
+for bad158 in ("青黛暖金氛围头部", "阅读历史页渐变光晕", "历史最近卡玻璃",
+               "详情chip玻璃", "章节卡玻璃"):
+    if bad158 in s: die158("旧页残留 " + bad158)
+for k158 in ("继续阅读 第", "加入书架", "源站未提供评论数据",
+             "还没有小说阅读历史", "删除选中", "· v158", "[64v158]"):
+    if s.count(k158) < 1: die158(k158 + " 缺失")
+for ln in s.splitlines():
+    if "[64v158]" in ln:
+        c = ln.split("//", 1)[1] if "//" in ln else ""
+        if re.search(r"[{}()]", c): die158("注释吞代码 " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die158("非法#行 " + ln.strip()[:100])
+imp158 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp158) != len(set(imp158)): die158("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b):
+        die158("括号不平衡 " + a + b + " " +
+               str(s.count(a)) + "/" + str(s.count(b)))
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v158] OK")
+PY64V158
