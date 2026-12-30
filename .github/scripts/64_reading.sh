@@ -37533,3 +37533,239 @@ for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v162] OK")
 PY64V162
+
+# === 64 v163 整改9条 [64v163] ===
+python3 << 'PY64V163'
+import pathlib, re, sys
+def die163(m): print("[64v163] " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die163("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v163]" in s:
+    print("[64v163] 已应用，跳过"); sys.exit(0)
+if "[64v162]" not in s: die163("前置64v162未应用")
+def rep163(old, new, name, cnt=1):
+    global s
+    if s.count(old) != cnt:
+        die163(name + "锚点数 " + str(s.count(old)) + " 期望 " + str(cnt))
+    s = s.replace(old, new)
+
+# 10 字号默认收一档:新装16,旧存档>=22一次性-2并打标,之后用户再选22不回退
+rep163('    var fontSp by remember { mutableStateOf(prefFloat42(prefs, "font", 17f).coerceIn(16f, 24f)) }',
+'''    var fontSp by remember { mutableStateOf(run { // [64v163]
+        val f163 = prefFloat42(prefs, "font", 16f)
+        val v163 = if (!prefs.contains("font163") && f163 >= 22f)
+            f163 - 2f else f163
+        if (!prefs.contains("font163")) prefs.edit()
+            .putFloat("font", v163).putBoolean("font163", true).apply()
+        v163.coerceIn(16f, 24f) }) }''', "字号默认收档")
+rep163('        prefs.edit().putFloat("font", fontSp).putInt("line", lineIdx)',
+       '        prefs.edit().putFloat("font", fontSp).putBoolean("font163", true).putInt("line", lineIdx) // [64v163]',
+       "字号迁移标记落盘")
+rep163('                            if (fontSp.toInt() == 18) "标准"',
+       '                            if (fontSp.toInt() == 16) "标准" // [64v163]',
+       "字号标准档16")
+
+# 7 正文与进度线重叠:分页测量与三列渲染底部安全距44->56,测量同步扣80
+rep163("                68.dp.roundToPx() } -",
+       "                80.dp.roundToPx() } - // [64v163] 顶24底56",
+       "分页测量安全距")
+rep163("            else ((novelConfig64.screenHeightDp - 68) *",
+       "            else ((novelConfig64.screenHeightDp - 80) * // [64v163]",
+       "分页估算安全距")
+rep163("                            .padding(top = 24.dp, bottom = 44.dp,",
+       "                            .padding(top = 24.dp, bottom = 56.dp, // [64v163]",
+       "分页三列底部安全距", cnt=3)
+# 滚动模式视口裁剪在进度区上方,内容不再从进度线下穿过
+rep163('''                    else if (comicMode64 == 0) LazyColumn(state = readerState,
+                        contentPadding = PaddingValues(
+                            top = 24.dp, bottom = 44.dp),
+                        modifier = Modifier.fillMaxSize()
+                            .layerBackdrop(readerBackdrop141)
+                            .pointerInput(Unit) {
+                                observeTap64 { comicBarsOn64 = !comicBarsOn64 } }
+                            .padding(horizontal = 20.dp)) {''',
+'''                    else if (comicMode64 == 0) LazyColumn(state = readerState,
+                        contentPadding = PaddingValues(
+                            top = 24.dp, bottom = 12.dp),
+                        modifier = Modifier.fillMaxSize()
+                            .padding(bottom = 56.dp) // [64v163]
+                            .layerBackdrop(readerBackdrop141)
+                            .pointerInput(Unit) {
+                                observeTap64 { comicBarsOn64 = !comicBarsOn64 } }
+                            .padding(horizontal = 20.dp)) {''',
+       "漫画滚动底部裁剪")
+rep163('''                    } else LazyColumn(state = readerState,
+                        contentPadding = PaddingValues(
+                            top = 24.dp, bottom = 44.dp),
+                        modifier = Modifier.fillMaxSize()
+                        .layerBackdrop(readerBackdrop141)
+                        .pointerInput(Unit) { observeTap64 { barsOn = !barsOn } }
+                        .padding(horizontal = 20.dp)) {''',
+'''                    } else LazyColumn(state = readerState,
+                        contentPadding = PaddingValues(
+                            top = 24.dp, bottom = 12.dp),
+                        modifier = Modifier.fillMaxSize()
+                        .padding(bottom = 56.dp) // [64v163]
+                        .layerBackdrop(readerBackdrop141)
+                        .pointerInput(Unit) { observeTap64 { barsOn = !barsOn } }
+                        .padding(horizontal = 20.dp)) {''',
+       "小说滚动底部裁剪")
+
+# 8 进度格式统一:左右都全书口径,左第X/Y章,右全书百分比,线同口径
+rep163("    val progress = (progressFraction64 * 100f + 0.5f).toInt().coerceIn(0, 100)",
+'''    val bookTotal163 = detail?.chapters?.size ?: 0 // [64v163]
+    val bookProgressFraction163 = if (bookTotal163 > 0)
+        ((visibleChapterIdx64.coerceAtLeast(0) + progressFraction64) /
+            bookTotal163).coerceIn(0f, 1f) else progressFraction64
+    val progress = (bookProgressFraction163 * 100f + 0.5f).toInt()
+        .coerceIn(0, 100)''', "全书进度口径")
+rep163('''                        val comicFrac161 = if (comicMode64 != 0 &&
+                            comicPages64.size > 1)
+                            comicPage64.coerceIn(0, comicPages64.lastIndex)
+                                .toFloat() / comicPages64.lastIndex
+                            else progressFraction64''',
+'''                        val comicChapterFrac163 = if (comicMode64 != 0 &&
+                            comicPages64.size > 1)
+                            comicPage64.coerceIn(0, comicPages64.lastIndex)
+                                .toFloat() / comicPages64.lastIndex
+                            else progressFraction64 // [64v163]
+                        val comicFrac161 = if (bookTotal163 > 0)
+                            ((visibleChapterIdx64.coerceAtLeast(0) +
+                                comicChapterFrac163) / bookTotal163)
+                                .coerceIn(0f, 1f) else comicChapterFrac163''',
+       "漫画全书进度")
+rep163('''                            Text(if (comicMode64 != 0 &&
+                                comicPages64.isNotEmpty())
+                                "第 " + (comicPage64.coerceIn(0,
+                                    comicPages64.lastIndex) + 1) + " / " +
+                                    comicPages64.size + " 页"
+                                else "第 " + (visibleChapterIdx64 + 1) + " / " +
+                                    (detail?.chapters?.size ?: 0) + " 章",''',
+'''                            Text("第 " + (visibleChapterIdx64 + 1) +
+                                " / " + bookTotal163 + " 章", // [64v163]''',
+       "漫画进度左文案")
+rep163("                                .fillMaxWidth(progressFraction64.coerceIn(0f, 1f))",
+       "                                .fillMaxWidth(bookProgressFraction163.coerceIn(0f, 1f)) // [64v163]",
+       "小说进度线全书口径")
+rep163('''                            Text(if (novelPaged64 && novelPages64.isNotEmpty())
+                                "第 " + (novelPage64.coerceIn(0,
+                                    novelPages64.lastIndex) + 1) + " / " +
+                                    novelPages64.size + " 页"
+                                else "第 " + (visibleChapterIdx64 + 1) + " / " +
+                                    (detail?.chapters?.size ?: 0) + " 章",''',
+'''                            Text("第 " + (visibleChapterIdx64 + 1) +
+                                " / " + bookTotal163 + " 章", // [64v163]''',
+       "小说进度左文案")
+
+# 6 详情简介行距1.7
+rep163("                                    fontSize = 13.sp, lineHeight = 22.sp,",
+       "                                    fontSize = 13.sp, lineHeight = 22.1.sp, // [64v163] 1.7倍",
+       "简介行距")
+
+# 1 书架进度口径:第1章未翻页统一未开始,翻过至少1%
+rep163('''                    fun pct157(e157: Shelf64): Int {
+                        val idx157 = prefInt42(prefs,
+                            "chapter:" + e157.url, -1)
+                        return if (e157.total > 0 && idx157 >= 0)
+                            ((idx157 + 1) * 100 / e157.total)
+                                .coerceIn(0, 100) else -1
+                    }''',
+'''                    fun pct157(e157: Shelf64): Int {
+                        val idx157 = prefInt42(prefs,
+                            "chapter:" + e157.url, -1)
+                        val pos163 = prefInt42(prefs,
+                            "pos:" + e157.url, 0) // [64v163]
+                        return if (e157.total > 0 && idx157 >= 0 &&
+                            (idx157 > 0 || pos163 > 0))
+                            ((idx157 + 1) * 100 / e157.total)
+                                .coerceIn(1, 100) else -1
+                    }''', "书架未开始口径")
+
+# 3 夜间联动:设置页明暗跟bgIdx,开前记原主题关后回原主题
+rep163('''                tab == 2 -> ReadingChunk143 {
+                    val dark157 = MaterialTheme.colorScheme.background
+                        .luminance() < 0.5f''',
+'''                tab == 2 -> ReadingChunk143 {
+                    val dark157 = bgIdx == 1 // [64v163] 夜间开关与设置页联动''',
+       "设置页夜间联动")
+rep163('''                        DesignRow157("夜间模式", "", dark157,
+                            toggle157 = bgIdx == 1) {
+                            bgIdx = if (bgIdx == 1) prevBg161 else 1
+                            savePrefs()
+                        }''',
+'''                        DesignRow157("夜间模式", "", dark157,
+                            toggle157 = bgIdx == 1) {
+                            if (bgIdx == 1) bgIdx = prevBg161
+                            else { prevBg161 = bgIdx; bgIdx = 1 } // [64v163]
+                            savePrefs()
+                        }''', "夜间回原主题")
+
+# 4 缓存按体积:真实内存缓存字节数,章数与约MB同显
+rep163('''                        DesignRow157("清理阅读缓存",
+                            (chapterCache64.size +
+                                comicCache64.size).toString() + " 章",
+                            dark157) {
+                            val n157 = chapterCache64.size +
+                                comicCache64.size
+                            chapterCache64 = emptyMap()
+                            chapterCacheBook64 = ""
+                            comicCache64 = emptyMap()
+                            comicCacheBook64 = ""
+                            configMsg64 = "已清阅读缓存" + n157 + "章"
+                        }''',
+'''                        val cacheBytes163 = chapterCache64.values
+                            .sumOf { it.toByteArray(Charsets.UTF_8).size } +
+                            comicCache64.values.sumOf { list163 ->
+                                list163.sumOf { it.length } } // [64v163]
+                        val cacheMb163 = (cacheBytes163 / 104857.6)
+                            .toInt() / 10f
+                        DesignRow157("清理阅读缓存",
+                            (chapterCache64.size +
+                                comicCache64.size).toString() +
+                                " 章 · 约 " + cacheMb163 + " MB",
+                            dark157) {
+                            val n157 = chapterCache64.size +
+                                comicCache64.size
+                            chapterCache64 = emptyMap()
+                            chapterCacheBook64 = ""
+                            comicCache64 = emptyMap()
+                            comicCacheBook64 = ""
+                            configMsg64 = "已清阅读缓存" + n157 +
+                                "章 · 约 " + cacheMb163 + " MB"
+                        }''', "缓存体积")
+
+rep163("[64v161][64v162]\n", "[64v161][64v162][64v163]\n", "包行标记")
+rep163('" 部 · v162"', '" 部 · v163"', "页眉版本")
+rep163('DesignRow157("版本", "v162", dark157)',
+       'DesignRow157("版本", "v163", dark157)', "设置版本行")
+
+# 2/9 断言:翻页显示无"无"档且新装默认仿真;行距三档值与重排key齐全
+for k163 in ('if (!novelPaged64) "上下"',
+             'else if (turnStyle64 == 3) "仿真" else "平移"',
+             'prefInt42(prefs, "turnstyle", 3)',
+             'prefBool42(prefs, "novelpaged", true)',
+             '0 -> 1.7f; 2 -> 2.3f; else -> 2.05f',
+             'fontSp, lineIdx,', '· v163', '[64v163]'):
+    if s.count(k163) < 1: die163(k163 + " 缺失")
+if 'DesignRow157("翻页方式",\n                            "无"' in s:
+    die163("翻页方式仍显无")
+for ln in s.splitlines():
+    if "[64v163]" in ln:
+        c = ln.split("//", 1)[1] if "//" in ln else ""
+        if re.search(r"[{}()]", c): die163("注释吞代码 " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die163("非法#行 " + ln.strip()[:100])
+imp163 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp163) != len(set(imp163)): die163("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b):
+        die163("括号不平衡 " + a + b + " " +
+               str(s.count(a)) + "/" + str(s.count(b)))
+for m163 in re.finditer(r"\.padding\(([^)]*)\)", s):
+    a163 = m163.group(1)
+    if ("horizontal" in a163 or "vertical" in a163) and re.search(
+            r"\b(start|top|end|bottom)\s*=", a163):
+        die163("padding混参 " + a163[:100])
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v163] OK")
+PY64V163
