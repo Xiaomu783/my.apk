@@ -30543,3 +30543,456 @@ for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v137] OK")
 PY64V137
+
+# === 64 v138 仿真翻页跟手:进度只在绘制期读不整页重组+清旧快照+边界不叠卷曲+松手按剩余距离收尾 [64v138] ===
+python3 << 'PY64V138'
+import pathlib, sys, re
+def die138(m):
+    print("[64v138] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die138("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v138]" in s:
+    print("[64v138] 已应用，跳过"); sys.exit(0)
+if "[64v137]" not in s: die138("前置64v137未应用")
+def rep138(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die138("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:90])
+    s = s.replace(old, new)
+
+# 1) 拖动量用Float状态+方向单独状态:方向只在变号时触发组合,位移只在绘制期读
+rep138("import androidx.compose.runtime.mutableStateOf\n",
+       "import androidx.compose.runtime.mutableFloatStateOf // [64v138] 拖动量绘制期读\n"
+       "import androidx.compose.runtime.mutableIntStateOf // [64v138] 拖动方向变号才组合\n"
+       "import androidx.compose.runtime.mutableStateOf\n")
+rep138("    var comicDragX64 by remember { mutableStateOf(0f) }\n",
+       "    var comicDragX64 by remember { mutableFloatStateOf(0f) } // [64v138]\n"
+       "    var comicDragDir138 by remember { mutableIntStateOf(0) } // [64v138] 漫画拖动方向\n"
+       "    val comicDragVel138 = remember { floatArrayOf(0f) } // [64v138] 松手速度px/s\n"
+       "    val comicDragAt138 = remember { longArrayOf(0L) } // [64v138]\n")
+rep138("    var novelDragX64 by remember { mutableStateOf(0f) }\n",
+       "    var novelDragX64 by remember { mutableFloatStateOf(0f) } // [64v138]\n"
+       "    var novelDragDir138 by remember { mutableIntStateOf(0) } // [64v138] 小说拖动方向\n"
+       "    val novelDragVel138 = remember { floatArrayOf(0f) } // [64v138] 松手速度px/s\n"
+       "    val novelDragAt138 = remember { longArrayOf(0L) } // [64v138]\n")
+
+# 2) 卷曲层:进度改绘制期读取(动画/拖动每帧不重组整页);末段淡出不突然撤层;
+#    阴影去shadowLayer模糊改半透明填充,每帧少一次离屏模糊
+rep138("""private fun TurnOverlay69(bmp69: ImageBitmap, prog69: Float, dir69: Int,
+    style69: Int, widthPx69: Float) {
+    Canvas(modifier = Modifier.fillMaxSize()) {""",
+"""private fun TurnOverlay69(bmp69: ImageBitmap, prog138: () -> Float, dir69: Int,
+    style69: Int, widthPx69: Float) { // [64v138] 进度绘制期读跟手不重组
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val prog69 = prog138() // [64v138] 只失效绘制不失效组合""")
+rep138("""            val p76 = prog69.coerceIn(0f, 1f)""",
+"""            val p76 = prog69.coerceIn(0f, 1f)
+            // [64v138] 末8%整层淡出交接目标页,不在0.92突然撤层残影
+            val fade138 = if (p76 <= 0.92f) 1f
+                else ((1f - p76) / 0.08f).coerceIn(0f, 1f)
+            paint69.alpha = (255f * fade138).toInt() // [64v138]""")
+rep138("""            val shPaint76 = android.graphics.Paint()
+            shPaint76.color = 0x00000000
+            shPaint76.setShadowLayer(rad76, -w69 * 0.012f, 0f,
+                android.graphics.Color.argb(51, 0, 0, 0))""",
+"""            val shPaint76 = android.graphics.Paint()
+            // [64v138] 去shadowLayer离屏模糊改半透明填充,拖动帧率跟手
+            shPaint76.color = android.graphics.Color.argb(
+                (40f * fade138).toInt(), 0, 0, 0)""")
+rep138("""            ov76.color = android.graphics.Color.argb(230,""",
+       """            ov76.color = android.graphics.Color.argb((230f * fade138).toInt(), // [64v138] 背面随末段淡出""")
+
+# 3) 松手收尾:按剩余距离定时长到1.0,不固定380ms拖尾;回弹快收不晃;
+#    动画结束立刻清旧快照并请求重捕获,连翻不拿上一页快照叠二重
+rep138("""    fun finishTurn69() {
+        turnSnap69 = null; turnRebound69 = false; turnFallback69 = false
+        turnBusy64 = false
+    }""",
+"""    fun finishTurn69() {
+        turnSnap69 = null; turnRebound69 = false; turnFallback69 = false
+        turnBusy64 = false
+        // [64v138] 清旧页快照立刻重捕获当前页,连翻拖动不叠上一页二重
+        novelPreSnap69 = null; comicPreSnap69 = null
+        novelCapReq74++; comicCapReq74++
+    }
+    // [64v138] 收尾时长按剩余距离:拖得越多松手越快完成不拖尾
+    fun turnMs138(start69: Float, full69: Int): Int =
+        ((1f - start69.coerceIn(0f, 1f)) * full69).toInt().coerceIn(110, full69)""")
+rep138("turnProg69.animateTo(0.92f, tween(300, easing = FastOutSlowInEasing)) // [64v75] 提前收尾无缝交接",
+       "turnProg69.animateTo(1f, tween(turnMs138(start69, 300), easing = FastOutSlowInEasing)) // [64v138] 按剩余距离收尾到1")
+rep138("turnProg69.animateTo(0.92f, tween(280, easing = FastOutSlowInEasing)) // [64v75] 提前收尾无缝交接",
+       "turnProg69.animateTo(1f, tween(turnMs138(start69, 280), easing = FastOutSlowInEasing)) // [64v138] 按剩余距离收尾到1")
+rep138("turnProg69.animateTo(0.92f, tween(380, easing = FastOutSlowInEasing)) // [64v75] 提前收尾无缝交接",
+       "turnProg69.animateTo(1f, tween(turnMs138(start69, 340), easing = FastOutSlowInEasing)) // [64v138] 仿真按剩余距离收尾到1末段淡出")
+rep138("turnProg69.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 260f)) // [64v69] 回弹弹性",
+       "turnProg69.animateTo(0f, tween((start69 * 260f).toInt().coerceIn(90, 220), easing = FastOutSlowInEasing)) // [64v138] 回弹快收不晃不残影")
+# 预捕获别等400ms:翻完80ms就备好下一拖的快照
+rep138("""            delay(400)
+            novelPreSnap69 = null; novelCapReq74++ // [64v74] 清旧快照发捕获请求""",
+"""            delay(80) // [64v138] 快备快照连翻跟手
+            novelPreSnap69 = null; novelCapReq74++ // [64v74] 清旧快照发捕获请求""")
+rep138("""            delay(400)
+            comicPreSnap69 = null; comicCapReq74++ // [64v74] 清旧快照发捕获请求""",
+"""            delay(80) // [64v138] 快备快照连翻跟手
+            comicPreSnap69 = null; comicCapReq74++ // [64v74] 清旧快照发捕获请求""")
+
+# 4) 小说拖动:动画中不积位移;记速度;方向变号才组合;松手距离18%或甩动才翻,
+#    慢拖小距离回弹,不再松手后自己再翻一遍的二重感
+rep138("""                            detectHorizontalDragGestures(
+                                onDragStart = { novelDragX64 = 0f }, // [64v50]
+                                onDragEnd = {
+                                    val slop50 = ReadingGestureSlop64.toPx() // [64v50] 超24dp切页
+                                    val dir64 = when {
+                                        tocOn || setOn || bookmarkOn64 || highlightOn64 ||
+                                            novelSearchOn64 -> 0
+                                        novelDragX64 < -slop50 -> 1
+                                        novelDragX64 > slop50 -> -1
+                                        else -> 0
+                                    }
+                                    val drag69 = novelDragX64; novelDragX64 = 0f
+                                    val start69 = if (novelPageBox64.width > 0)
+                                        kotlin.math.abs(drag69) /
+                                            novelPageBox64.width else 0f
+                                    if (dir64 != 0) animateTurn65(dir64, false,
+                                        start69) // [64v69] 跟手进度续动画
+                                    else if (drag69 != 0f) cancelTurn69(
+                                        if (drag69 < 0f) 1 else -1, false,
+                                        start69) // [64v69] 未过阈值回弹
+                                },
+                                onDragCancel = { novelDragX64 = 0f }
+                            ) { change, dragAmount ->
+                                change.consume(); novelDragX64 += dragAmount
+                            }""",
+"""                            detectHorizontalDragGestures(
+                                onDragStart = { // [64v138] 起拖清零无快照先捕获
+                                    novelDragX64 = 0f; novelDragDir138 = 0
+                                    novelDragVel138[0] = 0f; novelDragAt138[0] = 0L
+                                    if (turnStyle64 == 3 && novelPreSnap69 == null &&
+                                        !turnBusy64) novelCapReq74++
+                                },
+                                onDragEnd = {
+                                    // [64v138] 距离过18%或甩动过800px/s才翻,慢拖小距回弹
+                                    val need138 = maxOf(ReadingGestureSlop64.toPx(),
+                                        novelPageBox64.width * 0.18f)
+                                    if (android.os.SystemClock.uptimeMillis() -
+                                        novelDragAt138[0] > 80L) novelDragVel138[0] = 0f // [64v138] 停顿后松手不算甩
+                                    val fling138 = kotlin.math.abs(novelDragVel138[0]) > 800f &&
+                                        (novelDragVel138[0] < 0f) == (novelDragX64 < 0f)
+                                    val dir64 = when {
+                                        tocOn || setOn || bookmarkOn64 || highlightOn64 ||
+                                            novelSearchOn64 || turnBusy64 -> 0
+                                        novelDragX64 < -need138 ||
+                                            (fling138 && novelDragX64 < 0f) -> 1
+                                        novelDragX64 > need138 ||
+                                            (fling138 && novelDragX64 > 0f) -> -1
+                                        else -> 0
+                                    }
+                                    val drag69 = novelDragX64
+                                    novelDragX64 = 0f; novelDragDir138 = 0 // [64v138]
+                                    val start69 = if (novelPageBox64.width > 0)
+                                        kotlin.math.abs(drag69) /
+                                            novelPageBox64.width else 0f
+                                    if (dir64 != 0 && canTurn69(dir64, false)) animateTurn65(dir64, false,
+                                        start69) // [64v69] 跟手进度续动画
+                                    else if (drag69 != 0f) cancelTurn69(
+                                        if (drag69 < 0f) 1 else -1, false,
+                                        start69) // [64v69] 未过阈值回弹
+                                },
+                                onDragCancel = { novelDragX64 = 0f; novelDragDir138 = 0 } // [64v138]
+                            ) { change, dragAmount ->
+                                change.consume()
+                                if (!turnBusy64) { // [64v138] 动画中不积位移防二重
+                                    novelDragX64 += dragAmount
+                                    val dir138 = if (novelDragX64 < 0f) 1
+                                        else if (novelDragX64 > 0f) -1 else 0
+                                    if (dir138 != novelDragDir138)
+                                        novelDragDir138 = dir138 // [64v138] 变号才组合
+                                    val now138 = change.uptimeMillis
+                                    val dt138 = now138 - novelDragAt138[0]
+                                    if (novelDragAt138[0] > 0L && dt138 in 1..100)
+                                        novelDragVel138[0] = dragAmount * 1000f / dt138
+                                    novelDragAt138[0] = now138
+                                }
+                            }""")
+
+# 5) 小说页层:组合期不再读位移(方向状态定下层页),位移只在graphicsLayer/卷曲绘制期读;
+#    1:1跟手去0.94阻力;无下层页(章首章末)不叠卷曲只橡皮筋,不二重
+rep138("""                        val effDrag69 = novelDragX64 * 0.94f // [64v69] 拖动阻力
+                        val dragDir69 = if (novelDragX64 < 0f) 1 else -1
+                        val underPage69 = novelPage64 + dragDir69""",
+"""                        val dragDir69 = novelDragDir138 // [64v138] 方向定下层位移绘制期读
+                        val underPage69 = novelPage64 + dragDir69
+                        val novelEdge138 = dragDir69 != 0 &&
+                            underPage69 !in novelPages64.indices // [64v138] 章首章末无下层""")
+rep138("""                        if (turnStyle64 != 2 && turnStyle64 != 0 &&
+                            novelDragX64 != 0f && turnSnap69 == null &&
+                            underPage69 in novelPages64.indices) {""",
+"""                        if (turnStyle64 != 2 && turnStyle64 != 0 &&
+                            dragDir69 != 0 && turnSnap69 == null &&
+                            underPage69 in novelPages64.indices) { // [64v138]""")
+rep138("""                                translationX = if (turnStyle64 == 1) effDrag69 +
+                                    dragDir69 * novelPageBox64.width
+                                    else 0f""",
+"""                                translationX = if (turnStyle64 == 1) novelDragX64 + // [64v138] 1:1跟手绘制期读
+                                    dragDir69 * novelPageBox64.width
+                                    else 0f""")
+rep138("""                                val curlDrag69 = turnStyle64 == 3 &&
+                                    novelPreSnap69 != null &&
+                                    novelDragX64 != 0f && turnSnap69 == null &&
+                                    underPage69 in novelPages64.indices // [64v75] 无下层不隐藏防闪白""",
+"""                                val curlDrag69 = turnStyle64 == 3 &&
+                                    novelPreSnap69 != null &&
+                                    dragDir69 != 0 && turnSnap69 == null &&
+                                    underPage69 in novelPages64.indices // [64v75][64v138] 无下层不隐藏不叠卷曲""")
+rep138("""                                    turnStyle64 == 2 && novelDragX64 != 0f ->
+                                        0f // [64v69] 覆盖拖动旧页不动
+                                    else -> effDrag69""",
+"""                                    turnStyle64 == 2 && dragDir69 != 0 ->
+                                        0f // [64v69] 覆盖拖动旧页不动
+                                    novelEdge138 -> novelDragX64 * 0.35f // [64v138] 边界橡皮筋不二重
+                                    else -> novelDragX64 // [64v138] 1:1跟手绘制期读""")
+rep138("""                                    novelDragX64 != 0f -> 18f
+                                    else -> 0f
+                                }
+                            }
+                            .drawWithContent { // [64v74] 请求时Picture捕获含底色""",
+"""                                    dragDir69 != 0 -> 18f // [64v138]
+                                    else -> 0f
+                                }
+                            }
+                            .drawWithContent { // [64v74] 请求时Picture捕获含底色""")
+rep138("""                        if (turnStyle64 == 2 && novelDragX64 != 0f &&
+                            turnSnap69 == null &&
+                            underPage69 in novelPages64.indices) {""",
+"""                        if (turnStyle64 == 2 && dragDir69 != 0 && // [64v138]
+                            turnSnap69 == null &&
+                            underPage69 in novelPages64.indices) {""")
+rep138("""                                translationX = dragDir69 * (novelPageBox64.width -
+                                    kotlin.math.abs(effDrag69))""",
+"""                                translationX = dragDir69 * (novelPageBox64.width -
+                                    kotlin.math.abs(novelDragX64)) // [64v138] 绘制期读1:1""")
+rep138("""                            TurnOverlay69(turnSnap69!!, 0f, turnDir69, 2,
+                                novelPageBox64.width.toFloat()) // [64v69] 覆盖旧页静止作底""",
+"""                            TurnOverlay69(turnSnap69!!, { 0f }, turnDir69, 2,
+                                novelPageBox64.width.toFloat()) // [64v69][64v138] 覆盖旧页静止作底""")
+rep138("""                            TurnOverlay69(turnSnap69!!, turnProg69.value,
+                                turnDir69,
+                                if (turnRebound69 && turnStyle64 != 3) 1
+                                else turnStyle64,
+                                novelPageBox64.width.toFloat()) // [64v69] 旧页滑出/卷曲/回弹
+                        else if (turnStyle64 == 3 &&
+                            novelPreSnap69 != null && novelDragX64 != 0f &&
+                            turnSnap69 == null &&
+                            novelPageBox64.width > 0)
+                            TurnOverlay69(novelPreSnap69!!,
+                                kotlin.math.abs(effDrag69) /
+                                    novelPageBox64.width, dragDir69, 3,
+                                novelPageBox64.width.toFloat()) // [64v69] 拖动卷曲跟手指""",
+"""                            TurnOverlay69(turnSnap69!!, { turnProg69.value }, // [64v138] 绘制期读
+                                turnDir69,
+                                if (turnRebound69 && turnStyle64 != 3) 1
+                                else turnStyle64,
+                                novelPageBox64.width.toFloat()) // [64v69] 旧页滑出/卷曲/回弹
+                        else if (turnStyle64 == 3 &&
+                            novelPreSnap69 != null && dragDir69 != 0 &&
+                            turnSnap69 == null && !novelEdge138 &&
+                            novelPageBox64.width > 0) // [64v138] 无下层不叠卷曲防二重
+                            TurnOverlay69(novelPreSnap69!!,
+                                { kotlin.math.abs(novelDragX64) / // [64v138] 1:1跟手指绘制期读
+                                    novelPageBox64.width }, dragDir69, 3,
+                                novelPageBox64.width.toFloat()) // [64v69] 拖动卷曲跟手指""")
+
+# 6) 漫画同口径:方向状态+速度+边界不叠卷曲+绘制期读位移
+rep138("""                            if (comicScale64 <= 1f) detectHorizontalDragGestures(
+                                onDragStart = { comicDragX64 = 0f }, // [64v50]
+                                onDragEnd = {
+                                    val slop50 = ReadingGestureSlop64.toPx() // [64v50] 超24dp切页
+                                    val dir64 = when {
+                                        comicSetOn64 || comicTocOn64 -> 0
+                                        comicScale64 > 1.01f -> 0 // [64v56] 放大不翻页
+                                        System.currentTimeMillis() - comicPinchAt64 <
+                                            350L -> 0 // [64v56] 捏合后不误翻
+                                        comicDragX64 < -slop50 ->
+                                            if (comicMode64 == 2) -1 else 1
+                                        comicDragX64 > slop50 ->
+                                            if (comicMode64 == 2) 1 else -1
+                                        else -> 0
+                                    }
+                                    val drag69 = comicDragX64; comicDragX64 = 0f""",
+"""                            if (comicScale64 <= 1f) detectHorizontalDragGestures(
+                                onDragStart = { // [64v138] 起拖清零无快照先捕获
+                                    comicDragX64 = 0f; comicDragDir138 = 0
+                                    comicDragVel138[0] = 0f; comicDragAt138[0] = 0L
+                                    if (turnStyle64 == 3 && comicPreSnap69 == null &&
+                                        !turnBusy64) comicCapReq74++
+                                },
+                                onDragEnd = {
+                                    // [64v138] 距离过18%或甩动过800px/s才翻
+                                    val need138 = maxOf(ReadingGestureSlop64.toPx(),
+                                        comicBoxSize64.width * 0.18f)
+                                    if (android.os.SystemClock.uptimeMillis() -
+                                        comicDragAt138[0] > 80L) comicDragVel138[0] = 0f // [64v138] 停顿后松手不算甩
+                                    val fling138 = kotlin.math.abs(comicDragVel138[0]) > 800f &&
+                                        (comicDragVel138[0] < 0f) == (comicDragX64 < 0f)
+                                    val dir64 = when {
+                                        comicSetOn64 || comicTocOn64 || turnBusy64 -> 0
+                                        comicScale64 > 1.01f -> 0 // [64v56] 放大不翻页
+                                        System.currentTimeMillis() - comicPinchAt64 <
+                                            350L -> 0 // [64v56] 捏合后不误翻
+                                        comicDragX64 < -need138 ||
+                                            (fling138 && comicDragX64 < 0f) ->
+                                            if (comicMode64 == 2) -1 else 1
+                                        comicDragX64 > need138 ||
+                                            (fling138 && comicDragX64 > 0f) ->
+                                            if (comicMode64 == 2) 1 else -1
+                                        else -> 0
+                                    }
+                                    val drag69 = comicDragX64
+                                    comicDragX64 = 0f; comicDragDir138 = 0 // [64v138]""")
+rep138("""                                onDragCancel = { comicDragX64 = 0f }
+                            ) { change, dragAmount ->
+                                change.consume()
+                                // [64v56] 放大/捏合中横滑不积翻页位移
+                                if (comicScale64 > 1.01f ||
+                                    System.currentTimeMillis() - comicPinchAt64 < 350L)
+                                    comicDragX64 = 0f
+                                else comicDragX64 += dragAmount
+                            }""",
+"""                                onDragCancel = { comicDragX64 = 0f; comicDragDir138 = 0 } // [64v138]
+                            ) { change, dragAmount ->
+                                change.consume()
+                                // [64v56] 放大/捏合中横滑不积翻页位移
+                                if (comicScale64 > 1.01f || turnBusy64 ||
+                                    System.currentTimeMillis() - comicPinchAt64 < 350L) {
+                                    comicDragX64 = 0f; comicDragDir138 = 0 // [64v138] 动画中不积位移
+                                } else {
+                                    comicDragX64 += dragAmount
+                                    val dir138 = if (comicDragX64 < 0f)
+                                        if (comicMode64 == 2) -1 else 1
+                                        else if (comicDragX64 > 0f)
+                                            if (comicMode64 == 2) 1 else -1 else 0
+                                    if (dir138 != comicDragDir138)
+                                        comicDragDir138 = dir138 // [64v138] 变号才组合
+                                    val now138 = change.uptimeMillis
+                                    val dt138 = now138 - comicDragAt138[0]
+                                    if (comicDragAt138[0] > 0L && dt138 in 1..100)
+                                        comicDragVel138[0] = dragAmount * 1000f / dt138
+                                    comicDragAt138[0] = now138
+                                }
+                            }""")
+rep138("""                        val effComicDrag69 = comicDragX64 * 0.94f // [64v69] 拖动阻力
+                        val comicDragDir69 = if (comicDragX64 < 0f)
+                            if (comicMode64 == 2) -1 else 1
+                            else if (comicMode64 == 2) 1 else -1
+                        val comicUnder69 = comicPages64.getOrNull(
+                            comicPage64 + comicDragDir69)""",
+"""                        val comicDragDir69 = comicDragDir138 // [64v138] 方向定下层位移绘制期读
+                        val comicUnder69 = if (comicDragDir69 == 0) null
+                            else comicPages64.getOrNull(comicPage64 + comicDragDir69)
+                        val comicEdge138 = comicDragDir69 != 0 && comicUnder69 == null // [64v138] 无下层""")
+rep138("""                            TurnOverlay69(turnSnap69!!, 0f, turnDir69, 2,
+                                comicBoxSize64.width.toFloat()) // [64v69] 覆盖旧页静止""",
+"""                            TurnOverlay69(turnSnap69!!, { 0f }, turnDir69, 2,
+                                comicBoxSize64.width.toFloat()) // [64v69][64v138] 覆盖旧页静止""")
+rep138("""                        if (turnStyle64 != 2 && turnStyle64 != 0 &&
+                            comicDragX64 != 0f && turnSnap69 == null &&
+                            comicUnder69 != null)""",
+"""                        if (turnStyle64 != 2 && turnStyle64 != 0 &&
+                            comicDragDir69 != 0 && turnSnap69 == null &&
+                            comicUnder69 != null) { // [64v138]""")
+# 上条多加左括号需配平:原结构无括号单语句,改回无括号
+rep138("""                            comicUnder69 != null) { // [64v138]
+                            AsyncImage(model = comicImageModel64(context,""",
+"""                            comicUnder69 != null) // [64v138]
+                            AsyncImage(model = comicImageModel64(context,""")
+rep138("""                                    .graphicsLayer(translationX =
+                                        if (turnStyle64 == 1) effComicDrag69 +""",
+"""                                    .graphicsLayer(translationX =
+                                        if (turnStyle64 == 1) comicDragX64 + // [64v138] 1:1绘制期读""")
+rep138("""                                                turnStyle64 == 2 &&
+                                                    comicDragX64 != 0f -> 0f
+                                                else -> effComicDrag69""",
+"""                                                turnStyle64 == 2 &&
+                                                    comicDragDir69 != 0 -> 0f
+                                                comicEdge138 -> comicDragX64 * 0.35f // [64v138] 边界橡皮筋
+                                                else -> comicDragX64 // [64v138] 1:1绘制期读""")
+rep138("""                                            alpha = if (turnStyle64 == 3 &&
+                                                comicPreSnap69 != null &&
+                                                comicDragX64 != 0f &&
+                                                turnSnap69 == null &&
+                                                comicUnder69 != null)""",
+"""                                            alpha = if (turnStyle64 == 3 &&
+                                                comicPreSnap69 != null &&
+                                                comicDragDir69 != 0 && // [64v138]
+                                                turnSnap69 == null &&
+                                                comicUnder69 != null)""")
+rep138("""                                                comicDragX64 != 0f -> 18f""",
+       """                                                comicDragDir69 != 0 -> 18f // [64v138]""")
+rep138("""                        if (turnStyle64 == 2 && comicDragX64 != 0f &&
+                            turnSnap69 == null && comicUnder69 != null)""",
+"""                        if (turnStyle64 == 2 && comicDragDir69 != 0 && // [64v138]
+                            turnSnap69 == null && comicUnder69 != null)""")
+rep138("""                                        comicDragDir69 *
+                                            (comicBoxSize64.width -
+                                                kotlin.math.abs(
+                                                    effComicDrag69)),""",
+"""                                        comicDragDir69 *
+                                            (comicBoxSize64.width -
+                                                kotlin.math.abs(
+                                                    comicDragX64)), // [64v138] 绘制期读1:1""")
+rep138("""                            TurnOverlay69(turnSnap69!!, turnProg69.value,
+                                turnDir69,
+                                if (turnRebound69 && turnStyle64 != 3) 1
+                                else turnStyle64,
+                                comicBoxSize64.width.toFloat()) // [64v69]
+                        else if (turnStyle64 == 3 &&
+                            comicPreSnap69 != null && comicDragX64 != 0f &&
+                            turnSnap69 == null && comicBoxSize64.width > 0)
+                            TurnOverlay69(comicPreSnap69!!,
+                                kotlin.math.abs(effComicDrag69) /
+                                    comicBoxSize64.width, comicDragDir69, 3,
+                                comicBoxSize64.width.toFloat()) // [64v69] 拖动卷曲""",
+"""                            TurnOverlay69(turnSnap69!!, { turnProg69.value }, // [64v138] 绘制期读
+                                turnDir69,
+                                if (turnRebound69 && turnStyle64 != 3) 1
+                                else turnStyle64,
+                                comicBoxSize64.width.toFloat()) // [64v69]
+                        else if (turnStyle64 == 3 &&
+                            comicPreSnap69 != null && comicDragDir69 != 0 &&
+                            turnSnap69 == null && !comicEdge138 &&
+                            comicBoxSize64.width > 0) // [64v138] 无下层不叠卷曲防二重
+                            TurnOverlay69(comicPreSnap69!!,
+                                { kotlin.math.abs(comicDragX64) / // [64v138] 1:1绘制期读
+                                    comicBoxSize64.width }, comicDragDir69, 3,
+                                comicBoxSize64.width.toFloat()) // [64v69] 拖动卷曲""")
+
+rep138("""                                    if (dir64 != 0) animateTurn65(dir64, true,
+                                        start69) // [64v69] 跟手进度续动画""",
+"""                                    if (dir64 != 0 && canTurn69(dir64, true)) animateTurn65(dir64, true, // [64v138] 无可翻页回弹不瞬跳
+                                        start69) // [64v69] 跟手进度续动画""")
+rep138("turnSnap69 = null; novelPreSnap69 = null; novelDragX64 = 0f",
+       "turnSnap69 = null; novelPreSnap69 = null; novelDragX64 = 0f; novelDragDir138 = 0", cnt=2) # [64v138] 进退章方向同清
+rep138('" · v137", // [64v137] // [64v136] // [64v135] // [64v134] // [64v133] // [64v132] // [64v131]',
+       '" · v138", // [64v138] // [64v137] // [64v136] // [64v135] // [64v134] // [64v133] // [64v132] // [64v131]')
+rep138('[64v131][64v132][64v133][64v134][64v135][64v136][64v137]\n',
+       '[64v131][64v132][64v133][64v134][64v135][64v136][64v137][64v138]\n')
+for k in ["novelDragDir138", "comicDragDir138", "turnMs138", "fade138",
+          "novelEdge138", "comicEdge138", "进度绘制期读跟手不重组", "· v138"]:
+    if s.count(k) < 1: die138(k + " 缺失")
+if "effDrag69" in s or "effComicDrag69" in s: die138("旧阻力位移残留组合期读")
+if s.count("TurnOverlay69(") != 7: die138("卷曲层调用数不符含定义")
+if "animateTo(0.92f" in s: die138("0.92突然撤层残留")
+if "setShadowLayer" in s: die138("shadowLayer模糊残留")
+for ln in s.splitlines():
+    if "[64v138]" in ln and re.search(r"//.*[)}]\s*$", ln):
+        die138("注释吞闭合: " + ln.strip()[:100])
+    if ln.lstrip().startswith("#"):
+        die138("非法#行: " + ln.strip()[:100])
+imp138 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp138) != len(set(imp138)): die138("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die138("括号不平衡 " + a + b)
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v138] OK")
+PY64V138
