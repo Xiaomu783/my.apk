@@ -34128,3 +34128,95 @@ for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v153] OK")
 PY64V153
+
+# === 64 v154 发现顶部固定容器不透明遮罩裁剪 [64v154] ===
+python3 << 'PY64V154'
+import pathlib, sys, re
+def die154(m):
+    print("[64v154] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die154("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v154]" in s:
+    print("[64v154] 已应用，跳过"); sys.exit(0)
+if "[64v153]" not in s: die154("前置64v153未应用")
+def rep154(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die154("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:90])
+    s = s.replace(old, new)
+# 顶部细进度条同容器底色状态栏下连续不透
+rep154('''                    Box(modifier = Modifier.fillMaxWidth().height(ReadingBaseSpacing64)) {''',
+'''                    Box(modifier = Modifier.fillMaxWidth().height(ReadingBaseSpacing64)
+                        .background(if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
+                            MaterialTheme.colorScheme.background
+                            else Color(0xFFF6EEE3))) { // [64v154] 顶部容器底色连续''')
+# 搜索与历史进同一固定容器不透明高72内边距20与8
+rep154('''                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = ReadingPageSpacing64,
+                                vertical = ReadingCompactSpacing64)) {
+                    Surface(shape = RoundedCornerShape(ReadingBaseSpacing64 * 21 / 4), // [64v114][64v149] 搜索42高圆21纯底无边
+                        color = if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                            else Color(0xFFEFE5D7),
+                        modifier = Modifier.weight(1f)
+                            .height(ReadingBaseSpacing64 * 21 / 2)) {''',
+'''                    Column(modifier = Modifier.fillMaxWidth().zIndex(1f) // [64v154] 发现顶部固定容器
+                        .background(if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
+                            MaterialTheme.colorScheme.background
+                            else Color(0xFFF6EEE3))) {
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                            .height(ReadingBaseSpacing64 * 18)
+                            .padding(horizontal = ReadingBaseSpacing64 * 5,
+                                vertical = ReadingBaseSpacing64 * 2)) {
+                    Surface(shape = RoundedCornerShape(ReadingBaseSpacing64 * 7), // [64v114][64v149][64v154] 搜索56高圆28
+                        color = if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                            else Color(0xFFEFE5D7),
+                        modifier = Modifier.weight(1f)
+                            .height(ReadingBaseSpacing64 * 14)) {''')
+# 历史按钮56圆28
+rep154('''                    Box(modifier = Modifier.size(ReadingBaseSpacing64 * 21 / 2) // [64v114][64v149] 历史圆钮纯底无边''',
+'''                    Box(modifier = Modifier.size(ReadingBaseSpacing64 * 14) // [64v114][64v149][64v154] 历史56圆28''')
+# 容器底分隔线与12渐变遮罩内容裁剪在容器下沿
+rep154('''                        Icon(Icons.Filled.History, contentDescription = "历史",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    }
+                    // [64v25] 漫画分类行,成人分类后宫不进pill''',
+'''                        Icon(Icons.Filled.History, contentDescription = "历史",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    }
+                    Box(modifier = Modifier.fillMaxWidth().height(1.dp) // [64v154] 容器底分隔线
+                        .background(Color(0x0F2D1D14)))
+                    Box(modifier = Modifier.fillMaxWidth() // [64v154] 渐变遮罩不挡点击
+                        .height(ReadingBaseSpacing64 * 3)
+                        .background(Brush.verticalGradient(listOf(
+                            if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
+                                MaterialTheme.colorScheme.background
+                                else Color(0xFFF6EEE3),
+                            Color.Transparent))))
+                    }
+                    // [64v25] 漫画分类行,成人分类后宫不进pill''')
+rep154('" · v153", // [64v153]', '" · v154", // [64v154] // [64v153]')
+rep154("[64v151][64v152][64v153]\n", "[64v151][64v152][64v153][64v154]\n")
+for bad154 in ("搜索42高圆21", "历史圆钮纯底无边"):
+    if bad154 in s: die154("残留 " + bad154)
+for k154 in ("发现顶部固定容器", "容器底分隔线", "渐变遮罩不挡点击",
+             "搜索56高圆28", "历史56圆28", "· v154"):
+    if s.count(k154) < 1: die154(k154 + " 缺失")
+for ln in s.splitlines():
+    if "[64v154]" in ln:
+        c = ln.split("//", 1)[1] if "//" in ln else ""
+        if re.search(r"[{}()]", c): die154("注释吞代码: " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die154("非法#行: " + ln.strip()[:100])
+imp154 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp154) != len(set(imp154)): die154("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die154("括号不平衡 " + a + b)
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v154] OK")
+PY64V154
