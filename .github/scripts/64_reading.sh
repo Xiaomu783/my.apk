@@ -32003,3 +32003,68 @@ for a,b in [("{","}"),("(",")"),("[","]")]:
 p.write_text(s,encoding="utf-8",newline="\n")
 print("[64v142] OK")
 PY64V142
+
+# === 64 v143 修Method too large分块 [64v143] ===
+python3 << 'PY64V143'
+import pathlib, re, sys
+def die143(m): print("[64v143] "+m, file=sys.stderr); sys.exit(1)
+p=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die143("缺失ReadingHomeActivity")
+s=p.read_text(encoding="utf-8")
+if "[64v143]" in s:
+    print("[64v143] 已应用，跳过"); sys.exit(0)
+if "[64v142]" not in s: die143("前置64v142未应用")
+def rep143(old,new,cnt=1):
+    global s
+    if s.count(old)!=cnt: die143("锚点计数不符 "+old[:80]+" ="+str(s.count(old)))
+    s=s.replace(old,new)
+# 真因:Scaffold content lambda4300行超JVM 64KB方法上限;七分支各包一层非inline chunk lambda拆方法
+rep143("import androidx.compose.foundation.layout.Box\n",
+       "import androidx.compose.foundation.layout.Box\nimport androidx.compose.foundation.layout.BoxScope // [64v143]\n")
+rep143("@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class) // [64v51]\n@Composable\nprivate fun ReadingRoot64() {",
+       "@Composable\nprivate fun BoxScope.ReadingChunk143( // [64v143] 分块拆方法防Method too large\n    content: @Composable BoxScope.() -> Unit) { content() }\n\n@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class) // [64v51]\n@Composable\nprivate fun ReadingRoot64() {")
+starts143=[
+ ('screen == "audioDetail" -> Column(', 'screen == "audioDetail" -> ReadingChunk143 { Column('),
+ ('screen == "comicReader" -> Box(', 'screen == "comicReader" -> ReadingChunk143 { Box('),
+ ('screen == "reader" -> Box(', 'screen == "reader" -> ReadingChunk143 { Box('),
+ ('screen == "detail" -> {', 'screen == "detail" -> ReadingChunk143 {'),
+ ('tab == 0 -> Column(', 'tab == 0 -> ReadingChunk143 { Column('),
+ ('tab == 2 -> Column(', 'tab == 2 -> ReadingChunk143 { Column('),
+ ('else -> Column(modifier = Modifier.fillMaxSize()) {',
+  'else -> ReadingChunk143 { Column(modifier = Modifier.fillMaxSize()) {'),
+]
+for old,new in starts143: rep143(old,new)
+ends143=[
+ ("                }\n                // [64v29] ReadingComicReader29",
+  "                } } // [64v143]\n                // [64v29] ReadingComicReader29"),
+ ('                }\n                screen == "reader" -> ReadingChunk143',
+  '                } } // [64v143]\n                screen == "reader" -> ReadingChunk143'),
+ ('                }\n                screen == "detail" -> ReadingChunk143',
+  '                } } // [64v143]\n                screen == "detail" -> ReadingChunk143'),
+ ("                }\n                tab == 0 -> ReadingChunk143",
+  "                }\n                tab == 0 -> ReadingChunk143"),
+ ("                }\n                tab == 2 -> ReadingChunk143",
+  "                } } // [64v143]\n                tab == 2 -> ReadingChunk143"),
+ ("                }\n                else -> ReadingChunk143",
+  "                } } // [64v143]\n                else -> ReadingChunk143"),
+ ("                    }\n\n                }\n            }\n        }\n    }\n        }\n    }\n}\n",
+  "                    }\n\n                } } // [64v143]\n            }\n        }\n    }\n        }\n    }\n}\n"),
+]
+for old,new in ends143:
+    if old==new: continue
+    rep143(old,new)
+rep143('" · v142", // [64v142]', '" · v143", // [64v143] // [64v142]')
+rep143("[64v141][64v142]\n", "[64v141][64v142][64v143]\n")
+if s.count("ReadingChunk143 {")!=7: die143("chunk数不符="+str(s.count("ReadingChunk143 {")))
+for ln in s.splitlines():
+    if "[64v143]" in ln:
+        c=ln.split("//",1)[1] if "//" in ln else ""
+        if re.search(r"[{}()]",c): die143("注释吞代码: "+ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die143("非法#行: "+ln.strip()[:100])
+imp=[l for l in s.splitlines() if l.startswith("import ")]
+if len(imp)!=len(set(imp)): die143("import重复")
+for a,b in [("{","}"),("(",")"),("[","]")]:
+    if s.count(a)!=s.count(b): die143("括号不平衡 "+a+b)
+p.write_text(s,encoding="utf-8",newline="\n")
+print("[64v143] OK")
+PY64V143
