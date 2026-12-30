@@ -32398,3 +32398,173 @@ for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v147] OK")
 PY64V147
+
+# === 64 v148 书架上移两行添加紧跟空排压缩背景融角标弧线 [64v148] ===
+python3 << 'PY64V148'
+import pathlib, sys, re
+def die148(m):
+    print("[64v148] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die148("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v148]" in s:
+    print("[64v148] 已应用，跳过"); sys.exit(0)
+if "[64v147]" not in s: die148("前置64v147未应用")
+def rep148(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die148("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:90])
+    s = s.replace(old, new)
+# 正在阅读整排上移10dp空排压缩整图高木板完整露底栏上方
+rep148("""    BoxWithConstraints(modifier = Modifier.fillMaxWidth()
+        .aspectRatio(1080f / 1940f)) {""",
+       """    val wholeH148 = when { // [64v148] 空排压缩整图高
+        done132.isEmpty() && wish132.isEmpty() -> 1760f
+        done132.isEmpty() || wish132.isEmpty() -> 1840f
+        else -> 1940f }
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()
+        .offset(y = (-10).dp) // [64v148] 正在阅读整排上移
+        .aspectRatio(1080f / wholeH148)) {""")
+# 木板两行正面居中坐标
+rep148("    val frontY132 = listOf(438f, 1102f, 1745f) // [64v133][64v145][64v146] 三行正面居中",
+       "    val frontY132 = listOf(446f, 1110f, 1744f) // [64v133][64v145][64v146][64v148] 两行正面居中")
+# 整图上叠加上下遮罩融连续背景木板顶面受光底柔影空排花瓶接触影盖烘焙添加框
+rep148("""            modifier = Modifier.fillMaxSize())
+        rows132.forEachIndexed""",
+       """            modifier = Modifier.fillMaxSize())
+        Box(modifier = Modifier.fillMaxWidth() // [64v148] 上遮罩融整页渐变
+            .height(h132 * (90f / 1940f))
+            .background(Brush.verticalGradient(listOf(
+                Color(0xFFFDF9F3), Color(0x00FDF9F3)))))
+        Box(modifier = Modifier.fillMaxWidth() // [64v148] 下遮罩融整页渐变
+            .offset(y = h132 * (1850f / 1940f))
+            .height(h132 * (90f / 1940f))
+            .background(Brush.verticalGradient(listOf(
+                Color(0x00F2E4D2), Color(0xFFF2E4D2)))))
+        listOf(410f to 536f, 1052f to 1196f, 1687f to 1852f)
+            .forEach { plank148 ->
+            Box(modifier = Modifier // [64v148] 木板顶面受光
+                .offset(x = w132 * (20f / 1080f),
+                    y = h132 * (plank148.first / 1940f))
+                .width(w132 * (1040f / 1080f))
+                .height(h132 * (12f / 1940f))
+                .background(Brush.verticalGradient(listOf(
+                    Color.White.copy(alpha = 0.32f),
+                    Color.Transparent))))
+            Box(modifier = Modifier // [64v148] 木板底部柔影
+                .offset(x = w132 * (20f / 1080f),
+                    y = h132 * (plank148.second / 1940f))
+                .width(w132 * (1040f / 1080f))
+                .height(h132 * (30f / 1940f))
+                .background(Brush.verticalGradient(listOf(
+                    Color.Black.copy(alpha = 0.16f),
+                    Color.Transparent))))
+        }
+        if (done132.isEmpty()) Canvas(modifier = Modifier // [64v148] 空排花瓶接触影贴木板上沿
+            .offset(x = w132 * (780f / 1080f),
+                y = h132 * (1038f / 1940f))
+            .width(w132 * (220f / 1080f))
+            .height(h132 * (28f / 1940f))) {
+            drawOval(color = Color.Black.copy(alpha = 0.18f)) }
+        val addX148 = if (reading132.size < 3) // [64v148] 添加紧跟最后一本
+            slotX132[reading132.size] else 810f
+        if (reading132.size < 3) Box(modifier = Modifier // [64v148] 盖烘焙添加框融墙面
+            .offset(x = w132 * (785f / 1080f),
+                y = h132 * (120f / 1940f))
+            .width(w132 * (235f / 1080f))
+            .height(h132 * (270f / 1940f))
+            .background(Brush.verticalGradient(listOf(
+                Color(0xFFF9F1E2), Color(0xFFF4E8D4)))))
+        rows132.forEachIndexed""")
+# 删木板进度条和单独百分比只留书名状态两行
+pat148 = re.compile(r"                    Row\(verticalAlignment = Alignment\.CenterVertically,\n.*?                    \}\n                    Text\(when \{", re.S)
+s, n148 = pat148.subn("                    Spacer(modifier = Modifier.height(2.dp)) // [64v148] 两行间距\n                    Text(when {", s, count=1)
+if n148 != 1: die148("进度条删除锚点不符")
+rep148("                        modifier = Modifier.offset(y = (-2).dp), // [64v146] 状态行间隙缩窄",
+       "                        modifier = Modifier, // [64v146][64v148] 状态行两行居中")
+# 添加框紧跟最后一本自绘虚线加号
+rep148("""        Box(contentAlignment = Alignment.BottomCenter,
+            modifier = Modifier
+                .offset(x = w132 * (810f / 1080f),
+                    y = h132 * (150f / 1940f))
+                .width(w132 * (190f / 1080f))
+                .height(h132 * (210f / 1940f))
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "添加书籍，去发现" }
+                .clickable { onAdd132() }) {
+            Text("添加书籍", color = Color(0xFF7C5E40),
+                fontSize = 9.5.sp, fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(
+                    bottom = ReadingBaseSpacing64 * 3))
+        }""",
+       """        Box(contentAlignment = Alignment.BottomCenter,
+            modifier = Modifier
+                .offset(x = w132 * (addX148 / 1080f),
+                    y = h132 * (118f / 1940f)) // [64v148] 添加贴木板上沿
+                .width(w132 * (194f / 1080f))
+                .height(h132 * (292f / 1940f))
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "添加书籍，去发现" }
+                .clickable { onAdd132() }) {
+            if (reading132.size < 3) Canvas(modifier = Modifier // [64v148] 自绘虚线添加框
+                .matchParentSize()) {
+                drawRoundRect(color = Color(0xFFB99B78),
+                    topLeft = androidx.compose.ui.geometry.Offset(
+                        size.width * 0.04f, size.height * 0.04f),
+                    size = androidx.compose.ui.geometry.Size(
+                        size.width * 0.92f, size.height * 0.92f),
+                    cornerRadius = androidx.compose.ui.geometry
+                        .CornerRadius(size.width * 0.08f),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                        width = 2f,
+                        pathEffect = androidx.compose.ui.graphics
+                            .PathEffect.dashPathEffect(
+                                floatArrayOf(10f, 8f))))
+                drawLine(color = Color(0xFF7C5E40),
+                    start = androidx.compose.ui.geometry.Offset(
+                        size.width * 0.5f, size.height * 0.38f),
+                    end = androidx.compose.ui.geometry.Offset(
+                        size.width * 0.5f, size.height * 0.58f),
+                    strokeWidth = 3f)
+                drawLine(color = Color(0xFF7C5E40),
+                    start = androidx.compose.ui.geometry.Offset(
+                        size.width * 0.40f, size.height * 0.48f),
+                    end = androidx.compose.ui.geometry.Offset(
+                        size.width * 0.60f, size.height * 0.48f),
+                    strokeWidth = 3f)
+            }
+            Text("添加书籍", color = Color(0xFF7C5E40),
+                fontSize = 9.5.sp, fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(
+                    bottom = ReadingBaseSpacing64 * 6))
+        }""")
+# 角标8sp收边距不盖封面主体
+rep148("                .padding(ReadingBaseSpacing64 * 3 / 4) // [64v127][64v145] 角标贴左上收边距",
+       "                .padding(ReadingBaseSpacing64 / 2) // [64v127][64v145][64v148] 角标贴左上收边距")
+rep148("""                .padding(horizontal = ReadingBaseSpacing64 / 2, // [64v127] 角标padding最小
+                    vertical = ReadingBaseSpacing64 / 8))""",
+       """                .padding(horizontal = ReadingBaseSpacing64 * 3 / 8, // [64v127][64v148] 角标padding最小
+                    vertical = ReadingBaseSpacing64 / 8))""")
+# 最近阅读卡右侧弧线整删只留径向晕染
+pat148b = re.compile(r"                                        val p96a = .*?val p96b = .*?width = 1\.2f\)\)\n", re.S)
+s, n148b = pat148b.subn("                                        // [64v148] 最近卡弧线已删\n", s, count=1)
+if n148b != 1: die148("弧线删除锚点不符")
+rep148('" · v147", // [64v147]', '" · v148", // [64v148] // [64v147]')
+rep148("[64v146][64v147]\n", "[64v146][64v147][64v148]\n")
+for bad148 in ("p96a", "p96b", "进度条高恢复", "百分比字体恢复",
+               "offset(x = w132 * (810f / 1080f)"):
+    if bad148 in s: die148("残留 " + bad148)
+for k148 in ("wholeH148", "addX148", "两行正面居中", "· v148"):
+    if s.count(k148) < 1: die148(k148 + " 缺失")
+for ln in s.splitlines():
+    if "[64v148]" in ln:
+        c = ln.split("//", 1)[1] if "//" in ln else ""
+        if re.search(r"[{}()]", c): die148("注释吞代码: " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die148("非法#行: " + ln.strip()[:100])
+imp148 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp148) != len(set(imp148)): die148("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die148("括号不平衡 " + a + b)
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v148] OK")
+PY64V148
