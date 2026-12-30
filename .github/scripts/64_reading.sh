@@ -29130,3 +29130,150 @@ for lit129 in re.findall(r'"([A-Za-z0-9+/=]{1000,})"', s):
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v129] OK")
 PY64V129
+
+# === 64 v130 恢复整层一体图撤代码木板分开版 [64v130] ===
+python3 << 'PY64V130'
+import pathlib, sys, re
+def die130(m):
+    print("[64v130] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die130("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v130]" in s:
+    print("[64v130] 已应用，跳过"); sys.exit(0)
+if "[64v129]" not in s: die130("前置64v129未应用")
+def rep130(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die130("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:80])
+    s = s.replace(old, new)
+# 1) 整排函数恢复一体:整层生成图(木板+装饰一体)作底,真实封面按占位坐标叠加
+pat130 = re.compile(r"// \[64v127\] 书架重构.*?\n\}\n(?=\n\n// \[64v123\])", re.S)
+if len(pat130.findall(s)) != 1: die130("整排函数锚点不符")
+new130 = r'''@Composable
+private fun ReadingShelfLayer116(rowBooks116: List<Shelf64>, prefs116: SharedPreferences,
+    manage116: Boolean, picked116: Set<String>, showAdd116: Boolean, decor116: Int,
+    onAdd116: () -> Unit, onOpen116: (Shelf64) -> Unit,
+    onToggle116: (Shelf64) -> Unit, onRemove116: (Shelf64) -> Unit) {
+    val cnt116 = rowBooks116.size.coerceAtMost(3)
+    val b64_116 = when (decor116) { // [64v130] 恢复一体整层图空层无占位 // [64v122] 空层无占位上下遮罩素材
+        1 -> when (cnt116) { 0 -> ReadingLayer122_1_0; 1 -> ReadingLayer122_1_1
+            2 -> ReadingLayer122_1_2; else -> ReadingLayer122_1_3 }
+        2 -> when (cnt116) { 0 -> ReadingLayer122_2_0; 1 -> ReadingLayer122_2_1
+            else -> ReadingLayer122_2_2 }
+        else -> when (cnt116) { 0 -> ReadingLayer122_0_0; 1 -> ReadingLayer122_0_1
+            2 -> ReadingLayer122_0_2; else -> ReadingLayer122_0_3 }
+    }
+    val bmp116 = remember(b64_116) { runCatching {
+        val bytes116 = android.util.Base64.decode(b64_116, android.util.Base64.DEFAULT)
+        android.graphics.BitmapFactory.decodeByteArray(bytes116, 0, bytes116.size)
+            ?.asImageBitmap() }.getOrNull() }
+    val slotX116 = listOf(376f, 961f, 1555f, 2131f)
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()
+        .aspectRatio(2912f / 1240f)) { // [64v122] 容器加高10文字完整
+        val w116 = maxWidth; val h116 = maxHeight
+        if (bmp116 != null) Image(bitmap = bmp116, contentDescription = null,
+            contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.High,
+            modifier = Modifier.fillMaxWidth().height(h116 * (1160f / 1240f)))
+        Box(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth() // [64v122] 上遮罩
+            .height(ReadingBaseSpacing64 * 9 / 2) // [64v130] 融合带18dp
+            .background(Brush.verticalGradient(listOf(
+                Color(0xFFFDF9F3), Color(0x00FDF9F3) // [64v130] 上缘融整页渐变无白缝))))
+        Box(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth() // [64v122] 下遮罩
+            .offset(y = h116 * (1160f / 1240f) - ReadingBaseSpacing64 * 9 / 2)
+            .height(ReadingBaseSpacing64 * 9 / 2)
+            .background(Brush.verticalGradient(listOf(
+                Color(0x00F6ECDD), Color(0xFFF6ECDD) // [64v130] 下缘融整页渐变无白缝))))
+        rowBooks116.take(3).forEachIndexed { i116, entry116 ->
+            var menu116 by remember(entry116.url) { mutableStateOf(false) }
+            Box(modifier = Modifier
+                .offset(x = w116 * ((slotX116[i116] - 22f) / 2912f), // [64v121] 封面放大
+                    y = h116 * (122f / 1240f))
+                .width(w116 * (504f / 2912f)).height(h116 * (700f / 1240f))
+                .combinedClickable(onClick = {
+                    if (manage116) onToggle116(entry116) else onOpen116(entry116) },
+                    onLongClickLabel = "更多操作",
+                    onLongClick = { if (!manage116) menu116 = true })) {
+                ReadingShelfCover83(entry116, modifier = Modifier.fillMaxSize(),
+                    manage83 = manage116, picked83 = entry116.url in picked116,
+                    wishTag101 = decor116 == 2)
+                DropdownMenu(expanded = menu116, onDismissRequest = { menu116 = false }) {
+                    DropdownMenuItem(text = { Text("查看详情") },
+                        onClick = { menu116 = false; onOpen116(entry116) })
+                    DropdownMenuItem(text = { Text("移出书架") },
+                        onClick = { menu116 = false; onRemove116(entry116) })
+                }
+            }
+            val idx116 = prefInt42(prefs116, "chapter:" + entry116.url, -1)
+            val pct116 = if (entry116.total > 0 && idx116 >= 0)
+                ((idx116 + 1) * 100 / entry116.total).coerceAtMost(100) else 0
+            Column(modifier = Modifier
+                .offset(x = w116 * (slotX116[i116] / 2912f),
+                    y = h116 * (838f / 1240f)) // [64v122] 文字垂直居中完整
+                .width(w116 * (460f / 2912f))) {
+                Text(entry116.title, color = Color(0xFFFFF8EE), fontSize = 10.sp,
+                    lineHeight = 10.sp, fontWeight = FontWeight.SemiBold,
+                    fontFamily = FontFamily.Serif, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()) {
+                    Box(modifier = Modifier.weight(1f)
+                        .height(ReadingBaseSpacing64) // [64v130] 轨道4dp完整
+                        .clip(RoundedCornerShape(ReadingBaseSpacing64 / 2))
+                        .background(Color(0xFFE5D3BD)) // [64v130] 轨道色) {
+                        Box(modifier = Modifier.fillMaxWidth(pct116 / 100f)
+                            .fillMaxHeight().background(Color(0xFFD9783B)) // [64v130] 填充橙)
+                    }
+                    Text(pct116.toString() + "%", color = Color.White,
+                        fontSize = 7.5.sp, maxLines = 1, softWrap = false,
+                        modifier = Modifier.padding(start = ReadingBaseSpacing64 / 2))
+                }
+                Text(when {
+                    isFinished64(entry116.status) && pct116 >= 100 -> "已读完 · 完结"
+                    entry116.newChapters > 0 -> pct116.toString() + "% · 更新" +
+                        entry116.newChapters + "章"
+                    idx116 >= 0 -> pct116.toString() + "% · 已读" + (idx116 + 1) + "章"
+                    else -> "未开始阅读"
+                }, color = Color(0xFFF2E2CF), fontSize = 7.5.sp, lineHeight = 8.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (showAdd116 && decor116 == 0) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier
+                .offset(x = w116 * (2131f / 2912f), y = h116 * (144f / 1240f))
+                .width(w116 * (461f / 2912f)).height(h116 * (661f / 1240f))
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "添加书籍，去发现" }
+                .clickable { onAdd116() }) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    ReadingShelfIcon84(0, Color(0xFF7C5E40))
+                    Text("添加书籍", color = Color(0xFF7C5E40), fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+    }
+}
+'''
+s = pat130.sub(lambda m: new130, s, count=1)
+# 2) 版本与包标记(双标记保留旧版)
+rep130('" · v129", // [64v129] // [64v128] // [64v127]',
+    '" · v130", // [64v130] // [64v129] // [64v128] // [64v127]')
+rep130('[64v127][64v128][64v129]\n', '[64v127][64v128][64v129][64v130]\n')
+# 终态断言:一体图在,代码木板分开版不在整排内
+for k in ["恢复一体整层图空层无占位", "上缘融整页渐变无白缝", "下缘融整页渐变无白缝",
+          "轨道4dp完整", "· v130", "ReadingLayer122_1_0"]:
+    if s.count(k) < 1: die130(k + " 缺失")
+layer_body130 = s.split("private fun ReadingShelfLayer116")[1].split("// [64v123]")[0]
+if "ReadingLayer122" not in layer_body130: die130("一体图未恢复")
+if "ReadingDecorVase127" in layer_body130 or "正面深胡桃渐变" in layer_body130:
+    die130("代码木板分开版残留")
+imp130 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp130) != len(set(imp130)): die130("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die130("括号不平衡 " + a + b)
+for lit130 in re.findall(r'"([A-Za-z0-9+/=]{1000,})"', s):
+    if len(lit130) > 20000: die130("字面量超20000")
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v130] OK")
+PY64V130
