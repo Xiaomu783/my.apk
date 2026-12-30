@@ -37864,3 +37864,633 @@ for m164 in re.finditer(r"\.padding\(([^)]*)\)", s):
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v164] OK")
 PY64V164
+
+# === 64 v165 设置精简只留通用与来源 [64v165] ===
+python3 << 'PY64V165'
+import pathlib, re, sys
+def die165(m): print("[64v165] " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die165("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v165]" in s:
+    print("[64v165] 已应用，跳过"); sys.exit(0)
+if "[64v164]" not in s: die165("前置64v164未应用")
+def rep165(old, new, name, cnt=1):
+    global s
+    if s.count(old) != cnt:
+        die165(name + "锚点数 " + str(s.count(old)) + " 期望 " + str(cnt))
+    s = s.replace(old, new)
+def span165(start, end, name):
+    global s
+    if s.count(start) != 1: die165(name + "起点数 " + str(s.count(start)))
+    if s.count(end) != 1: die165(name + "终点数 " + str(s.count(end)))
+    i = s.index(start); j = s.index(end)
+    if j <= i: die165(name + "跨度顺序错")
+    s = s[:i] + s[j:]
+
+# 1 删阅读偏好整组:正文字号/翻页方式/夜间模式/阅读类型
+#   字号翻页夜间仍在阅读器抽屉,阅读类型仍在书架发现切换,只删设置页行
+span165('                        DesignGroup157("阅读偏好", dark157)\n',
+        '                        DesignGroup157("通用", dark157)\n',
+        "删阅读偏好组")
+
+# 2 删检查书架更新行:进书架自动检查保留,只删手动入口
+span165('                        DesignRow157("检查书架更新",\n',
+        '                        val cacheBytes163 = chapterCache64.values\n',
+        "删检查更新行")
+
+# 3 删成人拦截行与关于组版本行:拦截逻辑不动,只删展示行
+rep165('''                        DesignRow157("成人拦截", "已开启", dark157) { }
+                        DesignGroup157("关于", dark157)
+                        DesignRow157("版本", "v164", dark157) { }
+''',
+       '                        // [64v165] 设置只留通用与来源\n',
+       "删成人拦截与关于")
+
+rep165("[64v163][64v164]\n", "[64v163][64v164][64v165]\n", "包行标记")
+rep165('" 部 · v164"', '" 部 · v165"', "页眉版本")
+
+# 终态断言:只留四行,删项清零
+for k165 in ('DesignGroup157("通用", dark157)',
+             'DesignRow157("阅读历史",',
+             'DesignRow157("清理阅读缓存",',
+             'DesignGroup157("来源", dark157)',
+             'DesignRow157("小说源",',
+             'DesignRow157("漫画源",',
+             "· v165", "[64v165]"):
+    if s.count(k165) < 1: die165(k165 + " 缺失")
+for bad165 in ('DesignGroup157("阅读偏好", dark157)',
+               'DesignRow157("正文字号",',
+               'DesignRow157("翻页方式",',
+               'DesignRow157("夜间模式",',
+               'DesignRow157("阅读类型",',
+               'DesignRow157("检查书架更新",',
+               'DesignRow157("成人拦截",',
+               'DesignGroup157("关于", dark157)',
+               'DesignRow157("版本",'):
+    if bad165 in s: die165("删项残留 " + bad165)
+for ln in s.splitlines():
+    if "[64v165]" in ln:
+        c = ln.split("//", 1)[1] if "//" in ln else ""
+        if re.search(r"[{}()]", c): die165("注释吞代码 " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die165("非法#行 " + ln.strip()[:100])
+imp165 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp165) != len(set(imp165)): die165("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b):
+        die165("括号不平衡 " + a + b + " " +
+               str(s.count(a)) + "/" + str(s.count(b)))
+for m165 in re.finditer(r"\.padding\(([^)]*)\)", s):
+    a165 = m165.group(1)
+    if ("horizontal" in a165 or "vertical" in a165) and re.search(
+            r"\b(start|top|end|bottom)\s*=", a165):
+        die165("padding混参 " + a165[:100])
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v165] OK")
+PY64V165
+
+# === 64 v166 源管理按设计稿添加导入删除切换 [64v166] ===
+python3 << 'PY64V166'
+import pathlib, re, sys
+def die166(m): print("[64v166] " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die166("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v166]" in s:
+    print("[64v166] 已应用，跳过"); sys.exit(0)
+if "[64v165]" not in s: die166("前置64v165未应用")
+def rep166(old, new, name, cnt=1):
+    global s
+    if s.count(old) != cnt:
+        die166(name + "锚点数 " + str(s.count(old)) + " 期望 " + str(cnt))
+    s = s.replace(old, new)
+
+# 1 源地址改可变:切换真改请求基址,解析口径不变只认同结构镜像
+rep166('private const val BASE64 = "https://www.bqquge.org"',
+       'private var BASE64 = "https://www.bqquge.org" // [64v166] 当前小说源基址可切换',
+       "小说基址可变")
+rep166('private const val COMIC_BASE64 = "https://cn.bzmanga.com"',
+       'private var COMIC_BASE64 = "https://cn.bzmanga.com" // [64v166] 当前漫画源基址可切换',
+       "漫画基址可变")
+
+# 2 源数据与校验助手
+helpers166 = '''
+// [64v166] 源管理数据与校验
+private data class Src166(val name166: String, val url166: String)
+private fun normSrc166(raw166: String): String? {
+    var u166 = raw166.trim()
+    if (u166.isEmpty() || u166.contains(" ") || u166.contains("\\t")) return null
+    if (!u166.startsWith("http://") && !u166.startsWith("https://"))
+        u166 = "https://" + u166
+    u166 = u166.trimEnd('/')
+    val host166 = u166.substringAfter("://").substringBefore("/")
+    if (!host166.contains(".") || host166.startsWith(".") ||
+        host166.endsWith(".")) return null
+    return u166
+}
+private fun hostSrc166(u166: String): String =
+    u166.substringAfter("://").substringBefore("/")
+private fun loadSrcs166(prefs166: SharedPreferences, key166: String,
+    defName166: String, defUrl166: String): List<Src166> {
+    val raw166 = prefs166.getString(key166, "") ?: ""
+    val list166 = raw166.lines().mapNotNull { line166 ->
+        val parts166 = line166.split("\\t")
+        if (parts166.size == 2 && parts166[1].isNotBlank())
+            Src166(parts166[0], parts166[1]) else null
+    }
+    return if (list166.isEmpty()) listOf(Src166(defName166, defUrl166))
+        else list166
+}
+private fun saveSrcs166(prefs166: SharedPreferences, key166: String,
+    list166: List<Src166>) {
+    prefs166.edit().putString(key166, list166.joinToString("\\n") {
+        it.name166 + "\\t" + it.url166 }).apply()
+}
+private suspend fun checkSrc166(url166: String): Boolean =
+    withContext(Dispatchers.IO) {
+        try {
+            val req166 = Request.Builder().url(url166 + "/")
+                .header("User-Agent",
+                    "Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36")
+                .build()
+            http64.newCall(req166).execute().use { resp166 ->
+                resp166.code in 200..499
+            }
+        } catch (e166: Exception) { false }
+    }
+'''
+rep166('private var COMIC_BASE64 = "https://cn.bzmanga.com" // [64v166] 当前漫画源基址可切换\n',
+       'private var COMIC_BASE64 = "https://cn.bzmanga.com" // [64v166] 当前漫画源基址可切换\n' + helpers166,
+       "源助手")
+
+# 3 源状态:列表与当前源落盘,启动即套用当前基址
+state166 = '''    var configMsg64 by remember { mutableStateOf("") } // [64v64] 配置操作真实结果
+    var novelSrcs166 by remember { mutableStateOf(loadSrcs166(prefs,
+        "srcNovel166", "笔趣阁", "https://www.bqquge.org")) } // [64v166] 小说源列表
+    var comicSrcs166 by remember { mutableStateOf(loadSrcs166(prefs,
+        "srcComic166", "包子漫画", "https://cn.bzmanga.com")) } // [64v166] 漫画源列表
+    var curNovel166 by remember {
+        val v166 = prefs.getString("curNovel166",
+            "https://www.bqquge.org") ?: "https://www.bqquge.org"
+        BASE64 = v166; mutableStateOf(v166) } // [64v166] 当前小说源
+    var curComic166 by remember {
+        val v166 = prefs.getString("curComic166",
+            "https://cn.bzmanga.com") ?: "https://cn.bzmanga.com"
+        COMIC_BASE64 = v166; mutableStateOf(v166) } // [64v166] 当前漫画源
+    var srcComic166 by remember { mutableStateOf(false) } // [64v166] 源页类型
+    var srcAdd166 by remember { mutableStateOf(false) } // [64v166] 添加页开关
+    var srcBatch166 by remember { mutableStateOf(false) } // [64v166] 批量方式
+    var srcAddComic166 by remember { mutableStateOf(false) } // [64v166] 添加类型
+    var srcName166 by remember { mutableStateOf("") } // [64v166] 添加名称
+    var srcUrl166 by remember { mutableStateOf("") } // [64v166] 添加网址
+    var srcText166 by remember { mutableStateOf("") } // [64v166] 批量文本
+    var srcMsg166 by remember { mutableStateOf("") } // [64v166] 源操作真实结果
+    var srcBusy166 by remember { mutableStateOf(false) } // [64v166] 校验中
+    var srcDel166 by remember { mutableStateOf<Src166?>(null) } // [64v166] 删除确认
+'''
+rep166('    var configMsg64 by remember { mutableStateOf("") } // [64v64] 配置操作真实结果\n',
+       state166, "源状态")
+
+# 4 设置来源行进源管理页,值显当前源主机
+rep166('''                        DesignRow157("小说源",
+                            BASE64.removePrefix("https://") +
+                                if (!comic) " · 当前" else "",
+                            dark157) {
+                            if (comic) loadCategory(catName, catPath)
+                        }
+                        DesignRow157("漫画源",
+                            COMIC_BASE64.removePrefix("https://") +
+                                if (comic) " · 当前" else "",
+                            dark157) {
+                            if (!comic) loadComicCategory(
+                                comicCatName64, comicCatPath64)
+                        }''',
+'''                        DesignRow157("小说源",
+                            hostSrc166(curNovel166),
+                            dark157) {
+                            srcComic166 = false; srcAdd166 = false
+                            srcMsg166 = ""; tab = 4
+                        }
+                        DesignRow157("漫画源",
+                            hostSrc166(curComic166),
+                            dark157) {
+                            srcComic166 = true; srcAdd166 = false
+                            srcMsg166 = ""; tab = 4
+                        }''', "设置来源入口")
+
+# 5 返回回设置,底栏设置选中含源页
+rep166('            tab != 1 -> tab = 1\n',
+       '            tab == 4 -> tab = 2 // [64v166] 源页返回设置\n            tab != 1 -> tab = 1\n',
+       "源页返回")
+rep166('                        val sel157 = tab == i || (i == 1 && tab == 3)',
+       '                        val sel157 = tab == i || (i == 1 && tab == 3) || (i == 2 && tab == 4) // [64v166] 源页归设置',
+       "底栏选中")
+
+# 6 源管理两屏:列表与添加导入
+page166 = '''                tab == 4 -> ReadingChunk143 {
+                    val dark166 = bgIdx == 1
+                    val list166 = if (srcComic166) comicSrcs166
+                        else novelSrcs166
+                    val cur166 = if (srcComic166) curComic166
+                        else curNovel166
+                    fun persist166() {
+                        saveSrcs166(prefs, "srcNovel166", novelSrcs166)
+                        saveSrcs166(prefs, "srcComic166", comicSrcs166)
+                        prefs.edit().putString("curNovel166", curNovel166)
+                            .putString("curComic166", curComic166).apply()
+                    }
+                    fun switch166(src166: Src166) {
+                        if (srcComic166) {
+                            curComic166 = src166.url166
+                            COMIC_BASE64 = src166.url166
+                        } else {
+                            curNovel166 = src166.url166
+                            BASE64 = src166.url166
+                        }
+                        chapterCache64 = emptyMap()
+                        chapterCacheBook64 = ""
+                        comicCache64 = emptyMap()
+                        comicCacheBook64 = ""
+                        persist166()
+                        if (srcComic166) loadComicCategory(
+                            comicCatName64, comicCatPath64)
+                        else loadCategory(catName, catPath)
+                    }
+                    Column(modifier = Modifier.fillMaxSize()
+                        .background(paper157(dark166))
+                        .verticalScroll(rememberScrollState())
+                        .padding(bottom = 24.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(horizontal = 16.dp,
+                                    vertical = 14.dp)) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "返回",
+                                tint = ink2_157(dark166),
+                                modifier = Modifier.size(44.dp)
+                                    .clickable {
+                                        if (srcAdd166) srcAdd166 = false
+                                        else tab = 2
+                                    }.padding(11.dp))
+                            Text(if (srcAdd166)
+                                if (srcComic166) "添加漫画源"
+                                else "添加小说源"
+                                else if (srcComic166) "漫画源"
+                                else "小说源",
+                                color = ink157(dark166), fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Serif,
+                                modifier = Modifier.weight(1f))
+                            if (!srcAdd166) Text("添加",
+                                color = accent159(dark166),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clickable {
+                                    srcBatch166 = false
+                                    srcAddComic166 = srcComic166
+                                    srcMsg166 = ""; srcAdd166 = true
+                                }.padding(8.dp))
+                        }
+                        if (!srcAdd166) {
+                            list166.forEach { src166 ->
+                                Row(verticalAlignment =
+                                    Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .clickable { switch166(src166) }
+                                        .padding(horizontal = 16.dp,
+                                            vertical = 12.dp)) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(src166.name166,
+                                            color = ink157(dark166),
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold)
+                                        Text(hostSrc166(src166.url166),
+                                            color = ink3_157(dark166),
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (src166.url166 == cur166) Text("当前",
+                                        color = accent159(dark166),
+                                        fontSize = 11.sp,
+                                        modifier = Modifier
+                                            .border(1.dp,
+                                                accent159(dark166),
+                                                RoundedCornerShape(4.dp))
+                                            .padding(horizontal = 7.dp,
+                                                vertical = 1.dp))
+                                    Text("删除", color = ink3_157(dark166),
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.clickable {
+                                            if (src166.url166 == cur166)
+                                                srcMsg166 =
+                                                    "当前源不能删，先切到别的源"
+                                            else srcDel166 = src166
+                                        }.padding(start = 14.dp,
+                                            top = 8.dp, bottom = 8.dp))
+                                }
+                                HorizontalDivider(
+                                    color = line157(dark166),
+                                    modifier = Modifier
+                                        .padding(horizontal = 16.dp))
+                            }
+                            Box(contentAlignment = Alignment.Center,
+                                modifier = Modifier.fillMaxWidth()
+                                    .padding(start = 16.dp, end = 16.dp,
+                                        top = 14.dp)
+                                    .border(1.dp, line157(dark166),
+                                        RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        srcBatch166 = false
+                                        srcAddComic166 = srcComic166
+                                        srcMsg166 = ""; srcAdd166 = true
+                                    }.padding(vertical = 10.dp)) {
+                                Text("＋ 添加网站",
+                                    color = accent159(dark166),
+                                    fontSize = 13.sp)
+                            }
+                            DesignRow157("批量导入", "每行一个", dark166) {
+                                srcBatch166 = true
+                                srcAddComic166 = srcComic166
+                                srcMsg166 = ""; srcAdd166 = true
+                            }
+                            Text("切换后按新源重新加载发现页；解析按原站结构，镜像站可用，结构不同的站可能抓不到书。",
+                                color = ink3_157(dark166), fontSize = 11.sp,
+                                lineHeight = 16.sp,
+                                modifier = Modifier.padding(
+                                    horizontal = 16.dp, vertical = 10.dp))
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                                    .padding(horizontal = 16.dp,
+                                        vertical = 9.dp)) {
+                                Text("方式", color = ink2_157(dark166),
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.width(48.dp))
+                                listOf("手动添加", "批量导入")
+                                    .forEachIndexed { i166, label166 ->
+                                        val on166 =
+                                            srcBatch166 == (i166 == 1)
+                                        Box(contentAlignment =
+                                            Alignment.Center,
+                                            modifier = Modifier.weight(1f)
+                                                .border(1.dp,
+                                                    line157(dark166),
+                                                    RoundedCornerShape(7.dp))
+                                                .background(if (on166)
+                                                    Color(0xFFDCE4E1)
+                                                    else Color.Transparent)
+                                                .clickable {
+                                                    srcBatch166 = i166 == 1
+                                                }.padding(vertical = 6.dp)) {
+                                            Text(label166, fontSize = 12.sp,
+                                                color = if (on166)
+                                                    accent159(dark166)
+                                                    else ink2_157(dark166),
+                                                fontWeight = if (on166)
+                                                    FontWeight.SemiBold
+                                                    else FontWeight.Normal)
+                                        }
+                                    }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                                    .padding(horizontal = 16.dp,
+                                        vertical = 9.dp)) {
+                                Text("类型", color = ink2_157(dark166),
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.width(48.dp))
+                                listOf("小说", "漫画")
+                                    .forEachIndexed { i166, label166 ->
+                                        val on166 =
+                                            srcAddComic166 == (i166 == 1)
+                                        Box(contentAlignment =
+                                            Alignment.Center,
+                                            modifier = Modifier.weight(1f)
+                                                .border(1.dp,
+                                                    line157(dark166),
+                                                    RoundedCornerShape(7.dp))
+                                                .background(if (on166)
+                                                    Color(0xFFDCE4E1)
+                                                    else Color.Transparent)
+                                                .clickable {
+                                                    srcAddComic166 =
+                                                        i166 == 1
+                                                }.padding(vertical = 6.dp)) {
+                                            Text(label166, fontSize = 12.sp,
+                                                color = if (on166)
+                                                    accent159(dark166)
+                                                    else ink2_157(dark166),
+                                                fontWeight = if (on166)
+                                                    FontWeight.SemiBold
+                                                    else FontWeight.Normal)
+                                        }
+                                    }
+                            }
+                            if (!srcBatch166) {
+                                OutlinedTextField(value = srcName166,
+                                    onValueChange = { srcName166 = it },
+                                    singleLine = true,
+                                    placeholder = { Text(
+                                        "网站名称（选填，留空自动取域名）") },
+                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(horizontal = 16.dp,
+                                            vertical = 5.dp))
+                                OutlinedTextField(value = srcUrl166,
+                                    onValueChange = { srcUrl166 = it },
+                                    singleLine = true,
+                                    placeholder = { Text(
+                                        "网址，如 www.bqquge.org") },
+                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(horizontal = 16.dp,
+                                            vertical = 5.dp))
+                            } else {
+                                OutlinedTextField(value = srcText166,
+                                    onValueChange = { srcText166 = it },
+                                    minLines = 6,
+                                    placeholder = { Text(
+                                        "每行一个：名称 网址") },
+                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(horizontal = 16.dp,
+                                            vertical = 5.dp))
+                            }
+                            Box(contentAlignment = Alignment.Center,
+                                modifier = Modifier.fillMaxWidth()
+                                    .padding(start = 16.dp, end = 16.dp,
+                                        top = 14.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(accent159(dark166))
+                                    .clickable(enabled = !srcBusy166) {
+                                        if (!srcBatch166) {
+                                            val u166 = normSrc166(srcUrl166)
+                                            val target166 =
+                                                if (srcAddComic166)
+                                                    comicSrcs166
+                                                    else novelSrcs166
+                                            when {
+                                                u166 == null -> srcMsg166 =
+                                                    "网址格式不对，填完整域名"
+                                                target166.any {
+                                                    it.url166 == u166 } ->
+                                                    srcMsg166 =
+                                                        "这个源已经有了"
+                                                else -> {
+                                                    srcBusy166 = true
+                                                    srcMsg166 = "正在校验可达性…"
+                                                    scope.launch {
+                                                        val ok166 =
+                                                            checkSrc166(u166)
+                                                        srcBusy166 = false
+                                                        if (!ok166) {
+                                                            srcMsg166 =
+                                                                "这个网址打不开，未添加"
+                                                        } else {
+                                                            val item166 = Src166(
+                                                                srcName166.trim()
+                                                                    .ifEmpty {
+                                                                        hostSrc166(u166)
+                                                                    }, u166)
+                                                            if (srcAddComic166)
+                                                                comicSrcs166 =
+                                                                    comicSrcs166 + item166
+                                                            else novelSrcs166 =
+                                                                novelSrcs166 + item166
+                                                            persist166()
+                                                            srcName166 = ""
+                                                            srcUrl166 = ""
+                                                            srcComic166 =
+                                                                srcAddComic166
+                                                            srcAdd166 = false
+                                                            srcMsg166 =
+                                                                "已添加 " + item166.name166
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            var ok166 = 0
+                                            var skip166 = 0
+                                            val target166 =
+                                                (if (srcAddComic166)
+                                                    comicSrcs166
+                                                    else novelSrcs166)
+                                                    .toMutableList()
+                                            srcText166.lines().forEach {
+                                                line166 ->
+                                                val t166 = line166.trim()
+                                                if (t166.isNotEmpty()) {
+                                                    val parts166 = t166
+                                                        .split(Regex("\\\\s+"))
+                                                    val u166 = normSrc166(
+                                                        parts166.last())
+                                                    if (u166 == null ||
+                                                        target166.any {
+                                                            it.url166 == u166
+                                                        }) skip166++
+                                                    else {
+                                                        val name166 =
+                                                            if (parts166.size > 1)
+                                                                parts166.dropLast(1)
+                                                                    .joinToString(" ")
+                                                                else hostSrc166(u166)
+                                                        target166.add(
+                                                            Src166(name166, u166))
+                                                        ok166++
+                                                    }
+                                                }
+                                            }
+                                            if (srcAddComic166)
+                                                comicSrcs166 = target166
+                                            else novelSrcs166 = target166
+                                            persist166()
+                                            srcText166 = ""
+                                            srcComic166 = srcAddComic166
+                                            srcAdd166 = false
+                                            srcMsg166 = "导入成功 " + ok166 +
+                                                " 条，跳过 " + skip166 + " 条"
+                                        }
+                                    }.padding(vertical = 10.dp)) {
+                                Text(if (srcBusy166) "校验中…"
+                                    else if (srcBatch166) "导入"
+                                    else "添加",
+                                    color = Color(0xFFF3EFE6),
+                                    fontSize = 14.sp)
+                            }
+                            Text("批量导入每行一个，格式为名称加空格加网址；只填网址也认，重复自动跳过。手动添加先校验可达，失败行内提示。",
+                                color = ink3_157(dark166), fontSize = 11.sp,
+                                lineHeight = 16.sp,
+                                modifier = Modifier.padding(
+                                    horizontal = 16.dp, vertical = 10.dp))
+                        }
+                        if (srcMsg166.isNotEmpty()) Text(srcMsg166,
+                            color = ink2_157(dark166), fontSize = 13.sp,
+                            modifier = Modifier.padding(
+                                horizontal = 16.dp, vertical = 10.dp))
+                    }
+                    srcDel166?.let { del166 ->
+                        AlertDialog(onDismissRequest = { srcDel166 = null },
+                            containerColor = paper157(dark166),
+                            title = { Text("删除源",
+                                color = ink157(dark166)) },
+                            text = { Text("确定删除「" + del166.name166 +
+                                "」？将同时清除阅读缓存，书架已缓存的书不受影响。",
+                                color = ink2_157(dark166)) },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    if (srcComic166) comicSrcs166 =
+                                        comicSrcs166.filterNot {
+                                            it.url166 == del166.url166 }
+                                    else novelSrcs166 =
+                                        novelSrcs166.filterNot {
+                                            it.url166 == del166.url166 }
+                                    chapterCache64 = emptyMap()
+                                    chapterCacheBook64 = ""
+                                    comicCache64 = emptyMap()
+                                    comicCacheBook64 = ""
+                                    persist166()
+                                    srcDel166 = null
+                                    srcMsg166 = "已删除 " + del166.name166
+                                }) { Text("删除",
+                                    color = accent159(dark166)) }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = {
+                                    srcDel166 = null }) {
+                                    Text("取消",
+                                        color = ink2_157(dark166))
+                                }
+                            })
+                    }
+                }
+'''
+rep166('                tab == 3 -> ReadingChunk143 { Column(\n',
+       page166 + '                tab == 3 -> ReadingChunk143 { Column(\n',
+       "源管理页")
+
+rep166("[64v164][64v165]\n", "[64v164][64v165][64v166]\n", "包行标记")
+rep166('" 部 · v165"', '" 部 · v166"', "页眉版本")
+
+for k166 in ("Src166", "loadSrcs166", "checkSrc166", "tab == 4",
+             "批量导入", "当前源不能删", "· v166", "[64v166]"):
+    if s.count(k166) < 1: die166(k166 + " 缺失")
+if "private const val BASE64" in s: die166("小说基址仍是常量")
+if "private const val COMIC_BASE64" in s: die166("漫画基址仍是常量")
+for ln in s.splitlines():
+    if "[64v166]" in ln:
+        c = ln.split("[64v166]", 1)[1]
+        if re.search(r"[{}()]", c): die166("注释吞代码 " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die166("非法#行 " + ln.strip()[:100])
+imp166 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp166) != len(set(imp166)): die166("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b):
+        die166("括号不平衡 " + a + b + " " +
+               str(s.count(a)) + "/" + str(s.count(b)))
+for m166 in re.finditer(r"\.padding\(([^)]*)\)", s):
+    a166 = m166.group(1)
+    if ("horizontal" in a166 or "vertical" in a166) and re.search(
+            r"\b(start|top|end|bottom)\s*=", a166):
+        die166("padding混参 " + a166[:100])
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v166] OK")
+PY64V166
