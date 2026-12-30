@@ -36727,3 +36727,733 @@ for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v160] OK")
 PY64V160
+
+# === 64 v161 阅读器结构按设计稿沉浸抽屉 [64v161] ===
+python3 << 'PY64V161'
+import pathlib, re, sys
+def die(m): print("[64v161] "+m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v161]" in s:
+    print("[64v161] 已应用，跳过"); sys.exit(0)
+if "[64v160]" not in s: die("前置64v160未应用")
+def rep(old, new, name, cnt=1):
+    global s
+    if s.count(old) != cnt: die(name+"锚点数 "+str(s.count(old))+" 期望 "+str(cnt))
+    s = s.replace(old, new)
+def span(start, end, new, name):
+    global s
+    if s.count(start) != 1: die(name+"起点不唯一 "+str(s.count(start)))
+    if s.count(end) != 1: die(name+"终点不唯一 "+str(s.count(end)))
+    a = s.index(start); b = s.index(end)
+    if b <= a: die(name+"跨度倒置")
+    s = s[:a] + new + s[b:]
+
+# 主题三点:纸/墨/羊皮,删跟随/护眼
+rep('''private val ReadingBgs64 = listOf(
+    ReadingBg64("跟随主题", null, null),
+    ReadingBg64("纸", Color(0xFFFAF6EF), Color(0xFF2A2520)),
+    ReadingBg64("羊皮", Color(0xFFEDE3CE), Color(0xFF2A2520)),
+    ReadingBg64("护眼", Color(0xFFE4EBDD), Color(0xFF33402F)),
+    ReadingBg64("夜墨", Color(0xFF14120F), Color(0xFFB8AFA3))
+)''', '''private val ReadingBgs64 = listOf(
+    ReadingBg64("纸", Color(0xFFFAF6EF), Color(0xFF2A2520)),
+    ReadingBg64("墨", Color(0xFF14120F), Color(0xFFB8AFA3)),
+    ReadingBg64("羊皮", Color(0xFFEDE3CE), Color(0xFF2A2520))
+)''', "主题三点")
+
+# 分段行按抽屉比例
+rep("modifier = Modifier.fillMaxWidth().height(ReadingTouchMin64),\n        horizontalArrangement = Arrangement.spacedBy(ReadingContentSpacing64)) {\n        Text(label78, color = muted78, maxLines = 1, softWrap = false,\n            fontSize = 12.sp, modifier = Modifier.width(40.dp))\n        Row(modifier = Modifier.weight(1f).height(36.dp)",
+    "modifier = Modifier.fillMaxWidth().height(42.dp),\n        horizontalArrangement = Arrangement.spacedBy(ReadingContentSpacing64)) {\n        Text(label78, color = muted78, maxLines = 1, softWrap = false,\n            fontSize = 12.sp, modifier = Modifier.width(36.dp))\n        Row(modifier = Modifier.weight(1f).height(32.dp)", "分段抽屉比例")
+
+# 主题圆点:24点+黛青环,无名称挤占
+span("private fun ReadingBgDots78(", "private fun ReadingSun78(", '''private fun ReadingBgDots78(selected78: Int, fg78: Color, bg78: Color,
+    line78: Color, onSelect78: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().height(42.dp),
+        horizontalArrangement = Arrangement.spacedBy(ReadingContentSpacing64)) {
+        Text("主题", color = fg78.copy(alpha = 0.75f), maxLines = 1,
+            softWrap = false, fontSize = 12.sp,
+            modifier = Modifier.width(36.dp))
+        ReadingBgs64.forEachIndexed { i78, b78 ->
+            Box(modifier = Modifier.size(44.dp)
+                .clickable { onSelect78(i78) }
+                .semantics(mergeDescendants = true) {
+                    selected = (selected78 == i78)
+                    contentDescription = b78.name },
+                contentAlignment = Alignment.Center) {
+                Box(modifier = Modifier.size(28.dp).clip(CircleShape)
+                    .border(if (selected78 == i78) 2.dp else 0.dp,
+                        if (selected78 == i78)
+                            accent159(bg78.luminance() <= 0.5f)
+                        else Color.Transparent, CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    Box(modifier = Modifier.size(24.dp).clip(CircleShape)
+                        .background(b78.bg ?: bg78)
+                        .border(1.dp, line78, CircleShape))
+                }
+            }
+        }
+    }
+}
+''', "主题圆点")
+
+# 状态:删多余项,音量/常亮默认开,主题旧档迁移
+rep('var bgIdx by remember { mutableStateOf(prefInt42(prefs, "bg", 0).coerceIn(0, ReadingBgs64.lastIndex)) }',
+    'var bgIdx by remember { mutableStateOf(prefInt42(prefs, "bg161", when (prefInt42(prefs, "bg", 0)) { 4 -> 1; 2, 3 -> 2; else -> 0 }).coerceIn(0, 2)) }', "主题迁移")
+rep('    var wideMargin by remember { mutableStateOf(prefBool42(prefs, "wide", true)) }\n', '', "删边距状态")
+rep('var volumeKey64 by remember { mutableStateOf(prefBool42(prefs, "volkey", true)) }',
+    'var volumeKey64 by remember { mutableStateOf(true) }', "音量键默认开")
+rep('    var autoScroll64 by remember { mutableStateOf(prefBool42(prefs, "autoscroll", false)) }\n', '', "删自动滚状态")
+rep('    var autoSpeed64 by remember { mutableStateOf(prefInt42(prefs, "autospd", 2).coerceIn(1, 5)) }\n', '', "删速度状态")
+rep('var keepOn64 by remember { mutableStateOf(prefBool42(prefs, "keepon", false)) }',
+    'var keepOn64 by remember { mutableStateOf(true) }', "常亮默认开")
+rep('    var paraGapIdx64 by remember { mutableStateOf(prefInt42(prefs, "paragap", 1).coerceIn(0, 2)) }\n', '', "删段距状态")
+rep('    var indent64 by remember { mutableStateOf(prefBool42(prefs, "indent", true)) }\n', '', "删缩进状态")
+rep('    var justify64 by remember { mutableStateOf(prefBool42(prefs, "justify", false)) }\n', '', "删对齐状态")
+rep('var novelPaged64 by remember { mutableStateOf(prefBool42(prefs, "novelpaged", false)) }',
+    'var novelPaged64 by remember { mutableStateOf(prefBool42(prefs, "novelpaged", true)) }', "默认分页")
+rep('var turnStyle64 by remember { mutableStateOf(prefInt42(prefs, "turnstyle", 1).coerceIn(0, 3)) }',
+    'var turnStyle64 by remember { mutableStateOf(prefInt42(prefs, "turnstyle", 3).let { if (it == 3) 3 else 1 }) }', "翻页三档归一")
+rep('    var fontIdx64 by remember { mutableStateOf(prefInt42(prefs, "fontfamily", 0).coerceIn(0, 2)) }\n', '', "删字体状态")
+rep('    var clock64 by remember { mutableStateOf("") }\n    var battery64 by remember { mutableStateOf(-1) }\n', '', "删状态行状态")
+rep('    var setOn by remember { mutableStateOf(false) }',
+    '    var setOn by remember { mutableStateOf(false) }\n    var moreOn161 by remember { mutableStateOf(false) }\n    var comicMoreOn161 by remember { mutableStateOf(false) }\n    var prevBg161 by remember { mutableStateOf(0) }', "更多与夜间回退状态")
+
+span("    fun savePrefs() {", "    // [64v17] 进度只保留最近50本", '''    fun savePrefs() {
+        prefs.edit().putFloat("font", fontSp).putInt("line", lineIdx)
+            .putInt("bg161", bgIdx).putFloat("bright", brightness64)
+            .putBoolean("volkey", true).putBoolean("keepon", true)
+            .putBoolean("novelpaged", novelPaged64)
+            .putBoolean("comiccrop", comicCrop64).putInt("turnstyle", turnStyle64).apply()
+    }
+''', "保存口径")
+
+# 正文宋体固定,分页测量同设计内边距
+rep('''    val novelFontFamily64 = when (fontIdx64) {
+        1 -> FontFamily.Serif; 2 -> FontFamily.SansSerif; else -> FontFamily.Default
+    }''', '    val novelFontFamily64 = FontFamily.Serif', "正文宋体")
+rep("        paraGapIdx64, indent64, justify64, fontIdx64, wideMargin,\n", "", "分页键删多余")
+rep("        val marginDp64 = if (wideMargin) 20 else 16", "        val marginDp64 = 20", "边距固定20")
+span("        val heightPx64 = if (novelPageBox64.height > 0)", "        val gapPx64 =", '''        val heightPx64 = if (novelPageBox64.height > 0)
+            (novelPageBox64.height - with(novelDensity64) {
+                68.dp.roundToPx() } -
+                with(novelDensity64) {
+                    (fontSp * novelLineMult64 * 0.5f).sp.roundToPx() }).coerceAtLeast(1)
+            else ((novelConfig64.screenHeightDp - 68) *
+                novelDensity64.density).toInt().coerceAtLeast(1)
+''', "分页高扣设计内边距")
+rep('''        val gapPx64 = (when (paraGapIdx64) { 0 -> 8; 2 -> 24; else -> 12 } *
+            novelDensity64.density).toInt()''', "        val gapPx64 = 0", "段距固定零")
+rep('''            TextStyle(fontSize = (fontSp + 4f).sp, // [64v79] 标题测量渲染同一样式
+                lineHeight = ((fontSp + 4f) * novelLineMult64).sp,''',
+    '''            TextStyle(fontSize = 19.sp,
+                lineHeight = 26.sp,''', "标题测量19")
+rep("            with(novelDensity64) { (ReadingErrorSpacing64 * 2).roundToPx() }",
+    "            with(novelDensity64) { 42.dp.roundToPx() }", "眉标标题占高")
+rep("                novelLineMult64, gapPx64, indent64, justify64, novelFontFamily64,",
+    "                novelLineMult64, gapPx64, true, false, novelFontFamily64,", "缩进对齐固定")
+rep("        val style = TextStyle(fontSize = (if (isTitle) fontSp + 4f else fontSp).sp, // [64v79] 测量渲染同一样式\n            lineHeight = ((if (isTitle) fontSp + 4f else fontSp) * lineHeightMult).sp,",
+    "        val style = TextStyle(fontSize = (if (isTitle) 19f else fontSp).sp,\n            lineHeight = (if (isTitle) 26f else fontSp * lineHeightMult).sp,", "章题测量19")
+
+# 进阅读沉浸,不弹栏
+rep("screen = \"comicReader\"; comicBarsOn64 = true", "screen = \"comicReader\"; comicBarsOn64 = false", "漫画进页沉浸")
+rep("comicBarsOn64 = !append", "comicBarsOn64 = false", "漫画切章沉浸")
+rep("tocOn = false; setOn = false; screen = \"reader\"; barsOn = true",
+    "tocOn = false; setOn = false; screen = \"reader\"; barsOn = false", "小说进页沉浸")
+
+# 删自动淡出/状态行刷新/自动滚动
+span("    // [64v6] 工具栏自动淡出", "    // [64v31] ReadingAuditFix31 系统亮度真基值", "", "删工具栏自动淡出")
+span("    // [64v30] 状态行:时间+电量真实值", "    // [64v31] ReadingAuditFix31 自动滚动", "", "删状态行刷新")
+span("    // [64v31] ReadingAuditFix31 自动滚动", "    // [64v31] ReadingAuditFix31 音量键", "", "删自动滚动")
+span("    LaunchedEffect(comicBarsOn64, comicTocOn64, comicSetOn64, loading, screen) {",
+     "    LaunchedEffect(comicTocOn64) {", "", "删漫画自动淡出")
+
+# 系统栏:阅读内恒藏
+rep('''                val readerBars61 = (screen == "reader" && barsOn) ||
+                    (screen == "comicReader" && comicBarsOn64) // [64v61] 与工具栏联动
+                val barsKey72 = "" + inReader64 + readerBars61 + (statusBg64.luminance() > 0.5f)
+                if (barsKey72 != lastBarsKey72) { lastBarsKey72 = barsKey72 // [64v72] 变化才显隐
+                if (inReader64 && !readerBars61) hide(''',
+    '''                val barsKey72 = "" + inReader64 + (statusBg64.luminance() > 0.5f)
+                if (barsKey72 != lastBarsKey72) { lastBarsKey72 = barsKey72
+                if (inReader64) hide(''', "阅读恒藏系统栏")
+
+# 设置页夜间/翻页同三档
+rep('''                        DesignRow157("翻页方式",
+                            listOf("无", "滑动", "覆盖", "仿真")[
+                                turnStyle64.coerceIn(0, 3)],
+                            dark157) {
+                            turnStyle64 = (turnStyle64 + 1) % 4
+                            savePrefs()
+                        }''', '''                        DesignRow157("翻页方式",
+                            if (!novelPaged64) "上下"
+                                else if (turnStyle64 == 3) "仿真" else "平移",
+                            dark157) {
+                            when {
+                                !novelPaged64 -> {
+                                    novelPaged64 = true; turnStyle64 = 3 }
+                                turnStyle64 == 3 -> turnStyle64 = 1
+                                else -> novelPaged64 = false
+                            }
+                            savePrefs()
+                        }''', "设置翻页三档")
+rep("toggle157 = bgIdx == 4) {\n                            bgIdx = if (bgIdx == 4) 0 else 4",
+    "toggle157 = bgIdx == 1) {\n                            bgIdx = if (bgIdx == 1) prevBg161 else 1", "设置夜间三点")
+
+# 分页三列内边距与眉标标题
+rep('''                            .padding(top = ReadingReaderTop64, // [64v61] 全屏顶8
+                                bottom = ReadingStatusRow64, // [64v61] 底只留状态行28
+                                start = if (wideMargin) ReadingReaderMarginWide64
+                                    else ReadingPageSpacing64,
+                                end = if (wideMargin) ReadingReaderMarginWide64
+                                    else ReadingPageSpacing64)) {''',
+    '''                            .padding(top = 24.dp, bottom = 44.dp,
+                                start = 20.dp, end = 20.dp)) {''', "分页内边距", cnt=3)
+title_old = '''Text(safeLatest64(chapterTitle),
+                                color = readerFg,
+                                style = TextStyle(fontWeight = FontWeight.Bold, // [64v79]
+                                    fontFamily = novelFontFamily64,
+                                    fontSize = (fontSp + 4f).sp,
+                                    lineHeight = ((fontSp + 4f) * novelLineMult64).sp,
+                                    letterSpacing = 0.sp),
+                                modifier = Modifier.padding(
+                                    vertical = ReadingErrorSpacing64))'''
+title_new = '''Column {
+                                Text(metaLine64(detail?.title ?: "",
+                                    safeLatest64(chapterTitle)),
+                                    color = readerMuted64, fontSize = 11.sp,
+                                    letterSpacing = 2.2.sp, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                                Text(safeLatest64(chapterTitle),
+                                    color = readerFg, fontSize = 19.sp,
+                                    lineHeight = 26.sp,
+                                    fontFamily = FontFamily.Serif,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(
+                                        top = 10.dp, bottom = 16.dp))
+                            }'''
+rep("if (underPage69 == 0) " + title_old, "if (underPage69 == 0) " + title_new, "下层眉标标题", cnt=2)
+rep("if (novelPage64 == 0) " + title_old, "if (novelPage64 == 0) " + title_new, "当前眉标标题")
+rep("textAlign = if (justify64 && !seg64.title)\n                                            TextAlign.Justify else TextAlign.Start",
+    "textAlign = TextAlign.Start", "分页对齐固定", cnt=3)
+rep('''                                        .padding(bottom =
+                                        when (paraGapIdx64) {
+                                            0 -> ReadingCompactSpacing64
+                                            2 -> ReadingErrorSpacing64
+                                            else -> ReadingContentSpacing64
+                                        }))''',
+    "                                        .padding(bottom = 0.dp))", "分页段距零", cnt=3)
+rep("fontSize = (if (seg64.title) fontSp + 4f\n                                            else fontSp).sp,\n                                        lineHeight = ((if (seg64.title) fontSp + 4f\n                                            else fontSp) * novelLineMult64).sp,",
+    "fontSize = (if (seg64.title) 19f else fontSp).sp,\n                                        lineHeight = (if (seg64.title) 26f\n                                            else fontSp * novelLineMult64).sp,", "分页章题19", cnt=3)
+
+# 滚动正文
+rep('''                        contentPadding = PaddingValues(
+                            top = ReadingReaderTop64, // [64v61] 全屏顶8
+                            bottom = ReadingStatusRow64), // [64v61] 底只留状态行28,工具栏overlay不占位
+                        modifier = Modifier.fillMaxSize()
+                        .layerBackdrop(readerBackdrop141) // [64v141] 小说正文录制供工具栏采样
+                        .pointerInput(Unit) { observeTap64 { barsOn = !barsOn } } // [64v50] 单击弹收栏,滑动只滚
+                        .padding(horizontal = if (wideMargin) ReadingReaderMarginWide64 else ReadingPageSpacing64)) {''',
+    '''                        contentPadding = PaddingValues(
+                            top = 24.dp, bottom = 44.dp),
+                        modifier = Modifier.fillMaxSize()
+                        .layerBackdrop(readerBackdrop141)
+                        .pointerInput(Unit) { observeTap64 { barsOn = !barsOn } }
+                        .padding(horizontal = 20.dp)) {''', "滚动内边距")
+rep("letterSpacing = 2.sp, maxLines = 1,", "letterSpacing = 2.2.sp, maxLines = 1,", "眉标字距")
+rep('''                            if (p.startsWith("◆ ")) Text(safeLatest64(p.removePrefix("◆ ")), color = readerFg,
+                                fontWeight = FontWeight.Bold, fontSize = (fontSp + 4f).sp,
+                                modifier = Modifier.padding(vertical = ReadingErrorSpacing64))''',
+    '''                            if (p.startsWith("◆ ")) Text(safeLatest64(p.removePrefix("◆ ")), color = readerFg,
+                                fontWeight = FontWeight.Bold, fontSize = 19.sp,
+                                lineHeight = 26.sp, fontFamily = FontFamily.Serif,
+                                modifier = Modifier.padding(top = 10.dp, bottom = 16.dp))''', "滚动章题19")
+rep('Text((if (indent64) "　　" else "") + p,', 'Text("　　" + p,', "滚动缩进固定")
+rep("textAlign = if (justify64) TextAlign.Justify\n                                    else TextAlign.Start,",
+    "textAlign = TextAlign.Start,", "滚动对齐固定")
+rep('''                                    .padding(bottom = when (paraGapIdx64) {
+                                    0 -> ReadingCompactSpacing64
+                                    2 -> ReadingErrorSpacing64
+                                    else -> ReadingContentSpacing64
+                                }))''', "                                    .padding(bottom = 0.dp))", "滚动段距零")
+
+# 删旧页码/状态行,换1px进度
+span("                        if (!barsOn && novelPages64.isNotEmpty()) Text(",
+     "                    } else LazyColumn(state = readerState,", "", "删分页旧页码")
+span("                    if (!barsOn) Text(\n                        clock64",
+     "                    if (setOn) Box(modifier = Modifier.fillMaxSize()",
+     '''                    if (!barsOn) Column(modifier = Modifier
+                        .align(Alignment.BottomCenter).fillMaxWidth()
+                        .padding(start = 20.dp, end = 20.dp, bottom = 14.dp)) {
+                        Box(modifier = Modifier.fillMaxWidth().height(1.dp)
+                            .background(readerLine64)) {
+                            Box(modifier = Modifier
+                                .fillMaxWidth(progressFraction64.coerceIn(0f, 1f))
+                                .height(1.dp)
+                                .background(accent159(
+                                    readerBg.luminance() <= 0.5f)))
+                        }
+                        Row(modifier = Modifier.fillMaxWidth()
+                            .padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(if (novelPaged64 && novelPages64.isNotEmpty())
+                                "第 " + (novelPage64.coerceIn(0,
+                                    novelPages64.lastIndex) + 1) + " / " +
+                                    novelPages64.size + " 页"
+                                else "第 " + (visibleChapterIdx64 + 1) + " / " +
+                                    (detail?.chapters?.size ?: 0) + " 章",
+                                color = readerMuted64, fontSize = 10.5.sp)
+                            Text(progress.toString() + "%",
+                                color = readerMuted64, fontSize = 10.5.sp)
+                        }
+                    }
+''', "小说1px进度")
+
+# 小说抽屉整段替换
+novel_drawer = '''                    if (barsOn) Box(modifier = Modifier.fillMaxSize()
+                        .background(readerBg.copy(alpha = 0.62f))
+                        .clickable(interactionSource = readerTapSource64,
+                            indication = null) { barsOn = false; setOn = false })
+                    AnimatedVisibility(visible = barsOn,
+                        enter = slideInVertically { it },
+                        exit = slideOutVertically { it },
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                            .fillMaxWidth()) {
+                        Surface(color = if (readerBg.luminance() > 0.5f)
+                                Color(0xFFFAF6EF) else Color(0xFF1D1A16),
+                            contentColor = readerFg,
+                            modifier = Modifier.fillMaxWidth()
+                                .clickable(interactionSource = readerTapSource64,
+                                    indication = null) { }
+                                .navigationBarsPadding()) {
+                            Column(modifier = Modifier.fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp,
+                                    top = 14.dp, bottom = 14.dp)) {
+                                HorizontalDivider(color = readerLine64)
+                                ReadingBgDots78(bgIdx, readerFg, readerBg,
+                                    readerLine64) {
+                                    if (it != 1) prevBg161 = it
+                                    bgIdx = it; savePrefs() }
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth().height(42.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(
+                                        ReadingContentSpacing64)) {
+                                    Text("亮度", color = readerMuted64,
+                                        fontSize = 12.sp, maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.width(36.dp)
+                                            .clickable {
+                                                brightness64 = -1f; savePrefs() }
+                                            .semantics {
+                                                contentDescription = "亮度跟随系统" })
+                                    ReadingSlider64(label58 = "亮度",
+                                        fg58 = readerFg, bg58 = readerBg,
+                                        line58 = readerLine64,
+                                        value = if (brightness64 < 0f)
+                                            systemBright64
+                                            else brightness64.coerceIn(0.05f, 1f),
+                                        onValueChange = {
+                                            brightness64 = it.coerceIn(0.05f, 1f) },
+                                        onValueChangeFinished = { savePrefs() },
+                                        valueRange = 0.05f..1f,
+                                        modifier = Modifier.weight(1f))
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth().height(42.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(
+                                        ReadingContentSpacing64)) {
+                                    Text("字号", color = readerMuted64,
+                                        fontSize = 12.sp, maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.width(36.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement =
+                                            Arrangement.spacedBy(14.dp),
+                                        modifier = Modifier.weight(1f),
+                                        ) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                        Box(modifier = Modifier.size(30.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .border(1.dp, readerLine64,
+                                                RoundedCornerShape(6.dp))
+                                            .clickable {
+                                                fontSp = (fontSp - 1f)
+                                                    .coerceIn(16f, 24f)
+                                                savePrefs() },
+                                            contentAlignment = Alignment.Center) {
+                                            Text("A−", color = readerMuted64,
+                                                fontSize = 13.sp)
+                                        }
+                                        Text(fontSp.toInt().toString(),
+                                            color = readerFg, fontSize = 15.sp,
+                                            maxLines = 1, softWrap = false)
+                                        Box(modifier = Modifier.size(30.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .border(1.dp, readerLine64,
+                                                RoundedCornerShape(6.dp))
+                                            .clickable {
+                                                fontSp = (fontSp + 1f)
+                                                    .coerceIn(16f, 24f)
+                                                savePrefs() },
+                                            contentAlignment = Alignment.Center) {
+                                            Text("A+", color = readerMuted64,
+                                                fontSize = 13.sp)
+                                        }
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                                ReadingSeg78("行距", listOf("紧", "标准", "松"),
+                                    lineIdx, readerFg, readerBg,
+                                    readerMuted64, readerSelBg64) {
+                                    lineIdx = it; savePrefs() }
+                                ReadingSeg78("翻页",
+                                    listOf("仿真", "平移", "上下"),
+                                    if (!novelPaged64) 2
+                                        else if (turnStyle64 == 3) 0 else 1,
+                                    readerFg, readerBg, readerMuted64,
+                                    readerSelBg64) {
+                                    when (it) {
+                                        0 -> { turnStyle64 = 3
+                                            if (!novelPaged64)
+                                                setNovelPaged64(true)
+                                            else savePrefs() }
+                                        1 -> { turnStyle64 = 1
+                                            if (!novelPaged64)
+                                                setNovelPaged64(true)
+                                            else savePrefs() }
+                                        else -> if (novelPaged64)
+                                            setNovelPaged64(false)
+                                    } }
+                                HorizontalDivider(color = readerLine64,
+                                    modifier = Modifier.padding(top = 8.dp))
+                                Row(modifier = Modifier.fillMaxWidth()
+                                    .padding(top = 10.dp),
+                                    horizontalArrangement =
+                                        Arrangement.SpaceAround) {
+                                    Text("目录", fontSize = 12.sp,
+                                        color = accent159(
+                                            readerBg.luminance() <= 0.5f),
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.clickable {
+                                            barsOn = false; setOn = false
+                                            tocOn = true }
+                                            .padding(8.dp))
+                                    Text("书签", fontSize = 12.sp,
+                                        color = readerMuted64,
+                                        modifier = Modifier.clickable {
+                                            barsOn = false; setOn = false
+                                            bookmarkOn64 = true }
+                                            .padding(8.dp))
+                                    Text("夜间", fontSize = 12.sp,
+                                        color = if (bgIdx == 1) accent159(true)
+                                            else readerMuted64,
+                                        fontWeight = if (bgIdx == 1)
+                                            FontWeight.SemiBold
+                                            else FontWeight.Normal,
+                                        modifier = Modifier.clickable {
+                                            if (bgIdx == 1) bgIdx = prevBg161
+                                            else { prevBg161 = bgIdx; bgIdx = 1 }
+                                            savePrefs() }
+                                            .padding(8.dp))
+                                    Text("更多", fontSize = 12.sp,
+                                        color = if (moreOn161) accent159(
+                                            readerBg.luminance() <= 0.5f)
+                                            else readerMuted64,
+                                        modifier = Modifier.clickable {
+                                            moreOn161 = !moreOn161 }
+                                            .padding(8.dp))
+                                }
+                                if (moreOn161) Row(
+                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(top = 2.dp),
+                                    horizontalArrangement =
+                                        Arrangement.SpaceAround) {
+                                    Text("划线", fontSize = 12.sp,
+                                        color = readerMuted64,
+                                        modifier = Modifier.clickable {
+                                            barsOn = false; setOn = false
+                                            highlightOn64 = true }
+                                            .padding(8.dp))
+                                    Text("搜索", fontSize = 12.sp,
+                                        color = readerMuted64,
+                                        modifier = Modifier.clickable {
+                                            barsOn = false; setOn = false
+                                            novelSearchOn64 = true }
+                                            .padding(8.dp))
+                                    Text("返回详情", fontSize = 12.sp,
+                                        color = readerMuted64,
+                                        modifier = Modifier.clickable {
+                                            job?.cancel(); loading = false
+                                            loadingMore = false; error = null
+                                            barsOn = false; setOn = false
+                                            screen = "detail" }
+                                            .padding(8.dp))
+                                }
+                            }
+                        }
+                    }
+'''
+span("                    if (setOn) Box(modifier = Modifier.fillMaxSize()",
+     "                    if (tocOn) Box(modifier = Modifier.fillMaxSize()",
+     novel_drawer, "小说抽屉")
+
+# 漫画滚动标题/内边距
+rep('''                        contentPadding = PaddingValues(
+                            top = ReadingReaderTop64, // [64v61] 全屏顶8
+                            bottom = ReadingStatusRow64), // [64v61] 底只留状态行28,工具栏overlay不占位
+                        modifier = Modifier.fillMaxSize()
+                            .layerBackdrop(readerBackdrop141) // [64v141] 漫画正文录制供工具栏采样
+                            .pointerInput(Unit) { // [64v50] 单击弹收栏,滑动只滚
+                                observeTap64 { comicBarsOn64 = !comicBarsOn64 } }
+                            .padding(horizontal = ReadingPageSpacing64)) {
+                        item(key = "comic-title") {
+                            Text(safeLatest64(chapterTitle), color = readerFg,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = (fontSp + 4f).sp,
+                                modifier = Modifier.padding(vertical = ReadingErrorSpacing64))
+                        }''',
+    '''                        contentPadding = PaddingValues(
+                            top = 24.dp, bottom = 44.dp),
+                        modifier = Modifier.fillMaxSize()
+                            .layerBackdrop(readerBackdrop141)
+                            .pointerInput(Unit) {
+                                observeTap64 { comicBarsOn64 = !comicBarsOn64 } }
+                            .padding(horizontal = 20.dp)) {
+                        item(key = "comic-title") {
+                            Column {
+                                Text(metaLine64(detail?.title ?: "",
+                                    safeLatest64(chapterTitle)),
+                                    color = readerMuted64, fontSize = 11.sp,
+                                    letterSpacing = 2.2.sp, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                                Text(safeLatest64(chapterTitle), color = readerFg,
+                                    fontWeight = FontWeight.Bold, fontSize = 19.sp,
+                                    lineHeight = 26.sp,
+                                    fontFamily = FontFamily.Serif,
+                                    modifier = Modifier.padding(
+                                        top = 10.dp, bottom = 16.dp))
+                            }
+                        }''', "漫画眉标标题")
+rep('''                        if (!comicBarsOn64 && comicPages64.isNotEmpty()) Text(
+                            (comicPage64.coerceIn(0, comicPages64.lastIndex) + 1)
+                                .toString() + "/" + comicPages64.size,
+                            color = readerMuted64,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                                .background(readerBg) // [64v69] 页码实底
+                                .padding(bottom = ReadingCompactSpacing64,
+                                    start = ReadingCompactSpacing64,
+                                    end = ReadingCompactSpacing64))
+''', "", "删漫画旧页码")
+
+# 漫画进度+抽屉
+comic_drawer = '''                    if (!comicBarsOn64) Column(modifier = Modifier
+                        .align(Alignment.BottomCenter).fillMaxWidth()
+                        .padding(start = 20.dp, end = 20.dp, bottom = 14.dp)) {
+                        val comicFrac161 = if (comicMode64 != 0 &&
+                            comicPages64.size > 1)
+                            comicPage64.coerceIn(0, comicPages64.lastIndex)
+                                .toFloat() / comicPages64.lastIndex
+                            else progressFraction64
+                        Box(modifier = Modifier.fillMaxWidth().height(1.dp)
+                            .background(readerLine64)) {
+                            Box(modifier = Modifier
+                                .fillMaxWidth(comicFrac161.coerceIn(0f, 1f))
+                                .height(1.dp)
+                                .background(accent159(
+                                    readerBg.luminance() <= 0.5f)))
+                        }
+                        Row(modifier = Modifier.fillMaxWidth()
+                            .padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(if (comicMode64 != 0 &&
+                                comicPages64.isNotEmpty())
+                                "第 " + (comicPage64.coerceIn(0,
+                                    comicPages64.lastIndex) + 1) + " / " +
+                                    comicPages64.size + " 页"
+                                else "第 " + (visibleChapterIdx64 + 1) + " / " +
+                                    (detail?.chapters?.size ?: 0) + " 章",
+                                color = readerMuted64, fontSize = 10.5.sp)
+                            Text(((comicFrac161 * 100f + 0.5f).toInt()
+                                .coerceIn(0, 100)).toString() + "%",
+                                color = readerMuted64, fontSize = 10.5.sp)
+                        }
+                    }
+                    if (comicBarsOn64) Box(modifier = Modifier.fillMaxSize()
+                        .background(readerBg.copy(alpha = 0.62f))
+                        .clickable(interactionSource = readerTapSource64,
+                            indication = null) {
+                            comicBarsOn64 = false; comicSetOn64 = false })
+                    AnimatedVisibility(visible = comicBarsOn64,
+                        enter = slideInVertically { it },
+                        exit = slideOutVertically { it },
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                            .fillMaxWidth()) {
+                        Surface(color = if (readerBg.luminance() > 0.5f)
+                                Color(0xFFFAF6EF) else Color(0xFF1D1A16),
+                            contentColor = readerFg,
+                            modifier = Modifier.fillMaxWidth()
+                                .clickable(interactionSource = readerTapSource64,
+                                    indication = null) { }
+                                .navigationBarsPadding()) {
+                            Column(modifier = Modifier.fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp,
+                                    top = 14.dp, bottom = 14.dp)) {
+                                HorizontalDivider(color = readerLine64)
+                                ReadingBgDots78(bgIdx, readerFg, readerBg,
+                                    readerLine64) {
+                                    if (it != 1) prevBg161 = it
+                                    bgIdx = it; savePrefs() }
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth().height(42.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(
+                                        ReadingContentSpacing64)) {
+                                    Text("亮度", color = readerMuted64,
+                                        fontSize = 12.sp, maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.width(36.dp)
+                                            .clickable {
+                                                brightness64 = -1f; savePrefs() }
+                                            .semantics {
+                                                contentDescription = "亮度跟随系统" })
+                                    ReadingSlider64(label58 = "亮度",
+                                        fg58 = readerFg, bg58 = readerBg,
+                                        line58 = readerLine64,
+                                        value = if (brightness64 < 0f)
+                                            systemBright64
+                                            else brightness64.coerceIn(0.05f, 1f),
+                                        onValueChange = {
+                                            brightness64 = it.coerceIn(0.05f, 1f) },
+                                        onValueChangeFinished = { savePrefs() },
+                                        valueRange = 0.05f..1f,
+                                        modifier = Modifier.weight(1f))
+                                }
+                                ReadingSeg78("翻页",
+                                    listOf("仿真", "平移", "上下"),
+                                    if (comicMode64 == 0) 2
+                                        else if (turnStyle64 == 3) 0 else 1,
+                                    readerFg, readerBg, readerMuted64,
+                                    readerSelBg64) {
+                                    when (it) {
+                                        0 -> { turnStyle64 = 3
+                                            if (comicMode64 == 0)
+                                                setComicMode64(1)
+                                            else savePrefs() }
+                                        1 -> { turnStyle64 = 1
+                                            if (comicMode64 == 0)
+                                                setComicMode64(1)
+                                            else savePrefs() }
+                                        else -> if (comicMode64 != 0)
+                                            setComicMode64(0)
+                                    } }
+                                HorizontalDivider(color = readerLine64,
+                                    modifier = Modifier.padding(top = 8.dp))
+                                Row(modifier = Modifier.fillMaxWidth()
+                                    .padding(top = 10.dp),
+                                    horizontalArrangement =
+                                        Arrangement.SpaceAround) {
+                                    Text("目录", fontSize = 12.sp,
+                                        color = accent159(
+                                            readerBg.luminance() <= 0.5f),
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.clickable {
+                                            comicBarsOn64 = false
+                                            comicSetOn64 = false
+                                            comicTocOn64 = true }
+                                            .padding(8.dp))
+                                    Text("夜间", fontSize = 12.sp,
+                                        color = if (bgIdx == 1) accent159(true)
+                                            else readerMuted64,
+                                        fontWeight = if (bgIdx == 1)
+                                            FontWeight.SemiBold
+                                            else FontWeight.Normal,
+                                        modifier = Modifier.clickable {
+                                            if (bgIdx == 1) bgIdx = prevBg161
+                                            else { prevBg161 = bgIdx; bgIdx = 1 }
+                                            savePrefs() }
+                                            .padding(8.dp))
+                                    Text("更多", fontSize = 12.sp,
+                                        color = if (comicMoreOn161) accent159(
+                                            readerBg.luminance() <= 0.5f)
+                                            else readerMuted64,
+                                        modifier = Modifier.clickable {
+                                            comicMoreOn161 = !comicMoreOn161 }
+                                            .padding(8.dp))
+                                }
+                                if (comicMoreOn161) {
+                                    ReadingSwitch78("裁白边", comicCrop64,
+                                        readerFg, readerBg, readerLine64) {
+                                        comicCrop64 = it; savePrefs() }
+                                    if (comicMode64 != 0)
+                                        ReadingSeg78("缩放",
+                                            listOf("1x", "1.5x", "2x"),
+                                            when (comicScale64) {
+                                                1.5f -> 1; 2f -> 2; else -> 0 },
+                                            readerFg, readerBg,
+                                            readerMuted64, readerSelBg64) {
+                                            comicScale64 =
+                                                listOf(1f, 1.5f, 2f)[it]
+                                            comicPanX64 = 0f
+                                            comicPanY64 = 0f }
+                                    Text("返回详情", fontSize = 12.sp,
+                                        color = readerMuted64,
+                                        modifier = Modifier.clickable {
+                                            job?.cancel(); loading = false
+                                            loadingMore = false; error = null
+                                            comicBarsOn64 = false
+                                            comicSetOn64 = false
+                                            screen = "detail" }
+                                            .padding(8.dp))
+                                }
+                            }
+                        }
+                    }
+'''
+span("                    if (comicSetOn64) Box(modifier = Modifier.fillMaxSize()",
+     "                    if (comicTocOn64) Box(modifier = Modifier.fillMaxSize()",
+     comic_drawer, "漫画抽屉")
+
+# 抽屉打开:返回先关,拖动不翻页,抽屉面消费点击
+rep("            comicTocOn64 -> comicTocOn64 = false\n            comicSetOn64 -> comicSetOn64 = false\n            tocOn -> tocOn = false\n            setOn -> setOn = false",
+    "            comicTocOn64 -> comicTocOn64 = false\n            comicBarsOn64 -> comicBarsOn64 = false\n            tocOn -> tocOn = false\n            barsOn -> barsOn = false", "返回先关抽屉")
+rep("tocOn || setOn || bookmarkOn64 || highlightOn64 ||",
+    "barsOn || tocOn || setOn || bookmarkOn64 || highlightOn64 ||", "抽屉开不翻页")
+rep("comicSetOn64 || comicTocOn64 || turnBusy64 -> 0",
+    "comicBarsOn64 || comicSetOn64 || comicTocOn64 || turnBusy64 -> 0", "漫画抽屉开不翻页")
+rep("if (!barsOn) Column(modifier = Modifier\n                        .align(Alignment.BottomCenter).fillMaxWidth()",
+    "if (!barsOn && content.isNotBlank()) Column(modifier = Modifier\n                        .align(Alignment.BottomCenter).fillMaxWidth()", "加载不显进度")
+rep("if (!comicBarsOn64) Column(modifier = Modifier",
+    "if (!comicBarsOn64 && comicImages64.isNotEmpty()) Column(modifier = Modifier", "漫画加载不显进度")
+
+rep("[64v160]\n", "[64v160][64v161]\n", "包行标记")
+rep('" 部 · v160"', '" 部 · v161"', "页眉版本")
+rep('DesignRow157("版本", "v160", dark157)', 'DesignRow157("版本", "v161", dark157)', "设置版本行")
+for bad in ('"边距"', '"段距"', '"缩进"', '"对齐"', '"自动滚"', '"字体"',
+            '"速度"', '"模式"', '"跟随主题"', '"护眼"', "夜色漫过青石板路",
+            "wideMargin", "paraGapIdx64", "indent64", "justify64",
+            "fontIdx64", "autoScroll64", "autoSpeed64", "clock64", "battery64"):
+    if bad in s: die("旧项残留 " + bad)
+for k in ("仿真", "平移", "上下", "目录", "书签", "夜间", "更多",
+          "· v161", "[64v161]"):
+    if s.count(k) < 1: die(k + " 缺失")
+for ln in s.splitlines():
+    if "[64v161]" in ln:
+        c = ln.split("//", 1)[1] if "//" in ln else ""
+        if re.search(r"[{}()]", c): die("注释吞代码 " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die("非法#行 " + ln.strip()[:100])
+imp = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp) != len(set(imp)): die("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b):
+        die("括号不平衡 " + a + b + " " + str(s.count(a)) + "/" + str(s.count(b)))
+# padding混参扫描
+for m in re.finditer(r"\.padding\(([^)]*)\)", s):
+    a = m.group(1)
+    if ("horizontal" in a or "vertical" in a) and re.search(
+            r"\b(start|top|end|bottom)\s*=", a):
+        die("padding混参 " + a[:100])
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v161] OK")
+PY64V161
