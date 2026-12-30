@@ -32068,3 +32068,118 @@ for a,b in [("{","}"),("(",")"),("[","]")]:
 p.write_text(s,encoding="utf-8",newline="\n")
 print("[64v143] OK")
 PY64V143
+
+# === 64 v144 修仿真翻页窄带脱节:折线取中点背面渐变去灰影带 [64v144] ===
+python3 << 'PY64V144'
+import pathlib, re, sys
+def die144(m): print("[64v144] "+m, file=sys.stderr); sys.exit(1)
+p=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die144("缺失ReadingHomeActivity")
+s=p.read_text(encoding="utf-8")
+if "[64v144]" in s:
+    print("[64v144] 已应用，跳过"); sys.exit(0)
+if "[64v143]" not in s: die144("前置64v143未应用")
+def rep144(old,new,cnt=1):
+    global s
+    if s.count(old)!=cnt: die144("锚点计数不符 "+old[:80]+" ="+str(s.count(old)))
+    s=s.replace(old,new)
+# 真因:折线落在手指处,背面整宽压到手指左侧成窄带脱节;折线应取手指与页边中点
+# 拖动进度改半程,松手动画续到满程,背面自由边始终贴手指
+rep144("{ kotlin.math.abs(novelDragX64) / // [64v138] 1:1跟手指绘制期读\n                                    novelPageBox64.width }",
+       "{ kotlin.math.abs(novelDragX64) / // [64v138][64v144] 半程进度折线取中点\n                                    (novelPageBox64.width * 2) }")
+rep144("{ kotlin.math.abs(comicDragX64) / // [64v138] 1:1绘制期读\n                                    comicBoxSize64.width }",
+       "{ kotlin.math.abs(comicDragX64) / // [64v138][64v144] 半程进度折线取中点\n                                    (comicBoxSize64.width * 2) }")
+# 松手仿真动画自半程续满程,回弹自半程展开
+rep144("""                turnSnap69 = snap69; turnDir69 = dir; turnComic69 = comic
+                turnRebound69 = false; turnFallback69 = false
+                turnProg69.snapTo(start69.coerceIn(0f, 0.95f))
+                if (comic) comicTurnPage64(dir) else novelTurnPage64(dir)
+                turnProg69.animateTo(1f, tween(turnMs138(start69, 340), easing = FastOutSlowInEasing)) // [64v138] 仿真按剩余距离收尾到1末段淡出""",
+"""                turnSnap69 = snap69; turnDir69 = dir; turnComic69 = comic
+                turnRebound69 = false; turnFallback69 = false
+                turnProg69.snapTo((start69 / 2f).coerceIn(0f, 0.5f)) // [64v144] 半程起续
+                if (comic) comicTurnPage64(dir) else novelTurnPage64(dir)
+                turnProg69.animateTo(1f, tween(turnMs138(start69 / 2f, 340), easing = FastOutSlowInEasing)) // [64v138][64v144] 续满程收尾末段淡出""")
+rep144("""                turnSnap69 = snap69; turnDir69 = dir; turnComic69 = comic
+                turnRebound69 = true; turnFallback69 = false
+                turnProg69.snapTo(start69.coerceIn(0f, 0.95f))""",
+"""                turnSnap69 = snap69; turnDir69 = dir; turnComic69 = comic
+                turnRebound69 = true; turnFallback69 = false
+                turnProg69.snapTo(if (turnStyle64 == 3) (start69 / 2f).coerceIn(0f, 0.5f) // [64v144] 仿真回弹半程起
+                    else start69.coerceIn(0f, 0.95f))""")
+# 折线斜置减半,不再斜窄带
+rep144("val slant76 = w69 * 0.05f * kotlin.math.sin(",
+       "val slant76 = w69 * 0.025f * kotlin.math.sin( // [64v144] 斜置减半")
+# 正面画完后补两道柔影:折线右侧目标页渐变影,自由边左侧正面渐变影
+rep144("""            nc69.save(); nc69.clipPath(front76)
+            nc69.drawBitmap(ab69, null,
+                android.graphics.RectF(0f, 0f, w69, h69), paint69)
+            nc69.restore()""",
+"""            nc69.save(); nc69.clipPath(front76)
+            nc69.drawBitmap(ab69, null,
+                android.graphics.RectF(0f, 0f, w69, h69), paint69)
+            nc69.restore()
+            // [64v144] 柔影渐变替代灰影带,折线影落目标页自由边影落正面
+            val midFold144 = (topX76 + botX76) / 2f
+            val freeX144 = (2f * midFold144 - w69).coerceIn(0f, w69)
+            val shA144 = (70f * kotlin.math.sin(
+                kotlin.math.PI.toFloat() * p76) * fade138).toInt()
+            val foldSh144 = android.graphics.Paint()
+            foldSh144.shader = android.graphics.LinearGradient(
+                midFold144, 0f, midFold144 + w69 * 0.12f, 0f,
+                intArrayOf(android.graphics.Color.argb(shA144, 0, 0, 0),
+                    0x00000000), null, android.graphics.Shader.TileMode.CLAMP)
+            nc69.drawRect(midFold144, 0f,
+                minOf(w69, midFold144 + w69 * 0.12f), h69, foldSh144)
+            if (freeX144 > 0f) {
+                val freeSh144 = android.graphics.Paint()
+                freeSh144.shader = android.graphics.LinearGradient(
+                    freeX144 - w69 * 0.06f, 0f, freeX144, 0f,
+                    intArrayOf(0x00000000,
+                        android.graphics.Color.argb(shA144, 0, 0, 0)),
+                    null, android.graphics.Shader.TileMode.CLAMP)
+                nc69.drawRect(maxOf(0f, freeX144 - w69 * 0.06f), 0f,
+                    freeX144, h69, freeSh144)
+            }""")
+# 删背面外扩多边形灰影带整段
+pat144=re.compile(
+    r"            // 阴影:多边形法线偏移\+shadowLayer模糊.*?nc69\.drawPath\(shPath76, shPaint76\)\n",
+    re.DOTALL)
+m144=pat144.findall(s)
+if len(m144)!=1: die144("灰影带段计数不符 "+str(len(m144)))
+s=pat144.sub("",s,count=1)
+# 背面纸罩加厚减镜像鬼影,再叠圆柱渐变:折痕暗中部亮自由边暗
+rep144("ov76.color = android.graphics.Color.argb((230f * fade138).toInt(), // [64v138] 背面随末段淡出",
+       "ov76.color = android.graphics.Color.argb((244f * fade138).toInt(), // [64v138][64v144] 背面纸罩加厚减鬼影")
+rep144("""            nc69.drawRect(0f, 0f, w69, h69, ov76)
+            nc69.restore()""",
+"""            nc69.drawRect(0f, 0f, w69, h69, ov76)
+            // [64v144] 背面圆柱渐变,折痕暗中部受光自由边收暗
+            val cyl144 = android.graphics.Paint()
+            cyl144.shader = android.graphics.LinearGradient(
+                midFold144, 0f, w69, 0f,
+                intArrayOf(
+                    android.graphics.Color.argb((95f * fade138).toInt(), 0, 0, 0),
+                    0x00000000,
+                    android.graphics.Color.argb((60f * fade138).toInt(), 0, 0, 0)),
+                floatArrayOf(0f, 0.45f, 1f),
+                android.graphics.Shader.TileMode.CLAMP)
+            nc69.drawRect(0f, 0f, w69, h69, cyl144)
+            nc69.restore()""")
+rep144('" · v143", // [64v143]', '" · v144", // [64v144] // [64v143]')
+rep144("[64v142][64v143]\n", "[64v142][64v143][64v144]\n")
+for bad144 in ("shPath76","shPaint76","pts76","nrm76"):
+    if bad144 in s: die144("灰影带残留 "+bad144)
+if s.count("midFold144")<3: die144("折线中点落位不符")
+for ln in s.splitlines():
+    if "[64v144]" in ln:
+        c=ln.split("//",1)[1] if "//" in ln else ""
+        if re.search(r"[{}()]",c): die144("注释吞代码: "+ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die144("非法#行: "+ln.strip()[:100])
+imp=[l for l in s.splitlines() if l.startswith("import ")]
+if len(imp)!=len(set(imp)): die144("import重复")
+for a,b in [("{","}"),("(",")"),("[","]")]:
+    if s.count(a)!=s.count(b): die144("括号不平衡 "+a+b)
+p.write_text(s,encoding="utf-8",newline="\n")
+print("[64v144] OK")
+PY64V144
