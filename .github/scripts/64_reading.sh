@@ -32183,3 +32183,80 @@ for a,b in [("{","}"),("(",")"),("[","]")]:
 p.write_text(s,encoding="utf-8",newline="\n")
 print("[64v144] OK")
 PY64V144
+
+# === 64 v145 玻璃件中间断开同查单源收量加木板三行角标 [64v145] ===
+python3 << 'PY64V145'
+import pathlib, sys, re
+def die145(m):
+    print("[64v145] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die145("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v145]" in s:
+    print("[64v145] 已应用，跳过"); sys.exit(0)
+if "[64v144]" not in s: die145("前置64v144未应用")
+def rep145(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die145("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:90])
+    s = s.replace(old, new)
+# 真因:玻璃单源照62大卡参数无缩放套小件
+# 内阴影半径14无条件全开,62拼合行本是关的,小胶囊顶带占三分之一高硬边断开
+# 折射量15对42高胶囊38圆钮上下折射区在中间相遇叠加成缝
+# 模糊下限16超过小件短边三分之一,柔影14同理
+# 修单源一处全56应用点同改:内阴影6淡,折射封顶短边四分之一,模糊封顶短边三分之一,柔影8
+rep145("            blur(blurPx141) // [64v141] 真模糊采样背景层",
+       "            blur(minOf(blurPx141, size.minDimension / 3f)) // [64v141][64v145] 模糊封顶短边三分之一")
+rep145("                val refractionPx141 = minOf(distortionPx141, size.minDimension / 2f)",
+       "                val refractionPx141 = minOf(distortionPx141, size.minDimension / 4f) // [64v145] 折射区不进中间")
+rep145("""        shadow = { Shadow(radius = 14.dp, color = Color.Black.copy(alpha = 0.16f)) },
+        innerShadow = { InnerShadow(radius = 14.dp, alpha = 0.35f) }, // [64v141] 厚度""",
+       """        shadow = { Shadow(radius = 8.dp, color = Color.Black.copy(alpha = 0.12f)) }, // [64v145] 柔影收小件
+        innerShadow = { InnerShadow(radius = 6.dp, alpha = 0.18f) }, // [64v141][64v145] 内阴影只贴边厚度""")
+# 木板三行:百分比缺行高吃默认大行高撑开,状态行被顶出木板正面
+rep145("    val frontY132 = listOf(414f, 1078f, 1699f) // [64v133]",
+       "    val frontY132 = listOf(410f, 1074f, 1695f) // [64v133][64v145] 三行上提进正面")
+rep145("""                            .clip(RoundedCornerShape(
+                                ReadingBaseSpacing64 / 2))
+                            .background(Color(0xFFE5D3BD))) {
+                            Box(modifier = Modifier
+                                .fillMaxWidth(pct132 / 100f)
+                                .fillMaxHeight()
+                                .background(Color(0xFFD9783B)))""",
+       """                            .clip(RoundedCornerShape(
+                                ReadingBaseSpacing64 / 2))
+                            .background(Color(0x59FFF8EE))) { // [64v145] 轨道半透奶油不抢眼
+                            Box(modifier = Modifier
+                                .fillMaxWidth(pct132 / 100f)
+                                .fillMaxHeight()
+                                .background(Color(0xFFF59E4C))) // [64v145] 填充提亮橙""")
+rep145("""                        Text(pct132.toString() + "%",
+                            color = Color.White, fontSize = 7.sp, // [64v133]""",
+       """                        Text(pct132.toString() + "%",
+                            color = Color(0xFFFFF8EE), fontSize = 7.sp, // [64v133][64v145]
+                            lineHeight = 7.sp, fontWeight = FontWeight.SemiBold, // [64v145] 百分比行高锁死""")
+rep145("                    }, color = Color(0xFFF2E2CF), fontSize = 7.sp, // [64v133]",
+       "                    }, color = Color(0xFFFFE9C9), fontSize = 7.sp, // [64v133][64v145] 状态行提亮")
+# 角标:8字缺行高吃默认大行高,底块被撑成大块
+rep145("            fontSize = 8.sp, fontWeight = FontWeight.Medium, // [64v122] 角标8小标签",
+       "            fontSize = 8.sp, lineHeight = 8.sp, fontWeight = FontWeight.Medium, // [64v122][64v145] 角标行高锁死")
+rep145("                .padding(ReadingBaseSpacing64 + ReadingBaseSpacing64 / 4) // [64v127] 角标贴左上",
+       "                .padding(ReadingBaseSpacing64 * 3 / 4) // [64v127][64v145] 角标贴左上收边距")
+rep145('" · v144", // [64v144]', '" · v145", // [64v145] // [64v144]')
+rep145("[64v143][64v144]\n", "[64v143][64v144][64v145]\n")
+for bad145 in ("InnerShadow(radius = 14.dp", "size.minDimension / 2f",
+               "Shadow(radius = 14.dp"):
+    if bad145 in s: die145("玻璃旧量残留 " + bad145)
+if s.count("readingGlass141(") < 40: die145("玻璃应用点不足")
+for ln in s.splitlines():
+    if "[64v145]" in ln:
+        c = ln.split("//", 1)[1] if "//" in ln else ""
+        if re.search(r"[{}()]", c): die145("注释吞代码: " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die145("非法#行: " + ln.strip()[:100])
+imp145 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp145) != len(set(imp145)): die145("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die145("括号不平衡 " + a + b)
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v145] OK")
+PY64V145
