@@ -36668,3 +36668,62 @@ for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v159] OK")
 PY64V159
+
+# === 64 v160 修6192 padding horizontal混参 [64v160] ===
+python3 << 'PY64V160'
+import pathlib, re, sys
+def die160(m): print("[64v160] " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die160("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v160]" in s:
+    print("[64v160] 已应用，跳过"); sys.exit(0)
+if "[64v159]" not in s: die160("前置64v159未应用")
+def rep160(old, new, name, cnt=1):
+    global s
+    if s.count(old) != cnt:
+        die160(name + "锚点数 " + str(s.count(old)) + " 期望 " + str(cnt))
+    s = s.replace(old, new)
+
+# 6192: padding(horizontal, bottom)无此重载,改start/end/bottom同义
+rep160('''                                    .padding(horizontal = 16.dp,
+                                        bottom = 16.dp)) {''',
+'''                                    .padding(start = 16.dp, end = 16.dp,
+                                        bottom = 16.dp)) {''',
+       "书架网格行padding混参")
+
+rep160("[64v159]\n", "[64v159][64v160]\n", "包行标记")
+rep160('" 部 · v159"', '" 部 · v160"', "页眉版本")
+rep160('DesignRow157("版本", "v159", dark157)',
+       'DesignRow157("版本", "v160", dark157)', "设置版本行")
+
+# 强扫描:padding混参清零(horizontal/vertical不得与start/top/end/bottom同现)
+for m160 in re.finditer(r"\.padding\(", s):
+    i160 = m160.end(); d160 = 1; j160 = i160
+    while j160 < len(s) and d160:
+        if s[j160] == "(": d160 += 1
+        elif s[j160] == ")": d160 -= 1
+        j160 += 1
+    names160 = re.findall(
+        r"(?:^|,)\s*(horizontal|vertical|start|top|end|bottom)\s*=",
+        s[i160:j160 - 1])
+    if (set(names160) & {"horizontal", "vertical"}) and \
+            (set(names160) & {"start", "top", "end", "bottom"}):
+        die160("padding混参残留行 " +
+               str(s[:m160.start()].count("\n") + 1) + " " + str(names160))
+for k160 in ("· v160", "[64v160]"):
+    if s.count(k160) < 1: die160(k160 + " 缺失")
+for ln in s.splitlines():
+    if "[64v160]" in ln:
+        c = ln.split("//", 1)[1] if "//" in ln else ""
+        if re.search(r"[{}()]", c): die160("注释吞代码 " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die160("非法#行 " + ln.strip()[:100])
+imp160 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp160) != len(set(imp160)): die160("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b):
+        die160("括号不平衡 " + a + b + " " +
+               str(s.count(a)) + "/" + str(s.count(b)))
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v160] OK")
+PY64V160
