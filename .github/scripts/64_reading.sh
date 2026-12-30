@@ -36294,3 +36294,377 @@ for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v158] OK")
 PY64V158
+
+# === 64 v159 阅读器与里面设置按设计稿纸墨重做 [64v159] ===
+python3 << 'PY64V159'
+import pathlib, re, sys
+def die159(m): print("[64v159] " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die159("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v159]" in s:
+    print("[64v159] 已应用，跳过"); sys.exit(0)
+if "[64v158]" not in s: die159("前置64v158未应用")
+def rep159(old, new, name, cnt=1):
+    global s
+    if s.count(old) != cnt:
+        die159(name + "锚点数 " + str(s.count(old)) + " 期望 " + str(cnt))
+    s = s.replace(old, new)
+def span159(start, end, new, name):
+    global s
+    if s.count(start) != 1: die159(name + "起点不唯一 " + str(s.count(start)))
+    if s.count(end) != 1: die159(name + "终点不唯一 " + str(s.count(end)))
+    a = s.index(start); b = s.index(end)
+    if b <= a: die159(name + "跨度倒置")
+    s = s[:a] + new + s[b:]
+
+# 夜读强调色亮黛青,日间黛青
+rep159("private val accent157 = Color(0xFF3F5B54)",
+       "private val accent157 = Color(0xFF3F5B54)\n"
+       "private fun accent159(dark159: Boolean): Color =\n"
+       "    if (dark159) Color(0xFF7FA39A) else accent157",
+       "夜读强调色")
+
+# 背景预设按设计稿:纸/羊皮/护眼/夜墨
+rep159('''    ReadingBg64("纸白", Color(0xFFFAF7F0), Color(0xFF2B2B2B)),
+    ReadingBg64("米黄", Color(0xFFF3E9D2), Color(0xFF3A3226)),
+    ReadingBg64("护眼绿", Color(0xFFDCE8D4), Color(0xFF2E3B2E)),
+    ReadingBg64("夜墨", Color(0xFF17191C), Color(0xFFC9CDD3))''',
+'''    ReadingBg64("纸", Color(0xFFFAF6EF), Color(0xFF2A2520)),
+    ReadingBg64("羊皮", Color(0xFFEDE3CE), Color(0xFF2A2520)),
+    ReadingBg64("护眼", Color(0xFFE4EBDD), Color(0xFF33402F)),
+    ReadingBg64("夜墨", Color(0xFF14120F), Color(0xFFB8AFA3))''',
+       "背景预设纸墨")
+
+# 正文默认字号17行距标准2.05,分页同口径
+rep159('prefFloat42(prefs, "font", 18f)', 'prefFloat42(prefs, "font", 17f)',
+       "默认字号17")
+rep159("val novelLineMult64 = when (lineIdx) { 0 -> 1.5f; 2 -> 2.0f; else -> 1.75f }",
+       "val novelLineMult64 = when (lineIdx) { 0 -> 1.7f; 2 -> 2.3f; else -> 2.05f }",
+       "分页行距")
+rep159("val lineHeight = when (lineIdx) { 0 -> 1.5f; 2 -> 2.0f; else -> 1.75f }",
+       "val lineHeight = when (lineIdx) { 0 -> 1.7f; 2 -> 2.3f; else -> 2.05f }",
+       "滚动行距")
+
+# 滑杆:细轨线色/黛青填充/14黛青钮
+rep159("private val ReadingThumbSize64 = ReadingBaseSpacing64 * 5",
+       "private val ReadingThumbSize64 = 14.dp", "滑杆钮14")
+rep159('''            .background(if (bg58.luminance() > 0.5f) Color(0xFFEFE5D7) // [64v150] 滑块浅米轨
+                else line58))''',
+'''            .background(if (bg58.luminance() > 0.5f) Color(0xFFE2D9CC)
+                else line58))''', "滑杆轨线色")
+rep159(".background(Color(0xFFD9783B))) // [64v150] 滑块橙填充",
+       ".background(accent159(bg58.luminance() <= 0.5f)))", "滑杆填充黛青")
+rep159('''            .background(Color(0xFFFFFBF4)) // [64v150] 滑块暖白钮
+            .border(ReadingBaseSpacing64 / 2, Color(0xFFD9783B), CircleShape))''',
+'''            .background(accent159(bg58.luminance() <= 0.5f)))''', "滑杆钮黛青")
+
+# 分组眉标
+rep159('''    Text(title78, color = Color(0xFF8B7C6D), // [64v150] 分组小标题暖灰
+        style = MaterialTheme.typography.labelMedium,''',
+'''    Text(title78, color = muted78, fontSize = 11.sp,
+        letterSpacing = 1.6.sp,''', "分组眉标")
+
+# 分段按设计稿:细线边框容器/选中黛青软底
+span159("private fun ReadingSeg78(", "@Composable\nprivate fun ReadingSwitch78(",
+'''private fun ReadingSeg78(label78: String, options78: List<String>, selected78: Int,
+    fg78: Color, bg78: Color, muted78: Color, box78: Color,
+    onSelect78: (Int) -> Unit) {
+    val dark159 = bg78.luminance() <= 0.5f
+    Row(verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().height(ReadingTouchMin64),
+        horizontalArrangement = Arrangement.spacedBy(ReadingContentSpacing64)) {
+        Text(label78, color = muted78, maxLines = 1, softWrap = false,
+            fontSize = 12.sp, modifier = Modifier.width(40.dp))
+        Row(modifier = Modifier.weight(1f).height(36.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .border(1.dp, if (dark159) Color(0xFF3A342C)
+                else Color(0xFFD4C9B8), RoundedCornerShape(7.dp))) {
+            options78.forEachIndexed { i78, s78 ->
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()
+                    .background(if (selected78 == i78)
+                        if (dark159) Color(0xFF2C3A36)
+                        else Color(0xFFDCE4E1) else Color.Transparent)
+                    .clickable { onSelect78(i78) }
+                    .semantics(mergeDescendants = true) {
+                        selected = (selected78 == i78) },
+                    contentAlignment = Alignment.Center) {
+                    Text(s78, maxLines = 1, softWrap = false, fontSize = 12.sp,
+                        color = if (selected78 == i78) accent159(dark159)
+                            else muted78,
+                        fontWeight = if (selected78 == i78) FontWeight.Bold
+                            else FontWeight.Normal)
+                }
+            }
+        }
+    }
+}
+''', "分段纸墨")
+
+# 开关黛青/线色,标签12弱字
+rep159('''        Text(label78, color = fg78, maxLines = 1, softWrap = false,
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.width(ReadingSetLabel64))
+        Spacer(modifier = Modifier.weight(1f))''',
+'''        Text(label78, color = fg78.copy(alpha = 0.75f), maxLines = 1,
+            softWrap = false, fontSize = 12.sp,
+            modifier = Modifier.width(40.dp))
+        Spacer(modifier = Modifier.weight(1f))''', "开关标签")
+rep159('''                .background(if (checked78) Color(0xFFD9783B) // [64v150] 开关开启橙
+                    else if (bg78.luminance() > 0.5f) Color(0xFFE3D8C6)
+                    else Color(0xFF4A4038))) {''',
+'''                .background(if (checked78)
+                    accent159(bg78.luminance() <= 0.5f)
+                    else if (bg78.luminance() > 0.5f) Color(0xFFD4C9B8)
+                    else Color(0xFF3A342C))) {''', "开关黛青")
+rep159(".clip(CircleShape).background(Color(0xFFFFFBF4))) // [64v150] 开关暖白钮",
+       ".clip(CircleShape).background(Color.White))", "开关白钮")
+
+# 主题圆点24纯色点,选中黛青环
+span159("private fun ReadingBgDots78(", "@Composable\nprivate fun ReadingSun78(",
+'''private fun ReadingBgDots78(selected78: Int, fg78: Color, bg78: Color,
+    line78: Color, onSelect78: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().height(ReadingTouchMin64),
+        horizontalArrangement = Arrangement.spacedBy(ReadingContentSpacing64)) {
+        Text("主题", color = fg78.copy(alpha = 0.75f), maxLines = 1,
+            softWrap = false, fontSize = 12.sp,
+            modifier = Modifier.width(40.dp))
+        ReadingBgs64.forEachIndexed { i78, b78 ->
+            Box(modifier = Modifier.size(ReadingTouchMin64)
+                .clickable { onSelect78(i78) }
+                .semantics(mergeDescendants = true) {
+                    selected = (selected78 == i78)
+                    contentDescription = b78.name },
+                contentAlignment = Alignment.Center) {
+                Box(modifier = Modifier.size(24.dp).clip(CircleShape)
+                    .background(b78.bg ?: bg78)
+                    .border(if (selected78 == i78) 2.dp else 1.dp,
+                        if (selected78 == i78)
+                            accent159(bg78.luminance() <= 0.5f)
+                        else line78, CircleShape))
+            }
+        }
+        Text(ReadingBgs64[selected78].name, color = fg78.copy(alpha = 0.75f),
+            fontSize = 12.sp, maxLines = 1, softWrap = false)
+    }
+}
+''', "主题圆点")
+
+# 阅读器全部玻璃面改纸面实底,设置改底部抽屉
+rep159('''if (comicSetOn64) Surface(color = Color.Transparent, contentColor = readerFg, shape = RoundedCornerShape(ReadingPanelCorner64), border = BorderStroke(ReadingBaseSpacing64 / 4, readerLine64), modifier = Modifier.fillMaxWidth().padding(horizontal = ReadingPageSpacing64).padding(bottom = ReadingContentSpacing64).readingGlass141(RoundedCornerShape(ReadingPanelCorner64), (if (readerBg.luminance() > 0.5f) Color(0xFFFFFBF4).copy(alpha = 0.82f) else Color(0xFF241C15).copy(alpha = 0.88f)), backdropOverride141 = readerBackdrop141))''',
+'''if (comicSetOn64) Surface(color = if (readerBg.luminance() > 0.5f) Color(0xFFFAF6EF) else Color(0xFF1D1A16), contentColor = readerFg, shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp), modifier = Modifier.fillMaxWidth())''',
+       "漫画设置抽屉")
+rep159('''if (setOn) Surface(color = Color.Transparent, contentColor = readerFg, shape = RoundedCornerShape(ReadingPanelCorner64), border = BorderStroke(ReadingBaseSpacing64 / 4, readerLine64), modifier = Modifier.fillMaxWidth().padding(horizontal = ReadingPageSpacing64).padding(bottom = ReadingContentSpacing64).readingGlass141(RoundedCornerShape(ReadingPanelCorner64), (if (readerBg.luminance() > 0.5f) Color(0xFFFFFBF4).copy(alpha = 0.82f) else Color(0xFF241C15).copy(alpha = 0.88f)), backdropOverride141 = readerBackdrop141))''',
+'''if (setOn) Surface(color = if (readerBg.luminance() > 0.5f) Color(0xFFFAF6EF) else Color(0xFF1D1A16), contentColor = readerFg, shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp), modifier = Modifier.fillMaxWidth())''',
+       "小说设置抽屉")
+s, n159 = re.subn(
+    r"Surface\(color = Color\.Transparent, contentColor = readerFg, "
+    r"(shape = RoundedCornerShape\([^)]*\), )?modifier = Modifier"
+    r"((?:\.[A-Za-z0-9_]+\([^)]*\))*?)\.readingGlass141\("
+    r"RoundedCornerShape\((?:[^()]|\([^()]*\))*\), "
+    r"readerBg\.copy\(alpha = [0-9.]+f\), "
+    r"backdropOverride141 = readerBackdrop141\)",
+    lambda m: "Surface(color = readerBg, contentColor = readerFg, " +
+        (m.group(1) or "") + "modifier = Modifier" + m.group(2), s)
+if n159 != 11: die159("工具栏纸面数 " + str(n159) + " 期望11")
+if "readingGlass141(RoundedCornerShape" in s and \
+        s.count("readingGlass141") > 1:
+    # 定义处保留,调用应清零
+    calls159 = [l for l in s.splitlines()
+                if "readingGlass141(" in l and "fun Modifier" not in l]
+    if calls159: die159("玻璃调用残留 " + calls159[0].strip()[:100])
+
+# 设置遮罩改墨色压暗,正文透出降到设计稿口径
+rep159(".background(Color(0xFF3A2A1C).copy(alpha = 0.32f)) // [64v150] 淡暖遮罩压暗底层",
+       ".background(Color(0xFF14120F).copy(alpha = 0.45f))", "设置遮罩墨色", cnt=2)
+
+# 固定头:宋体标题+黛青完成文字
+rep159('''                                    Text("阅读设置", color = readerFg,
+                                        fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        modifier = Modifier.weight(1f))
+                                    Box(modifier = Modifier.clip(CircleShape)
+                                        .background(Color(0xFFD9783B))
+                                        .clickable { setOn = false }
+                                        .padding(horizontal = ReadingContentSpacing64,
+                                            vertical = ReadingCompactSpacing64)) {
+                                        Text("完成", color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.labelLarge)
+                                    }''',
+'''                                    Text("阅读设置", color = readerFg,
+                                        fontSize = 17.sp,
+                                        fontFamily = FontFamily.Serif,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f))
+                                    Text("完成",
+                                        color = accent159(
+                                            readerBg.luminance() <= 0.5f),
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clickable { setOn = false }
+                                            .padding(ReadingContentSpacing64))''',
+       "设置固定头纸墨")
+
+# 预览卡去阴影圆角10
+rep159('''                                Box(modifier = Modifier.fillMaxWidth()
+                                    .shadow(ReadingBaseSpacing64,
+                                        RoundedCornerShape(ReadingCoverCorner64)) // [64v150] 预览轻影跟当前背景
+                                    .clip(RoundedCornerShape(ReadingCoverCorner64))
+                                    .background(readerBg)
+                                    .border(ReadingBaseSpacing64 / 4, readerLine64,
+                                        RoundedCornerShape(ReadingCoverCorner64))''',
+'''                                Box(modifier = Modifier.fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(readerBg)
+                                    .border(1.dp, readerLine64,
+                                        RoundedCornerShape(10.dp))''',
+       "预览卡纸面")
+
+# 亮度行加标签,跟随胶囊改细线描边
+rep159('''                                    ReadingSun78(readerFg)''',
+'''                                    Text("亮度", color = readerMuted64,
+                                        fontSize = 12.sp, maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.width(40.dp))''',
+       "亮度标签")
+rep159('''                                    Box(modifier = Modifier.clip(CircleShape) // [64v150] 跟随小胶囊
+                                        .background(if (readerBg.luminance() > 0.5f)
+                                            Color(0xFFEFE5D7) else Color(0xFF33291F))''',
+'''                                    Box(modifier = Modifier.clip(RoundedCornerShape(6.dp))
+                                        .border(1.dp, readerLine64,
+                                            RoundedCornerShape(6.dp))''',
+       "跟随描边钮")
+rep159('''                                    Text("字号", color = readerFg, maxLines = 1, softWrap = false,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        modifier = Modifier.width(ReadingSetLabel64))''',
+'''                                    Text("字号", color = readerMuted64, maxLines = 1,
+                                        softWrap = false, fontSize = 12.sp,
+                                        modifier = Modifier.width(40.dp))''',
+       "字号标签")
+
+# 字号步进A-/值/A+细线方钮
+rep159('''                                    Row(verticalAlignment = Alignment.CenterVertically) { // [64v150] 字号减值加
+                                        Text("−", color = readerFg, fontSize = 18.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.clickable {
+                                                fontSp = (fontSp - 1f).coerceIn(16f, 24f)
+                                                savePrefs() }
+                                                .padding(horizontal = ReadingCompactSpacing64))
+                                        Text(fontSp.toInt().toString(), color = readerFg,
+                                            maxLines = 1, softWrap = false,
+                                            fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.labelLarge)
+                                        Text("+", color = readerFg, fontSize = 18.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.clickable {
+                                                fontSp = (fontSp + 1f).coerceIn(16f, 24f)
+                                                savePrefs() }
+                                                .padding(horizontal = ReadingCompactSpacing64))
+                                    }''',
+'''                                    Row(verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement =
+                                            Arrangement.spacedBy(10.dp)) {
+                                        Box(modifier = Modifier.size(30.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .border(1.dp, readerLine64,
+                                                RoundedCornerShape(6.dp))
+                                            .clickable {
+                                                fontSp = (fontSp - 1f)
+                                                    .coerceIn(16f, 24f)
+                                                savePrefs() },
+                                            contentAlignment = Alignment.Center) {
+                                            Text("A−", color = readerMuted64,
+                                                fontSize = 13.sp)
+                                        }
+                                        Text(fontSp.toInt().toString(),
+                                            color = readerFg, fontSize = 15.sp,
+                                            maxLines = 1, softWrap = false)
+                                        Box(modifier = Modifier.size(30.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .border(1.dp, readerLine64,
+                                                RoundedCornerShape(6.dp))
+                                            .clickable {
+                                                fontSp = (fontSp + 1f)
+                                                    .coerceIn(16f, 24f)
+                                                savePrefs() },
+                                            contentAlignment = Alignment.Center) {
+                                            Text("A+", color = readerMuted64,
+                                                fontSize = 13.sp)
+                                        }
+                                    }''', "字号步进钮")
+
+# 行距/翻页选项文案按设计稿,核心档位不变
+rep159('ReadingSeg78("行距", listOf("紧凑", "标准", "宽松"), lineIdx',
+       'ReadingSeg78("行距", listOf("紧", "标准", "松"), lineIdx', "行距文案")
+rep159('listOf("无", "滑动", "覆盖", "仿真"), turnStyle64',
+       'listOf("无", "平移", "覆盖", "仿真"), turnStyle64',
+       "翻页文案", cnt=2)
+
+# 滚动正文章节眉标+宋体标题19
+rep159('''                        item(key = "reader-title") {
+                            Text(safeLatest64(chapterTitle), color = readerFg, fontWeight = FontWeight.Bold,
+                                fontSize = (fontSp + 4f).sp, modifier = Modifier.padding(vertical = ReadingErrorSpacing64))
+                        }''',
+'''                        item(key = "reader-title") {
+                            Column(modifier = Modifier
+                                .padding(top = 16.dp, bottom = 8.dp)) {
+                                Text(metaLine64(detail?.title ?: "",
+                                    safeLatest64(chapterTitle)),
+                                    color = readerMuted64, fontSize = 11.sp,
+                                    letterSpacing = 2.sp, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                                Text(safeLatest64(chapterTitle),
+                                    color = readerFg, fontSize = 19.sp,
+                                    lineHeight = 26.sp,
+                                    fontFamily = FontFamily.Serif,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(top = 10.dp))
+                            }
+                        }''', "章眉标宋体标题")
+
+# 底栏五键选中黛青,标签12
+rep159("val c150 = if (setOn) Color(0xFFD9783B)",
+       "val c150 = if (setOn) accent159(readerBg.luminance() <= 0.5f)",
+       "设置键黛青")
+rep159('''                                            Text(label47, color = readerMuted64,
+                                                style = MaterialTheme.typography.labelSmall)''',
+'''                                            Text(label47, fontSize = 12.sp,
+                                                color = if (label47 == "设置" && setOn)
+                                                    accent159(readerBg
+                                                        .luminance() <= 0.5f)
+                                                    else readerMuted64,
+                                                fontWeight = if (label47 == "设置" &&
+                                                    setOn) FontWeight.Bold
+                                                    else FontWeight.Normal)''',
+       "底栏标签纸墨")
+
+for old159, cnt159 in (("工具栏顶玻璃", 2), ("工具栏底玻璃", 2),
+                       ("目录浮层玻璃", 5), ("拦截提示玻璃", 2), ("暖奶油弹窗面", 2)):
+    rep159(old159, "纸面", "清玻璃注释", cnt=cnt159)
+rep159("[64v157][64v158]\n", "[64v157][64v158][64v159]\n", "包行标记")
+rep159('" 部 · v158"', '" 部 · v159"', "页眉版本")
+rep159('DesignRow157("版本", "v158", dark157)',
+       'DesignRow157("版本", "v159", dark157)', "设置版本行")
+for bad159 in ("0xFFD9783B", "滑块橙填充", "圆点橙边", "工具栏顶玻璃",
+               "工具栏底玻璃", "目录浮层玻璃", "暖奶油弹窗面"):
+    if bad159 in s: die159("旧样式残留 " + bad159)
+for k159 in ("夜墨", "0xFF14120F", "0xFFB8AFA3", "主题", "A−",
+             "accent159", "· v159", "[64v159]"):
+    if s.count(k159) < 1: die159(k159 + " 缺失")
+for ln in s.splitlines():
+    if "[64v159]" in ln:
+        c = ln.split("//", 1)[1] if "//" in ln else ""
+        if re.search(r"[{}()]", c): die159("注释吞代码 " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die159("非法#行 " + ln.strip()[:100])
+imp159 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp159) != len(set(imp159)): die159("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b):
+        die159("括号不平衡 " + a + b + " " +
+               str(s.count(a)) + "/" + str(s.count(b)))
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v159] OK")
+PY64V159
