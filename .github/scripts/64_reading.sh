@@ -30395,3 +30395,151 @@ for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v136] OK")
 PY64V136
+
+# === 64 v137 开始阅读进正文闪几下:遮罩等首屏页表+重算保留旧页表+定位覆盖即落页+清翻页残留 [64v137] ===
+python3 << 'PY64V137'
+import pathlib, sys, re
+def die137(m):
+    print("[64v137] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die137("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v137]" in s:
+    print("[64v137] 已应用，跳过"); sys.exit(0)
+if "[64v136]" not in s: die137("前置64v136未应用")
+def rep137(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die137("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:90])
+    s = s.replace(old, new)
+
+# 1) 页表重算期保留上一张同书页表:子分页逐个追加不再闪空白/标题空页
+rep137('''    val novelPages64 = novelPagesSnap64?.takeIf { // [64v56] 快照不一致旧页表作废
+        it.paras === paras && it.starts == chapterStarts64 &&
+            it.bookUrl == currentBookUrl }?.pages ?: emptyList()''',
+'''    val novelPagesFresh137 = novelPagesSnap64?.takeIf { // [64v56] 快照不一致旧页表作废
+        it.paras === paras && it.starts == chapterStarts64 &&
+            it.bookUrl == currentBookUrl }?.pages ?: emptyList()
+    // [64v137] 重算期保留上一张同书页表,子分页追加不再闪空白页
+    var novelPagesKeep137 by remember {
+        mutableStateOf<NovelPagesSnap64?>(null) }
+    LaunchedEffect(novelPagesSnap64) {
+        val snap137 = novelPagesSnap64
+        if (snap137 != null && snap137.pages.isNotEmpty() &&
+            snap137.bookUrl.isNotEmpty()) novelPagesKeep137 = snap137
+    }
+    val keep137 = novelPagesKeep137?.takeIf { keepSnap137 ->
+        keepSnap137.bookUrl == currentBookUrl && paras.isNotEmpty() &&
+            keepSnap137.paras.isNotEmpty() &&
+            keepSnap137.paras.size <= paras.size &&
+            keepSnap137.paras.first() == paras.first() &&
+            keepSnap137.paras.last() == paras[keepSnap137.paras.lastIndex] &&
+            (keepSnap137.starts.lastOrNull()?.first == chapterIdx ||
+                chapterStarts64.size > 1 || appendBaseParas64 > 0) }
+    val novelPages64 = novelPagesFresh137.ifEmpty {
+        keep137?.pages ?: emptyList() } // [64v137] 新页表未就绪先显旧页不闪
+    // [64v137] 首屏页表或续读定位未就绪保持加载遮罩,不闪空页不跳页
+    val novelPendingCovered137 = novelPendingPara64 <= 0 || !loading ||
+        (novelPagesFresh137.lastOrNull()?.lastOrNull()?.para ?: -1) >=
+            novelPendingPara64
+    val readerMask137 = error == null && content.isNotBlank() &&
+        appendBaseParas64 == 0 && chapterStarts64.size <= 1 &&
+        ((novelPaged64 && (novelPages64.isEmpty() ||
+            !novelPendingCovered137)) ||
+            (!novelPaged64 && loading && readerScrollTarget64 > 0 &&
+                readerScrollTarget64 >= paras.size))''')
+
+# 2) 分页定位:定位段已被子分页覆盖即落页,不等整章加载完再跳
+rep137('''    LaunchedEffect(novelPages64, loading, novelPendingPara64, novelPendingLast64, screen) {
+        if (screen == "reader" && novelPaged64 && !loading && novelPages64.isNotEmpty()) {
+            when {
+                novelPendingLast64 -> {
+                    novelPage64 = novelPages64.lastIndex; novelPendingLast64 = false
+                }
+                novelPendingPara64 >= 0 -> {
+                    val at64 = novelPages64.indexOfLast { page64 ->
+                        (page64.firstOrNull()?.para ?: 0) <= novelPendingPara64 }
+                    novelPage64 = at64.coerceAtLeast(0); novelPendingPara64 = -1
+                }
+                else -> novelPage64 = novelPage64
+                    .coerceIn(0, novelPages64.lastIndex.coerceAtLeast(0))
+            }
+        }
+    }''',
+'''    LaunchedEffect(novelPagesFresh137, loading, novelPendingPara64, novelPendingLast64, screen) {
+        if (screen == "reader" && novelPaged64 && novelPagesFresh137.isNotEmpty() &&
+            (!loading || novelPendingCovered137)) { // [64v137] 定位段已覆盖即落页
+            when {
+                novelPendingLast64 && !loading -> {
+                    novelPage64 = novelPagesFresh137.lastIndex; novelPendingLast64 = false
+                }
+                novelPendingPara64 >= 0 && novelPendingCovered137 -> {
+                    val at64 = novelPagesFresh137.indexOfLast { page64 ->
+                        (page64.firstOrNull()?.para ?: 0) <= novelPendingPara64 }
+                    novelPage64 = at64.coerceAtLeast(0); novelPendingPara64 = -1
+                }
+                novelPendingLast64 || novelPendingPara64 >= 0 -> Unit // [64v137] 未覆盖等子分页
+                else -> novelPage64 = novelPage64
+                    .coerceIn(0, novelPagesFresh137.lastIndex.coerceAtLeast(0))
+            }
+        }
+    }''')
+
+# 3) 滚动定位:目标段已到即定位,不先显章首加载完再跳
+rep137('''        if (readerScrollTarget64 >= 0 && inReader64 && !loading &&
+            (content.isNotEmpty() || comicImages64.isNotEmpty())) {
+            // 标题占第0项,段落/图片位置+1;钳制到合法范围防源站改版越界
+            val total64 = if (detail?.kind == "comic") comicImages64.size else paras.size
+            val target = (readerScrollTarget64 + 1).coerceIn(0, total64.coerceAtLeast(0)) // [64v31] 不落尾部
+            readerState.scrollToItem(target); readerScrollTarget64 = -1
+        }''',
+'''        if (readerScrollTarget64 >= 0 && inReader64 &&
+            (content.isNotEmpty() || comicImages64.isNotEmpty())) {
+            // 标题占第0项,段落/图片位置+1;钳制到合法范围防源站改版越界
+            val total64 = if (detail?.kind == "comic") comicImages64.size else paras.size
+            if (!loading || readerScrollTarget64 < total64) { // [64v137] 目标段已到即定位
+                val target = (readerScrollTarget64 + 1).coerceIn(0, total64.coerceAtLeast(0)) // [64v31] 不落尾部
+                readerState.scrollToItem(target); readerScrollTarget64 = -1
+            }
+        }''')
+
+# 4) 进章/退章清翻页层残留,旧页快照不闪现
+rep137('''        if (!append) { appending64 = false; novelPendingLast64 = false } // [64v73] 清单飞与末页残留''',
+'''        if (!append) { appending64 = false; novelPendingLast64 = false
+            turnSnap69 = null; novelPreSnap69 = null; novelDragX64 = 0f } // [64v73][64v137] 清单飞末页与翻页残留''')
+rep137('''                comicPendingLast64 = false; dragProgress64 = -1f; screen = "detail"''',
+'''                comicPendingLast64 = false; dragProgress64 = -1f
+                turnSnap69 = null; novelPreSnap69 = null; novelDragX64 = 0f // [64v137] 退章清翻页残留
+                screen = "detail"''')
+
+# 5) 阅读外框遮罩期先量真实尺寸,分页一次算准不二次重排闪;遮罩等首屏就绪
+rep137('''                screen == "reader" -> Box(modifier = Modifier.fillMaxSize().background(readerBg)) {
+                    if (loading && content.isBlank() && comicImages64.isEmpty())''',
+'''                screen == "reader" -> Box(modifier = Modifier.fillMaxSize()
+                    .onSizeChanged { size137 -> // [64v137] 遮罩期先量尺寸分页一次算准
+                        if (size137 != novelPageBox64) novelPageBox64 = size137 }
+                    .background(readerBg)) {
+                    if ((loading && content.isBlank() && comicImages64.isEmpty()) ||
+                        readerMask137) // [64v137] 首屏就绪前遮罩不闪空页''')
+
+rep137('" · v136", // [64v136] // [64v135] // [64v134] // [64v133] // [64v132] // [64v131]',
+       '" · v137", // [64v137] // [64v136] // [64v135] // [64v134] // [64v133] // [64v132] // [64v131]')
+rep137('[64v131][64v132][64v133][64v134][64v135][64v136]\n',
+       '[64v131][64v132][64v133][64v134][64v135][64v136][64v137]\n')
+for k in ["novelPagesFresh137", "novelPagesKeep137", "readerMask137",
+          "novelPendingCovered137", "首屏就绪前遮罩不闪空页", "· v137"]:
+    if s.count(k) < 1: die137(k + " 缺失")
+if s.count("turnSnap69 = null; novelPreSnap69 = null") < 2:
+    die137("翻页残留清理覆盖不足")
+for ln in s.splitlines():
+    if "[64v137]" in ln and re.search(r"//.*[)}]\s*$", ln):
+        die137("注释吞闭合: " + ln.strip()[:100])
+    if ln.lstrip().startswith("#"):
+        die137("非法#行: " + ln.strip()[:100])
+imp137 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp137) != len(set(imp137)): die137("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die137("括号不平衡 " + a + b)
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v137] OK")
+PY64V137
