@@ -37769,3 +37769,98 @@ for m163 in re.finditer(r"\.padding\(([^)]*)\)", s):
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v163] OK")
 PY64V163
+
+# === 64 v164 修翻页卡死漏底 [64v164] ===
+python3 << 'PY64V164'
+import pathlib, re, sys
+def die164(m): print("[64v164] " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die164("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v164]" in s:
+    print("[64v164] 已应用，跳过"); sys.exit(0)
+if "[64v163]" not in s: die164("前置64v163未应用")
+def rep164(old, new, name, cnt=1):
+    global s
+    if s.count(old) != cnt:
+        die164(name + "锚点数 " + str(s.count(old)) + " 期望 " + str(cnt))
+    s = s.replace(old, new)
+
+# 1 分页正文去选字容器:SelectionContainer横拖选字与父层横滑翻页抢手势
+#   三列(下层/当前/覆盖下层)同改Box,双击划线保留,选字复制仍在上下滚动模式
+rep164("                                SelectionContainer {\n                                Text(if (seg64.title)",
+       "                                Box { // [64v164] 分页不抢横滑\n                                Text(if (seg64.title)",
+       "分页去选字容器", cnt=3)
+
+# 2 拖动手势闭包入key:抽屉/翻页档变化重启手势,不读旧barsOn/turnStyle
+rep164("                        .pointerInput(novelPages64.size) {\n                            detectHorizontalDragGestures(",
+       "                        .pointerInput(novelPages64.size, barsOn, turnStyle64, tocOn) { // [64v164]\n                            detectHorizontalDragGestures(",
+       "小说拖动key")
+rep164("                        .pointerInput(comicMode64, comicScale64 > 1f) {",
+       "                        .pointerInput(comicMode64, comicScale64 > 1f, comicBarsOn64, turnStyle64) { // [64v164]",
+       "漫画拖动key")
+
+# 3 选翻页档自动关抽屉:抽屉罩层盖全屏,开着拖不动像卡死,选完即关可直接翻
+rep164("""                                        else -> if (novelPaged64)
+                                            setNovelPaged64(false)
+                                    } }""",
+       """                                        else -> if (novelPaged64)
+                                            setNovelPaged64(false)
+                                    }
+                                    barsOn = false; setOn = false } // [64v164]""",
+       "小说选翻页关抽屉")
+rep164("""                                        else -> if (comicMode64 != 0)
+                                            setComicMode64(0)
+                                    } }""",
+       """                                        else -> if (comicMode64 != 0)
+                                            setComicMode64(0)
+                                    }
+                                    comicBarsOn64 = false
+                                    comicSetOn64 = false } // [64v164]""",
+       "漫画选翻页关抽屉")
+
+# 4 turnBusy看门狗:动画协程异常/取消时busy不永久卡死,1.5秒强制收尾
+rep164("    LaunchedEffect(novelPage64, screen, novelPaged64, turnStyle64, bgIdx,",
+       """    LaunchedEffect(turnBusy64) { // [64v164] 翻页busy看门狗
+        if (turnBusy64) {
+            delay(1500)
+            if (turnBusy64) finishTurn69()
+        }
+    }
+    LaunchedEffect(novelPage64, screen, novelPaged64, turnStyle64, bgIdx,""",
+       "busy看门狗")
+
+# 5 上下漏底:进度区改实底条(小说漫画同),滚动文字穿到进度线下也被纸底盖住
+rep164("                        .padding(start = 20.dp, end = 20.dp, bottom = 14.dp)) {",
+       "                        .background(readerBg) // [64v164] 进度实底防漏字\n                        .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 14.dp)) {",
+       "进度实底", cnt=2)
+
+rep164("[64v162][64v163]\n", "[64v162][64v163][64v164]\n", "包行标记")
+rep164('" 部 · v163"', '" 部 · v164"', "页眉版本")
+rep164('DesignRow157("版本", "v163", dark157)',
+       'DesignRow157("版本", "v164", dark157)', "设置版本行")
+
+for k164 in ("barsOn = false; setOn = false } // [64v164]",
+             "delay(1500)", "· v164", "[64v164]"):
+    if s.count(k164) < 1: die164(k164 + " 缺失")
+if s.count("SelectionContainer {") != 1:
+    die164("SelectionContainer残留 " + str(s.count("SelectionContainer {")))
+for ln in s.splitlines():
+    if "[64v164]" in ln:
+        c = ln.split("//", 1)[1] if "//" in ln else ""
+        if re.search(r"[{}()]", c): die164("注释吞代码 " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die164("非法#行 " + ln.strip()[:100])
+imp164 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp164) != len(set(imp164)): die164("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b):
+        die164("括号不平衡 " + a + b + " " +
+               str(s.count(a)) + "/" + str(s.count(b)))
+for m164 in re.finditer(r"\.padding\(([^)]*)\)", s):
+    a164 = m164.group(1)
+    if ("horizontal" in a164 or "vertical" in a164) and re.search(
+            r"\b(start|top|end|bottom)\s*=", a164):
+        die164("padding混参 " + a164[:100])
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v164] OK")
+PY64V164
