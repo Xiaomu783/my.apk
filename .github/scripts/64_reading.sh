@@ -29529,3 +29529,84 @@ for lit132 in re.findall(r'"([A-Za-z0-9+/=]{1000,})"', s):
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v132] OK")
 PY64V132
+
+# === 64 v133 标题不挡书木板三行收紧书影加厚 [64v133] ===
+python3 << 'PY64V133'
+import pathlib, sys, re
+def die133(m):
+    print("[64v133] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die133("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v133]" in s:
+    print("[64v133] 已应用，跳过"); sys.exit(0)
+if "[64v132]" not in s: die133("前置64v132未应用")
+def rep133(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die133("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:80])
+    s = s.replace(old, new)
+# 1 标题上移书下移缩高,底边仍贴木板
+rep133("val titleY132 = listOf(18f, 585f, 1240f)",
+       "val titleY132 = listOf(4f, 585f, 1240f) // [64v133]")
+rep133("val bookY132 = listOf(105f, 760f, 1395f)",
+       "val bookY132 = listOf(118f, 760f, 1395f) // [64v133]")
+rep133(".height(h132 * (305f / 1940f))",
+       ".height(h132 * (292f / 1940f)) // [64v133]")
+# 2 木板三行收紧上提,全进正面
+rep133("val frontY132 = listOf(420f, 1084f, 1705f)",
+       "val frontY132 = listOf(414f, 1078f, 1699f) // [64v133]")
+rep133("""                    Text(entry132.title, color = Color(0xFFFFF8EE),
+                        fontSize = 10.sp, lineHeight = 11.sp,""",
+       """                    Text(entry132.title, color = Color(0xFFFFF8EE),
+                        fontSize = 9.sp, lineHeight = 10.sp, // [64v133]""")
+rep133("""                        Box(modifier = Modifier.weight(1f)
+                            .height(ReadingBaseSpacing64)""",
+       """                        Box(modifier = Modifier.weight(1f)
+                            .height(ReadingBaseSpacing64 * 3 / 4) // [64v133]""")
+rep133("""                        Text(pct132.toString() + "%",
+                            color = Color.White, fontSize = 7.5.sp,""",
+       """                        Text(pct132.toString() + "%",
+                            color = Color.White, fontSize = 7.sp, // [64v133]""")
+rep133("}, color = Color(0xFFF2E2CF), fontSize = 7.5.sp,\n                        lineHeight = 8.sp, maxLines = 1,",
+       "}, color = Color(0xFFF2E2CF), fontSize = 7.sp, // [64v133]\n                        lineHeight = 7.5.sp, maxLines = 1,")
+# 3 书影:外层投影+右缘暗部+底部接触影,不再纸糊
+rep133("""                Box(modifier = Modifier
+                    .offset(x = w132 * (slotX132[i132] / 1080f),
+                        y = h132 * (bookY132[row132] / 1940f))
+                    .width(w132 * (194f / 1080f))""",
+       """                Box(modifier = Modifier
+                    .offset(x = w132 * (slotX132[i132] / 1080f),
+                        y = h132 * (bookY132[row132] / 1940f))
+                    .shadow(ReadingBaseSpacing64 * 5 / 2,
+                        RoundedCornerShape(ReadingBaseSpacing64)) // [64v133]
+                    .width(w132 * (194f / 1080f))""")
+rep133("""                        wishTag101 = row132 == 2)
+                    DropdownMenu(expanded = menu132,""",
+       """                        wishTag101 = row132 == 2)
+                    Box(modifier = Modifier.fillMaxSize()
+                        .background(Brush.horizontalGradient(listOf(
+                            Color.Transparent, Color.Transparent,
+                            Color.Black.copy(alpha = 0.22f))))) // [64v133]
+                    Canvas(modifier = Modifier.align(Alignment.BottomCenter)
+                        .fillMaxWidth(0.96f)
+                        .height(ReadingBaseSpacing64 * 2)
+                        .offset(y = ReadingBaseSpacing64)) {
+                        drawOval(color = Color.Black.copy(alpha = 0.35f)) } // [64v133]
+                    DropdownMenu(expanded = menu132,""")
+rep133('" · v132", // [64v132] // [64v131]',
+       '" · v133", // [64v133] // [64v132] // [64v131]')
+rep133('[64v131][64v132]\n', '[64v131][64v132][64v133]\n')
+for k in ["titleY132 = listOf(4f", "bookY132 = listOf(118f",
+          "frontY132 = listOf(414f", "alpha = 0.35f", "· v133"]:
+    if s.count(k) < 1: die133(k + " 缺失")
+for ln in s.splitlines():
+    if "[64v133]" in ln and re.search(r"//.*[)}]\s*$", ln):
+        die133("注释吞闭合: " + ln.strip()[:100])
+imp133 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp133) != len(set(imp133)): die133("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die133("括号不平衡 " + a + b)
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v133] OK")
+PY64V133
