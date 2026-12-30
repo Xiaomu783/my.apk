@@ -29068,3 +29068,65 @@ for lit128 in re.findall(r'"([A-Za-z0-9+/=]{1000,})"', s):
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v128] OK")
 PY64V128
+
+# === 64 v129 修drawBehind内MaterialTheme编译红 [64v129] ===
+python3 << 'PY64V129'
+import pathlib, sys, re
+def die129(m):
+    print("[64v129] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die129("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v129]" in s:
+    print("[64v129] 已应用，跳过"); sys.exit(0)
+if "[64v128]" not in s: die129("前置64v128未应用")
+def rep129(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die129("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:80])
+    s = s.replace(old, new)
+# 1) drawBehind lambda非Composable上下文,禁读MaterialTheme(6387编译红):
+#    条件提到then()在Composable上下文求值,光晕lambda只画不读主题
+rep129('''                    .drawBehind { // [64v128] 整页只一层暖金光晕
+                        if (MaterialTheme.colorScheme.background
+                                .luminance() >= 0.5f) drawRect(
+                            brush = Brush.radialGradient(
+                                listOf(Color(0x24F3D3A7),
+                                    Color(0x0CF3D3A7),
+                                    Color.Transparent),
+                                center = androidx.compose.ui.geometry
+                                    .Offset(size.width * 0.72f,
+                                        size.height * 0.52f),
+                                radius = size.width * 1.05f))
+                    }) { // [64v83] 书架照第二份代码奶油橙木''',
+'''                    .then(if (MaterialTheme.colorScheme.background // [64v129] 条件在Composable上下文求值
+                            .luminance() >= 0.5f)
+                        Modifier.drawBehind { // [64v128] 整页只一层暖金光晕
+                            drawRect(
+                                brush = Brush.radialGradient(
+                                    listOf(Color(0x24F3D3A7),
+                                        Color(0x0CF3D3A7),
+                                        Color.Transparent),
+                                    center = androidx.compose.ui.geometry
+                                        .Offset(size.width * 0.72f,
+                                            size.height * 0.52f),
+                                    radius = size.width * 1.05f))
+                        } else Modifier)) { // [64v83] 书架照第二份代码奶油橙木''')
+# 2) 版本与包标记(双标记保留旧版)
+rep129('" · v128", // [64v128] // [64v127]',
+    '" · v129", // [64v129] // [64v128] // [64v127]')
+rep129('[64v127][64v128]\n', '[64v127][64v128][64v129]\n')
+# 终态断言:drawBehind/Canvas lambda内无MaterialTheme
+for k in ["条件在Composable上下文求值", "· v129"]:
+    if s.count(k) < 1: die129(k + " 缺失")
+if "drawBehind { // [64v128] 整页只一层暖金光晕\n                        if (MaterialTheme" in s:
+    die129("drawBehind内MaterialTheme残留")
+imp129 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp129) != len(set(imp129)): die129("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die129("括号不平衡 " + a + b)
+for lit129 in re.findall(r'"([A-Za-z0-9+/=]{1000,})"', s):
+    if len(lit129) > 20000: die129("字面量超20000")
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v129] OK")
+PY64V129
