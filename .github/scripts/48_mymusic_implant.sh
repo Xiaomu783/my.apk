@@ -1,3 +1,4 @@
+# [48v36] pin 升 v1.2.197（7dde7ba，Fork 已同步 93ddab1）：K歌定制 48v32-34 退役不再应用；定制锚点对新源码普查重贴
 # [48v35] 洛雪试听半截歌修：LxProtocol.stream() 按地址标记/文件头时长标 preview，SourceResolver 洛雪分支复核标记；allowPreview 关跳过试听找整曲、开才播并提示“当前为试听片段”；原生 Apple/汽水判定与 48v29/v31 档位逻辑不动
 # [48v34] 构建红修（CI 实证）：KaraokeSources 的 limitedParallelism 未解析改单线程执行器串行；singNow 两处默认回调 {} 改显式三参；WidePlayer 的 FocusDock 补 song 参数
 #!/bin/bash
@@ -76,7 +77,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 AVBOX_DIR="${REPO_ROOT}/avbox"
 MYMUSIC_SRC="${REPO_ROOT}/mymusic-src"
-MYMUSIC_SHA="a7dbb28812ee1f60492efe99a0de642da5e7f009" # [48v30] pin 升上游最新（启动自动续播+Apple 卡死修）
+MYMUSIC_SHA="7dde7bad10b3fecb1007263931f7f1a6510b5709" # [48v36] pin 升 v1.2.197
 MYMUSIC_TARBALL="https://github.com/Xiaomu783/myMusic/archive/${MYMUSIC_SHA}.tar.gz" # [48v26] 自有 Fork，上游删库不影响构建
 
 die() { echo "[48] ERROR: $*" >&2; exit 1; }
@@ -583,24 +584,30 @@ rep("private val MiniHeight = 64.dp\nprivate val MiniGap = 8.dp\n", "", "删 Min
 rep(""" * 浮层总高度（不含系统导航栏），列表底部要让出这么多。
  * 有歌在播时是迷你播放器 + 短导航栏；没歌在播时只有浮动导航条，它离底边还有 16dp。
  */
-fun phoneOverlayHeight(hasMini: Boolean): Dp =
-    if (hasMini) NavBarHeight + MiniHeight + MiniGap * 2 else NavBarHeight + FloatingMargin""",
+fun phoneOverlayHeight(hasMini: Boolean, dockedNavOnly: Boolean = false): Dp =
+    if (hasMini) NavBarHeight + MiniHeight + MiniGap * 2
+    else if (dockedNavOnly) NavBarHeight
+    else NavBarHeight + FloatingMargin""",
 """ * 浮层总高度（不含系统导航栏），列表底部要让出这么多。
  * [48v4] 长条迷你播放器已废，黑胶悬浮不占位：有歌时只剩短导航栏；
  * 没歌时只有浮动导航条，它离底边还有 16dp。
  */
-fun phoneOverlayHeight(hasMini: Boolean): Dp =
-    if (hasMini) NavBarHeight else NavBarHeight + FloatingMargin""",
+fun phoneOverlayHeight(hasMini: Boolean, dockedNavOnly: Boolean = false): Dp =
+    if (hasMini) NavBarHeight
+    else if (dockedNavOnly) NavBarHeight
+    else NavBarHeight + FloatingMargin""",
     "phoneOverlayHeight 去迷你条高度")
 
 # 5) PhoneBottomBar 体：Column + 迷你条 AnimatedVisibility → 全尺寸 Box + 黑胶宿主 + 贴底导航栏
 rep("""    Column(modifier.fillMaxWidth()) {
-        AnimatedContent(targetState = selection != null, label = "miniOrSelection") { selecting ->
-            val content = selection
-            if (selecting && content != null) {
-                SelectionActionDock(content, Modifier.padding(horizontal = 12.dp, vertical = MiniGap))
-            } else if (state.current != null) {
-                MiniPlayer(state, position, actions, onOpenQueue, Modifier.padding(horizontal = 12.dp, vertical = MiniGap))
+        if (showMiniPlayer || selection != null) {
+            AnimatedContent(targetState = selection != null, label = "miniOrSelection") { selecting ->
+                val content = selection
+                if (selecting && content != null) {
+                    SelectionActionDock(content, Modifier.padding(horizontal = 12.dp, vertical = MiniGap))
+                } else if (state.current != null && showMiniPlayer) {
+                    MiniPlayer(state, position, actions, onOpenQueue, Modifier.padding(horizontal = 12.dp, vertical = MiniGap))
+                }
             }
         }
 """,
@@ -608,10 +615,12 @@ rep("""    Column(modifier.fillMaxWidth()) {
     Box(modifier.fillMaxSize()) {
         VinylHost(state, position, actions, Modifier.fillMaxSize())
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-        AnimatedContent(targetState = selection != null, label = "miniOrSelection") { selecting ->
-            val content = selection
-            if (selecting && content != null) {
-                SelectionActionDock(content, Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+        if (selection != null) {
+            AnimatedContent(targetState = selection != null, label = "miniOrSelection") { selecting ->
+                val content = selection
+                if (selecting && content != null) {
+                    SelectionActionDock(content, Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                }
             }
         }
 """,
@@ -1265,11 +1274,8 @@ import sys
 path = sys.argv[1]
 s = open(path, encoding="utf-8").read()
 pairs = [
-    ("""import android.os.Build""", """import android.content.Intent
-import android.os.Build"""),
-    ("""import androidx.activity.compose.PredictiveBackHandler""", """import androidx.activity.compose.PredictiveBackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts"""),
+    ("""import android.content.Intent""", """import android.content.Intent"""),  # [48v36] 上游已自带
+    ("""import androidx.activity.compose.rememberLauncherForActivityResult""", """import androidx.activity.compose.rememberLauncherForActivityResult"""),  # [48v36] 上游已自带
     ("""import androidx.compose.material3.OutlinedTextField""", """import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider"""),
     ("""import androidx.compose.ui.text.font.FontWeight""", """import androidx.compose.ui.platform.LocalContext
@@ -1278,6 +1284,7 @@ import androidx.compose.ui.text.font.FontWeight"""),
 import kotlin.math.roundToInt"""),
 ]
 for old, new in pairs:
+    if new in s: continue  # [48v36] 上游已自带该 import
     assert s.count(old) == 1, "[48v11] Settings import 锚点出现次数 != 1: " + old
     s = s.replace(old, new)
 anchor = """        item(key = "blurNote", contentType = "note") {"""
@@ -1867,10 +1874,10 @@ import com.github.mytv.music.ui.components.LocalWallpaperOn"""
 s = s.replace(old, new)
 old = """state.appearance.wallpaperEnabled && state.appearance.wallpaperUrl.isNotBlank()"""
 assert s.count(old) == 1, "[48v14] 依赖 3o 壁纸层未找到（3o 未跑？）"
-old = """        LocalPlayerBottomChrome provides playerChrome,
+old = """        LocalTvPhonePanel provides if (window.isTv) phonePanel else null,
     ) {"""
 assert s.count(old) == 1, "[48v14] AppNavigation CompositionLocalProvider 锚点出现次数 != 1"
-new = """        LocalPlayerBottomChrome provides playerChrome,
+new = """        LocalTvPhonePanel provides if (window.isTv) phonePanel else null,
         // [48v14] 自定义背景开关：壁纸开着时设置页/我的/搜索根背景变透明（与壁纸层同条件）
         LocalWallpaperOn provides (state.appearance.wallpaperEnabled && state.appearance.wallpaperUrl.isNotBlank()),
     ) {"""
@@ -3536,7 +3543,7 @@ def names_of(body):
 my_txt = open(my_fp, encoding="utf-8").read()
 my_body = inner_paths(my_txt)
 my_names = names_of(my_body)
-assert len(my_names) == 4, f"[48v1] myMusic file_paths 应为 4 条，实为 {len(my_names)} 条：{my_names}"
+assert len(my_names) == 5, f"[48v36] myMusic file_paths 应为 5 条，实为 {len(my_names)} 条：{my_names}"
 if not os.path.exists(av_fp):
     open(av_fp, "w", encoding="utf-8").write(my_txt)
     print("[48v1] AVBox 无 file_paths.xml，已直接采用 myMusic 的 4 条")
@@ -3831,10 +3838,10 @@ def load(rel):
 rel = "app/src/main/java/com/github/mytv/music/ui/settings/AboutScreen.kt"
 p, s = load(rel)
 if "[48v28]" in s:
-    if "myMusic @ a7dbb288" not in s:
+    if "myMusic v1.2.197 @ 7dde7ba" not in s:
         # [48v30] 已打 v28 的树升 pin：旧 SHA 文案换新
-        for o, n in [("myMusic v1.1.156 @ 452edb80", "myMusic @ a7dbb288"),
-                     ("源码 Xiaomu783/myMusic Fork，v1.1.156 @ 452edb80", "源码 Xiaomu783/myMusic Fork，@ a7dbb288（v1.1.156 后 2 提交）")]:
+        for o, n in [("myMusic v1.1.156 @ 452edb80", "myMusic v1.2.197 @ 7dde7ba"),
+                     ("源码 Xiaomu783/myMusic Fork，v1.1.156 @ 452edb80", "源码 Xiaomu783/myMusic Fork，v1.2.197 @ 7dde7ba")]:
             if s.count(o) != 1: die("AboutScreen 旧移植卡文案出现次数 != 1：" + o[:40])
             s = s.replace(o, n)
         p.write_text(s, encoding="utf-8")
@@ -3845,9 +3852,9 @@ else:
     pairs = [
         ('/** [48v2] 移植说明静态卡片', '/** [48v2][48v28] 移植说明静态卡片'),
         ('"myMusic @ 1c14ca28 · 植入 my.apk"',
-         '"myMusic @ a7dbb288 · 植入 HarBox"'),
+         '"myMusic v1.2.197 @ 7dde7ba · 植入 HarBox"'),
         ('Text("· 本页 myMusic 由 HarBox 主体植入（源码 mytv-android/myMusic @ 1c14ca28），与原有音乐专区并存，互不影响。", style = MaterialTheme.typography.bodyMedium, color = content)',
-         'Text("· 本页 myMusic 由 HarBox 主体植入（源码 Xiaomu783/myMusic Fork，@ a7dbb288（v1.1.156 后 2 提交））。", style = MaterialTheme.typography.bodyMedium, color = content)'),
+         'Text("· 本页 myMusic 由 HarBox 主体植入（源码 Xiaomu783/myMusic Fork，v1.2.197 @ 7dde7ba）。", style = MaterialTheme.typography.bodyMedium, color = content)'),
     ]
     for old, new in pairs:
         if s.count(old) != 1: die("AboutScreen 锚点出现次数 != 1：" + old[:40])
@@ -3901,7 +3908,7 @@ else:
 # --- AppNavigation：多选 Dock 让位 ---
 rel = "app/src/main/java/com/github/mytv/music/ui/AppNavigation.kt"
 p, s = load(rel)
-old = "window.isPhone -> phoneOverlayHeight(hasMini = selectionDock != null || state.current != null) + navInset"
+old = "        ) + navInset"  # [48v36] overlayBottom 新形
 new = old + " + if (selectionDock != null) 80.dp else 0.dp // [48v28] 多选 Dock 让位"
 if "[48v28]" in s:
     if s.count(new) != 1: die("AppNavigation 已有 v28 标记但让位行不符")
@@ -3954,51 +3961,6 @@ patch(
     "app/src/main/java/com/github/mytv/music/aggregate/SourceResolver.kt",
     [
         (
-            "import kotlinx.coroutines.async\n"
-            "import kotlinx.coroutines.awaitAll\n"
-            "import kotlinx.coroutines.coroutineScope\n",
-            "import kotlinx.coroutines.async\n"
-            "import kotlinx.coroutines.coroutineScope\n"
-            "import kotlinx.coroutines.delay // [48v29]\n",
-        ),
-        (
-            """        val attempts = mutableListOf<Attempt>()
-        var ready = mutableListOf<Probe.Ready>()
-        for ((source, probe) in ordered.map { source ->
-            async { source to probeSource(track, source, policy, explicitProvider, cookieMap, customGeneration, customSongs) }
-        }.awaitAll()) {
-            when (probe) {
-                is Probe.Skipped -> attempts += Attempt(source, probe.reason)
-                is Probe.Ready -> ready += probe
-            }
-        }
-""",
-            """        val attempts = mutableListOf<Attempt>()
-        var ready = mutableListOf<Probe.Ready>()
-        // [48v29] 单候选截止：已有可用候选时，慢候选最多拖到截止点就被取消，不等全部候选；
-        // 还没有可用候选时不掐——慢的那个可能是唯一能响的，掐掉就整首播不出来。
-        val deferreds = ordered.map { source ->
-            async { source to probeSource(track, source, policy, explicitProvider, cookieMap, customGeneration, customSongs) }
-        }
-        val deadline = System.currentTimeMillis() + QUALITY_CANDIDATE_TIMEOUT_MS
-        while (deferreds.any { !it.isCompleted }) {
-            val hasReady = deferreds.filter { it.isCompleted }
-                .any { it.await().second is Probe.Ready }
-            if (hasReady && System.currentTimeMillis() >= deadline) break
-            delay(50)
-        }
-        val timedOut = ordered.filterIndexed { index, _ -> !deferreds[index].isCompleted }
-        deferreds.forEach { if (!it.isCompleted) it.cancel() }
-        for ((source, probe) in deferreds.filter { it.isCompleted && !it.isCancelled }.map { it.await() }) {
-            when (probe) {
-                is Probe.Skipped -> attempts += Attempt(source, probe.reason)
-                is Probe.Ready -> ready += probe
-            }
-        }
-        timedOut.forEach { attempts += Attempt(it, "解析超时") }
-""",
-        ),
-        (
             """        if (stream?.url.isNullOrBlank() && quality() != AudioQuality.Auto) {
             // 用户锁了音质而这个平台给不了（没上架无损、账号没会员）：退回自动档再取一次，
             // 宁可降档也要让这首歌响，不能因为一个音质偏好就整首播不出来。
@@ -4044,63 +4006,20 @@ patch(
         }
 """,
         ),
-        (
-            "        const val URL_TTL_MS = 3 * 60_000L\n",
-            "        const val URL_TTL_MS = 3 * 60_000L\n"
-            "        const val QUALITY_CANDIDATE_TIMEOUT_MS = 8_000L // [48v29] 按音质换源的单候选截止\n",
-        ),
     ],
     [
-        "QUALITY_CANDIDATE_TIMEOUT_MS = 8_000L",
-        "listOf(AudioQuality.Atmos, AudioQuality.Lossless, AudioQuality.Auto)",
-        "import kotlinx.coroutines.delay",
+        "listOf(AudioQuality.Atmos, AudioQuality.Lossless, AudioQuality.Auto)",  # [48v36] 上游已有候选超时，v29截止退役
     ],
 )
 
-# --- 3. 预取下一首不依赖交叉淡化开关（分析仍只在淡化开时做） ---
+# --- 3. 预取下一首不依赖交叉淡化开关 [48v36] 上游已做不过渡预载，只剩开关门 ---
 patch(
     "app/src/main/java/com/github/mytv/music/ui/MusicViewModel.kt",
-    [
-        (
-            "     * 交叉淡化要提前把下一首的地址解析出来：队列里除当前这首以外通常还是空地址，等切过去才解析就来不及叠了。",
-            "     * 提前把下一首的地址解析出来（不依赖交叉淡化开关）：队列里除当前这首以外通常还是空地址，等切过去才解析就来不及了。",
-        ),
-        (
-            """        if (!settingsState.value.crossfadeEnabled || player.repeatMode == Player.REPEAT_MODE_ONE) return
-        // 选了不过渡：不用提前解析地址，也不用分析
-        if (settingsState.value.crossfadeMode == com.github.mytv.music.data.CrossfadeMode.None.name) return
-""",
-            """        if (player.repeatMode == Player.REPEAT_MODE_ONE) return
-        // [48v29] 预取下一首不依赖交叉淡化开关：播放中第一拍就提前解析，切歌不用等解析；
-        // 交叉淡化只决定要不要做接法分析，关掉时只预取地址和歌词，不分析。
-        val crossfadeOn = settingsState.value.crossfadeEnabled &&
-            settingsState.value.crossfadeMode != com.github.mytv.music.data.CrossfadeMode.None.name
-""",
-        ),
-        (
-            "        if (current != null && current.url.isNotBlank() && current.key != analysisCurrentRequested) {",
-            "        if (crossfadeOn && current != null && current.url.isNotBlank() && current.key != analysisCurrentRequested) {",
-        ),
-        (
-            "            if (analysisRequested != song.key) {",
-            "            if (crossfadeOn && analysisRequested != song.key) {",
-        ),
-        (
-            """            analysisRequested = resolved.key
-            app.automixAnalyzer.request(resolved)
-""",
-            """            if (crossfadeOn) {
-                analysisRequested = resolved.key
-                app.automixAnalyzer.request(resolved)
-            }
-""",
-        ),
-    ],
-    [
-        "val crossfadeOn = settingsState.value.crossfadeEnabled",
-        "if (crossfadeOn && current != null",
-        "if (crossfadeOn && analysisRequested != song.key)",
-    ],
+    [(
+        "        if (!settingsState.value.crossfadeEnabled || player.repeatMode == Player.REPEAT_MODE_ONE) return",
+        "        if (player.repeatMode == Player.REPEAT_MODE_ONE) return // [48v29][48v36] 预取不依赖交叉淡化开关",
+    )],
+    ["[48v36] 预取不依赖交叉淡化开关"],
 )
 print("[48v29] 补丁完成")
 PYEOF48V29A
@@ -4395,126 +4314,8 @@ patch(
     must_not=['SectionLabel("点按迷你播放器打开")', "上滑迷你播放器仍然打开播放页"],
 )
 
-# ---------- 9) SeparationEngine：模型固定提交 + SHA-256、ORT CRC ----------
-SEP = "app/src/main/java/com/github/mytv/music/playback/karaoke/SeparationEngine.kt"
-VOCALS_SHA = "24cef84aedcd1fe87c0b743ef3370ad34dc1fabf6c9014d6128a75a538c7b668"
-ACCOMP_SHA = "d14cea55793cc531a5875f5f4da08207d1c5ab9292e8e0099a104eecb014fcc0"
-HF_COMMIT = "93ba771920ade509f8cbd6825b1a90856c797e08"
-patch(
-    SEP,
-    [
-        (
-            "import java.nio.ByteOrder\n",
-            "import java.nio.ByteOrder\nimport java.security.MessageDigest // [48v29]\n",
-        ),
-        (
-            '"https://hf-mirror.com/csukuangfj/sherpa-onnx-spleeter-2stems-fp16/resolve/main/",',
-            '"https://hf-mirror.com/csukuangfj/sherpa-onnx-spleeter-2stems-fp16/resolve/' + HF_COMMIT + '/", // [48v29] 固定提交，不跟 main 漂移',
-        ),
-        (
-            '"https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems-fp16/resolve/main/",',
-            '"https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems-fp16/resolve/' + HF_COMMIT + '/", // [48v29]',
-        ),
-        (
-            """    private val models = mapOf(
-        "vocals.fp16.onnx" to 19_681_017L,
-        "accompaniment.fp16.onnx" to 19_681_024L,
-    )
-""",
-            """    private val models = mapOf(
-        "vocals.fp16.onnx" to 19_681_017L,
-        "accompaniment.fp16.onnx" to 19_681_024L,
-    )
-
-    // [48v29] 上面固定提交下两个模型的 SHA-256；大小对上不等于内容对上，校验不过不落盘。
-    // 模型若更新，提交、大小、哈希三处须一起改（大小本就是写死的，更新本来就会拦下）。
-    private val modelSha256 = mapOf(
-        "vocals.fp16.onnx" to "%s",
-        "accompaniment.fp16.onnx" to "%s",
-    )
-""" % (VOCALS_SHA, ACCOMP_SHA),
-        ),
-        (
-            """        for ((name, size) in models) {
-            val file = File(dir, name)
-            if (file.length() == size) {
-                report(size)
-                continue
-            }
-            val tmp = File(dir, "$name.part")
-            firstSuccess(modelBases) { base -> download(base + name, tmp, report, cancelled) }
-            if (tmp.length() != size) throw IOException("$name 大小不对：${tmp.length()}")
-            file.delete()
-            if (!tmp.renameTo(file)) throw IOException("无法保存 $name")
-        }
-""",
-            """        for ((name, size) in models) {
-            val file = File(dir, name)
-            val expectedSha = modelSha256.getValue(name)
-            if (file.length() == size && sha256(file) == expectedSha) { // [48v29] 已装的也验，坏了重下
-                report(size)
-                continue
-            }
-            val tmp = File(dir, "$name.part")
-            firstSuccess(modelBases) { base ->
-                download(base + name, tmp, report, cancelled)
-                if (tmp.length() != size) throw IOException("$name 大小不对：${tmp.length()}")
-                if (sha256(tmp) != expectedSha) { // [48v29] 校验不过换下一个源，都不过不落盘
-                    tmp.delete()
-                    throw IOException("$name 校验失败")
-                }
-            }
-            file.delete()
-            if (!tmp.renameTo(file)) throw IOException("无法保存 $name")
-        }
-""",
-        ),
-        (
-            "    fun delete(context: Context) {",
-            """    // [48v29] 整文件 SHA-256（十六进制小写）。
-    private fun sha256(file: File): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().buffered().use { input ->
-            val buffer = ByteArray(64 * 1024)
-            while (true) {
-                val read = input.read(buffer)
-                if (read < 0) break
-                digest.update(buffer, 0, read)
-            }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
-    }
-
-    fun delete(context: Context) {""",
-        ),
-        (
-            "            val method = cd.getShort(p + 10).toInt() and 0xffff\n",
-            "            val method = cd.getShort(p + 10).toInt() and 0xffff\n"
-            "            val crc = cd.getInt(p + 16).toLong() and 0xffffffffL // [48v29] 中央目录 CRC，Range 抽取后核对（整包路径 ZipInputStream 自带）\n",
-        ),
-        (
-            "                    SeparationEngine.copy(stream, target, {}, cancelled)\n",
-            """                    SeparationEngine.copy(stream, target, {}, cancelled)
-                    val actualCrc = java.util.zip.CRC32().apply { // [48v29]
-                        target.inputStream().buffered().use { input ->
-                            val buffer = ByteArray(64 * 1024)
-                            while (true) {
-                                val read = input.read(buffer)
-                                if (read < 0) break
-                                update(buffer, 0, read)
-                            }
-                        }
-                    }.value
-                    if (actualCrc != crc) {
-                        target.delete()
-                        throw IOException("$entry 校验失败")
-                    }
-""",
-        ),
-    ],
-    must_have=[VOCALS_SHA, ACCOMP_SHA, HF_COMMIT, "modelSha256", "actualCrc != crc"],
-    must_not=["resolve/main/", "if (file.length() == size) {"],
-)
+# [48v36] SeparationEngine 模型固定退役（K歌退役）
+# [48v36] SeparationEngine 退役
 print(MARK + " 补丁完成")
 PYEOF48V29C
 
@@ -4577,6 +4378,7 @@ PYEOF48V31
 
 # ============ 9g. [48v32] K歌审计18项整改 ============
 info "== 9g. [48v32] K歌18项整改 =="
+if false; then # [48v36] K歌退役
 python3 - <<'PYEOF48V32'
 import pathlib, sys
 def die(msg):
@@ -4601,10 +4403,12 @@ for rel, pairs in PATCHES.items():
     print("[48v32] " + rel + " 已修")
 print("[48v32] 补丁完成")
 PYEOF48V32
+fi # [48v36] K歌退役
 
 
 # ============ 9h. [48v33] K歌复查14项整改 ============
 info "== 9h. [48v33] K歌14项整改 =="
+if false; then # [48v36] K歌退役
 python3 - <<'PYEOF48V33'
 import pathlib, sys
 from collections import OrderedDict
@@ -4630,10 +4434,12 @@ for rel, pairs in PATCHES.items():
     print("[48v33] " + rel + " 已修")
 print("[48v33] 补丁完成")
 PYEOF48V33
+fi # [48v36] K歌退役
 
 
 # ============ 9i. [48v34] K歌构建红修 ============
 info "== 9i. [48v34] K歌构建红修 =="
+if false; then # [48v36] K歌退役
 python3 - <<'PYEOF48V34'
 import pathlib, sys
 from collections import OrderedDict
@@ -4659,6 +4465,7 @@ for rel, pairs in PATCHES.items():
     print("[48v34] " + rel + " 已修")
 print("[48v34] 补丁完成")
 PYEOF48V34
+fi # [48v36] K歌退役
 
 # ============ 9j. [48v35] 洛雪试听半截歌修 ============
 info "== 9j. [48v35] 洛雪试听：stream() 标 preview + 洛雪分支复核标记 =="
@@ -4799,18 +4606,14 @@ patch(
     suspend fun resolveFrom(record: LxSourceRecord, song: Song, audioQuality: String = "auto"): LxResolvedStream {""",
         ),
         (
-            "            return LxResolvedStream(record, audioQuality, LxProtocol.stream(url, audioQuality, record))",
-            "            return LxResolvedStream(record, audioQuality, LxProtocol.stream(url, audioQuality, record, preview = isTrialStream(url, audioQuality, song.duration))) // [48v35]",
-        ),
-        (
-            "                return LxResolvedStream(record, quality.orEmpty(), LxProtocol.stream(url, quality.orEmpty(), record))",
-            "                return LxResolvedStream(record, quality.orEmpty(), LxProtocol.stream(url, quality.orEmpty(), record, preview = isTrialStream(url, quality, song.duration))) // [48v35]",
+            "        val base = LxProtocol.stream(url, quality, record)",
+            "        val base = LxProtocol.stream(url, quality, record, preview = isTrialStream(url, quality, durationSeconds)) // [48v35][48v36]",
         ),
     ],
     verify=["[48v35] 洛雪试听时长判定", "private suspend fun isTrialStream(url: String, quality: String?, fullDurationSec: Int): Boolean {",
             "private fun probeTotalBytes(url: String): Long? = runCatching {",
-            "preview = isTrialStream(url, audioQuality, song.duration)",
-            "preview = isTrialStream(url, quality, song.duration)"],
+            "preview = isTrialStream(url, quality, durationSeconds)",
+            ],
 )
 
 # --- C. SourceResolver：洛雪分支按 stream.preview + 地址标记复核；原生分支不动 ---
@@ -4872,7 +4675,7 @@ grep -F -q 'sourceCompatibility = JavaVersion.VERSION_21' "${AVBOX_DIR}/lib-runt
 [ -f "${AVRES}/drawable/mymusic_ic_launcher_foreground.xml" ] || die "收尾：mymusic_ic_launcher_foreground.xml 缺失"
 # file_paths 应为 9 条（AVBox 5 + myMusic 4；若 AVBox 原无 file_paths，则为 myMusic 的 4 条）
 fp_count="$(grep -c 'name="' "${AVRES}/xml/file_paths.xml")"
-if [ "$fp_count" != "9" ] && [ "$fp_count" != "4" ]; then
+if [ "$fp_count" != "10" ] && [ "$fp_count" != "5" ]; then
   die "收尾：file_paths 条目数为 ${fp_count}，期望 9（AVBox 5 + myMusic 4）或 4（AVBox 原无 file_paths 时）"
 fi
 info "file_paths 条目数：${fp_count}"
