@@ -33470,3 +33470,213 @@ for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v151] OK")
 PY64V151
+
+# === 64 v152 仿真翻页真几何:抓取点入算自由边贴手指一道柔影 [64v152] ===
+python3 << 'PY64V152'
+import pathlib, re, sys
+def die152(m): print("[64v152] "+m, file=sys.stderr); sys.exit(1)
+p=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die152("缺失ReadingHomeActivity")
+s=p.read_text(encoding="utf-8")
+if "[64v152]" in s:
+    print("[64v152] 已应用，跳过"); sys.exit(0)
+if "[64v151]" not in s: die152("前置64v151未应用")
+def rep152(old,new,cnt=1):
+    global s
+    if s.count(old)!=cnt: die152("锚点计数不符 "+old[:80]+" ="+str(s.count(old)))
+    s=s.replace(old,new)
+# 真因:自由边默认从右边缘起算,中部抓取恒脱手指;纸罩244盖死镜像成空白柱
+# 四层阴影围柱发灰;斜置固定量放大斜柱感
+# 抓取点入算:自由边等于抓取点加位移,折线取自由边与页边中点
+rep152("""// [64v69][64v76] 真卷页:pagecurl折线裁剪背面镜像阴影模糊
+@Composable
+private fun TurnOverlay69""",
+"""// [64v152] 抓取点入算自由边贴手指折线取中点返回两倍进度
+private fun curlStart152(grabX152: Float, dragX152: Float, dir152: Int,
+    width152: Float): Float {
+    if (width152 <= 0f) return 0f
+    val half152 = kotlin.math.abs(dragX152) / (width152 * 2f)
+    if (grabX152 < 0f) return half152 * 2f
+    val finger152 = (grabX152 + dragX152).coerceIn(0f, width152)
+    val over152 = if (dir152 > 0) finger152 else width152 - finger152
+    val grabP152 = (width152 - over152) / (width152 * 2f)
+    return maxOf(grabP152, half152).coerceIn(0f, 0.5f) * 2f
+}
+
+// [64v69][64v76] 真卷页:pagecurl折线裁剪背面镜像阴影模糊
+@Composable
+private fun TurnOverlay69""")
+rep152("""private fun TurnOverlay69(bmp69: ImageBitmap, prog138: () -> Float, dir69: Int,
+    style69: Int, widthPx69: Float) { // [64v138] 进度绘制期读跟手不重组""",
+"""private fun TurnOverlay69(bmp69: ImageBitmap, prog138: () -> Float, dir69: Int,
+    style69: Int, widthPx69: Float,
+    grabY152: () -> Float = { 0.5f }) { // [64v138][64v152] 抓取纵位定斜置""")
+# 斜置按抓取纵位:抓下部底端领先抓上部顶端领先抓中部折线竖直
+rep152("""            val slant76 = w69 * 0.025f * kotlin.math.sin( // [64v144] 斜置减半
+                kotlin.math.PI.toFloat() * p76)""",
+"""            val slant76 = w69 * 0.025f * kotlin.math.sin( // [64v144][64v152] 斜置按抓取纵位
+                kotlin.math.PI.toFloat() * p76) *
+                ((grabY152().coerceIn(0f, 1f) - 0.5f) * 2f)""")
+# 只留一道折线柔影,删自由边影,强度宽度回原版口径
+rep152("""            // [64v144] 柔影渐变替代灰影带,折线影落目标页自由边影落正面
+            val midFold144 = (topX76 + botX76) / 2f
+            val freeX144 = (2f * midFold144 - w69).coerceIn(0f, w69)
+            val shA144 = (70f * kotlin.math.sin(
+                kotlin.math.PI.toFloat() * p76) * fade138).toInt()
+            val foldSh144 = android.graphics.Paint()
+            foldSh144.shader = android.graphics.LinearGradient(
+                midFold144, 0f, midFold144 + w69 * 0.12f, 0f,
+                intArrayOf(android.graphics.Color.argb(shA144, 0, 0, 0),
+                    0x00000000), null, android.graphics.Shader.TileMode.CLAMP)
+            nc69.drawRect(midFold144, 0f,
+                minOf(w69, midFold144 + w69 * 0.12f), h69, foldSh144)
+            if (freeX144 > 0f) {
+                val freeSh144 = android.graphics.Paint()
+                freeSh144.shader = android.graphics.LinearGradient(
+                    freeX144 - w69 * 0.06f, 0f, freeX144, 0f,
+                    intArrayOf(0x00000000,
+                        android.graphics.Color.argb(shA144, 0, 0, 0)),
+                    null, android.graphics.Shader.TileMode.CLAMP)
+                nc69.drawRect(maxOf(0f, freeX144 - w69 * 0.06f), 0f,
+                    freeX144, h69, freeSh144)
+            }""",
+"""            // [64v144][64v152] 只留一道折线柔影落目标页
+            val midFold144 = (topX76 + botX76) / 2f
+            val shA144 = (51f * kotlin.math.sin(
+                kotlin.math.PI.toFloat() * p76) * fade138).toInt()
+            val foldSh144 = android.graphics.Paint()
+            foldSh144.shader = android.graphics.LinearGradient(
+                midFold144, 0f, midFold144 + w69 * 0.05f, 0f,
+                intArrayOf(android.graphics.Color.argb(shA144, 0, 0, 0),
+                    0x00000000), null, android.graphics.Shader.TileMode.CLAMP)
+            nc69.drawRect(midFold144, 0f,
+                minOf(w69, midFold144 + w69 * 0.05f), h69, foldSh144)""")
+# 纸罩回原版透出镜像字,不再空白柱
+rep152("ov76.color = android.graphics.Color.argb((244f * fade138).toInt(), // [64v138][64v144] 背面纸罩加厚减鬼影",
+       "ov76.color = android.graphics.Color.argb((230f * fade138).toInt(), // [64v138][64v144][64v152] 纸罩回原版透镜像字")
+# 圆柱渐变单调:折痕暗到自由边受光,不再两端都暗
+rep152("""            // [64v144] 背面圆柱渐变,折痕暗中部受光自由边收暗
+            val cyl144 = android.graphics.Paint()
+            cyl144.shader = android.graphics.LinearGradient(
+                midFold144, 0f, w69, 0f,
+                intArrayOf(
+                    android.graphics.Color.argb((95f * fade138).toInt(), 0, 0, 0),
+                    0x00000000,
+                    android.graphics.Color.argb((60f * fade138).toInt(), 0, 0, 0)),
+                floatArrayOf(0f, 0.45f, 1f),
+                android.graphics.Shader.TileMode.CLAMP)""",
+"""            // [64v144][64v152] 背面圆柱单调渐变折痕暗自由边受光
+            val cyl144 = android.graphics.Paint()
+            cyl144.shader = android.graphics.LinearGradient(
+                midFold144, 0f, w69, 0f,
+                intArrayOf(
+                    android.graphics.Color.argb((45f * fade138).toInt(), 0, 0, 0),
+                    0x00000000,
+                    android.graphics.Color.argb((28f * fade138).toInt(), 255, 255, 255)),
+                floatArrayOf(0f, 0.55f, 1f),
+                android.graphics.Shader.TileMode.CLAMP)""")
+# 抓取点状态:数组不触发重组,绘制期读
+rep152("    val comicDragAt138 = remember { longArrayOf(0L) } // [64v138]\n",
+       "    val comicDragAt138 = remember { longArrayOf(0L) } // [64v138]\n    val comicGrab152 = remember { floatArrayOf(-1f, 0.5f) } // [64v152] 漫画抓取点\n")
+rep152("    val novelDragAt138 = remember { longArrayOf(0L) } // [64v138]\n",
+       "    val novelDragAt138 = remember { longArrayOf(0L) } // [64v138]\n    val novelGrab152 = remember { floatArrayOf(-1f, 0.5f) } // [64v152] 小说抓取点\n")
+rep152("    val turnProg69 = remember { Animatable(0f) } // [64v69] 翻页进度0..1\n",
+       "    val turnProg69 = remember { Animatable(0f) } // [64v69] 翻页进度0..1\n    val turnGrabY152 = remember { floatArrayOf(0.5f) } // [64v152] 动画斜置随抓取纵位\n")
+# 点按翻页无抓取点,斜置居中不带上次拖动残留
+rep152("""    fun animateCurl69(dir: Int, comic: Boolean, start69: Float) {
+        turnBusy64 = true""",
+"""    fun animateCurl69(dir: Int, comic: Boolean, start69: Float) {
+        if (start69 <= 0f) turnGrabY152[0] = 0.5f // [64v152] 点按翻页斜置居中
+        turnBusy64 = true""")
+# 小说起拖记抓取点
+rep152("""                                onDragStart = { // [64v138] 起拖清零无快照先捕获
+                                    novelDragX64 = 0f; novelDragDir138 = 0""",
+"""                                onDragStart = { off152 -> // [64v138][64v152] 起拖记抓取点
+                                    novelGrab152[0] = off152.x
+                                    novelGrab152[1] = if (novelPageBox64.height > 0)
+                                        off152.y / novelPageBox64.height else 0.5f
+                                    turnGrabY152[0] = novelGrab152[1]
+                                    novelDragX64 = 0f; novelDragDir138 = 0""")
+# 漫画起拖记抓取点
+rep152("""                                onDragStart = { // [64v138] 起拖清零无快照先捕获
+                                    comicDragX64 = 0f; comicDragDir138 = 0""",
+"""                                onDragStart = { off152 -> // [64v138][64v152] 起拖记抓取点
+                                    comicGrab152[0] = off152.x
+                                    comicGrab152[1] = if (comicBoxSize64.height > 0)
+                                        off152.y / comicBoxSize64.height else 0.5f
+                                    turnGrabY152[0] = comicGrab152[1]
+                                    comicDragX64 = 0f; comicDragDir138 = 0""")
+# 松手仿真自当前自由边续动画,回弹同口径,不跳回半程
+rep152("""                                    val start69 = if (novelPageBox64.width > 0)
+                                        kotlin.math.abs(drag69) /
+                                            novelPageBox64.width else 0f""",
+"""                                    val start69 = if (novelPageBox64.width <= 0) 0f
+                                        else if (turnStyle64 == 3)
+                                            curlStart152(novelGrab152[0], drag69,
+                                                if (drag69 < 0f) 1 else -1,
+                                                novelPageBox64.width.toFloat()) // [64v152] 仿真自当前自由边续
+                                        else kotlin.math.abs(drag69) /
+                                            novelPageBox64.width""")
+rep152("""                                    val start69 = if (comicBoxSize64.width > 0)
+                                        kotlin.math.abs(drag69) /
+                                            comicBoxSize64.width else 0f""",
+"""                                    val start69 = if (comicBoxSize64.width <= 0) 0f
+                                        else if (turnStyle64 == 3)
+                                            curlStart152(comicGrab152[0], drag69,
+                                                if (drag69 < 0f)
+                                                    if (comicMode64 == 2) -1 else 1
+                                                else if (comicMode64 == 2) 1 else -1,
+                                                comicBoxSize64.width.toFloat()) // [64v152] 仿真自当前自由边续
+                                        else kotlin.math.abs(drag69) /
+                                            comicBoxSize64.width""")
+# 拖动卷曲进度抓取点入算,斜置随抓取纵位
+rep152("""                                { kotlin.math.abs(novelDragX64) / // [64v138][64v144] 半程进度折线取中点
+                                    (novelPageBox64.width * 2) }, dragDir69, 3,
+                                novelPageBox64.width.toFloat()) // [64v69] 拖动卷曲跟手指""",
+"""                                { curlStart152(novelGrab152[0], novelDragX64, // [64v152] 自由边贴手指
+                                    dragDir69, novelPageBox64.width.toFloat()) / 2f },
+                                dragDir69, 3, novelPageBox64.width.toFloat(),
+                                { turnGrabY152[0] }) // [64v69][64v152] 拖动卷曲跟手指""")
+rep152("""                                { kotlin.math.abs(comicDragX64) / // [64v138][64v144] 半程进度折线取中点
+                                    (comicBoxSize64.width * 2) }, comicDragDir69, 3,
+                                comicBoxSize64.width.toFloat()) // [64v69] 拖动卷曲""",
+"""                                { curlStart152(comicGrab152[0], comicDragX64, // [64v152] 自由边贴手指
+                                    comicDragDir69, comicBoxSize64.width.toFloat()) / 2f },
+                                comicDragDir69, 3, comicBoxSize64.width.toFloat(),
+                                { turnGrabY152[0] }) // [64v69][64v152] 拖动卷曲""")
+# 松手动画斜置随抓取纵位
+rep152("""                                if (turnRebound69 && turnStyle64 != 3) 1
+                                else turnStyle64,
+                                comicBoxSize64.width.toFloat()) // [64v69]""",
+"""                                if (turnRebound69 && turnStyle64 != 3) 1
+                                else turnStyle64,
+                                comicBoxSize64.width.toFloat(),
+                                { turnGrabY152[0] }) // [64v69][64v152] 斜置随抓取""")
+rep152("""                                if (turnRebound69 && turnStyle64 != 3) 1
+                                else turnStyle64,
+                                novelPageBox64.width.toFloat()) // [64v69] 旧页滑出/卷曲/回弹""",
+"""                                if (turnRebound69 && turnStyle64 != 3) 1
+                                else turnStyle64,
+                                novelPageBox64.width.toFloat(),
+                                { turnGrabY152[0] }) // [64v69][64v152] 旧页滑出卷曲回弹""")
+rep152('" · v151", // [64v151]', '" · v152", // [64v152] // [64v151]')
+rep152("[64v150][64v151]\n", "[64v150][64v151][64v152]\n")
+for bad152 in ("freeSh144", "freeX144", "244f * fade138",
+               "midFold144 + w69 * 0.12f", "95f * fade138"):
+    if bad152 in s: die152("旧影罩残留 "+bad152)
+if s.count("curlStart152") < 5: die152("抓取点入算落位不符")
+for k152 in ("自由边贴手指", "只留一道折线柔影", "纸罩回原版透镜像字",
+             "圆柱单调渐变", "斜置按抓取纵位", "· v152"):
+    if s.count(k152) < 1: die152(k152+" 缺失")
+for ln in s.splitlines():
+    if "[64v152]" in ln:
+        c = ln.split("//", 1)[1] if "//" in ln else ""
+        if re.search(r"[{}()]", c): die152("注释吞代码: "+ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die152("非法#行: "+ln.strip()[:100])
+imp152 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp152) != len(set(imp152)): die152("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die152("括号不平衡 "+a+b)
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v152] OK")
+PY64V152
