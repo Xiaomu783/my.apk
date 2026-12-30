@@ -29879,3 +29879,519 @@ for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v135] OK")
 PY64V135
+
+# === 64 v136 发现页全卡按钮层次分明阴影描边渐变 [64v136] ===
+python3 << 'PY64V136'
+import pathlib, sys, re
+def die136(m):
+    print("[64v136] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die136("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v136]" in s:
+    print("[64v136] 已应用，跳过"); sys.exit(0)
+if "[64v135]" not in s: die136("前置64v135未应用")
+def rep136(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die136("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:90])
+    s = s.replace(old, new)
+
+# 0) 发现页统一分层令牌:卡面渐变+金边,深浅各一套
+rep136('''                        val card114 = if (dark114) Color(0xFF2E2620) else Color(0xFFFFFCF6)''',
+'''                        val card114 = if (dark114) Color(0xFF2E2620) else Color(0xFFFFFCF6)
+                        // [64v136] 发现全卡分层令牌
+                        val cardBrush136 = if (dark114) Brush.linearGradient(listOf(
+                            Color(0xFF43362B), Color(0xFF2E2620), Color(0xFF211912)))
+                            else Brush.linearGradient(listOf(Color(0xFFFFFFFF),
+                                Color(0xFFFFF3DF), Color(0xFFF1D9B4)))
+                        val chipBrush136 = if (dark114) Brush.linearGradient(listOf(
+                            Color(0xFF4A3A2C), Color(0xFF33271D)))
+                            else Brush.linearGradient(listOf(Color(0xFFFFFFFF),
+                                Color(0xFFF6E3C2)))
+                        val edge136 = Brush.linearGradient(listOf(
+                            Color.White.copy(alpha = if (dark114) 0.28f else 0.95f),
+                            Color(0xFFD9A85C).copy(alpha = 0.78f)))''')
+
+# 1) 顶部搜索胶囊+历史圆钮:抬升描边,不与奶油底融
+rep136('''                    Surface(shape = RoundedCornerShape(ReadingBaseSpacing64 * 21 / 4), // [64v114] 搜索胶囊42高圆角21
+                        color = if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
+                            MaterialTheme.colorScheme.surfaceContainerHigh else Color(0xFFEFE5D7),''',
+'''                    Surface(shape = RoundedCornerShape(ReadingBaseSpacing64 * 21 / 4), // [64v114] 搜索胶囊42高圆角21
+                        color = if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
+                            MaterialTheme.colorScheme.surfaceContainerHigh else Color(0xFFFFFBF2),
+                        shadowElevation = ReadingBaseSpacing64 * 2,
+                        border = BorderStroke(ReadingBaseSpacing64 / 4,
+                            Color(0xFFD9A85C).copy(alpha = 0.65f)), // [64v136] 搜索胶囊抬升描边''')
+rep136('''                    Box(modifier = Modifier.size(ReadingBaseSpacing64 * 21 / 2) // [64v114] 历史时钟圆钮
+                        .clip(CircleShape)
+                        .background(if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
+                            MaterialTheme.colorScheme.surfaceContainerHigh else Color(0xFFF2E7D8))''',
+'''                    Box(modifier = Modifier.size(ReadingBaseSpacing64 * 21 / 2) // [64v114] 历史时钟圆钮
+                        .shadow(ReadingBaseSpacing64 * 2, CircleShape, clip = false,
+                            ambientColor = Color(0x2E8A5A2B),
+                            spotColor = Color(0x4DA86F3C))
+                        .clip(CircleShape)
+                        .background(if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
+                            Brush.linearGradient(listOf(
+                                MaterialTheme.colorScheme.surfaceContainerHigh,
+                                MaterialTheme.colorScheme.surfaceContainer))
+                            else Brush.linearGradient(listOf(Color(0xFFFFFFFF),
+                                Color(0xFFF3DDB8))))
+                        .border(ReadingBaseSpacing64 / 4,
+                            Color(0xFFD9A85C).copy(alpha = 0.7f), CircleShape)''')
+
+# 2) 频道行:选中项白金胶囊浮起,未选中也留浅底边
+rep136('''                                        Column(horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier.padding(end = ReadingErrorSpacing64)
+                                                .clip(RoundedCornerShape(ReadingCompactSpacing64))
+                                                .clickable {''',
+'''                                        Column(horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier.padding(end = ReadingCompactSpacing64)
+                                                .shadow(if (discoverChannel114 == ci114)
+                                                    ReadingBaseSpacing64 * 2
+                                                    else ReadingBaseSpacing64 / 2,
+                                                    RoundedCornerShape(ReadingContentSpacing64),
+                                                    clip = false,
+                                                    ambientColor = Color(0x248A5A2B),
+                                                    spotColor = Color(0x40A86F3C))
+                                                .clip(RoundedCornerShape(ReadingContentSpacing64))
+                                                .background(if (discoverChannel114 == ci114)
+                                                    chipBrush136
+                                                    else Brush.linearGradient(listOf(
+                                                        Color.White.copy(alpha = 0.34f),
+                                                        Color(0xFFF2E4D2).copy(alpha = 0.34f))))
+                                                .border(ReadingBaseSpacing64 / 4,
+                                                    if (discoverChannel114 == ci114) edge136
+                                                    else Brush.linearGradient(listOf(
+                                                        Color.White.copy(alpha = 0.45f),
+                                                        Color(0xFFD9A85C).copy(alpha = 0.3f))),
+                                                    RoundedCornerShape(ReadingContentSpacing64))
+                                                .clickable {''')
+rep136('''                                                .padding(vertical = ReadingCompactSpacing64)) {
+                                            Text(ch114, fontSize = 16.sp,''',
+'''                                                .padding(horizontal = ReadingContentSpacing64,
+                                                    vertical = ReadingCompactSpacing64)) {
+                                            Text(ch114, fontSize = 16.sp,''')
+
+# 3) 继续阅读条:整卡渐变阴影描边
+rep136('''                                    .padding(horizontal = ReadingPageSpacing64,
+                                            vertical = ReadingBaseSpacing64)
+                                        .clip(RoundedCornerShape(ReadingContentSpacing64))
+                                        .background(card114)''',
+'''                                    .padding(horizontal = ReadingPageSpacing64,
+                                            vertical = ReadingBaseSpacing64)
+                                        .shadow(ReadingBaseSpacing64 * 3,
+                                            RoundedCornerShape(ReadingContentSpacing64),
+                                            clip = false, ambientColor = Color(0x2E8A5A2B),
+                                            spotColor = Color(0x4DA86F3C))
+                                        .clip(RoundedCornerShape(ReadingContentSpacing64))
+                                        .background(cardBrush136)
+                                        .border(ReadingBaseSpacing64 / 4, edge136,
+                                            RoundedCornerShape(ReadingContentSpacing64))''')
+
+# 4) 分类pill(小说+漫画):Surface平色换渐变浮起胶囊
+rep136('''                            Surface(shape = CircleShape, // [64v57] 视觉32,搜索态不高亮
+                                color = if (catName == name && !searching) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainer,
+                                shadowElevation = ReadingBaseSpacing64 * 0,
+                                modifier = Modifier.height(ReadingCatChipHeight64)) {''',
+'''                            Box(modifier = Modifier.height(ReadingCatChipHeight64)
+                                .shadow(ReadingBaseSpacing64 * 3 / 2, CircleShape,
+                                    clip = false, ambientColor = Color(0x2E8A5A2B),
+                                    spotColor = Color(0x45A86F3C))
+                                .clip(CircleShape)
+                                .background(if (catName == name && !searching)
+                                    Brush.linearGradient(listOf(
+                                        MaterialTheme.colorScheme.primaryContainer,
+                                        Color(0xFFF3DDB8)))
+                                    else Brush.linearGradient(listOf(Color(0xFFFFFFFF),
+                                        Color(0xFFF6E3C2))))
+                                .border(ReadingBaseSpacing64 / 4,
+                                    if (catName == name && !searching)
+                                        ReadingShelfOrange83.copy(alpha = 0.75f)
+                                        else Color(0xFFD9A85C).copy(alpha = 0.55f),
+                                    CircleShape)) { // [64v136] 分类pill渐变浮起''')
+rep136('''                            Surface(shape = CircleShape, // [64v57] 视觉32
+                                color = if (comicCatName64 == name && !searching)
+                                    MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainer,
+                                shadowElevation = ReadingBaseSpacing64 * 0,
+                                modifier = Modifier.height(ReadingCatChipHeight64)) {''',
+'''                            Box(modifier = Modifier.height(ReadingCatChipHeight64)
+                                .shadow(ReadingBaseSpacing64 * 3 / 2, CircleShape,
+                                    clip = false, ambientColor = Color(0x2E8A5A2B),
+                                    spotColor = Color(0x45A86F3C))
+                                .clip(CircleShape)
+                                .background(if (comicCatName64 == name && !searching)
+                                    Brush.linearGradient(listOf(
+                                        MaterialTheme.colorScheme.primaryContainer,
+                                        Color(0xFFF3DDB8)))
+                                    else Brush.linearGradient(listOf(Color(0xFFFFFFFF),
+                                        Color(0xFFF6E3C2))))
+                                .border(ReadingBaseSpacing64 / 4,
+                                    if (comicCatName64 == name && !searching)
+                                        ReadingShelfOrange83.copy(alpha = 0.75f)
+                                        else Color(0xFFD9A85C).copy(alpha = 0.55f),
+                                    CircleShape)) { // [64v136] 漫画分类pill渐变浮起''')
+
+# 5) 热门标签:换一换按钮+标签胶囊全浮起
+rep136('''                                        Text("换一换 ↻", fontSize = 11.sp, color = sub114,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(ReadingCompactSpacing64))
+                                                .clickable { tagSeed114 += 5 }
+                                                .padding(horizontal = ReadingCompactSpacing64,
+                                                    vertical = ReadingBaseSpacing64)) // [64v125] 换一换调小''',
+'''                                        Text("换一换 ↻", fontSize = 11.sp, color = ink114,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .shadow(ReadingBaseSpacing64,
+                                                    RoundedCornerShape(ReadingContentSpacing64),
+                                                    clip = false,
+                                                    ambientColor = Color(0x248A5A2B),
+                                                    spotColor = Color(0x40A86F3C))
+                                                .clip(RoundedCornerShape(ReadingContentSpacing64))
+                                                .background(chipBrush136)
+                                                .border(ReadingBaseSpacing64 / 4, edge136,
+                                                    RoundedCornerShape(ReadingContentSpacing64))
+                                                .clickable { tagSeed114 += 5 }
+                                                .padding(horizontal = ReadingContentSpacing64,
+                                                    vertical = ReadingCompactSpacing64))''')
+rep136('''                                                Box(modifier = Modifier.weight(1f) // [64v125] 胶囊等宽放得下
+                                                    .clip(RoundedCornerShape(
+                                                        ReadingPageSpacing64))
+                                                    .background(if (dark114) card114
+                                                        else Color(0xFFF2E7D8))''',
+'''                                                Box(modifier = Modifier.weight(1f) // [64v125] 胶囊等宽放得下
+                                                    .shadow(ReadingBaseSpacing64 * 3 / 2,
+                                                        RoundedCornerShape(ReadingPageSpacing64),
+                                                        clip = false,
+                                                        ambientColor = Color(0x2E8A5A2B),
+                                                        spotColor = Color(0x45A86F3C))
+                                                    .clip(RoundedCornerShape(
+                                                        ReadingPageSpacing64))
+                                                    .background(chipBrush136)
+                                                    .border(ReadingBaseSpacing64 / 4, edge136,
+                                                        RoundedCornerShape(ReadingPageSpacing64))''')
+
+# 6) 热门榜单:大卡+查看全部+榜头+书行+封面
+rep136('''                                    .shadow(ReadingBaseSpacing64,
+                                        RoundedCornerShape(ReadingPageSpacing64),
+                                        clip = false, ambientColor = Color(0x1F7A4A21),
+                                        spotColor = Color(0x2E7A4A21))
+                                    .clip(RoundedCornerShape(ReadingPageSpacing64))
+                                    .background(card114)
+                                    .padding(ReadingContentSpacing64)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(modifier = Modifier.width(ReadingBaseSpacing64)
+                                            .height(ReadingPageSpacing64)
+                                            .clip(RoundedCornerShape(ReadingBaseSpacing64 / 2))
+                                            .background(ReadingShelfOrange83))
+                                        Spacer(modifier = Modifier.width(ReadingCompactSpacing64))
+                                        Text("热门榜单.", fontSize = 16.sp,''',
+'''                                    .shadow(ReadingBaseSpacing64 * 4,
+                                        RoundedCornerShape(ReadingPageSpacing64),
+                                        clip = false, ambientColor = Color(0x338A5A2B),
+                                        spotColor = Color(0x59A86F3C))
+                                    .clip(RoundedCornerShape(ReadingPageSpacing64))
+                                    .background(cardBrush136)
+                                    .border(ReadingBaseSpacing64 / 4, edge136,
+                                        RoundedCornerShape(ReadingPageSpacing64))
+                                    .padding(ReadingContentSpacing64)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(modifier = Modifier.width(ReadingBaseSpacing64)
+                                            .height(ReadingPageSpacing64)
+                                            .clip(RoundedCornerShape(ReadingBaseSpacing64 / 2))
+                                            .background(ReadingShelfOrange83))
+                                        Spacer(modifier = Modifier.width(ReadingCompactSpacing64))
+                                        Text("热门榜单.", fontSize = 16.sp,''')
+rep136('''                                        Text("查看全部 ›", fontSize = 12.sp, color = sub114,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(ReadingCompactSpacing64))
+                                                .clickable { discoverChannel114 = 1;
+                                                    scope.launch { homeGridState
+                                                        .animateScrollToItem(6) } }
+                                                .padding(ReadingCompactSpacing64))''',
+'''                                        Text("查看全部 ›", fontSize = 12.sp, color = ink114,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .shadow(ReadingBaseSpacing64,
+                                                    RoundedCornerShape(ReadingContentSpacing64),
+                                                    clip = false,
+                                                    ambientColor = Color(0x248A5A2B),
+                                                    spotColor = Color(0x40A86F3C))
+                                                .clip(RoundedCornerShape(ReadingContentSpacing64))
+                                                .background(chipBrush136)
+                                                .border(ReadingBaseSpacing64 / 4, edge136,
+                                                    RoundedCornerShape(ReadingContentSpacing64))
+                                                .clickable { discoverChannel114 = 1;
+                                                    scope.launch { homeGridState
+                                                        .animateScrollToItem(6) } }
+                                                .padding(horizontal = ReadingContentSpacing64,
+                                                    vertical = ReadingCompactSpacing64))''')
+rep136('''                                                Box(modifier = Modifier.fillMaxWidth()
+                                                    .clip(RoundedCornerShape(
+                                                        ReadingCompactSpacing64))
+                                                    .background(colColor114.copy(alpha = 0.12f))
+                                                    .padding(vertical = ReadingBaseSpacing64),''',
+'''                                                Box(modifier = Modifier.fillMaxWidth()
+                                                    .shadow(ReadingBaseSpacing64,
+                                                        RoundedCornerShape(ReadingCompactSpacing64),
+                                                        clip = false,
+                                                        ambientColor = Color(0x1F7A4A21),
+                                                        spotColor = Color(0x337A4A21))
+                                                    .clip(RoundedCornerShape(
+                                                        ReadingCompactSpacing64))
+                                                    .background(Brush.linearGradient(listOf(
+                                                        Color.White.copy(alpha = 0.72f),
+                                                        colColor114.copy(alpha = 0.24f))))
+                                                    .border(ReadingBaseSpacing64 / 4,
+                                                        colColor114.copy(alpha = 0.5f),
+                                                        RoundedCornerShape(ReadingCompactSpacing64))
+                                                    .padding(vertical = ReadingCompactSpacing64),''')
+rep136('''                                                        modifier = Modifier.fillMaxWidth()
+                                                            .clip(RoundedCornerShape(
+                                                                ReadingCompactSpacing64))
+                                                            .clickable { openBook(book114) }
+                                                            .padding(vertical =
+                                                                ReadingBaseSpacing64)) {''',
+'''                                                        modifier = Modifier.fillMaxWidth()
+                                                            .padding(vertical =
+                                                                ReadingBaseSpacing64 / 2)
+                                                            .shadow(ReadingBaseSpacing64 / 2,
+                                                                RoundedCornerShape(
+                                                                    ReadingCompactSpacing64),
+                                                                clip = false,
+                                                                ambientColor =
+                                                                    Color(0x1F7A4A21),
+                                                                spotColor =
+                                                                    Color(0x2E7A4A21))
+                                                            .clip(RoundedCornerShape(
+                                                                ReadingCompactSpacing64))
+                                                            .background(Brush.linearGradient(
+                                                                listOf(Color.White.copy(
+                                                                    alpha = 0.62f),
+                                                                    Color(0xFFF7E4C8).copy(
+                                                                        alpha = 0.62f))))
+                                                            .border(ReadingBaseSpacing64 / 4,
+                                                                Color(0xFFD9A85C).copy(
+                                                                    alpha = 0.38f),
+                                                                RoundedCornerShape(
+                                                                    ReadingCompactSpacing64))
+                                                            .clickable { openBook(book114) }
+                                                            .padding(horizontal =
+                                                                ReadingBaseSpacing64,
+                                                                vertical =
+                                                                ReadingBaseSpacing64)) {''')
+rep136('''                                                            modifier = Modifier
+                                                                .width(ReadingBaseSpacing64 * 9)
+                                                                .height(ReadingBaseSpacing64 * 12)
+                                                                .clip(RoundedCornerShape(
+                                                                    ReadingBaseSpacing64))
+                                                                .background(Color(0xFFD9C7A8)),''',
+'''                                                            modifier = Modifier
+                                                                .width(ReadingBaseSpacing64 * 9)
+                                                                .height(ReadingBaseSpacing64 * 12)
+                                                                .shadow(ReadingBaseSpacing64,
+                                                                    RoundedCornerShape(
+                                                                        ReadingBaseSpacing64),
+                                                                    clip = false,
+                                                                    ambientColor =
+                                                                        Color(0x33000000),
+                                                                    spotColor =
+                                                                        Color(0x44000000))
+                                                                .clip(RoundedCornerShape(
+                                                                    ReadingBaseSpacing64))
+                                                                .border(ReadingBaseSpacing64 / 4,
+                                                                    Color.White.copy(alpha = 0.6f),
+                                                                    RoundedCornerShape(
+                                                                        ReadingBaseSpacing64))
+                                                                .background(Color(0xFFD9C7A8)),''')
+
+# 7) 编辑精选书单:更多按钮+横滑卡+收藏圆钮
+rep136('''                                        Text("更多书单 ›", fontSize = 12.sp, color = sub114)''',
+'''                                        Text("更多书单 ›", fontSize = 12.sp, color = ink114,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .shadow(ReadingBaseSpacing64,
+                                                    RoundedCornerShape(ReadingContentSpacing64),
+                                                    clip = false,
+                                                    ambientColor = Color(0x248A5A2B),
+                                                    spotColor = Color(0x40A86F3C))
+                                                .clip(RoundedCornerShape(ReadingContentSpacing64))
+                                                .background(chipBrush136)
+                                                .border(ReadingBaseSpacing64 / 4, edge136,
+                                                    RoundedCornerShape(ReadingContentSpacing64))
+                                                .padding(horizontal = ReadingContentSpacing64,
+                                                    vertical = ReadingCompactSpacing64))''')
+rep136('''                                            Column(modifier = Modifier
+                                                .width(ReadingBaseSpacing64 * 45)
+                                                .shadow(ReadingBaseSpacing64,
+                                                    RoundedCornerShape(ReadingContentSpacing64),
+                                                    clip = false,
+                                                    ambientColor = Color(0x1F7A4A21),
+                                                    spotColor = Color(0x2E7A4A21))
+                                                .clip(RoundedCornerShape(ReadingContentSpacing64))
+                                                .background(card114)''',
+'''                                            Column(modifier = Modifier
+                                                .width(ReadingBaseSpacing64 * 45)
+                                                .shadow(ReadingBaseSpacing64 * 4,
+                                                    RoundedCornerShape(ReadingContentSpacing64),
+                                                    clip = false,
+                                                    ambientColor = Color(0x338A5A2B),
+                                                    spotColor = Color(0x59A86F3C))
+                                                .clip(RoundedCornerShape(ReadingContentSpacing64))
+                                                .background(cardBrush136)
+                                                .border(ReadingBaseSpacing64 / 4, edge136,
+                                                    RoundedCornerShape(ReadingContentSpacing64))''')
+rep136('''                                                        modifier = Modifier
+                                                            .size(ReadingErrorSpacing64)
+                                                            .clip(CircleShape)
+                                                            .clickable {''',
+'''                                                        modifier = Modifier
+                                                            .size(ReadingErrorSpacing64)
+                                                            .shadow(ReadingBaseSpacing64,
+                                                                CircleShape, clip = false,
+                                                                ambientColor = Color(0x2E8A5A2B),
+                                                                spotColor = Color(0x45A86F3C))
+                                                            .clip(CircleShape)
+                                                            .background(chipBrush136)
+                                                            .border(ReadingBaseSpacing64 / 4,
+                                                                edge136, CircleShape)
+                                                            .clickable {''')
+
+# 8) 猜你喜欢:换一批+双列卡+封面+阅读按钮
+rep136('''                                    Text("换一批 ↻", fontSize = 12.sp, color = sub114,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(ReadingCompactSpacing64))
+                                            .clickable { guessSeed114 += 4 }
+                                            .padding(ReadingCompactSpacing64))''',
+'''                                    Text("换一批 ↻", fontSize = 12.sp, color = ink114,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .shadow(ReadingBaseSpacing64,
+                                                RoundedCornerShape(ReadingContentSpacing64),
+                                                clip = false,
+                                                ambientColor = Color(0x248A5A2B),
+                                                spotColor = Color(0x40A86F3C))
+                                            .clip(RoundedCornerShape(ReadingContentSpacing64))
+                                            .background(chipBrush136)
+                                            .border(ReadingBaseSpacing64 / 4, edge136,
+                                                RoundedCornerShape(ReadingContentSpacing64))
+                                            .clickable { guessSeed114 += 4 }
+                                            .padding(horizontal = ReadingContentSpacing64,
+                                                vertical = ReadingCompactSpacing64))''')
+rep136('''                                        Row(modifier = Modifier.weight(1f)
+                                            .shadow(ReadingBaseSpacing64,
+                                                RoundedCornerShape(ReadingBaseSpacing64 * 7 / 2),
+                                                clip = false, ambientColor = Color(0x1F7A4A21),
+                                                spotColor = Color(0x2E7A4A21))
+                                            .clip(RoundedCornerShape(ReadingBaseSpacing64 * 7 / 2))
+                                            .background(card114)''',
+'''                                        Row(modifier = Modifier.weight(1f)
+                                            .shadow(ReadingBaseSpacing64 * 3,
+                                                RoundedCornerShape(ReadingBaseSpacing64 * 7 / 2),
+                                                clip = false, ambientColor = Color(0x2E8A5A2B),
+                                                spotColor = Color(0x4DA86F3C))
+                                            .clip(RoundedCornerShape(ReadingBaseSpacing64 * 7 / 2))
+                                            .background(cardBrush136)
+                                            .border(ReadingBaseSpacing64 / 4, edge136,
+                                                RoundedCornerShape(ReadingBaseSpacing64 * 7 / 2))''')
+rep136('''                                                modifier = Modifier
+                                                    .width(ReadingBaseSpacing64 * 14)
+                                                    .height(ReadingBaseSpacing64 * 39 / 2)
+                                                    .clip(RoundedCornerShape(
+                                                        ReadingBaseSpacing64 * 3 / 2))
+                                                    .background(Color(0xFFD9C7A8)),''',
+'''                                                modifier = Modifier
+                                                    .width(ReadingBaseSpacing64 * 14)
+                                                    .height(ReadingBaseSpacing64 * 39 / 2)
+                                                    .shadow(ReadingBaseSpacing64 * 3 / 2,
+                                                        RoundedCornerShape(
+                                                            ReadingBaseSpacing64 * 3 / 2),
+                                                        clip = false,
+                                                        ambientColor = Color(0x33000000),
+                                                        spotColor = Color(0x44000000))
+                                                    .clip(RoundedCornerShape(
+                                                        ReadingBaseSpacing64 * 3 / 2))
+                                                    .border(ReadingBaseSpacing64 / 4,
+                                                        Color.White.copy(alpha = 0.6f),
+                                                        RoundedCornerShape(
+                                                            ReadingBaseSpacing64 * 3 / 2))
+                                                    .background(Color(0xFFD9C7A8)),''')
+rep136('''                                                Box(modifier = Modifier
+                                                    .align(Alignment.End)
+                                                    .clip(RoundedCornerShape(
+                                                        ReadingContentSpacing64))
+                                                    .background(if (dark114) card114
+                                                        else Color(0xFFF2E7D8))
+                                                    .padding(horizontal =
+                                                        ReadingContentSpacing64,
+                                                        vertical = ReadingBaseSpacing64)) {
+                                                    Text("阅读", fontSize = 11.sp,
+                                                        color = ink114)
+                                                }''',
+'''                                                Box(modifier = Modifier
+                                                    .align(Alignment.End)
+                                                    .shadow(ReadingBaseSpacing64,
+                                                        RoundedCornerShape(
+                                                            ReadingContentSpacing64),
+                                                        clip = false,
+                                                        ambientColor = Color(0x33A86F3C),
+                                                        spotColor = Color(0x4DA86F3C))
+                                                    .clip(RoundedCornerShape(
+                                                        ReadingContentSpacing64))
+                                                    .background(Brush.linearGradient(listOf(
+                                                        Color(0xFFE8934F),
+                                                        ReadingShelfOrange83)))
+                                                    .border(ReadingBaseSpacing64 / 4,
+                                                        Color.White.copy(alpha = 0.75f),
+                                                        RoundedCornerShape(
+                                                            ReadingContentSpacing64))
+                                                    .padding(horizontal =
+                                                        ReadingContentSpacing64,
+                                                        vertical = ReadingBaseSpacing64)) {
+                                                    Text("阅读", fontSize = 11.sp,
+                                                        color = Color.White,
+                                                        fontWeight = FontWeight.Bold)
+                                                }''')
+
+# 9) 尾部重试按钮:橙底白字抬升描边
+rep136('''                                    else if (moreError != null) Button(onClick = {
+                                        if (comic) loadMoreComic() else loadMore() },
+                                        modifier = Modifier.fillMaxWidth()) {''',
+'''                                    else if (moreError != null) Button(onClick = {
+                                        if (comic) loadMoreComic() else loadMore() },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = ReadingShelfOrange83,
+                                            contentColor = Color.White),
+                                        border = BorderStroke(ReadingBaseSpacing64 / 4,
+                                            Color.White.copy(alpha = 0.75f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                            .shadow(ReadingBaseSpacing64 * 2,
+                                                RoundedCornerShape(ReadingContentSpacing64),
+                                                clip = false,
+                                                ambientColor = Color(0x33A86F3C),
+                                                spotColor = Color(0x4DA86F3C))) {''')
+
+rep136('" · v135", // [64v135] // [64v134] // [64v133] // [64v132] // [64v131]',
+       '" · v136", // [64v136] // [64v135] // [64v134] // [64v133] // [64v132] // [64v131]')
+rep136('[64v131][64v132][64v133][64v134][64v135]\n',
+       '[64v131][64v132][64v133][64v134][64v135][64v136]\n')
+for k in ["发现全卡分层令牌", "搜索胶囊抬升描边", "分类pill渐变浮起",
+          "漫画分类pill渐变浮起", "cardBrush136", "chipBrush136", "· v136"]:
+    if s.count(k) < 1: die136(k + " 缺失")
+if s.count("cardBrush136") < 5: die136("卡面渐变覆盖不足")
+if s.count("chipBrush136") < 6: die136("按钮胶囊覆盖不足")
+for ln in s.splitlines():
+    if "[64v136]" in ln and re.search(r"//.*[)}]\s*$", ln):
+        die136("注释吞闭合: " + ln.strip()[:100])
+    if ln.lstrip().startswith("#"):
+        die136("非法#行: " + ln.strip()[:100])
+imp136 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp136) != len(set(imp136)): die136("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die136("括号不平衡 " + a + b)
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v136] OK")
+PY64V136
