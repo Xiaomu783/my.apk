@@ -32260,3 +32260,67 @@ for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v145] OK")
 PY64V145
+
+# === 64 v146 木板三行间隙缩窄不缩字体全进正面 [64v146] ===
+python3 << 'PY64V146'
+import pathlib, sys, re
+def die146(m):
+    print("[64v146] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die146("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v146]" in s:
+    print("[64v146] 已应用，跳过"); sys.exit(0)
+if "[64v145]" not in s: die146("前置64v145未应用")
+def rep146(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die146("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:90])
+    s = s.replace(old, new)
+# 用户口径:上下间隙缩窄,不是字体缩小,三行全在木板正面
+# v133把书名10缩9百分比状态7.5缩7进度条4缩3,本批字体条高全恢复v132原尺寸
+# 间隙靠行高贴字号加负偏移收:书名行高11收10,百分比状态行高贴7.5
+# 进度行上提1状态行上提2,三行总高约23dp,木板正面约45dp,整列下移居中全落正面
+rep146("    val frontY132 = listOf(410f, 1074f, 1695f) // [64v133][64v145] 三行上提进正面",
+       "    val frontY132 = listOf(438f, 1102f, 1745f) // [64v133][64v145][64v146] 三行正面居中")
+rep146("""                    Text(entry132.title, color = Color(0xFFFFF8EE),
+                        fontSize = 9.sp, lineHeight = 10.sp, // [64v133]""",
+       """                    Text(entry132.title, color = Color(0xFFFFF8EE),
+                        fontSize = 10.sp, lineHeight = 10.sp, // [64v133][64v146] 书名字体恢复行高贴字""")
+rep146("""                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()) {
+                        Box(modifier = Modifier.weight(1f)
+                            .height(ReadingBaseSpacing64 * 3 / 4) // [64v133]""",
+       """                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                            .offset(y = (-1).dp)) { // [64v146] 进度行间隙缩窄
+                        Box(modifier = Modifier.weight(1f)
+                            .height(ReadingBaseSpacing64) // [64v133][64v146] 进度条高恢复""")
+rep146("""                        Text(pct132.toString() + "%",
+                            color = Color(0xFFFFF8EE), fontSize = 7.sp, // [64v133][64v145]
+                            lineHeight = 7.sp, fontWeight = FontWeight.SemiBold, // [64v145] 百分比行高锁死""",
+       """                        Text(pct132.toString() + "%",
+                            color = Color(0xFFFFF8EE), fontSize = 7.5.sp, // [64v133][64v145][64v146] 百分比字体恢复
+                            lineHeight = 7.5.sp, fontWeight = FontWeight.SemiBold, // [64v145][64v146] 行高贴字号""")
+rep146("                    }, color = Color(0xFFFFE9C9), fontSize = 7.sp, // [64v133][64v145] 状态行提亮",
+       "                    }, color = Color(0xFFFFE9C9), fontSize = 7.5.sp, // [64v133][64v145][64v146] 状态字体恢复\n                        modifier = Modifier.offset(y = (-2).dp), // [64v146] 状态行间隙缩窄")
+rep146('" · v145", // [64v145]', '" · v146", // [64v146] // [64v145]')
+rep146("[64v144][64v145]\n", "[64v144][64v145][64v146]\n")
+for k146 in ["frontY132 = listOf(438f, 1102f, 1745f)",
+             "fontSize = 10.sp, lineHeight = 10.sp",
+             "fontSize = 7.5.sp", "· v146"]:
+    if s.count(k146) < 1: die146(k146 + " 缺失")
+for bad146 in ["fontSize = 9.sp, lineHeight = 10.sp"]:
+    if bad146 in s: die146("缩小残留 " + bad146)
+for ln in s.splitlines():
+    if "[64v146]" in ln:
+        c = ln.split("//", 1)[1] if "//" in ln else ""
+        if re.search(r"[{}()]", c): die146("注释吞代码: " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die146("非法#行: " + ln.strip()[:100])
+imp146 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp146) != len(set(imp146)): die146("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die146("括号不平衡 " + a + b)
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v146] OK")
+PY64V146
