@@ -32324,3 +32324,77 @@ for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v146] OK")
 PY64V146
+
+# === 64 v147 照主体玻璃标准单源对齐去内阴影面不透 [64v147] ===
+python3 << 'PY64V147'
+import pathlib, sys, re
+def die147(m):
+    print("[64v147] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die147("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v147]" in s:
+    print("[64v147] 已应用，跳过"); sys.exit(0)
+if "[64v146]" not in s: die147("前置64v146未应用")
+def rep147(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die147("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:90])
+    s = s.replace(old, new)
+# 主体标准逐项核对62现行加GlassTopBar玻璃控件加FloatingNavBar
+# 主体控件玻璃无内阴影只有高光加柔影8黑浅0.1深0.2
+# 主体内阴影只底栏选中胶囊和单卡开全件开是中间断线共同项本批整删
+# 主体模糊控件走配置原值5卡走滑杆映射5乘3.2等于16
+# 主体扭曲走配置全量30封顶短边二分之一不减半不四分之一
+# 主体卡面alpha浅0.58深0.48弹窗alpha浅0.82深0.88
+# 小说录制底是奶油渐变与卡面同色卡档仍融底面alpha取弹窗档下限
+rep147("""    val density141 = LocalDensity.current
+    val cfg141 = LiquidGlassState.config // [64v141] 模糊/扭曲/色散/色彩跟主体液态玻璃配置
+    val blurPx141 = with(density141) { cfg141.blurDp.coerceAtLeast(16f).dp.toPx() }
+    val distortionPx141 = with(density141) {
+        (cfg141.distortionDp.coerceIn(0f, 40f) * 0.5f).dp.toPx() }""",
+       """    val density141 = LocalDensity.current
+    val cfg141 = LiquidGlassState.config // [64v141] 模糊/扭曲/色散/色彩跟主体液态玻璃配置
+    val light141 = MaterialTheme.colorScheme.background.luminance() > 0.5f // [64v147] 深浅同主体阈值
+    val sliderBlur147 = cfg141.blurDp.coerceIn(0f, 40f) // [64v147] 滑杆口径同主体
+    val cardBlur147 = if (sliderBlur147 <= 5f) sliderBlur147 * 3.2f // [64v147] 卡模糊映射同主体
+        else 16f + (sliderBlur147 - 5f) * (8f / 35f)
+    val blurPx141 = with(density141) {
+        (if (refraction) cfg141.blurDp else cardBlur147).dp.toPx() } // [64v147] 控件原值卡映射
+    val distortionPx141 = with(density141) {
+        cfg141.distortionDp.dp.toPx() } // [64v147] 扭曲全量同主体
+    val surface141 = tint.copy(alpha = maxOf(tint.alpha,
+        if (light141) 0.82f else 0.88f)) // [64v147] 面alpha下限同主体弹窗档""")
+rep147("            blur(minOf(blurPx141, size.minDimension / 3f)) // [64v141][64v145] 模糊封顶短边三分之一",
+       "            blur(blurPx141) // [64v141][64v145][64v147] 模糊照主体不封顶")
+rep147("""                val refractionPx141 = minOf(distortionPx141, size.minDimension / 4f) // [64v145] 折射区不进中间
+                if (refractionPx141 > 0f) lens(refractionPx141, refractionPx141,""",
+       """                val refractionPx141 = minOf(distortionPx141 * 0.8f, size.minDimension / 2f) // [64v145][64v147] 量照示例
+                if (refractionPx141 > 0f) lens(refractionPx141 * 0.5f, refractionPx141, // [64v147] 高量比照示例""")
+rep147("""        shadow = { Shadow(radius = 8.dp, color = Color.Black.copy(alpha = 0.12f)) }, // [64v145] 柔影收小件
+        innerShadow = { InnerShadow(radius = 6.dp, alpha = 0.18f) }, // [64v141][64v145] 内阴影只贴边厚度
+        onDrawSurface = { drawRect(tint) },""",
+       """        shadow = { Shadow(radius = 8.dp, // [64v145][64v147] 柔影同主体控件
+            color = Color.Black.copy(alpha = if (light141) 0.1f else 0.2f)) },
+        onDrawSurface = { drawRect(surface141) }, // [64v147] 面不透""")
+rep147('" · v146", // [64v146]', '" · v147", // [64v147] // [64v146]')
+rep147("[64v145][64v146]\n", "[64v145][64v146][64v147]\n")
+for bad147 in ("InnerShadow(", "size.minDimension / 4f",
+               "size.minDimension / 3f", "coerceAtLeast(16f)",
+               "drawRect(tint)"):
+    if bad147 in s: die147("非主体量残留 " + bad147)
+for k147 in ("surface141", "cardBlur147", "· v147"):
+    if s.count(k147) < 1: die147(k147 + " 缺失")
+if s.count("readingGlass141(") < 40: die147("玻璃应用点不足")
+for ln in s.splitlines():
+    if "[64v147]" in ln:
+        c = ln.split("//", 1)[1] if "//" in ln else ""
+        if re.search(r"[{}()]", c): die147("注释吞代码: " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die147("非法#行: " + ln.strip()[:100])
+imp147 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp147) != len(set(imp147)): die147("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die147("括号不平衡 " + a + b)
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v147] OK")
+PY64V147
