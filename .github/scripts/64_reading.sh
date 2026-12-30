@@ -31257,3 +31257,201 @@ for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v139] OK")
 PY64V139
+
+# === 64 v140 加载全改主体样式:LoadStateBox/ContainedLoadingIndicator,撤骨架 [64v140] ===
+python3 << 'PY64V140'
+import pathlib, sys, re
+def die140(m):
+    print("[64v140] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die140("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v140]" in s:
+    print("[64v140] 已应用，跳过"); sys.exit(0)
+if "[64v139]" not in s: die140("前置64v139未应用")
+def rep140(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die140("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:90])
+    s = s.replace(old, new)
+
+# 1) 主体 ContainedLoadingIndicator 需 Expressive OptIn,同主体 HomePage/DetailScreen 文件头
+rep140("package com.github.avbox.osc.ui.reading // [64v1]",
+       "@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class) // [64v140] 主体加载组件\n\n"
+       "package com.github.avbox.osc.ui.reading // [64v1]")
+rep140("import androidx.compose.material3.CircularProgressIndicator\n",
+       "import androidx.compose.material3.CircularProgressIndicator\n"
+       "import androidx.compose.material3.ContainedLoadingIndicator // [64v140] 主体加载样式\n")
+rep140("import com.github.avbox.osc.ui.theme.AVBoxTheme\n",
+       "import com.github.avbox.osc.ui.components.LoadState // [64v140] 主体加载状态\n"
+       "import com.github.avbox.osc.ui.components.LoadStateBox // [64v140] 主体加载盒\n"
+       "import com.github.avbox.osc.ui.theme.AVBoxTheme\n")
+# 撤 v139 骨架微光 import 与 LinearProgressIndicator import
+for imp140 in ["LinearEasing", "RepeatMode", "animateFloat",
+               "infiniteRepeatable", "rememberInfiniteTransition"]:
+    rep140("import androidx.compose.animation.core." + imp140 + " // [64v139]" +
+           (" 骨架微光匀速扫过" if imp140 == "LinearEasing" else "") + "\n", "")
+rep140("import androidx.compose.material3.LinearProgressIndicator\n", "")
+
+# 2) 撤骨架组件整段
+skel140 = re.compile(r"// \[64v139\] 骨架单块.*?// \[64v123\] 全部第二页", re.S)
+if len(skel140.findall(s)) != 1: die140("骨架段锚点不符")
+s = skel140.sub("// [64v123] 全部第二页", s, count=1)
+
+# 3) 发现/详情整页加载:主体 LoadStateBox 默认 Contained 64dp 居中
+rep140('ReadingSkeleton139(detail139 = screen == "detail") // [64v139] 暖奶油分层微光真实布局骨架',
+       'LoadStateBox(state = LoadState.Loading, emptyText = "", errorText = "",\n'
+       '                        retryText = "", modifier = Modifier.fillMaxSize()) // [64v140] 主体整页加载')
+
+# 4) 听书详情/书目整页加载:Contained 64dp 居中
+rep140("""                        CircularProgressIndicator()
+                        Text("正在加载章节…", color = MaterialTheme.colorScheme.onSurfaceVariant)""",
+       """                        ContainedLoadingIndicator(modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .size(ReadingBaseSpacing64 * 16)) // [64v140] 主体64dp加载
+                        Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                        Text("正在加载章节…", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.align(Alignment.CenterHorizontally))""")
+rep140("""                            CircularProgressIndicator()
+                            Text("正在加载中文书目…",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)""",
+       """                            ContainedLoadingIndicator(modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .size(ReadingBaseSpacing64 * 16)) // [64v140] 主体64dp加载
+                            Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                            Text("正在加载中文书目…",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.align(Alignment.CenterHorizontally))""")
+
+# 5) 漫画/小说整页加载:Contained 64dp,阅读底色上用 readerFg 同主体播放器压暗底口径
+rep140("""                            CircularProgressIndicator(color = readerFg)
+                            Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                            Text("正在加载漫画…", color = readerFg)""",
+       """                            ContainedLoadingIndicator(modifier = Modifier
+                                .size(ReadingBaseSpacing64 * 16),
+                                containerColor = readerFg.copy(alpha = 0.15f),
+                                indicatorColor = readerFg) // [64v140] 主体64dp加载
+                            Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                            Text("正在加载漫画…", color = readerFg)""")
+rep140("""                        CircularProgressIndicator(color = readerFg)
+                        Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                        Text(if (detail?.kind == "comic") "正在加载漫画…" else "正在加载正文…",""",
+       """                        ContainedLoadingIndicator(modifier = Modifier
+                            .size(ReadingBaseSpacing64 * 16),
+                            containerColor = readerFg.copy(alpha = 0.15f),
+                            indicatorColor = readerFg) // [64v140] 主体64dp加载
+                        Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                        Text(if (detail?.kind == "comic") "正在加载漫画…" else "正在加载正文…",""")
+
+# 6) 漫画/小说尾部续章加载行:Contained 40dp 同主体局部加载
+rep140("""                                loading -> Row(verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement =
+                                        Arrangement.spacedBy(ReadingContentSpacing64)) {
+                                    CircularProgressIndicator(color = readerFg)
+                                    Text("正在加载…", color = readerFg)
+                                }""",
+       """                                loading -> Row(verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement =
+                                        Arrangement.spacedBy(ReadingContentSpacing64)) {
+                                    ContainedLoadingIndicator(modifier = Modifier
+                                        .size(ReadingBaseSpacing64 * 10),
+                                        containerColor = readerFg.copy(alpha = 0.15f),
+                                        indicatorColor = readerFg) // [64v140] 主体局部加载
+                                    Text("正在加载…", color = readerFg)
+                                }""")
+rep140("""                                loading -> Row(verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(ReadingContentSpacing64)) {
+                                    CircularProgressIndicator(color = readerFg)
+                                    Text("正在加载…", color = readerFg)
+                                }""",
+       """                                loading -> Row(verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(ReadingContentSpacing64)) {
+                                    ContainedLoadingIndicator(modifier = Modifier
+                                        .size(ReadingBaseSpacing64 * 10),
+                                        containerColor = readerFg.copy(alpha = 0.15f),
+                                        indicatorColor = readerFg) // [64v140] 主体局部加载
+                                    Text("正在加载…", color = readerFg)
+                                }""")
+
+# 7) 漫画图片加载:Contained 40dp 加文字,不再纯文字
+rep140('if (imgState64 == 0) Text("图片加载中…", color = readerFg) // [64v44]',
+       """if (imgState64 == 0) Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally) {
+                                        ContainedLoadingIndicator(modifier = Modifier
+                                            .size(ReadingBaseSpacing64 * 10),
+                                            containerColor = readerFg.copy(alpha = 0.15f),
+                                            indicatorColor = readerFg) // [64v140] 主体局部加载
+                                        Spacer(modifier = Modifier.height(ReadingCompactSpacing64))
+                                        Text("图片加载中…", color = readerFg)
+                                    } // [64v44]""")
+
+# 8) 发现页保留旧表时顶部细进度条改主体刷新式 Contained 48dp 浮层
+rep140("""                    Box(modifier = Modifier.fillMaxWidth().height(ReadingBaseSpacing64)) {
+                        if (loading || loadingMore) LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth().height(ReadingBaseSpacing64),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+                    }""",
+       """                    Box(modifier = Modifier.fillMaxWidth().height(ReadingBaseSpacing64)) {
+                        if (loading || loadingMore) ContainedLoadingIndicator(
+                            modifier = Modifier.align(Alignment.Center)
+                                .size(ReadingBaseSpacing64 * 12)) // [64v140] 主体48dp刷新加载
+                    }""")
+
+# 9) 发现页尾部空/加载更多:Contained 48/40dp,超时口径保留小字
+rep140("""                                    if (shownBooks64.isEmpty()) Text(
+                                        if (loading) "加载中…（超过20秒会自动报错，可重试）"
+                                        else "暂无内容", color = sub114, fontSize = 12.sp)
+                                    else if (loadingMore) Text("加载中…",
+                                        color = sub114, fontSize = 12.sp)""",
+       """                                    if (shownBooks64.isEmpty() && loading) {
+                                        ContainedLoadingIndicator(modifier = Modifier
+                                            .size(ReadingBaseSpacing64 * 12)) // [64v140] 主体48dp加载
+                                        Spacer(modifier = Modifier.height(ReadingCompactSpacing64))
+                                        Text("超过20秒会自动报错，可重试",
+                                            color = sub114, fontSize = 12.sp)
+                                    } else if (shownBooks64.isEmpty()) Text(
+                                        "暂无内容", color = sub114, fontSize = 12.sp)
+                                    else if (loadingMore) ContainedLoadingIndicator(
+                                        modifier = Modifier
+                                            .size(ReadingBaseSpacing64 * 10)) // [64v140] 主体局部加载""")
+
+# 10) 按钮内加载:主体 SettingsGroup 口径小圈16dp加文字
+rep140('Text(if (shelfChecking64) "检查中" else "检查书架更新")',
+       """if (shelfChecking64) {
+                            CircularProgressIndicator(modifier = Modifier
+                                .size(ReadingBaseSpacing64 * 4), strokeWidth = ReadingBaseSpacing64 / 2)
+                            Spacer(modifier = Modifier.width(ReadingCompactSpacing64))
+                        } // [64v140] 主体按钮内加载
+                        Text(if (shelfChecking64) "检查中" else "检查书架更新")""")
+rep140('Text(if (audioLoading64) "刷新中" else "刷新") }',
+       """if (audioLoading64) {
+                                    CircularProgressIndicator(modifier = Modifier
+                                        .size(ReadingBaseSpacing64 * 4),
+                                        strokeWidth = ReadingBaseSpacing64 / 2)
+                                    Spacer(modifier = Modifier.width(ReadingCompactSpacing64))
+                                } // [64v140] 主体按钮内加载
+                                Text(if (audioLoading64) "刷新中" else "刷新") }""")
+
+rep140('" · v139", // [64v139]', '" · v140", // [64v140] // [64v139]')
+rep140("[64v138][64v139]\n", "[64v138][64v139][64v140]\n")
+
+for k in ["LoadStateBox(state = LoadState.Loading", "ContainedLoadingIndicator",
+          "主体整页加载", "主体64dp加载", "主体局部加载", "主体按钮内加载", "· v140"]:
+    if s.count(k) < 1: die140(k + " 缺失")
+if "ReadingSkeleton139" in s or "ReadingBone139" in s: die140("骨架残留")
+if "LinearProgressIndicator" in s: die140("顶部细进度条残留")
+if s.count("CircularProgressIndicator(") != 2: die140("Circular只应剩按钮内两处")
+if s.count("ContainedLoadingIndicator(") != 10: die140("Contained调用数不符")
+for ln in s.splitlines():
+    if "[64v140]" in ln and re.search(r"//.*[)}]\s*$", ln):
+        die140("注释吞闭合: " + ln.strip()[:100])
+    if ln.lstrip().startswith("#"):
+        die140("非法#行: " + ln.strip()[:100])
+imp140 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp140) != len(set(imp140)): die140("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die140("括号不平衡 " + a + b)
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v140] OK")
+PY64V140
