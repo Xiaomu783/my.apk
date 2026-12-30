@@ -32568,3 +32568,305 @@ for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v148] OK")
 PY64V148
+
+# === 64 v149 发现页去气泡纯文字频道删继续条榜单两行 [64v149] ===
+python3 << 'PY64V149'
+import pathlib, sys, re
+def die149(m):
+    print("[64v149] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die149("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v149]" in s:
+    print("[64v149] 已应用，跳过"); sys.exit(0)
+if "[64v148]" not in s: die149("前置64v148未应用")
+def rep149(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die149("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:90])
+    s = s.replace(old, new)
+def sub149(pat, new, cnt=1, flags=0):
+    global s
+    s, n = re.subn(pat, new, s, count=cnt, flags=flags)
+    if n != cnt: die149("正则锚点不符 实际" + str(n) + " 期望" + str(cnt) + " : " + pat[:90])
+# 搜索栏纯底无黄边无玻璃高42圆21历史圆钮去边
+rep149("""                    Surface(shape = RoundedCornerShape(ReadingBaseSpacing64 * 21 / 4), // [64v114] 搜索胶囊42高圆角21
+                        color = Color.Transparent,
+                        border = BorderStroke(ReadingBaseSpacing64 / 4,
+                            Color(0xFFD9A85C).copy(alpha = 0.65f)), // [64v136] 搜索胶囊抬升描边
+                        modifier = Modifier.weight(1f)
+                            .height(ReadingBaseSpacing64 * 21 / 2)
+                            .readingGlass141(
+                                RoundedCornerShape(ReadingBaseSpacing64 * 21 / 4),
+                                (if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                    else Color(0xFFFFFBF2)).copy(alpha = 0.5f))) { // [64v141] 搜索胶囊玻璃""",
+       """                    Surface(shape = RoundedCornerShape(ReadingBaseSpacing64 * 21 / 4), // [64v114][64v149] 搜索42高圆21纯底无边
+                        color = if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                            else Color(0xFFEFE5D7),
+                        modifier = Modifier.weight(1f)
+                            .height(ReadingBaseSpacing64 * 21 / 2)) {""")
+sub149(r"                    Box\(modifier = Modifier\.size\(ReadingBaseSpacing64 \* 21 / 2\) // \[64v114\] 历史时钟圆钮\n.*?\.clickable \{ tab = 2 \}, contentAlignment = Alignment\.Center\) \{",
+       """                    Box(modifier = Modifier.size(ReadingBaseSpacing64 * 21 / 2) // [64v114][64v149] 历史圆钮纯底无边
+                        .clip(CircleShape)
+                        .background(if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                            else Color(0xFFEFE5D7))
+                        .clickable { tab = 2 }, contentAlignment = Alignment.Center) {""",
+       flags=re.S)
+# 频道纯文字橙短线删白卡底块右侧筛选图标滚分类行
+sub149(r"                            item\(key = \"channel114\"\) \{.*?                            \}\n                            if \(history64\.any",
+       """                            item(key = "channel114") {
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(horizontal = ReadingPageSpacing64,
+                                            vertical = ReadingCompactSpacing64)) {
+                                    listOf("推荐", "榜单", "书单", "分类").forEachIndexed { ci114, ch114 ->
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier.padding(end = ReadingErrorSpacing64)
+                                                .clickable {
+                                                    discoverChannel114 = ci114
+                                                    when (ci114) {
+                                                        0 -> scope.launch {
+                                                            homeGridState.animateScrollToItem(0) }
+                                                        1 -> scope.launch {
+                                                            homeGridState.animateScrollToItem(4) }
+                                                        2 -> scope.launch {
+                                                            homeGridState.animateScrollToItem(5) }
+                                                        else -> scope.launch {
+                                                            homeGridState.animateScrollToItem(2) }
+                                                    }
+                                                }
+                                                .padding(vertical = ReadingBaseSpacing64)) {
+                                            Text(ch114, fontSize = 16.sp,
+                                                fontWeight = if (discoverChannel114 == ci114)
+                                                    FontWeight.Bold else FontWeight.Normal,
+                                                color = if (discoverChannel114 == ci114)
+                                                    ink114 else sub114)
+                                            Spacer(modifier = Modifier.height(ReadingBaseSpacing64))
+                                            Box(modifier = Modifier
+                                                .width(ReadingBaseSpacing64 * 11 / 2)
+                                                .height(ReadingBaseSpacing64 * 5 / 8)
+                                                .clip(RoundedCornerShape(ReadingBaseSpacing64 / 4))
+                                                .background(if (discoverChannel114 == ci114)
+                                                    ReadingShelfOrange83 else Color.Transparent))
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.weight(1f))
+                                    Canvas(modifier = Modifier // [64v149] 筛选图标滚分类行
+                                        .size(ReadingErrorSpacing64)
+                                        .clickable { discoverChannel114 = 3
+                                            scope.launch {
+                                                homeGridState.animateScrollToItem(2) } }
+                                        .padding(ReadingBaseSpacing64)) {
+                                        val c149 = Color(0xFF5D5043)
+                                        drawLine(c149, androidx.compose.ui.geometry.Offset(
+                                            size.width * 0.15f, size.height * 0.3f),
+                                            androidx.compose.ui.geometry.Offset(
+                                                size.width * 0.85f, size.height * 0.3f), 2.5f)
+                                        drawLine(c149, androidx.compose.ui.geometry.Offset(
+                                            size.width * 0.15f, size.height * 0.55f),
+                                            androidx.compose.ui.geometry.Offset(
+                                                size.width * 0.85f, size.height * 0.55f), 2.5f)
+                                        drawLine(c149, androidx.compose.ui.geometry.Offset(
+                                            size.width * 0.15f, size.height * 0.8f),
+                                            androidx.compose.ui.geometry.Offset(
+                                                size.width * 0.85f, size.height * 0.8f), 2.5f)
+                                        drawCircle(c149, size.width * 0.09f,
+                                            androidx.compose.ui.geometry.Offset(
+                                                size.width * 0.68f, size.height * 0.3f))
+                                        drawCircle(c149, size.width * 0.09f,
+                                            androidx.compose.ui.geometry.Offset(
+                                                size.width * 0.34f, size.height * 0.55f))
+                                        drawCircle(c149, size.width * 0.09f,
+                                            androidx.compose.ui.geometry.Offset(
+                                                size.width * 0.6f, size.height * 0.8f))
+                                    }
+                                }
+                            }
+                            if (history64.any""",
+       flags=re.S)
+sub149(r"                            if \(history64\.any \{ \(it\.kind == \"comic\"\) == comic &&\n.*?                            item\(key = \"banner114\"\) \{",
+       "                            item(key = \"banner114\") { // [64v149] 继续阅读条已删\n", flags=re.S)
+# Banner高156圆18去边暖罩提亮深墨按钮封面缩小
+rep149(".height(ReadingBaseSpacing64 * 42)", ".height(ReadingBaseSpacing64 * 39) // [64v149] Banner高156")
+sub149(r"                                    \.shadow\(ReadingBaseSpacing64 \* 5,\n                                        RoundedCornerShape\(ReadingBaseSpacing64 \* 9 / 2\),\n                                        clip = false, ambientColor = Color\(0x338A5A2B\),\n                                        spotColor = Color\(0x59A86F3C\)\)\n                                    \.clip\(RoundedCornerShape\(ReadingBaseSpacing64 \* 9 / 2\)\)\n                                    \.border\(ReadingBaseSpacing64 / 4,\n                                        Brush\.linearGradient\(listOf\(\n                                            Color\.White\.copy\(alpha = 0\.85f\),\n                                            Color\(0xFFD9A85C\)\.copy\(alpha = 0\.7f\)\)\),\n                                        RoundedCornerShape\(ReadingBaseSpacing64 \* 9 / 2\)\)\) \{",
+       """                                    .shadow(ReadingBaseSpacing64 * 2,
+                                        RoundedCornerShape(ReadingBaseSpacing64 * 9 / 2),
+                                        clip = false, ambientColor = Color(0x1F8A5A2B),
+                                        spotColor = Color(0x2EA86F3C))
+                                    .clip(RoundedCornerShape(ReadingBaseSpacing64 * 9 / 2))) { // [64v149] Banner圆18无边轻影""")
+rep149("""                                    Box(modifier = Modifier.fillMaxSize()
+                                        .background(Brush.horizontalGradient(listOf(
+                                            Color.Black.copy(alpha = 0.78f),
+                                            Color.Black.copy(alpha = 0.45f),
+                                            Color.Black.copy(alpha = 0.08f)))))""",
+       """                                    Box(modifier = Modifier.fillMaxSize() // [64v149] 暖罩提亮不全黑
+                                        .background(Brush.horizontalGradient(listOf(
+                                            Color(0xFF3A2415).copy(alpha = 0.62f),
+                                            Color(0xFF6B3E1E).copy(alpha = 0.34f),
+                                            Color(0xFFB46A32).copy(alpha = 0.10f)))))""")
+sub149(r"                                        Box\(modifier = Modifier\n                                            \.shadow\(ReadingCompactSpacing64,.*?Text\(\"立即阅读 ›\", fontSize = 12\.sp,\n                                                color = Color\(0xFF2B2118\),",
+       """                                        Box(modifier = Modifier // [64v149] 深墨按钮白字
+                                            .clip(RoundedCornerShape(ReadingErrorSpacing64))
+                                            .background(Color(0xFF231B14))
+                                            .clickable(enabled = feat114 != null) {
+                                                if (feat114 != null) openBook(feat114) }
+                                            .padding(horizontal = ReadingPageSpacing64,
+                                                vertical = ReadingCompactSpacing64)) {
+                                            Text("立即阅读 ›", fontSize = 12.sp,
+                                                color = Color.White,""",
+       flags=re.S)
+rep149("""                                            .width(ReadingBaseSpacing64 * 19)
+                                            .height(ReadingBaseSpacing64 * 57 / 2)""",
+       """                                            .width(ReadingBaseSpacing64 * 16)
+                                            .height(ReadingBaseSpacing64 * 24) // [64v149] 右封面缩小不压文案""")
+sub149(r"                                            \.clip\(RoundedCornerShape\(ReadingBaseSpacing64 \* 2\)\)\n                                            \.border\(ReadingBaseSpacing64 / 4,\n                                                Color\.White\.copy\(alpha = 0\.65f\),\n                                                RoundedCornerShape\(ReadingBaseSpacing64 \* 2\)\)\n",
+       "                                            .clip(RoundedCornerShape(ReadingBaseSpacing64 * 2))\n")
+# 分类pill暖橙选中禁蓝紫去玻璃边缩小
+for nm149 in ("comicCatName64", "catName"):
+    sub149(r"                            Box\(modifier = Modifier\.height\(ReadingCatChipHeight64\)\n                                \.shadow\(ReadingBaseSpacing64 \* 3 / 2, CircleShape,\n                                    clip = false, ambientColor = Color\(0x2E8A5A2B\),\n                                    spotColor = Color\(0x45A86F3C\)\)\n                                \.clip\(CircleShape\)\n                                \.readingGlass141\(CircleShape,\n                                    \(if \(" + nm149 + r" == name && !searching\)\n                                        MaterialTheme\.colorScheme\.primaryContainer\n                                        else Color\(0xFFFFF6E3\)\)\.copy\(alpha = 0\.5f\)\) // \[64v141\] (?:漫画)?分类pill玻璃\n                                \.border\(ReadingBaseSpacing64 / 4,\n                                    if \(" + nm149 + r" == name && !searching\)\n                                        ReadingShelfOrange83\.copy\(alpha = 0\.75f\)\n                                        else Color\(0xFFD9A85C\)\.copy\(alpha = 0\.55f\),\n                                    CircleShape\)\) \{ // \[64v136\] (?:漫画)?分类pill渐变浮起",
+           """                            Box(modifier = Modifier.height(ReadingBaseSpacing64 * 7)
+                                .clip(CircleShape)
+                                .background(if (""" + nm149 + """ == name && !searching)
+                                    ReadingShelfOrange83 else Color(0xFFF3E9D8))) { // [64v149] 分类暖橙选中无边""")
+rep149("""                                        color = if (comicCatName64 == name && !searching)
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurfaceVariant)""",
+       """                                        color = if (comicCatName64 == name && !searching)
+                                            Color.White else Color(0xFF5D5043)) // [64v149] 选中白字""")
+rep149("""                                        color = if (catName == name && !searching) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurfaceVariant)""",
+       """                                        color = if (catName == name && !searching) Color.White
+                                            else Color(0xFF5D5043)) // [64v149] 选中白字""")
+# 热门标签换一换纯文字标签紧凑流式去等宽大卡
+sub149(r"                                        Text\(\"换一换 ↻\", fontSize = 11\.sp, color = ink114,\n                                            fontWeight = FontWeight\.Bold,\n                                            modifier = Modifier\n.*?\.padding\(horizontal = ReadingContentSpacing64,\n                                                    vertical = ReadingCompactSpacing64\)\)",
+       """                                        Text("换一换 ↻", fontSize = 12.sp, color = sub114,
+                                            modifier = Modifier // [64v149] 换一换纯文字
+                                                .clickable { tagSeed114 += 5 }
+                                                .padding(horizontal = ReadingCompactSpacing64,
+                                                    vertical = ReadingBaseSpacing64))""",
+       flags=re.S)
+rep149("""                                        Row(horizontalArrangement = Arrangement
+                                            .spacedBy(ReadingBaseSpacing64 * 3 / 2),""",
+       """                                        Row(horizontalArrangement = Arrangement
+                                            .spacedBy(ReadingCompactSpacing64), // [64v149] 标签紧凑流式""")
+sub149(r"                                                Box\(modifier = Modifier\.weight\(1f\) // \[64v125\] 胶囊等宽放得下\n.*?contentAlignment = Alignment\.Center\) \{",
+       """                                                Box(modifier = Modifier // [64v149] 标签自然宽浅米底
+                                                    .clip(CircleShape)
+                                                    .background(if (dark114) Color(0xFF3A2E22)
+                                                        else Color(0xFFF6EADB))
+                                                    .clickable {
+                                                        val hit125 = catPool125
+                                                            .firstOrNull { it.first == tag114 }
+                                                        if (hit125 != null) {
+                                                            if (comic) loadComicCategory(
+                                                                hit125.first, hit125.second)
+                                                            else loadCategory(
+                                                                hit125.first, hit125.second)
+                                                        } else { query = tag114; search() }
+                                                    }
+                                                    .padding(horizontal = ReadingContentSpacing64,
+                                                        vertical = ReadingBaseSpacing64 * 3 / 2),
+                                                    contentAlignment = Alignment.Center) {""",
+       flags=re.S)
+# 榜单查看全部纯文字浅暖头行去玻璃边封面30x40书名两行
+sub149(r"                                        Text\(\"查看全部 ›\", fontSize = 12\.sp, color = ink114,\n                                            fontWeight = FontWeight\.Bold,\n                                            modifier = Modifier\n.*?\.padding\(horizontal = ReadingContentSpacing64,\n                                                    vertical = ReadingCompactSpacing64\)\)",
+       """                                        Text("查看全部 ›", fontSize = 12.sp, color = sub114,
+                                            modifier = Modifier // [64v149] 查看全部纯文字
+                                                .clickable { discoverChannel114 = 1;
+                                                    scope.launch { homeGridState
+                                                        .animateScrollToItem(4) } }
+                                                .padding(horizontal = ReadingCompactSpacing64,
+                                                    vertical = ReadingBaseSpacing64))""",
+       flags=re.S)
+sub149(r"                                                Box\(modifier = Modifier\.fillMaxWidth\(\)\n                                                    \.shadow\(ReadingBaseSpacing64,\n.*?contentAlignment = Alignment\.Center\) \{\n                                                    Text\(colName114, fontSize = 12\.sp,\n                                                        fontWeight = FontWeight\.Bold,\n                                                        color = colColor114\)\n                                                \}",
+       """                                                Row(modifier = Modifier.fillMaxWidth() // [64v149] 榜头浅暖底小圆点
+                                                    .clip(RoundedCornerShape(ReadingCompactSpacing64))
+                                                    .background(if (dark114) Color(0xFF3A2E22)
+                                                        else Color(0xFFF6EADB))
+                                                    .padding(vertical = ReadingCompactSpacing64),
+                                                    horizontalArrangement = Arrangement.Center,
+                                                    verticalAlignment = Alignment.CenterVertically) {
+                                                    Box(modifier = Modifier
+                                                        .size(ReadingBaseSpacing64 * 3 / 2)
+                                                        .clip(CircleShape)
+                                                        .background(colColor114))
+                                                    Spacer(modifier = Modifier.width(ReadingBaseSpacing64))
+                                                    Text(colName114, fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = ink114)
+                                                }""",
+       flags=re.S)
+sub149(r"                                                            \.shadow\(ReadingBaseSpacing64 / 2,\n.*?\.clickable \{ openBook\(book114\) \}\n                                                            \.padding\(horizontal =\n                                                                ReadingBaseSpacing64,\n                                                                vertical =\n                                                                ReadingBaseSpacing64\)\) \{",
+       """                                                            .clickable { openBook(book114) } // [64v149] 榜单行无框
+                                                            .padding(horizontal = ReadingBaseSpacing64,
+                                                                vertical = ReadingCompactSpacing64)) {""",
+       flags=re.S)
+rep149("""                                                                .width(ReadingBaseSpacing64 * 9)
+                                                                .height(ReadingBaseSpacing64 * 12)""",
+       """                                                                .width(ReadingBaseSpacing64 * 15 / 2)
+                                                                .height(ReadingBaseSpacing64 * 10) // [64v149] 榜单封面30x40""")
+sub149(r"\n\s*\.border\(ReadingBaseSpacing64 / 4,\n\s*Color\.White\.copy\(alpha = 0\.6f\),\n\s*RoundedCornerShape\(\n\s*ReadingBaseSpacing64\)\)", "")
+rep149("""                                                            Text(book114.title, fontSize = 12.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = ink114, maxLines = 1,""",
+       """                                                            Text(book114.title, fontSize = 12.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = ink114, maxLines = 2, // [64v149] 书名两行不截死""")
+# 发现其余卡去粗黄白边气泡边底留白加
+s, n149 = re.subn(r"\n\s*\.border\(ReadingBaseSpacing64 / 4, edge136,\n\s*RoundedCornerShape\([^)]*\)\)", "", s)
+if n149 < 4: die149("去边数不足 " + str(n149))
+s, n149b = re.subn(r"\n\s*\.border\(ReadingBaseSpacing64 / 4,\n\s*edge136, CircleShape\)", "", s)
+rep149("contentPadding = PaddingValues(bottom = ReadingBaseSpacing64 * 7)) {",
+       "contentPadding = PaddingValues(bottom = ReadingBaseSpacing64 * 10)) { // [64v149] 底留白不压内容")
+# 底栏发现线性橙图标暖米胶囊选中橙
+rep149("selectedIconColor = Color(0xFF2B2118),",
+       "selectedIconColor = ReadingShelfOrange83, // [64v149] 选中线性橙")
+rep149("indicatorColor = Color(0xFFF1E4D0).copy(alpha = 0.65f), // [64v141] 选中胶囊透玻璃",
+       "indicatorColor = Color(0xFFF3E9D8), // [64v149] 暖米胶囊")
+rep149("""                            Box {
+                                Icon(icon, contentDescription = null) // [64v57] 标签只读一遍""",
+       """                            Box {
+                                if (i == 1) Canvas(modifier = Modifier // [64v149] 发现线性指南针
+                                    .size(ReadingErrorSpacing64)) {
+                                    val sel149 = tab == 1 && !configOn64
+                                    val c149 = if (sel149) ReadingShelfOrange83
+                                        else Color(0xFF8A7C6E)
+                                    drawCircle(c149, size.minDimension * 0.42f,
+                                        style = androidx.compose.ui.graphics.drawscope
+                                            .Stroke(width = 2.2f))
+                                    val needle149 = androidx.compose.ui.graphics.Path().apply {
+                                        moveTo(size.width * 0.68f, size.height * 0.32f)
+                                        lineTo(size.width * 0.55f, size.height * 0.55f)
+                                        lineTo(size.width * 0.32f, size.height * 0.68f)
+                                        lineTo(size.width * 0.45f, size.height * 0.45f)
+                                        close() }
+                                    drawPath(needle149, c149)
+                                } else Icon(icon, contentDescription = null) // [64v57] 标签只读一遍""")
+rep149('" · v148", // [64v148]', '" · v149", // [64v149] // [64v148]')
+rep149("[64v147][64v148]\n", "[64v147][64v148][64v149]\n")
+for bad149 in ("continue114\") {\n                                val last114",
+               "primaryContainer\n                                        else Color(0xFFFFF6E3)",
+               "胶囊等宽放得下", "查看全部 ›\", fontSize = 12.sp, color = ink114",
+               "换一换 ↻\", fontSize = 11.sp"):
+    if bad149 in s: die149("残留 " + bad149[:40])
+# 继续阅读条已禁用渲染
+if "continue114" in s: die149("继续条未删")
+for k149 in ("搜索42高圆21纯底无边", "筛选图标滚分类行", "深墨按钮白字",
+             "分类暖橙选中无边", "标签自然宽浅米底", "榜头浅暖底小圆点",
+             "书名两行不截死", "发现线性指南针", "· v149"):
+    if s.count(k149) < 1: die149(k149 + " 缺失")
+for ln in s.splitlines():
+    if "[64v149]" in ln:
+        c = ln.split("//", 1)[1] if "//" in ln else ""
+        if re.search(r"[{}()]", c): die149("注释吞代码: " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die149("非法#行: " + ln.strip()[:100])
+imp149 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp149) != len(set(imp149)): die149("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die149("括号不平衡 " + a + b)
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v149] OK")
+PY64V149
