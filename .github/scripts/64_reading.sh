@@ -31455,3 +31455,507 @@ for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v140] OK")
 PY64V140
+
+# === 64 v141 小说页全液态玻璃:kyant backdrop主体同库,卡/按钮/底栏/工具栏/浮层全用,blur+colorControls+lens(只圆角形状)+Highlight+Shadow+InnerShadow [64v141] ===
+python3 << 'PY64V141'
+import pathlib, sys, re
+def die141(m):
+    print("[64v141] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die141("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v141]" in s:
+    print("[64v141] 已应用，跳过"); sys.exit(0)
+if "[64v140]" not in s: die141("前置64v140未应用")
+def rep141(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die141("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:90])
+    s = s.replace(old, new)
+def regex141(pat, repl, cnt, label):
+    global s
+    s, got = re.subn(pat, repl, s, flags=re.S)
+    if got != cnt: die141("正则不符 " + label + " 实际" + str(got) + " 期望" + str(cnt))
+
+# 1) import:kyant backdrop 全套(主体底栏/顶栏同库)+LiquidGlassState配置单源
+rep141("import com.github.avbox.osc.ui.theme.AVBoxTheme\n",
+       "import androidx.compose.foundation.shape.CornerBasedShape // [64v141] lens只认圆角类形状\n"
+       "import androidx.compose.material3.TopAppBarDefaults // [64v141] 顶栏玻璃透明底\n"
+       "import androidx.compose.runtime.CompositionLocalProvider // [64v141] backdrop下发\n"
+       "import androidx.compose.runtime.compositionLocalOf // [64v141]\n"
+       "import androidx.compose.ui.graphics.Shape // [64v141]\n"
+       "import com.github.avbox.osc.ui.theme.AVBoxTheme\n"
+       "import com.github.avbox.osc.ui.theme.LiquidGlassState // [64v141] 玻璃参数跟主体配置\n"
+       "import com.kyant.backdrop.backdrops.LayerBackdrop // [64v141] 液态玻璃录制层\n"
+       "import com.kyant.backdrop.backdrops.layerBackdrop // [64v141]\n"
+       "import com.kyant.backdrop.backdrops.rememberLayerBackdrop // [64v141]\n"
+       "import com.kyant.backdrop.drawBackdrop // [64v141]\n"
+       "import com.kyant.backdrop.effects.blur // [64v141] 真模糊\n"
+       "import com.kyant.backdrop.effects.colorControls // [64v141] 亮度对比饱和\n"
+       "import com.kyant.backdrop.effects.lens // [64v141] 边缘折射色散\n"
+       "import com.kyant.backdrop.highlight.Highlight // [64v141] 高光边\n"
+       "import com.kyant.backdrop.shadow.InnerShadow // [64v141] 内阴影厚度\n"
+       "import com.kyant.backdrop.shadow.Shadow // [64v141] 柔影\n")
+
+# 2) 玻璃单源 Modifier:库里能用全用;lens 只 CornerBasedShape(圆角/圆形),GenericShape/矩形不折射防闪退
+rep141("@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class) // [64v51]",
+       """// [64v141] 小说页液态玻璃单源:整页背景层/正文层录制,卡按钮底栏工具栏采样
+val LocalReadingBackdrop141 = compositionLocalOf<LayerBackdrop?> { null }
+@Composable
+fun Modifier.readingGlass141(shape: Shape, tint: Color, refraction: Boolean = true,
+    backdropOverride141: LayerBackdrop? = null): Modifier { // [64v141]
+    val backdrop141 = backdropOverride141 ?: LocalReadingBackdrop141.current
+    if (backdrop141 == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        // 安卓12以下无RenderEffect真模糊/浮层采样不到:半透明实底降级,不假装
+        return this.clip(shape).background(tint.copy(alpha = maxOf(tint.alpha, 0.88f)))
+    }
+    val density141 = LocalDensity.current
+    val cfg141 = LiquidGlassState.config // [64v141] 模糊/扭曲/色散/色彩跟主体液态玻璃配置
+    val blurPx141 = with(density141) { cfg141.blurDp.coerceAtLeast(16f).dp.toPx() }
+    val distortionPx141 = with(density141) {
+        (cfg141.distortionDp.coerceIn(0f, 40f) * 0.5f).dp.toPx() }
+    return this.drawBackdrop(
+        backdrop = backdrop141,
+        shape = { shape },
+        effects = {
+            colorControls(brightness = cfg141.contentBrightness,
+                contrast = cfg141.contentContrast,
+                saturation = cfg141.contentSaturation) // [64v141]
+            blur(blurPx141) // [64v141] 真模糊采样背景层
+            if (refraction && shape is CornerBasedShape &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val refractionPx141 = minOf(distortionPx141, size.minDimension / 2f)
+                if (refractionPx141 > 0f) lens(refractionPx141, refractionPx141,
+                    chromaticAberration = cfg141.dispersion) // [64v141] 只圆角形状折射+色散
+            }
+        },
+        highlight = { Highlight.Default }, // [64v141] 高光边
+        shadow = { Shadow(radius = 14.dp, color = Color.Black.copy(alpha = 0.16f)) },
+        innerShadow = { InnerShadow(radius = 14.dp, alpha = 0.35f) }, // [64v141] 厚度
+        onDrawSurface = { drawRect(tint) },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class) // [64v51]""")
+
+# 3) 根:整页背景录制层(奶油四段渐变+暖金光晕/深色主题底/阅读纸色)垫底,provider下发,Scaffold透明
+rep141("""    Scaffold(
+        containerColor = if (inReader64) readerBg else if (MaterialTheme.colorScheme.background.luminance() < 0.5f) MaterialTheme.colorScheme.background else Color(0xFFFDF9F3), // [64v128] 全小说页容器奶油阅读区除外 // [64v16] 状态栏带与正文同色""",
+       """    val pageBackdrop141 = rememberLayerBackdrop() // [64v141] 整页背景录制供卡/按钮/底栏采样
+    val readerBackdrop141 = rememberLayerBackdrop() // [64v141] 正文层录制供工具栏/浮层采样
+    val dark141 = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val pageBg141 = MaterialTheme.colorScheme.background
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxSize().layerBackdrop(pageBackdrop141)
+            .background(if (inReader64)
+                Brush.verticalGradient(listOf(readerBg, readerBg))
+                else if (dark141) Brush.verticalGradient(listOf(pageBg141, pageBg141))
+                else Brush.verticalGradient( // [64v141] 录制层同整页四段渐变
+                    0f to Color(0xFFFDF9F3), 0.35f to Color(0xFFFAF3E8),
+                    0.68f to Color(0xFFF6ECDD), 1f to Color(0xFFF2E4D2)))
+            .drawBehind {
+                if (!inReader64 && !dark141) drawRect(brush = Brush.radialGradient(
+                    listOf(Color(0x24F3D3A7), Color(0x0CF3D3A7), Color.Transparent),
+                    center = androidx.compose.ui.geometry.Offset(
+                        size.width * 0.72f, size.height * 0.52f),
+                    radius = size.width * 1.05f)) // [64v141] 暖金光晕进录制层
+            })
+        CompositionLocalProvider(LocalReadingBackdrop141 provides pageBackdrop141) {
+    Scaffold(
+        containerColor = Color.Transparent, // [64v141] 录制层作底,玻璃采样同源""")
+if not s.endswith("\n    }\n}\n"): die141("文件尾形态不符,包裹闭合锚点失效")
+s = s[:-len("\n    }\n}\n")] + "\n    }\n        }\n    }\n}\n" # [64v141] provider/Box闭合
+
+# 4) 底栏玻璃:Surface实底换drawBackdrop,选中胶囊半透明
+rep141("""            if (screen == "home") Surface(
+                shape = RoundedCornerShape(
+                    topStart = ReadingBaseSpacing64 * 11 / 2,
+                    topEnd = ReadingBaseSpacing64 * 11 / 2),
+                shadowElevation = ReadingCompactSpacing64,
+                color = Color(0xFFFFFDF9)) { // [64v128] 底栏FFFDF9 // [64v84] 底栏顶部圆角 // [64v93] 底栏暖色""",
+       """            if (screen == "home") Surface(
+                shape = RoundedCornerShape(
+                    topStart = ReadingBaseSpacing64 * 11 / 2,
+                    topEnd = ReadingBaseSpacing64 * 11 / 2),
+                color = Color.Transparent,
+                modifier = Modifier.readingGlass141(RoundedCornerShape(
+                    topStart = ReadingBaseSpacing64 * 11 / 2,
+                    topEnd = ReadingBaseSpacing64 * 11 / 2),
+                    Color(0xFFFFFDF9).copy(alpha = 0.55f))) { // [64v141] 底栏液态玻璃""")
+rep141("indicatorColor = Color(0xFFF1E4D0),",
+       "indicatorColor = Color(0xFFF1E4D0).copy(alpha = 0.65f), // [64v141] 选中胶囊透玻璃")
+
+# 5) 详情/听书顶栏玻璃
+rep141("""            if (!inReader64 && screen != "home") TopAppBar(title = { // [64v63] 详情听书顶栏不变""",
+       """            if (!inReader64 && screen != "home") TopAppBar(
+                modifier = Modifier.readingGlass141(RoundedCornerShape(
+                    bottomStart = ReadingBaseSpacing64 * 9 / 2,
+                    bottomEnd = ReadingBaseSpacing64 * 9 / 2),
+                    MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)), // [64v141] 顶栏玻璃
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent),
+                title = { // [64v63] 详情听书顶栏不变""")
+
+# 6) 发现:搜索胶囊/历史圆钮
+rep141("""                    Surface(shape = RoundedCornerShape(ReadingBaseSpacing64 * 21 / 4), // [64v114] 搜索胶囊42高圆角21
+                        color = if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
+                            MaterialTheme.colorScheme.surfaceContainerHigh else Color(0xFFFFFBF2),
+                        shadowElevation = ReadingBaseSpacing64 * 2,
+                        border = BorderStroke(ReadingBaseSpacing64 / 4,
+                            Color(0xFFD9A85C).copy(alpha = 0.65f)), // [64v136] 搜索胶囊抬升描边
+                        modifier = Modifier.weight(1f)
+                            .height(ReadingBaseSpacing64 * 21 / 2)) {""",
+       """                    Surface(shape = RoundedCornerShape(ReadingBaseSpacing64 * 21 / 4), // [64v114] 搜索胶囊42高圆角21
+                        color = Color.Transparent,
+                        border = BorderStroke(ReadingBaseSpacing64 / 4,
+                            Color(0xFFD9A85C).copy(alpha = 0.65f)), // [64v136] 搜索胶囊抬升描边
+                        modifier = Modifier.weight(1f)
+                            .height(ReadingBaseSpacing64 * 21 / 2)
+                            .readingGlass141(
+                                RoundedCornerShape(ReadingBaseSpacing64 * 21 / 4),
+                                (if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                    else Color(0xFFFFFBF2)).copy(alpha = 0.5f))) { // [64v141] 搜索胶囊玻璃""")
+rep141("""                        .clip(CircleShape)
+                        .background(if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
+                            Brush.linearGradient(listOf(
+                                MaterialTheme.colorScheme.surfaceContainerHigh,
+                                MaterialTheme.colorScheme.surfaceContainer))
+                            else Brush.linearGradient(listOf(Color(0xFFFFFFFF),
+                                Color(0xFFF3DDB8))))""",
+       """                        .clip(CircleShape)
+                        .readingGlass141(CircleShape,
+                            (if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                                else Color(0xFFFFF3DF)).copy(alpha = 0.5f)) // [64v141] 历史圆钮玻璃""")
+
+# 7) 分类pill(小说/漫画)+频道chip:条件渐变底换玻璃
+rep141("""                                .clip(CircleShape)
+                                .background(if (comicCatName64 == name && !searching)
+                                    Brush.linearGradient(listOf(
+                                        MaterialTheme.colorScheme.primaryContainer,
+                                        Color(0xFFF3DDB8)))
+                                    else Brush.linearGradient(listOf(Color(0xFFFFFFFF),
+                                        Color(0xFFF6E3C2))))""",
+       """                                .clip(CircleShape)
+                                .readingGlass141(CircleShape,
+                                    (if (comicCatName64 == name && !searching)
+                                        MaterialTheme.colorScheme.primaryContainer
+                                        else Color(0xFFFFF6E3)).copy(alpha = 0.5f)) // [64v141] 漫画分类pill玻璃""")
+rep141("""                                .clip(CircleShape)
+                                .background(if (catName == name && !searching)
+                                    Brush.linearGradient(listOf(
+                                        MaterialTheme.colorScheme.primaryContainer,
+                                        Color(0xFFF3DDB8)))
+                                    else Brush.linearGradient(listOf(Color(0xFFFFFFFF),
+                                        Color(0xFFF6E3C2))))""",
+       """                                .clip(CircleShape)
+                                .readingGlass141(CircleShape,
+                                    (if (catName == name && !searching)
+                                        MaterialTheme.colorScheme.primaryContainer
+                                        else Color(0xFFFFF6E3)).copy(alpha = 0.5f)) // [64v141] 分类pill玻璃""")
+rep141("""                                                .clip(RoundedCornerShape(ReadingContentSpacing64))
+                                                .background(if (discoverChannel114 == ci114)
+                                                    chipBrush136
+                                                    else Brush.linearGradient(listOf(
+                                                        Color.White.copy(alpha = 0.34f),
+                                                        Color(0xFFF2E4D2).copy(alpha = 0.34f))))""",
+       """                                                .clip(RoundedCornerShape(ReadingContentSpacing64))
+                                                .readingGlass141(
+                                                    RoundedCornerShape(ReadingContentSpacing64),
+                                                    card114.copy(alpha =
+                                                        if (discoverChannel114 == ci114)
+                                                            0.5f else 0.28f)) // [64v141] 频道chip玻璃""")
+
+# 8) 发现全卡批量:clip+card/chipBrush136 底换玻璃(长列表关折射防滚动逐项shader,模糊高光内阴影全开)
+regex141(r"\.clip\((RoundedCornerShape\((?:[^()]|\([^()]*\))*\)|CircleShape)\)(\s*)\.background\((?:card|chip)Brush136\)",
+         lambda m: ".clip(" + m.group(1) + ")" + m.group(2) +
+             ".readingGlass141(" + m.group(1) +
+             ", card114.copy(alpha = 0.42f), refraction = false) // [64v141] 发现卡玻璃",
+         10, "发现卡批量")
+
+# 9) Banner标签/立即阅读/榜单头/榜单行/猜你喜欢阅读钮
+rep141("""                                            .clip(RoundedCornerShape(ReadingContentSpacing64))
+                                            .background(ReadingShelfOrange83)""",
+       """                                            .clip(RoundedCornerShape(ReadingContentSpacing64))
+                                            .readingGlass141(
+                                                RoundedCornerShape(ReadingContentSpacing64),
+                                                ReadingShelfOrange83.copy(alpha = 0.9f)) // [64v141] 编辑力荐标签玻璃""")
+rep141("""                                            .clip(RoundedCornerShape(ReadingErrorSpacing64))
+                                            .background(Color.White)""",
+       """                                            .clip(RoundedCornerShape(ReadingErrorSpacing64))
+                                            .readingGlass141(
+                                                RoundedCornerShape(ReadingErrorSpacing64),
+                                                Color.White.copy(alpha = 0.88f)) // [64v141] 立即阅读玻璃钮""")
+rep141("""                                                    .clip(RoundedCornerShape(
+                                                        ReadingCompactSpacing64))
+                                                    .background(Brush.linearGradient(listOf(
+                                                        Color.White.copy(alpha = 0.72f),
+                                                        colColor114.copy(alpha = 0.24f))))""",
+       """                                                    .clip(RoundedCornerShape(
+                                                        ReadingCompactSpacing64))
+                                                    .readingGlass141(RoundedCornerShape(
+                                                        ReadingCompactSpacing64),
+                                                        colColor114.copy(alpha = 0.3f),
+                                                        refraction = false) // [64v141] 榜头玻璃""")
+rep141("""                                                            .clip(RoundedCornerShape(
+                                                                ReadingCompactSpacing64))
+                                                            .background(Brush.linearGradient(
+                                                                listOf(Color.White.copy(
+                                                                    alpha = 0.62f),
+                                                                    Color(0xFFF7E4C8).copy(
+                                                                        alpha = 0.62f))))""",
+       """                                                            .clip(RoundedCornerShape(
+                                                                ReadingCompactSpacing64))
+                                                            .readingGlass141(
+                                                                RoundedCornerShape(
+                                                                    ReadingCompactSpacing64),
+                                                                card114.copy(alpha = 0.4f),
+                                                                refraction = false) // [64v141] 榜单行玻璃""")
+rep141("""                                                    .clip(RoundedCornerShape(
+                                                        ReadingContentSpacing64))
+                                                    .background(Brush.linearGradient(listOf(
+                                                        Color(0xFFE8934F),
+                                                        ReadingShelfOrange83)))""",
+       """                                                    .clip(RoundedCornerShape(
+                                                        ReadingContentSpacing64))
+                                                    .readingGlass141(RoundedCornerShape(
+                                                        ReadingContentSpacing64),
+                                                        ReadingShelfOrange83.copy(
+                                                            alpha = 0.88f)) // [64v141] 阅读玻璃钮""")
+
+# 10) 书架:最近卡渐变底换玻璃(折射开)+头部chip批量
+rep141("""                                    .clip(RoundedCornerShape(
+                                        ReadingBaseSpacing64 * 9 / 2))
+                                    .background(Brush.linearGradient(
+                                        listOf(Color(0xFFFFFFFF),
+                                            Color(0xFFFFF3DF),
+                                            Color(0xFFF2D3A8)))) // [64v134] 三段渐变亮到暖金""",
+       """                                    .clip(RoundedCornerShape(
+                                        ReadingBaseSpacing64 * 9 / 2))
+                                    .readingGlass141(RoundedCornerShape(
+                                        ReadingBaseSpacing64 * 9 / 2),
+                                        card83.copy(alpha = 0.45f)) // [64v141] 最近阅读卡玻璃""")
+regex141(r"\.clip\((RoundedCornerShape\((?:[^()]|\([^()]*\))*\)|CircleShape)\)(\s*)\.background\(chip83\)",
+         lambda m: ".clip(" + m.group(1) + ")" + m.group(2) +
+             ".readingGlass141(" + m.group(1) +
+             ", chip83.copy(alpha = 0.5f)) // [64v141] 书架chip玻璃",
+         3, "书架chip批量")
+
+# 11) 历史:chip/卡批量+最近卡+类型chip
+regex141(r"\.clip\(\s*(RoundedCornerShape\((?:[^()]|\([^()]*\))*\)|CircleShape)\s*\)(\s*)\.background\((chip126|card126)\)",
+         lambda m: ".clip(" + m.group(1) + ")" + m.group(2) +
+             ".readingGlass141(" + m.group(1) + ", " + m.group(3) +
+             ".copy(alpha = 0.5f), refraction = false) // [64v141] 历史卡玻璃",
+         6, "历史批量")
+rep141("""                                    .clip(RoundedCornerShape(
+                                        ReadingBaseSpacing64 * 9 / 2))
+                                    .background(Brush.horizontalGradient(
+                                        if (dark126) listOf(card126,
+                                            Color(0xFF3A2C20))
+                                        else listOf(Color(0xFFFFFCF6),
+                                            Color(0xFFF7E4C8)))) // [64v128] 历史最近卡同色""",
+       """                                    .clip(RoundedCornerShape(
+                                        ReadingBaseSpacing64 * 9 / 2))
+                                    .readingGlass141(RoundedCornerShape(
+                                        ReadingBaseSpacing64 * 9 / 2),
+                                        card126.copy(alpha = 0.45f)) // [64v141] 历史最近卡玻璃""")
+rep141("""                                        .clip(RoundedCornerShape(
+                                            ReadingBaseSpacing64 * 4))
+                                        .background(if (sel126)
+                                            Color(0xFFD9783B) else chip126)""",
+       """                                        .clip(RoundedCornerShape(
+                                            ReadingBaseSpacing64 * 4))
+                                        .readingGlass141(RoundedCornerShape(
+                                            ReadingBaseSpacing64 * 4),
+                                            (if (sel126) Color(0xFFD9783B)
+                                                else chip126).copy(alpha = 0.55f)) // [64v141] 历史类型chip玻璃""")
+
+# 12) 详情:状态chip/双按钮/简介卡/章节卡
+rep141("""                                            Surface(shape = CircleShape,
+                                                color = Color(0xFFF2E7D8)) {""",
+       """                                            Surface(shape = CircleShape,
+                                                color = Color.Transparent,
+                                                modifier = Modifier.readingGlass141(
+                                                    CircleShape,
+                                                    Color(0xFFF2E7D8).copy(
+                                                        alpha = 0.55f))) { // [64v141] 详情chip玻璃""")
+rep141("""                                }, enabled = d.chapters.isNotEmpty(),
+                                    modifier = Modifier.weight(1f)
+                                        .height(ReadingBaseSpacing64 * 23 / 2)) {""",
+       """                                }, enabled = d.chapters.isNotEmpty(),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color.Transparent,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        disabledContainerColor = Color.Transparent),
+                                    modifier = Modifier.weight(1f)
+                                        .height(ReadingBaseSpacing64 * 23 / 2)
+                                        .readingGlass141(RoundedCornerShape(percent = 50),
+                                            MaterialTheme.colorScheme.primary.copy(
+                                                alpha = 0.85f))) { // [64v141] 开始阅读玻璃钮""")
+rep141("""                                    modifier = Modifier.weight(1f)
+                                        .height(ReadingBaseSpacing64 * 23 / 2)) {
+                                    Text(if (shelf64.any { it.url == currentBookUrl })""",
+       """                                    modifier = Modifier.weight(1f)
+                                        .height(ReadingBaseSpacing64 * 23 / 2)
+                                        .readingGlass141(RoundedCornerShape(percent = 50),
+                                            MaterialTheme.colorScheme.surface.copy(
+                                                alpha = 0.5f))) { // [64v141] 加入书架玻璃钮
+                                    Text(if (shelf64.any { it.url == currentBookUrl })""")
+rep141("""                            Surface(shape = RoundedCornerShape(ReadingPageSpacing64), // [64v120] 简介卡
+                                color = Color(0xFFFFFCF6),
+                                shadowElevation = ReadingBaseSpacing64,
+                                modifier = Modifier.padding(horizontal = ReadingPageSpacing64)) {""",
+       """                            Surface(shape = RoundedCornerShape(ReadingPageSpacing64), // [64v120] 简介卡
+                                color = Color.Transparent,
+                                modifier = Modifier.padding(horizontal = ReadingPageSpacing64)
+                                    .readingGlass141(
+                                        RoundedCornerShape(ReadingPageSpacing64),
+                                        Color(0xFFFFFCF6).copy(alpha = 0.45f))) { // [64v141] 简介卡玻璃""")
+rep141("""                            Surface(shape = RoundedCornerShape(ReadingContentSpacing64), // [64v120] 章节卡
+                                color = if (iv.index == savedChapterIdx64)
+                                    Color(0xFFF7E9D2) else Color(0xFFFFFCF6),
+                                modifier = Modifier.padding(
+                                    horizontal = ReadingPageSpacing64,
+                                    vertical = ReadingBaseSpacing64)) {""",
+       """                            Surface(shape = RoundedCornerShape(ReadingContentSpacing64), // [64v120] 章节卡
+                                color = Color.Transparent,
+                                modifier = Modifier.padding(
+                                    horizontal = ReadingPageSpacing64,
+                                    vertical = ReadingBaseSpacing64)
+                                    .readingGlass141(
+                                        RoundedCornerShape(ReadingContentSpacing64),
+                                        (if (iv.index == savedChapterIdx64)
+                                            Color(0xFFF7E9D2) else Color(0xFFFFFCF6))
+                                            .copy(alpha = 0.45f),
+                                        refraction = false)) { // [64v141] 章节卡玻璃""")
+
+# 13) 正文层录制:小说滚动/分页+漫画滚动/分页四容器
+rep141("""                        modifier = Modifier.fillMaxSize()
+                            .pointerInput(Unit) { // [64v50] 单击弹收栏,滑动只滚
+                                observeTap64 { comicBarsOn64 = !comicBarsOn64 } }""",
+       """                        modifier = Modifier.fillMaxSize()
+                            .layerBackdrop(readerBackdrop141) // [64v141] 漫画正文录制供工具栏采样
+                            .pointerInput(Unit) { // [64v50] 单击弹收栏,滑动只滚
+                                observeTap64 { comicBarsOn64 = !comicBarsOn64 } }""")
+rep141("""                    else Box(modifier = Modifier.fillMaxSize()
+                        .onSizeChanged { comicBoxSize64 = it }""",
+       """                    else Box(modifier = Modifier.fillMaxSize()
+                        .layerBackdrop(readerBackdrop141) // [64v141] 漫画分页录制
+                        .onSizeChanged { comicBoxSize64 = it }""")
+rep141("""                    } else if (novelPaged64) Box(modifier = Modifier.fillMaxSize()
+                        .onSizeChanged { novelPageBox64 = it } // [64v54] 分页实测容器""",
+       """                    } else if (novelPaged64) Box(modifier = Modifier.fillMaxSize()
+                        .layerBackdrop(readerBackdrop141) // [64v141] 小说分页录制
+                        .onSizeChanged { novelPageBox64 = it } // [64v54] 分页实测容器""")
+rep141("""                        modifier = Modifier.fillMaxSize()
+                        .pointerInput(Unit) { observeTap64 { barsOn = !barsOn } } // [64v50] 单击弹收栏,滑动只滚""",
+       """                        modifier = Modifier.fillMaxSize()
+                        .layerBackdrop(readerBackdrop141) // [64v141] 小说正文录制供工具栏采样
+                        .pointerInput(Unit) { observeTap64 { barsOn = !barsOn } } // [64v50] 单击弹收栏,滑动只滚""")
+
+# 14) 工具栏顶/底/设置悬浮卡/目录等浮层/拦截提示:采样正文层真玻璃
+regex141(r"Surface\(color = readerBg,\s+contentColor = readerFg,\s+shadowElevation = ReadingPanelElevation64,\s+modifier = Modifier\.fillMaxWidth\(\)\s+\.statusBarsPadding\(\)\)",
+         "Surface(color = Color.Transparent, contentColor = readerFg, " +
+         "modifier = Modifier.fillMaxWidth().readingGlass141(RoundedCornerShape(" +
+         "bottomStart = ReadingBaseSpacing64 * 9 / 2, " +
+         "bottomEnd = ReadingBaseSpacing64 * 9 / 2), readerBg.copy(alpha = 0.55f), " +
+         "backdropOverride141 = readerBackdrop141).statusBarsPadding()) // [64v141] 工具栏顶玻璃",
+         2, "工具栏顶")
+regex141(r"Surface\(color = readerBg,\s+contentColor = readerFg,\s+shadowElevation = ReadingPanelElevation64,\s+modifier = Modifier\.fillMaxWidth\(\)\.navigationBarsPadding\(\)\)",
+         "Surface(color = Color.Transparent, contentColor = readerFg, " +
+         "modifier = Modifier.fillMaxWidth().readingGlass141(RoundedCornerShape(" +
+         "topStart = ReadingBaseSpacing64 * 9 / 2, " +
+         "topEnd = ReadingBaseSpacing64 * 9 / 2), readerBg.copy(alpha = 0.55f), " +
+         "backdropOverride141 = readerBackdrop141).navigationBarsPadding()) // [64v141] 工具栏底玻璃",
+         2, "工具栏底")
+regex141(r"Surface\(color = readerBg,\s+contentColor = readerFg,\s+shape = RoundedCornerShape\(ReadingPanelCorner64\),\s+shadowElevation = ReadingPanelElevation64,\s+border = BorderStroke\(ReadingBaseSpacing64 / 4, readerLine64\),\s+modifier = Modifier\.fillMaxWidth\(\)\s+\.padding\(horizontal = ReadingPageSpacing64\)\s+\.padding\(bottom = ReadingContentSpacing64\)\)",
+         "Surface(color = Color.Transparent, contentColor = readerFg, " +
+         "shape = RoundedCornerShape(ReadingPanelCorner64), " +
+         "border = BorderStroke(ReadingBaseSpacing64 / 4, readerLine64), " +
+         "modifier = Modifier.fillMaxWidth()" +
+         ".padding(horizontal = ReadingPageSpacing64)" +
+         ".padding(bottom = ReadingContentSpacing64)" +
+         ".readingGlass141(RoundedCornerShape(ReadingPanelCorner64), " +
+         "readerBg.copy(alpha = 0.6f), backdropOverride141 = readerBackdrop141)) // [64v141] 设置悬浮卡玻璃",
+         2, "设置悬浮卡")
+regex141(r"Surface\(color = readerBg,\s+contentColor = readerFg,\s+modifier = Modifier\.fillMaxHeight\(\)\.fillMaxWidth\((0\.\d+f)\)",
+         lambda m: "Surface(color = Color.Transparent, contentColor = readerFg, " +
+             "modifier = Modifier.fillMaxHeight().fillMaxWidth(" + m.group(1) + ")" +
+             ".readingGlass141(RoundedCornerShape(topEnd = ReadingBaseSpacing64 * 9 / 2, " +
+             "bottomEnd = ReadingBaseSpacing64 * 9 / 2), readerBg.copy(alpha = 0.62f), " +
+             "backdropOverride141 = readerBackdrop141) // [64v141] 目录浮层玻璃",
+         5, "目录浮层")
+regex141(r"Surface\(color = readerBg,\s+contentColor = readerFg,\s+modifier = Modifier\.align\(Alignment\.BottomCenter\)\.fillMaxWidth\(\)",
+         "Surface(color = Color.Transparent, contentColor = readerFg, " +
+         "shape = RoundedCornerShape(ReadingContentSpacing64), " +
+         "modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()" +
+         ".readingGlass141(RoundedCornerShape(ReadingContentSpacing64), " +
+         "readerBg.copy(alpha = 0.7f), backdropOverride141 = readerBackdrop141) // [64v141] 拦截提示玻璃",
+         2, "拦截提示")
+
+# 15) 设置组件:分段容器/滑杆拇指玻璃(选中态/轨道保持实色保对比)
+rep141("""        Row(modifier = Modifier.weight(1f).height(ReadingSegBox63) // [64v78] 浅底单容器40
+            .clip(RoundedCornerShape(ReadingSegCorner78)).background(box78)""",
+       """        Row(modifier = Modifier.weight(1f).height(ReadingSegBox63) // [64v78] 浅底单容器40
+            .clip(RoundedCornerShape(ReadingSegCorner78))
+            .readingGlass141(RoundedCornerShape(ReadingSegCorner78),
+                box78.copy(alpha = 0.55f)) // [64v141] 分段容器玻璃""")
+rep141("""            .size(ReadingThumbSize64).clip(CircleShape).background(fg58)""",
+       """            .size(ReadingThumbSize64).clip(CircleShape)
+            .readingGlass141(CircleShape, fg58.copy(alpha = 0.85f)) // [64v141] 滑杆拇指玻璃""")
+
+# 16) 配置弹窗(浮层采样不到走半透明降级)+阅读类型分段+AlertDialog半透明
+rep141("""        Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = RoundedCornerShape(ReadingPanelCorner64),
+            shadowElevation = ReadingPanelElevation64,
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .padding(horizontal = ReadingPageSpacing64)
+                .padding(bottom = ReadingContentSpacing64)
+                .clickable(interactionSource = readerTapSource64, indication = null) { }) {""",
+       """        Surface(color = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = RoundedCornerShape(ReadingPanelCorner64),
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .padding(horizontal = ReadingPageSpacing64)
+                .padding(bottom = ReadingContentSpacing64)
+                .readingGlass141(RoundedCornerShape(ReadingPanelCorner64),
+                    MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f),
+                    backdropOverride141 = null) // [64v141] 配置弹窗玻璃降级半透明
+                .clickable(interactionSource = readerTapSource64, indication = null) { }) {""")
+# 配置弹窗在Dialog独立窗口,Local下发仍在但跨窗口采样不可靠:显式断开走降级
+rep141("""    if (configOn64) androidx.compose.ui.window.Dialog( // [64v64][64v72] 配置面板弹窗层去默认宽跳变""",
+       """    if (configOn64) CompositionLocalProvider(
+        LocalReadingBackdrop141 provides null) { // [64v141] 弹窗跨窗口不采样
+    androidx.compose.ui.window.Dialog( // [64v64][64v72] 配置面板弹窗层去默认宽跳变""")
+rep141("    }\n    val pageBackdrop141",
+       "    } } // [64v141] 配置弹窗provider闭合\n    val pageBackdrop141")
+regex141(r"AlertDialog\(",
+         "AlertDialog(containerColor = MaterialTheme.colorScheme" +
+         ".surfaceContainerHigh.copy(alpha = 0.94f), // [64v141] 弹窗半透明玻璃色\n        ",
+         5, "AlertDialog")
+
+rep141('" · v140", // [64v140]', '" · v141", // [64v141] // [64v140]')
+rep141("[64v139][64v140]\n", "[64v139][64v140][64v141]\n")
+
+for k in ["readingGlass141", "layerBackdrop(pageBackdrop141)",
+          "layerBackdrop(readerBackdrop141)", "drawBackdrop(",
+          "colorControls(", "blur(blurPx141)", "lens(refractionPx141",
+          "Highlight.Default", "InnerShadow(", "Shadow(radius = 14.dp",
+          "底栏液态玻璃", "工具栏顶玻璃", "工具栏底玻璃", "· v141"]:
+    if s.count(k) < 1: die141(k + " 缺失")
+if s.count("readingGlass141(") < 40: die141("玻璃应用点不足")
+if s.count("import com.kyant.backdrop") != 10: die141("kyant import数不符")
+for ln in s.splitlines():
+    if "[64v141]" in ln and re.search(r"//.*[)}]\s*$", ln):
+        die141("注释吞闭合: " + ln.strip()[:100])
+    if ln.lstrip().startswith("#"):
+        die141("非法#行: " + ln.strip()[:100])
+imp141 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp141) != len(set(imp141)): die141("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die141("括号不平衡 " + a + b)
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v141] OK")
+PY64V141
