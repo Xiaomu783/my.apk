@@ -31959,3 +31959,47 @@ for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v141] OK")
 PY64V141
+
+# === 64 v142 修v141注释吞trailing lambda [64v142] ===
+python3 << 'PY64V142'
+import pathlib, re, sys
+def die142(m): print("[64v142] "+m, file=sys.stderr); sys.exit(1)
+p=pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die142("缺失ReadingHomeActivity")
+s=p.read_text(encoding="utf-8")
+if "[64v142]" in s:
+    print("[64v142] 已应用，跳过"); sys.exit(0)
+if "[64v141]" not in s: die142("前置64v141未应用")
+# 真因:v141八处行尾注释吞闭合/trailing lambda
+# Surface(...) // [64v141] 玻璃 { // 旧标记 -> Surface(...) { // [64v141]玻璃 旧标记
+# Box(...glass(...)) // [64v141] 历史卡玻璃) { -> Box(...) { // [64v141]
+pairs142=[
+ ("// [64v141] 工具栏顶玻璃 { // [64v69] 顶栏实底避状态栏不压章名",
+  "{ // [64v141][64v142] 工具栏顶玻璃 [64v69] 顶栏实底避状态栏不压章名",2),
+ ("// [64v141] 设置悬浮卡玻璃 { // [64v49] 设置悬浮卡左右留边",
+  "{ // [64v141][64v142] 设置悬浮卡玻璃 [64v49] 设置悬浮卡左右留边",2),
+ ("// [64v141] 工具栏底玻璃 { // [64v49][64v69] 底栏实底避导航条",
+  "{ // [64v141][64v142] 工具栏底玻璃 [64v49][64v69] 底栏实底避导航条",2),
+ ("// [64v141] 历史卡玻璃) {",
+  ") { // [64v141][64v142] 历史卡玻璃",2),
+]
+for old,new,cnt in pairs142:
+    if s.count(old)!=cnt: die142("锚点计数不符 "+old+" ="+str(s.count(old)))
+    s=s.replace(old,new)
+if '" · v141", // [64v141]' not in s: die142("页眉锚点缺失")
+s=s.replace('" · v141", // [64v141]','" · v142", // [64v142] // [64v141]',1)
+if "[64v140][64v141]\n" not in s: die142("包行锚点缺失")
+s=s.replace("[64v140][64v141]\n","[64v140][64v141][64v142]\n",1)
+# 强扫描:v141/v142行注释内不得含闭合/开括号代码符号
+for ln in s.splitlines():
+    if "[64v141]" in ln or "[64v142]" in ln:
+        c=ln.split("//",1)[1] if "//" in ln else ""
+        if re.search(r"[{}()]",c): die142("注释吞代码: "+ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die142("非法#行: "+ln.strip()[:100])
+imp=[l for l in s.splitlines() if l.startswith("import ")]
+if len(imp)!=len(set(imp)): die142("import重复")
+for a,b in [("{","}"),("(",")"),("[","]")]:
+    if s.count(a)!=s.count(b): die142("括号不平衡 "+a+b)
+p.write_text(s,encoding="utf-8",newline="\n")
+print("[64v142] OK")
+PY64V142
