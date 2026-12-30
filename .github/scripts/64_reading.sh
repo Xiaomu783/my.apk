@@ -29716,3 +29716,166 @@ for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v134] OK")
 PY64V134
+
+# === 64 v135 编辑力荐卡海报沉浸色层次分明 [64v135] ===
+python3 << 'PY64V135'
+import pathlib, sys, re
+def die135(m):
+    print("[64v135] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die135("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v135]" in s:
+    print("[64v135] 已应用，跳过"); sys.exit(0)
+if "[64v134]" not in s: die135("前置64v134未应用")
+def rep135(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die135("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:80])
+    s = s.replace(old, new)
+# 整段换Banner:海报沉浸底+右侧立体海报+阴影描边层次,删水墨Canvas假景
+start135 = s.find('                            item(key = "banner114") {')
+end135 = s.find('                            item(key = "cats-pill117")')
+if start135 < 0 or end135 < 0 or end135 <= start135: die135("Banner段定位失败")
+seg135 = s[start135:end135]
+for k in ["编辑力荐", "Banner水墨山水太阳小舟", "立即阅读"]:
+    if k not in seg135: die135("Banner段缺 " + k)
+new135 = '''                            item(key = "banner114") {
+                                // [64v135] 编辑力荐海报沉浸卡
+                                val feat114 = shownBooks64.firstOrNull()
+                                Box(modifier = Modifier.fillMaxWidth()
+                                    .padding(horizontal = ReadingPageSpacing64,
+                                        vertical = ReadingCompactSpacing64)
+                                    .height(ReadingBaseSpacing64 * 42)
+                                    .shadow(ReadingBaseSpacing64 * 5,
+                                        RoundedCornerShape(ReadingBaseSpacing64 * 9 / 2),
+                                        clip = false, ambientColor = Color(0x338A5A2B),
+                                        spotColor = Color(0x59A86F3C))
+                                    .clip(RoundedCornerShape(ReadingBaseSpacing64 * 9 / 2))
+                                    .border(ReadingBaseSpacing64 / 4,
+                                        Brush.linearGradient(listOf(
+                                            Color.White.copy(alpha = 0.85f),
+                                            Color(0xFFD9A85C).copy(alpha = 0.7f))),
+                                        RoundedCornerShape(ReadingBaseSpacing64 * 9 / 2))) {
+                                    if ((feat114?.cover ?: "").isNotBlank())
+                                        AsyncImage(model = feat114!!.cover,
+                                            contentDescription = feat114.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize())
+                                    else Box(modifier = Modifier.fillMaxSize()
+                                        .background(Brush.horizontalGradient(listOf(
+                                            Color(0xFF5E7A86), Color(0xFF2E4A56)))))
+                                    Box(modifier = Modifier.fillMaxSize()
+                                        .background(Brush.horizontalGradient(listOf(
+                                            Color.Black.copy(alpha = 0.78f),
+                                            Color.Black.copy(alpha = 0.45f),
+                                            Color.Black.copy(alpha = 0.08f)))))
+                                    Box(modifier = Modifier.fillMaxSize()
+                                        .background(Brush.verticalGradient(listOf(
+                                            Color.Transparent,
+                                            Color.Black.copy(alpha = 0.35f)))))
+                                    Column(modifier = Modifier.align(Alignment.CenterStart)
+                                        .padding(start = ReadingErrorSpacing64)) {
+                                        Box(modifier = Modifier
+                                            .clip(RoundedCornerShape(ReadingContentSpacing64))
+                                            .background(ReadingShelfOrange83)
+                                            .padding(horizontal = ReadingCompactSpacing64,
+                                                vertical = ReadingBaseSpacing64)) {
+                                            Text("编辑力荐", fontSize = 10.sp,
+                                                color = Color.White, fontWeight = FontWeight.Bold)
+                                        }
+                                        Spacer(modifier = Modifier.height(ReadingCompactSpacing64))
+                                        Text(feat114?.title ?: catName, fontSize = 24.sp,
+                                            fontFamily = FontFamily.Serif,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White, maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.fillMaxWidth(0.58f))
+                                        Text(metaLine64(feat114?.category ?: "",
+                                            feat114?.status ?: ""), fontSize = 12.sp,
+                                            color = Color.White.copy(alpha = 0.88f),
+                                            maxLines = 1)
+                                        if ((feat114?.author ?: "").isNotBlank())
+                                            Text(feat114!!.author + " 著", fontSize = 11.sp,
+                                                color = Color.White.copy(alpha = 0.75f),
+                                                maxLines = 1)
+                                        Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                                        Box(modifier = Modifier
+                                            .shadow(ReadingCompactSpacing64,
+                                                RoundedCornerShape(ReadingErrorSpacing64),
+                                                clip = false,
+                                                ambientColor = Color(0x33000000),
+                                                spotColor = Color(0x4D000000))
+                                            .clip(RoundedCornerShape(ReadingErrorSpacing64))
+                                            .background(Color.White)
+                                            .clickable(enabled = feat114 != null) {
+                                                if (feat114 != null) openBook(feat114) }
+                                            .padding(horizontal = ReadingPageSpacing64,
+                                                vertical = ReadingCompactSpacing64)) {
+                                            Text("立即阅读 ›", fontSize = 12.sp,
+                                                color = Color(0xFF2B2118),
+                                                fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    if ((feat114?.cover ?: "").isNotBlank())
+                                        Box(modifier = Modifier.align(Alignment.CenterEnd)
+                                            .padding(end = ReadingErrorSpacing64)
+                                            .width(ReadingBaseSpacing64 * 19)
+                                            .height(ReadingBaseSpacing64 * 57 / 2)
+                                            .shadow(ReadingBaseSpacing64 * 3,
+                                                RoundedCornerShape(ReadingBaseSpacing64 * 2),
+                                                clip = false,
+                                                ambientColor = Color(0x4D000000),
+                                                spotColor = Color(0x66000000))
+                                            .clip(RoundedCornerShape(ReadingBaseSpacing64 * 2))
+                                            .border(ReadingBaseSpacing64 / 4,
+                                                Color.White.copy(alpha = 0.65f),
+                                                RoundedCornerShape(ReadingBaseSpacing64 * 2))
+                                            .clickable { if (feat114 != null) openBook(feat114) }) {
+                                            AsyncImage(model = feat114!!.cover,
+                                                contentDescription = feat114.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize())
+                                            Box(modifier = Modifier.fillMaxSize()
+                                                .background(Brush.horizontalGradient(listOf(
+                                                    Color.White.copy(alpha = 0.25f),
+                                                    Color.Transparent,
+                                                    Color.Transparent,
+                                                    Color.Black.copy(alpha = 0.22f)))))
+                                        }
+                                    Row(modifier = Modifier.align(Alignment.BottomEnd)
+                                        .padding(ReadingContentSpacing64),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement =
+                                            Arrangement.spacedBy(ReadingBaseSpacing64)) {
+                                        Box(modifier = Modifier
+                                            .width(ReadingPageSpacing64)
+                                            .height(ReadingBaseSpacing64 * 3 / 4)
+                                            .clip(RoundedCornerShape(ReadingBaseSpacing64 / 2))
+                                            .background(ReadingShelfOrange83))
+                                        repeat(4) {
+                                            Box(modifier = Modifier.size(ReadingBaseSpacing64)
+                                                .clip(CircleShape)
+                                                .background(Color.White.copy(alpha = 0.55f)))
+                                        }
+                                    }
+                                }
+                            }
+'''
+s = s[:start135] + new135 + s[end135:]
+rep135('" · v134", // [64v134] // [64v133] // [64v132] // [64v131]',
+       '" · v135", // [64v135] // [64v134] // [64v133] // [64v132] // [64v131]')
+rep135('[64v131][64v132][64v133][64v134]\n', '[64v131][64v132][64v133][64v134][64v135]\n')
+for k in ["编辑力荐海报沉浸卡", "feat114!!.cover", "· v135"]:
+    if s.count(k) < 1: die135(k + " 缺失")
+if "Banner水墨山水太阳小舟" in s: die135("水墨假景残留")
+for ln in s.splitlines():
+    if "[64v135]" in ln and re.search(r"//.*[)}]\s*$", ln):
+        die135("注释吞闭合: " + ln.strip()[:100])
+imp135 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp135) != len(set(imp135)): die135("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die135("括号不平衡 " + a + b)
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v135] OK")
+PY64V135
