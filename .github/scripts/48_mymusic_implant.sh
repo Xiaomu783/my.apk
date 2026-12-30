@@ -1,3 +1,4 @@
+# [48v37] 首构建红修:BuildConfig/R包名+markdown依赖
 # [48v36] pin 升 v1.2.197（7dde7ba，Fork 已同步 93ddab1）：K歌定制 48v32-34 退役不再应用；定制锚点对新源码普查重贴
 # [48v35] 洛雪试听半截歌修：LxProtocol.stream() 按地址标记/文件头时长标 preview，SourceResolver 洛雪分支复核标记；allowPreview 关跳过试听找整曲、开才播并提示“当前为试听片段”；原生 Apple/汽水判定与 48v29/v31 档位逻辑不动
 # [48v34] 构建红修（CI 实证）：KaraokeSources 的 limitedParallelism 未解析改单线程执行器串行；singNow 两处默认回调 {} 改显式三参；WidePlayer 的 FocusDock 补 song 参数
@@ -4638,6 +4639,61 @@ patch(
 )
 print("[48v35] 补丁完成")
 PYEOF48V35
+
+# ============ 9k. [48v37] v1.2.197 首构建红修 ============
+info "== 9k. [48v37] BuildConfig/R包名 + markdown依赖 =="
+python3 - <<'PYEOF48V37'
+import pathlib, re, sys
+def die(msg):
+    print("[48v37] ERROR " + msg, file=sys.stderr); sys.exit(1)
+def load(rel):
+    p = pathlib.Path(rel)
+    if not p.is_file(): die("缺文件 " + rel)
+    return p, p.read_text(encoding="utf-8")
+def save(p, t): p.write_text(t, encoding="utf-8")
+
+# 1) CommunityMetadata: BuildConfig 在主体 namespace 下生成(同48v24 SubsonicCoverUris口径)
+rel = "app/src/main/java/com/github/mytv/music/data/metadata/CommunityMetadata.kt"
+p, t = load(rel)
+old = "import com.github.mytv.music.BuildConfig"
+if old in t:
+    if t.count(old) != 1: die("CommunityMetadata BuildConfig 锚点异常")
+    t = t.replace(old, "import com.github.avbox.osc.BuildConfig // [48v37]", 1); save(p, t)
+if t.count("import com.github.avbox.osc.BuildConfig") != 1: die("CommunityMetadata BuildConfig 未改好")
+if "com.github.mytv.music.BuildConfig" in t: die("CommunityMetadata 仍有旧 BuildConfig")
+
+# 2) HarnessRuntime: 全限定 R 改主体 namespace
+rel = "app/src/main/java/com/github/mytv/music/harness/HarnessRuntime.kt"
+p, t = load(rel)
+old = "com.github.mytv.music.R.string.app_name"
+if old in t:
+    if t.count(old) != 1: die("HarnessRuntime R 锚点异常")
+    t = t.replace(old, "com.github.avbox.osc.R.string.app_name /* [48v37] */", 1); save(p, t)
+if "com.github.avbox.osc.R.string.app_name" not in t: die("HarnessRuntime R 未改好")
+if "com.github.mytv.music.R" in t: die("HarnessRuntime 仍有旧 R")
+
+# 3) markdown 依赖: catalog 版本键+别名, app implementation(上游0.46.0, HarnessMarkdown用)
+p, t = load("gradle/libs.versions.toml")
+if not re.search(r"^markdownRenderer\s*=", t, re.M):
+    if t.count("[libraries]") != 1: die("catalog [libraries] 不唯一")
+    t = t.replace("[libraries]", 'markdownRenderer = "0.46.0" # [48v37]\n\n[libraries]', 1)
+if not re.search(r"^markdown-renderer-m3\s*=", t, re.M):
+    if t.count("[plugins]") != 1: die("catalog [plugins] 不唯一")
+    t = t.replace("[plugins]", 'markdown-renderer-m3 = { module = "com.mikepenz:multiplatform-markdown-renderer-m3", version.ref = "markdownRenderer" } # [48v37]\n\n[plugins]', 1)
+save(p, t)
+if "markdownRenderer" not in t or "markdown-renderer-m3" not in t: die("catalog markdown 未落")
+
+p, t = load("app/build.gradle.kts")
+dep = "implementation(libs.markdown.renderer.m3)"
+if dep not in t:
+    lines = t.split("\n")
+    idx = [i for i, ln in enumerate(lines) if ln.strip() == "dependencies {"]
+    if len(idx) != 1: die("app dependencies 块不唯一")
+    lines.insert(idx[0] + 1, "    " + dep + " // [48v37]")
+    t = "\n".join(lines); save(p, t)
+if t.count(dep) != 1: die("app markdown 依赖未落")
+print("[48v37] 补丁完成")
+PYEOF48V37
 
 # ============ 10. 收尾断言与汇总 ============
 info "== 10. 收尾断言 =="

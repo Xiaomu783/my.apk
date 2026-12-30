@@ -29277,3 +29277,45 @@ for lit130 in re.findall(r'"([A-Za-z0-9+/=]{1000,})"', s):
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v130] OK")
 PY64V130
+
+# === 64 v131 修v130行尾注释吞闭合括号构建红 [64v131] ===
+python3 << 'PY64V131'
+import pathlib, sys, re
+def die131(m):
+    print("[64v131] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die131("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v131]" in s:
+    print("[64v131] 已应用，跳过"); sys.exit(0)
+if "[64v130]" not in s: die131("前置64v130未应用")
+def rep131(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die131("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:80])
+    s = s.replace(old, new)
+# v130四处行尾注释吞闭合:闭合符号挪到注释前
+rep131("Color(0xFFFDF9F3), Color(0x00FDF9F3) // [64v130] 上缘融整页渐变无白缝))))",
+       "Color(0xFFFDF9F3), Color(0x00FDF9F3))))) // [64v131] 上缘融整页渐变无白缝 // [64v130]")
+rep131("Color(0x00F6ECDD), Color(0xFFF6ECDD) // [64v130] 下缘融整页渐变无白缝))))",
+       "Color(0x00F6ECDD), Color(0xFFF6ECDD))))) // [64v131] 下缘融整页渐变无白缝 // [64v130]")
+rep131(".background(Color(0xFFE5D3BD)) // [64v130] 轨道色) {",
+       ".background(Color(0xFFE5D3BD))) { // [64v131] 轨道色 // [64v130]")
+rep131(".fillMaxHeight().background(Color(0xFFD9783B)) // [64v130] 填充橙)",
+       ".fillMaxHeight().background(Color(0xFFD9783B))) // [64v131] 填充橙 // [64v130]")
+rep131('" · v130", // [64v130] // [64v129] // [64v128] // [64v127]',
+       '" · v131", // [64v131] // [64v130] // [64v129] // [64v128] // [64v127]')
+rep131('[64v127][64v128][64v129][64v130]\n', '[64v127][64v128][64v129][64v130][64v131]\n')
+# 终态:注释后不得再跟闭合符号(全文件扫 // 注释含 ) 或 } 结尾的v130/v131行)
+for ln in s.splitlines():
+    if ("[64v130]" in ln or "[64v131]" in ln) and re.search(r"//.*[)}]\s*$", ln):
+        die131("注释仍吞闭合: " + ln.strip()[:100])
+for k in ["[64v131] 上缘", "[64v131] 下缘", "[64v131] 轨道色", "[64v131] 填充橙", "· v131"]:
+    if s.count(k) < 1: die131(k + " 缺失")
+imp131 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp131) != len(set(imp131)): die131("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die131("括号不平衡 " + a + b)
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v131] OK")
+PY64V131
