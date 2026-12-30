@@ -29610,3 +29610,109 @@ for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v133] OK")
 PY64V133
+
+# === 64 v134 最近阅读大卡层次分明阴影抬升渐变描边封面立体 [64v134] ===
+python3 << 'PY64V134'
+import pathlib, sys, re
+def die134(m):
+    print("[64v134] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die134("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v134]" in s:
+    print("[64v134] 已应用，跳过"); sys.exit(0)
+if "[64v133]" not in s: die134("前置64v133未应用")
+def rep134(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die134("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:80])
+    s = s.replace(old, new)
+# 1 卡阴影抬升:12->20暖棕双色投影+渐变描边+三段对角渐变,层次明显浮起
+rep134("""                                    .shadow(ReadingBaseSpacing64 * 3, // [64v105] 阴影12暖棕卡片浮墙面
+                                        RoundedCornerShape(
+                                            ReadingBaseSpacing64 * 9 / 2),
+                                        clip = false,
+                                        spotColor = Color(0x33A86F3C))
+                                    .clip(RoundedCornerShape(
+                                        ReadingBaseSpacing64 * 9 / 2))
+                                    .background(Brush.linearGradient(
+                                        listOf(Color(0xFFFFFCF6),
+                                            Color(0xFFF7E4C8)))) // [64v128] 最近卡FFFCF6到F7E4C8 // [64v105] 最近阅读FFFCF6到F7E3C8""",
+"""                                    .shadow(ReadingBaseSpacing64 * 5, // [64v134] 阴影抬升20层次分明
+                                        RoundedCornerShape(
+                                            ReadingBaseSpacing64 * 9 / 2),
+                                        clip = false,
+                                        ambientColor = Color(0x2E8A5A2B),
+                                        spotColor = Color(0x4DA86F3C))
+                                    .clip(RoundedCornerShape(
+                                        ReadingBaseSpacing64 * 9 / 2))
+                                    .background(Brush.linearGradient(
+                                        listOf(Color(0xFFFFFFFF),
+                                            Color(0xFFFFF3DF),
+                                            Color(0xFFF2D3A8)))) // [64v134] 三段渐变亮到暖金
+                                    .border(ReadingBaseSpacing64 / 4,
+                                        Brush.linearGradient(listOf(
+                                            Color.White.copy(alpha = 0.9f),
+                                            Color(0xFFD9A85C).copy(
+                                                alpha = 0.65f))),
+                                        RoundedCornerShape(
+                                            ReadingBaseSpacing64 * 9 / 2)) // [64v134] 渐变描边""")
+# 2 封面立体:投影+描边+书脊受光右缘暗部
+rep134("""                                        Box(modifier = Modifier
+                                            .width(ReadingBaseSpacing64 * 21) // [64v127] 最近封面84宽
+                                            .height(
+                                                ReadingBaseSpacing64 * 59 / 2) // [64v127] 最近封面118高
+                                            .clip(RoundedCornerShape(
+                                                ReadingBaseSpacing64 * 5 / 2))) { // [64v96] 封面84x118圆角10Crop // [64v99] 封面76x108
+                                            ReadingShelfCover83(recent83,
+                                                modifier = Modifier
+                                                    .fillMaxSize())
+                                        }""",
+"""                                        Box(modifier = Modifier
+                                            .width(ReadingBaseSpacing64 * 21) // [64v127] 最近封面84宽
+                                            .height(
+                                                ReadingBaseSpacing64 * 59 / 2) // [64v127] 最近封面118高
+                                            .shadow(ReadingBaseSpacing64 * 5 / 2,
+                                                RoundedCornerShape(
+                                                    ReadingBaseSpacing64 * 5 / 2),
+                                                clip = false,
+                                                ambientColor =
+                                                    Color(0x33000000),
+                                                spotColor =
+                                                    Color(0x44000000)) // [64v134] 封面投影立体
+                                            .clip(RoundedCornerShape(
+                                                ReadingBaseSpacing64 * 5 / 2))
+                                            .border(ReadingBaseSpacing64 / 4,
+                                                Color.White.copy(alpha = 0.55f),
+                                                RoundedCornerShape(
+                                                    ReadingBaseSpacing64 * 5 / 2))) { // [64v134] 封面描边
+                                            ReadingShelfCover83(recent83,
+                                                modifier = Modifier
+                                                    .fillMaxSize())
+                                            Box(modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(Brush
+                                                    .horizontalGradient(listOf(
+                                                        Color.White.copy(
+                                                            alpha = 0.28f),
+                                                        Color.Transparent,
+                                                        Color.Transparent,
+                                                        Color.Black.copy(
+                                                            alpha = 0.20f))))) // [64v134] 书脊受光右缘暗部
+                                        }""")
+rep134('" · v133", // [64v133] // [64v132] // [64v131]',
+       '" · v134", // [64v134] // [64v133] // [64v132] // [64v131]')
+rep134('[64v131][64v132][64v133]\n', '[64v131][64v132][64v133][64v134]\n')
+for k in ["阴影抬升20层次分明", "三段渐变亮到暖金", "渐变描边",
+          "封面投影立体", "书脊受光右缘暗部", "· v134"]:
+    if s.count(k) < 1: die134(k + " 缺失")
+for ln in s.splitlines():
+    if "[64v134]" in ln and re.search(r"//.*[)}]\s*$", ln):
+        die134("注释吞闭合: " + ln.strip()[:100])
+imp134 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp134) != len(set(imp134)): die134("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die134("括号不平衡 " + a + b)
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v134] OK")
+PY64V134
