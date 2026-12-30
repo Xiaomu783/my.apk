@@ -38494,3 +38494,474 @@ for m166 in re.finditer(r"\.padding\(([^)]*)\)", s):
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v166] OK")
 PY64V166
+
+# === 64 v167 M1解析引擎接口+bqquge内置规则双轨回归 [64v167] ===
+python3 << 'PY64V167'
+import pathlib, re, sys
+def die167(m): print("[64v167] " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die167("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v167]" in s:
+    print("[64v167] 已应用，跳过"); sys.exit(0)
+if "[64v166]" not in s: die167("前置64v166未应用")
+def rep167(old, new, name, cnt=1):
+    global s
+    if s.count(old) != cnt:
+        die167(name + "锚点数 " + str(s.count(old)) + " 期望 " + str(cnt))
+    s = s.replace(old, new)
+
+# 1 接口+规则+引擎:小说四能力走规则,老解析保留双轨,自检不一致自动回退老解析
+engine167 = '''
+// [64v167] M1解析引擎:统一接口四能力,网站差异收进规则JSON
+private typealias BookBrief = Book64
+private typealias BookDetail = Detail64
+private typealias Chapter = Pair<String, String>
+private interface BookParser {
+    suspend fun search(keyword: String): List<BookBrief>
+    suspend fun getDetail(bookUrl: String): BookDetail
+    suspend fun getToc(bookUrl: String): List<Chapter>
+    suspend fun getContent(chapterUrl: String): String
+}
+// [64v167] 内置规则 site_builtin_bqquge.json:选择器与老解析逐项一致
+private const val RULE_BQQUGE167 = """
+{
+  "site": {"name": "笔趣阁", "url": "https://www.bqquge.org", "encoding": "UTF-8"},
+  "search": {
+    "urlTemplate": "{base}/so/{keyword}",
+    "itemSelector": "div.item",
+    "fields": {
+      "title": ".itemtxt h3 a",
+      "bookUrl": ".itemtxt h3 a@href",
+      "author": ".itemtxt p a",
+      "authorContains": "作者",
+      "cover": "img@data-src|img@src",
+      "updated": ".itemtxt ul li i",
+      "spans": ".itemtxt p span",
+      "latestChapter": ".itemtxt ul li a"
+    }
+  },
+  "detail": {
+    "fields": {
+      "title": ".booktxt h1",
+      "author": ".booktxt p a",
+      "authorContains": "作者",
+      "cover": ".bookdetail > img@data-src|.bookdetail > img@src",
+      "intro": ".des p",
+      "fieldRows": ".booktxt p",
+      "latestChapter": ".newest h3 a",
+      "latestUrl": ".newest h3 a@href"
+    },
+    "labels": {"updated": "更新", "status": "状态", "category": "类别", "wordCount": "字数"}
+  },
+  "toc": {
+    "itemSelector": ".dir li a",
+    "fields": {"name": "@text", "url": "@href"}
+  },
+  "content": {
+    "selectors": ["div.con", "#content", ".content", "div#chaptercontent"],
+    "filters": ["script", "style"],
+    "paragraphSelector": "p",
+    "titleSelector": "h1",
+    "nextPageSelectors": [".prenext a", "a"],
+    "nextPageTextPattern": "^下一页[>»\\\\s]*$"
+  },
+  "headers": {
+    "User-Agent": "Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36",
+    "Referer": "{base}/"
+  }
+}
+"""
+private var parserChecked167 = false
+private var parserLegacy167 = false
+private class RuleBookParser167(
+    private val ruleJson167: String,
+    private val base167: String
+) : BookParser {
+    private val rule167: JSONObject = try {
+        JSONObject(ruleJson167)
+    } catch (e167: Exception) { JSONObject() }
+    private val broken167: Boolean = listOf("site", "search", "detail", "toc", "content")
+        .any { !rule167.has(it) }
+    private fun obj167(name167: String): JSONObject =
+        rule167.optJSONObject(name167) ?: JSONObject()
+    private fun fields167(name167: String): JSONObject =
+        obj167(name167).optJSONObject("fields") ?: JSONObject()
+    private fun spec167(fields167: JSONObject, key167: String): String =
+        fields167.optString(key167)
+    private fun field167(root167: org.jsoup.nodes.Element, spec167: String): String {
+        for (alt167 in spec167.split("|")) {
+            val sel167 = alt167.substringBefore("@").trim()
+            val attr167 = alt167.substringAfter("@", "").trim()
+            val el167 = if (sel167.isEmpty()) root167
+                else root167.selectFirst(sel167)
+            if (el167 == null) continue
+            val v167 = if (attr167.isEmpty() || attr167 == "text")
+                el167.text().trim() else el167.attr(attr167).trim()
+            if (v167.isNotEmpty()) return v167
+        }
+        return ""
+    }
+    private fun author167(root167: org.jsoup.nodes.Element,
+        fields167: JSONObject): String {
+        val contains167 = spec167(fields167, "authorContains")
+        val el167 = root167.select(spec167(fields167, "author"))
+            .firstOrNull { it.text().contains(contains167) } ?: return ""
+        return el167.text().substringAfter(contains167).trim()
+            .trimStart(':', '：', ' ').trim()
+    }
+    private suspend fun fetch167(url167: String): String =
+        withContext(Dispatchers.IO) {
+            val builder167 = Request.Builder().url(url167)
+            val headers167 = rule167.optJSONObject("headers")
+            if (headers167 != null) {
+                val keys167 = headers167.keys()
+                while (keys167.hasNext()) {
+                    val k167 = keys167.next()
+                    builder167.header(k167, headers167.optString(k167)
+                        .replace("{base}", base167))
+                }
+            }
+            val call167 = http64.newCall(builder167.build())
+            currentCoroutineContext()[Job]?.invokeOnCompletion {
+                if (it is CancellationException) call167.cancel()
+            }
+            call167.execute().use { resp167 ->
+                if (!resp167.isSuccessful) error("HTTP " + resp167.code)
+                val body167 = decodeBody43(resp167)
+                if (body167.contains("请输入验证码") ||
+                    body167.contains("人机验证") ||
+                    body167.contains("安全验证") ||
+                    body167.contains("访问过于频繁") ||
+                    body167.contains("cf-chl") ||
+                    body167.contains("Just a moment")) {
+                    error("源站触发验证码/访问拦截，稍后再试")
+                }
+                body167
+            }
+        }
+    fun parseList167(html167: String): List<BookBrief> {
+        if (broken167 || parserLegacy167) return parseList64(html167)
+        val search167 = obj167("search")
+        val f167 = fields167("search")
+        val doc167 = Jsoup.parse(html167)
+        return doc167.select(search167.optString("itemSelector"))
+            .mapNotNull { item167 ->
+                val title167 = field167(item167, spec167(f167, "title"))
+                if (title167.isEmpty()) return@mapNotNull null
+                val spans167 = item167.select(spec167(f167, "spans"))
+                    .map { it.text().trim() }
+                val status167 = spans167.firstOrNull {
+                    it.contains("连载") || it.contains("完结") } ?: ""
+                val category167 = spans167.firstOrNull { it != status167 } ?: ""
+                Book64(title167, author167(item167, f167),
+                    abs64(field167(item167, spec167(f167, "cover"))),
+                    abs64(field167(item167, spec167(f167, "bookUrl"))),
+                    field167(item167, spec167(f167, "updated")),
+                    status167, category167, "",
+                    field167(item167, spec167(f167, "latestChapter")))
+            }.distinctBy { it.url }
+            .filterNot { adultBook64(it.title, it.author, it.category) }
+    }
+    fun parseDetail167(html167: String): BookDetail {
+        if (broken167 || parserLegacy167) return parseDetail64(html167)
+        val f167 = fields167("detail")
+        val labels167 = obj167("detail").optJSONObject("labels") ?: JSONObject()
+        val doc167 = Jsoup.parse(html167)
+        val rows167 = doc167.select(spec167(f167, "fieldRows"))
+            .map { it.text().trim() }
+        fun row167(key167: String): String {
+            val label167 = labels167.optString(key167)
+            return rows167.firstOrNull { it.startsWith(label167) }
+                ?.substringAfter(label167)?.trim()
+                ?.trimStart(':', '：', ' ')?.trim() ?: ""
+        }
+        val toc167 = obj167("toc")
+        val tocFields167 = fields167("toc")
+        val seen167 = HashSet<String>()
+        val raw167 = ArrayList<Chapter>()
+        doc167.select(toc167.optString("itemSelector")).forEach { a167 ->
+            val ch167 = field167(a167, spec167(tocFields167, "name")) to
+                abs64(field167(a167, spec167(tocFields167, "url")))
+            if (seen167.add(ch167.second)) raw167.add(ch167)
+        }
+        val latestUrl167 = abs64(field167(doc167, spec167(f167, "latestUrl")))
+        if (latestUrl167.isNotEmpty() && seen167.add(latestUrl167)) {
+            raw167.add(field167(doc167, spec167(f167, "latestChapter")) to latestUrl167)
+        }
+        val chapters167 = sortChapters167(raw167)
+        val latest167 = field167(doc167, spec167(f167, "latestChapter"))
+        return Detail64(field167(doc167, spec167(f167, "title")),
+            author167(doc167, f167),
+            abs64(field167(doc167, spec167(f167, "cover"))),
+            doc167.select(spec167(f167, "intro"))
+                .joinToString("\\n") { it.text().trim() },
+            chapters167, row167("updated"), row167("status"),
+            row167("category"), row167("wordCount"),
+            latest167.ifBlank { chapters167.lastOrNull()?.first ?: "" })
+    }
+    private fun sortChapters167(raw167: List<Chapter>): List<Chapter> {
+        val volRe167 = Regex("第\\\\s*([0-9零〇一二两三四五六七八九十百千万]+)\\\\s*卷")
+        val chRe167 = Regex("第\\\\s*([0-9零〇一二两三四五六七八九十百千万]+)\\\\s*章")
+        var last167 = 0
+        var any167 = false
+        val keyed167 = raw167.mapIndexed { index167, ch167 ->
+            val vol167 = volRe167.find(ch167.first)?.groupValues?.get(1)
+                ?.let { cnNum64(it) } ?: 1
+            val num167 = chRe167.find(ch167.first)?.groupValues?.get(1)
+                ?.let { cnNum64(it) }
+            if (num167 != null) { any167 = true; last167 = num167 }
+            val chapter167 = when {
+                num167 == null && (ch167.first.contains("序章") ||
+                    ch167.first.contains("楔子")) -> 0
+                num167 != null -> num167
+                else -> last167
+            }
+            Triple(vol167, chapter167, index167) to ch167
+        }
+        return if (any167) keyed167
+            .sortedWith(compareBy({ it.first.first }, { it.first.second },
+                { it.first.third })).map { it.second }
+        else raw167
+    }
+    fun parseContent167(html167: String): Pair<String, String?> {
+        if (broken167 || parserLegacy167) return parseContent64(html167)
+        val content167 = obj167("content")
+        val doc167 = Jsoup.parse(html167)
+        val selectors167 = content167.optJSONArray("selectors")
+        var con167: org.jsoup.nodes.Element? = null
+        if (selectors167 != null) {
+            for (i167 in 0 until selectors167.length()) {
+                con167 = doc167.selectFirst(selectors167.optString(i167))
+                if (con167 != null) break
+            }
+        }
+        val con167v = con167 ?: return "" to null
+        val filters167 = content167.optJSONArray("filters")
+        if (filters167 != null) {
+            for (i167 in 0 until filters167.length()) {
+                con167v.select(filters167.optString(i167)).remove()
+            }
+        }
+        val h1167 = con167v.selectFirst(
+            content167.optString("titleSelector"))?.text()?.trim() ?: ""
+        var paras167 = con167v.select(content167.optString("paragraphSelector"))
+            .map { it.text().trim() }
+            .filter { it.isNotEmpty() && it != h1167 }
+        if (paras167.isEmpty()) paras167 = con167v.wholeText().lines()
+            .map { it.trim() }.filter { it.isNotEmpty() && it != h1167 }
+        val nextRe167 = Regex(content167.optString("nextPageTextPattern"))
+        val nextSelectors167 = content167.optJSONArray("nextPageSelectors")
+        var next167: String? = null
+        if (nextSelectors167 != null) {
+            for (i167 in 0 until nextSelectors167.length()) {
+                val hit167 = doc167.select(nextSelectors167.optString(i167))
+                    .firstOrNull { nextRe167.matches(it.text().trim()) }
+                if (hit167 != null) {
+                    next167 = hit167.attr("href").trim()
+                        .takeIf { it.isNotEmpty() &&
+                            !it.startsWith("javascript:") && it != "#" }
+                        ?.let { abs64(it) }
+                    break
+                }
+            }
+        }
+        return paras167.joinToString("\\n\\n") to next167
+    }
+    suspend fun listUrl167(url167: String): List<BookBrief> {
+        val html167 = fetch167(url167)
+        return withContext(Dispatchers.Default) { parseList167(html167) }
+    }
+    suspend fun contentPage167(url167: String): Pair<String, String?> {
+        val html167 = fetch167(url167)
+        return withContext(Dispatchers.Default) { parseContent167(html167) }
+    }
+    override suspend fun search(keyword: String): List<BookBrief> {
+        val template167 = obj167("search").optString("urlTemplate")
+            .ifBlank { "{base}/so/{keyword}" }
+        val url167 = template167.replace("{base}", base167)
+            .replace("{keyword}", pathEncode42(keyword.trim()))
+            .replace("{page}", "1")
+        return listUrl167(url167)
+    }
+    override suspend fun getDetail(bookUrl: String): BookDetail {
+        val html167 = fetch167(bookUrl)
+        return withContext(Dispatchers.Default) { parseDetail167(html167) }
+    }
+    override suspend fun getToc(bookUrl: String): List<Chapter> =
+        getDetail(bookUrl).chapters
+    override suspend fun getContent(chapterUrl: String): String =
+        contentPage167(chapterUrl).first
+}
+private suspend fun parser167(): RuleBookParser167 {
+    val parser167v = RuleBookParser167(RULE_BQQUGE167, BASE64)
+    if (!parserChecked167) {
+        parserChecked167 = true
+        parserLegacy167 = withContext(Dispatchers.Default) {
+            try {
+                val listHtml167 = "<div class=\\"item\\"><img data-src=\\"/c.jpg\\">" +
+                    "<div class=\\"itemtxt\\"><h3><a href=\\"/book/1\\">测试书</a></h3>" +
+                    "<p><a>作者：张三</a><span>玄幻</span><span>连载中</span></p>" +
+                    "<ul><li><a>第2章</a><i>2026-01-01</i></li></ul></div></div>"
+                val detailHtml167 = "<div class=\\"bookdetail\\"><img src=\\"/c.jpg\\"></div>" +
+                    "<div class=\\"booktxt\\"><h1>测试书</h1><p><a>作者：张三</a></p>" +
+                    "<p>更新：2026-01-01</p><p>状态：连载中</p><p>类别：玄幻</p>" +
+                    "<p>字数：100万</p></div><div class=\\"des\\"><p>简介</p></div>" +
+                    "<div class=\\"newest\\"><h3><a href=\\"/book/1/2\\">第2章</a></h3></div>" +
+                    "<div class=\\"dir\\"><ul><li><a href=\\"/book/1/2\\">第2章</a></li>" +
+                    "<li><a href=\\"/book/1/1\\">第1章</a></li></ul></div>"
+                val contentHtml167 = "<div class=\\"con\\"><h1>第1章</h1>" +
+                    "<p>第一段</p><p>第二段</p></div>" +
+                    "<div class=\\"prenext\\"><a href=\\"/book/1/1_2\\">下一页</a></div>"
+                parser167v.parseList167(listHtml167) != parseList64(listHtml167) ||
+                    parser167v.parseDetail167(detailHtml167) !=
+                        parseDetail64(detailHtml167) ||
+                    parser167v.parseContent167(contentHtml167) !=
+                        parseContent64(contentHtml167)
+            } catch (e167: Exception) { true }
+        }
+    }
+    return parser167v
+}
+
+'''
+rep167('// [64v40] 解析移Dispatchers.Default,主线程只收结果\n',
+       engine167 + '// [64v40] 解析移Dispatchers.Default,主线程只收结果\n',
+       "解析引擎")
+
+# 2 小说调用切新引擎:列表/搜索/详情/正文共8处,漫画不动
+rep167('parseListBg64(fetch64(url))', 'parser167().listUrl167(url)',
+       "列表调用", cnt=2)
+rep167('''                else parseListBg64(fetch64(
+                    BASE64 + "/so/" + pathEncode42(q54)))''',
+       '                else parser167().search(q54)',
+       "搜索调用")
+rep167('parseDetailBg64(fetch64(entry.url))',
+       'parser167().getDetail(entry.url)', "书架详情调用")
+rep167('parseDetailBg64(fetch64(book.url))',
+       'parser167().getDetail(book.url)', "详情调用")
+rep167('parseContentBg64(fetch64(pageUrl55))',
+       'parser167().contentPage167(pageUrl55)', "预载正文调用")
+rep167('parseContentBg64(fetch64(url))',
+       'parser167().contentPage167(url)', "正文调用", cnt=2)
+
+# 3 版本标记
+rep167('[64v164][64v165][64v166]\n', '[64v164][64v165][64v166][64v167]\n',
+       "包行标记")
+rep167('" 部 · v166"', '" 部 · v167"', "页眉版本")
+
+for k167 in ("BookParser", "RULE_BQQUGE167", "site_builtin_bqquge.json",
+             "RuleBookParser167", "parser167()", "getToc", "getContent",
+             "· v167", "[64v167]"):
+    if s.count(k167) < 1: die167(k167 + " 缺失")
+for old167 in ("parseListBg64(fetch64", "parseDetailBg64(fetch64",
+               "parseContentBg64(fetch64"):
+    if old167 in s: die167("旧小说调用残留 " + old167)
+for ln in s.splitlines():
+    if "[64v167]" in ln:
+        c = ln.split("[64v167]", 1)[1]
+        if re.search(r"[{}()]", c): die167("注释吞代码 " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die167("非法#行 " + ln.strip()[:100])
+imp167 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp167) != len(set(imp167)): die167("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b):
+        die167("括号不平衡 " + a + b + " " +
+               str(s.count(a)) + "/" + str(s.count(b)))
+for m167 in re.finditer(r"\.padding\(([^)]*)\)", s):
+    a167 = m167.group(1)
+    if ("horizontal" in a167 or "vertical" in a167) and re.search(
+            r"\b(start|top|end|bottom)\s*=", a167):
+        die167("padding混参 " + a167[:100])
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v167] OK")
+PY64V167
+
+# === 64 v168 M1打回重做:独立文件+JSON规则+单测+真实回归+手动开关 [64v168] ===
+python3 << 'PY64V168'
+import pathlib, re, sys, json
+def die168(m): print("[64v168] " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die168("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v168]" in s:
+    print("[64v168] 已应用，跳过"); sys.exit(0)
+if "[64v167]" not in s: die168("前置64v167未应用")
+def rep168(old, new, name, cnt=1):
+    global s
+    if s.count(old) != cnt:
+        die168(name + "锚点数 " + str(s.count(old)) + " 期望 " + str(cnt))
+    s = s.replace(old, new)
+# 1 删Activity内v167接口/规则常量/引擎/静默回退,换适配层
+start168 = s.find("// [64v167] M1解析引擎")
+end168 = s.find("// [64v40] 解析移Dispatchers.Default", start168)
+if start168 < 0 or end168 < 0: die168("v167引擎段锚点缺失")
+adapter168 = '// [64v168] M1打回重做:接口/引擎/规则已拆独立文件,Activity只留适配层\n// 规则JSON在assets/reading_rules/site_builtin_bqquge.json,不再写死在Activity\n// 规则坏了抛错明说,不自动静默回退;切回老解析只走设置页手动开关(持久化)\ninternal var parserLegacyManual168 = false\nprivate var ruleJson168: String? = null\nprivate var ruleLoadError168: String? = null\ninternal fun initParser168(context: Context) {\n    if (ruleJson168 != null || ruleLoadError168 != null) return\n    try {\n        val json168 = context.assets\n            .open("reading_rules/site_builtin_bqquge.json")\n            .bufferedReader(Charsets.UTF_8).use { it.readText() }\n        RuleBookParser.loadRule(json168, BASE64)\n        ruleJson168 = json168\n    } catch (e168: Exception) {\n        ruleLoadError168 = e168.message ?: e168.toString()\n    }\n}\nprivate suspend fun fetchWithHeaders168(\n    url168: String, headers168: Map<String, String>\n): String = withContext(Dispatchers.IO) {\n    val builder168 = Request.Builder().url(url168)\n    for ((k168, v168) in headers168) builder168.header(k168, v168)\n    val call168 = http64.newCall(builder168.build())\n    currentCoroutineContext()[Job]?.invokeOnCompletion {\n        if (it is CancellationException) call168.cancel()\n    }\n    call168.execute().use { resp168 ->\n        if (!resp168.isSuccessful) error("HTTP " + resp168.code)\n        val body168 = decodeBody43(resp168)\n        if (body168.contains("请输入验证码") ||\n            body168.contains("人机验证") ||\n            body168.contains("安全验证") ||\n            body168.contains("访问过于频繁") ||\n            body168.contains("cf-chl") ||\n            body168.contains("Just a moment")) {\n            error("源站触发验证码/访问拦截，稍后再试")\n        }\n        body168\n    }\n}\nprivate fun ruleParser168(): RuleBookParser {\n    val json168 = ruleJson168 ?: error(\n        "解析规则未加载: " + (ruleLoadError168 ?: "未初始化"))\n    return RuleBookParser.loadRule(json168, BASE64,\n        adultFilter = { t168, a168, c168 -> adultBook64(t168, a168, c168) },\n        cnNum = { cnNum64(it) },\n        fetcher = { url168, headers168 ->\n            fetchWithHeaders168(url168, headers168)\n        })\n}\nprivate fun BookBrief.toBook64(): Book64 = Book64(\n    title, author, cover, url, updated, status, category,\n    wordCount, latestChapter)\nprivate fun BookDetail.toDetail64(): Detail64 = Detail64(\n    title, author, cover, intro,\n    chapters.map { it.name to it.url },\n    updated, status, category, wordCount, latestChapter)\nprivate suspend fun novelList168(url168: String): List<Book64> =\n    if (parserLegacyManual168) parseListBg64(fetch64(url168))\n    else ruleParser168().listUrl(url168).map { it.toBook64() }\nprivate suspend fun novelSearch168(keyword168: String): List<Book64> =\n    if (parserLegacyManual168) {\n        parseListBg64(fetch64(\n            BASE64 + "/so/" + pathEncode42(keyword168)))\n    } else {\n        ruleParser168().search(keyword168).map { it.toBook64() }\n    }\nprivate suspend fun novelDetail168(url168: String): Detail64 =\n    if (parserLegacyManual168) parseDetailBg64(fetch64(url168))\n    else ruleParser168().getDetail(url168).toDetail64()\nprivate suspend fun novelContent168(\n    url168: String\n): Pair<String, String?> =\n    if (parserLegacyManual168) parseContentBg64(fetch64(url168))\n    else ruleParser168().contentPage(url168)\n\n'
+s = s[:start168] + adapter168 + s[end168:]
+for gone168 in ("RULE_BQQUGE167", "parserLegacy167", "parserChecked167", "RuleBookParser167"):
+    if gone168 in s: die168("v167残留 " + gone168)
+# 2 import独立文件类
+rep168('import org.jsoup.Jsoup\n', 'import org.jsoup.Jsoup\n'
+       'import com.github.avbox.osc.ui.reading.parser.BookBrief\n'
+       'import com.github.avbox.osc.ui.reading.parser.BookDetail\n'
+       'import com.github.avbox.osc.ui.reading.parser.RuleBookParser\n', "parser import")
+# 3 调用切适配层(手动开关决定新引擎/老解析)
+rep168('parser167().listUrl167(url)', 'novelList168(url)', '列表调用', cnt=2)
+rep168('parser167().search(q54)', 'novelSearch168(q54)', '搜索调用', cnt=1)
+rep168('parser167().getDetail(entry.url)', 'novelDetail168(entry.url)', '书架详情调用', cnt=1)
+rep168('parser167().getDetail(book.url)', 'novelDetail168(book.url)', '详情调用', cnt=1)
+rep168('parser167().contentPage167(pageUrl55)', 'novelContent168(pageUrl55)', '预载正文调用', cnt=1)
+rep168('parser167().contentPage167(url)', 'novelContent168(url)', '正文调用', cnt=2)
+# 4 初始化规则加载+手动开关状态(持久化)
+rep168('    val prefs = remember { context.getSharedPreferences("reading64", Context.MODE_PRIVATE) }\n',
+       '    val prefs = remember { context.getSharedPreferences("reading64", Context.MODE_PRIVATE) }\n'
+       '    remember { initParser168(context); parserLegacyManual168 = prefs.getBoolean("parserLegacy168", false); true } // [64v168] 规则加载+手动开关\n',
+       "规则初始化")
+rep168('    var srcBusy166 by remember { mutableStateOf(false) } // [64v166] 校验中\n',
+       '    var srcBusy166 by remember { mutableStateOf(false) } // [64v166] 校验中\n'
+       '    var parserLegacy168 by remember { mutableStateOf(parserLegacyManual168) } // [64v168] 老解析手动开关\n',
+       "手动开关状态")
+# 5 设置页手动切回开关
+rep168('                        // [64v165] 设置只留通用与来源\n', '                        DesignGroup157("解析", dark157) // [64v168]\n                        DesignRow157("老解析手动切回", "", dark157,\n                            toggle157 = parserLegacy168) {\n                            parserLegacy168 = !parserLegacy168\n                            parserLegacyManual168 = parserLegacy168\n                            prefs.edit().putBoolean("parserLegacy168",\n                                parserLegacy168).apply()\n                            configMsg64 = if (parserLegacy168)\n                                "已切回老解析" else "已切到规则引擎"\n                        }\n' + '                        // [64v165] 设置只留通用与来源\n', "设置手动开关")
+# 6 版本标记
+rep168('[64v167]\n', '[64v167][64v168]\n', "包行标记")
+rep168('" 部 · v167"', '" 部 · v168"', "页眉版本")
+# 7 独立文件:接口/引擎/规则JSON/单测/回归脚本
+files168 = {'avbox/app/src/main/java/com/github/avbox/osc/ui/reading/parser/BookParser.kt': 'package com.github.avbox.osc.ui.reading.parser // [64v168]\n\n// [64v168] M1打回重做:统一解析接口独立文件,调用方不认具体网站\ndata class BookBrief(\n    val title: String,\n    val author: String,\n    val cover: String,\n    val url: String,\n    val updated: String = "",\n    val status: String = "",\n    val category: String = "",\n    val wordCount: String = "",\n    val latestChapter: String = ""\n)\n\ndata class Chapter(val name: String, val url: String)\n\ndata class BookDetail(\n    val title: String,\n    val author: String,\n    val cover: String,\n    val intro: String,\n    val chapters: List<Chapter>,\n    val updated: String = "",\n    val status: String = "",\n    val category: String = "",\n    val wordCount: String = "",\n    val latestChapter: String = ""\n)\n\ninterface BookParser {\n    suspend fun search(keyword: String): List<BookBrief>\n    suspend fun getDetail(bookUrl: String): BookDetail\n    suspend fun getToc(bookUrl: String): List<Chapter>\n    suspend fun getContent(chapterUrl: String): String\n}\n', 'avbox/app/src/main/java/com/github/avbox/osc/ui/reading/parser/RuleBookParser.kt': 'package com.github.avbox.osc.ui.reading.parser // [64v168]\n\nimport java.net.URLEncoder\nimport kotlinx.coroutines.Dispatchers\nimport kotlinx.coroutines.withContext\nimport org.json.JSONObject\nimport org.jsoup.Jsoup\nimport org.jsoup.nodes.Element\n\n// [64v168] M1打回重做:规则驱动引擎独立文件\n// 规则坏了直接抛错明说,不自动静默回退老解析;切回老解析只走设置页手动开关\nclass RuleBookParser private constructor(\n    private val rule: JSONObject,\n    private val base: String,\n    private val adultFilter: (String, String, String) -> Boolean,\n    private val cnNum: (String) -> Int?,\n    private val fetcher: suspend (String, Map<String, String>) -> String\n) : BookParser {\n\n    companion object {\n        // [64v168] 规则加载:缺段/缺关键字段抛IllegalArgumentException,不静默降级\n        fun loadRule(\n            ruleJson: String,\n            base: String,\n            adultFilter: (String, String, String) -> Boolean = { _, _, _ -> false },\n            cnNum: (String) -> Int? = { it.toIntOrNull() },\n            fetcher: suspend (String, Map<String, String>) -> String =\n                { _, _ -> error("RuleBookParser未注入fetcher") }\n        ): RuleBookParser {\n            val rule = try {\n                JSONObject(ruleJson)\n            } catch (e: Exception) {\n                throw IllegalArgumentException("解析规则JSON损坏: " + e.message, e)\n            }\n            val missing = ArrayList<String>()\n            for (section in listOf("site", "search", "detail", "toc", "content")) {\n                if (rule.optJSONObject(section) == null) missing.add(section)\n            }\n            val search = rule.optJSONObject("search")\n            if (search != null) {\n                if (search.optString("urlTemplate").isBlank()) {\n                    missing.add("search.urlTemplate")\n                }\n                if (search.optString("itemSelector").isBlank()) {\n                    missing.add("search.itemSelector")\n                }\n            }\n            val toc = rule.optJSONObject("toc")\n            if (toc != null && toc.optString("itemSelector").isBlank()) {\n                missing.add("toc.itemSelector")\n            }\n            val content = rule.optJSONObject("content")\n            if (content != null) {\n                val selectors = content.optJSONArray("selectors")\n                if (selectors == null || selectors.length() == 0) {\n                    missing.add("content.selectors")\n                }\n            }\n            if (missing.isNotEmpty()) {\n                throw IllegalArgumentException(\n                    "解析规则缺失: " + missing.joinToString(","))\n            }\n            return RuleBookParser(rule, base, adultFilter, cnNum, fetcher)\n        }\n    }\n\n    private fun obj(name: String): JSONObject =\n        rule.optJSONObject(name) ?: JSONObject()\n\n    private fun fields(name: String): JSONObject =\n        obj(name).optJSONObject("fields") ?: JSONObject()\n\n    private fun spec(fields: JSONObject, key: String): String =\n        fields.optString(key)\n\n    private fun abs(href: String): String {\n        val h = href.trim()\n        return when {\n            h.isEmpty() -> ""\n            h.startsWith("http:") || h.startsWith("https:") ||\n                h.startsWith("data:") -> h\n            h.startsWith("//") -> "https:" + h\n            h.startsWith("/") -> base + h\n            else -> base + "/" + h.trimStart(\'/\')\n        }\n    }\n\n    private fun field(root: Element, spec: String): String {\n        for (alt in spec.split("|")) {\n            val sel = alt.substringBefore("@").trim()\n            val attr = alt.substringAfter("@", "").trim()\n            val el = if (sel.isEmpty()) root else root.selectFirst(sel)\n            if (el == null) continue\n            val v = if (attr.isEmpty() || attr == "text") {\n                el.text().trim()\n            } else {\n                el.attr(attr).trim()\n            }\n            if (v.isNotEmpty()) return v\n        }\n        return ""\n    }\n\n    private fun author(root: Element, fields: JSONObject): String {\n        val contains = spec(fields, "authorContains")\n        val el = root.select(spec(fields, "author"))\n            .firstOrNull { it.text().contains(contains) } ?: return ""\n        return el.text().substringAfter(contains).trim()\n            .trimStart(\':\', \'：\', \' \').trim()\n    }\n\n    private fun headers(): Map<String, String> {\n        val out = LinkedHashMap<String, String>()\n        val headers = rule.optJSONObject("headers") ?: return out\n        val keys = headers.keys()\n        while (keys.hasNext()) {\n            val k = keys.next()\n            out[k] = headers.optString(k).replace("{base}", base)\n        }\n        return out\n    }\n\n    fun parseList(html: String): List<BookBrief> {\n        val search = obj("search")\n        val f = fields("search")\n        val doc = Jsoup.parse(html)\n        return doc.select(search.optString("itemSelector"))\n            .mapNotNull { item ->\n                val title = field(item, spec(f, "title"))\n                if (title.isEmpty()) return@mapNotNull null\n                val spans = item.select(spec(f, "spans"))\n                    .map { it.text().trim() }\n                val status = spans.firstOrNull {\n                    it.contains("连载") || it.contains("完结")\n                } ?: ""\n                val category = spans.firstOrNull { it != status } ?: ""\n                BookBrief(\n                    title, author(item, f),\n                    abs(field(item, spec(f, "cover"))),\n                    abs(field(item, spec(f, "bookUrl"))),\n                    field(item, spec(f, "updated")),\n                    status, category, "",\n                    field(item, spec(f, "latestChapter")))\n            }.distinctBy { it.url }\n            .filterNot { adultFilter(it.title, it.author, it.category) }\n    }\n\n    fun parseDetail(html: String): BookDetail {\n        val f = fields("detail")\n        val labels = obj("detail").optJSONObject("labels") ?: JSONObject()\n        val doc = Jsoup.parse(html)\n        val rows = doc.select(spec(f, "fieldRows")).map { it.text().trim() }\n        fun row(key: String): String {\n            val label = labels.optString(key)\n            return rows.firstOrNull { it.startsWith(label) }\n                ?.substringAfter(label)?.trim()\n                ?.trimStart(\':\', \'：\', \' \')?.trim() ?: ""\n        }\n        val toc = obj("toc")\n        val tocFields = fields("toc")\n        val seen = HashSet<String>()\n        val raw = ArrayList<Chapter>()\n        doc.select(toc.optString("itemSelector")).forEach { a ->\n            val ch = Chapter(\n                field(a, spec(tocFields, "name")),\n                abs(field(a, spec(tocFields, "url"))))\n            if (seen.add(ch.url)) raw.add(ch)\n        }\n        // [64v168] 最新章遍历全部,与老解析一致(v167只取首个)\n        val latestSelector = toc.optString("latestSelector")\n        if (latestSelector.isNotBlank()) {\n            doc.select(latestSelector).forEach { a ->\n                val u = abs(a.attr("href"))\n                if (seen.add(u)) raw.add(Chapter(a.text().trim(), u))\n            }\n        }\n        val chapters = sortChapters(raw)\n        val latest = field(doc, spec(f, "latestChapter"))\n        return BookDetail(\n            field(doc, spec(f, "title")),\n            author(doc, f),\n            abs(field(doc, spec(f, "cover"))),\n            doc.select(spec(f, "intro"))\n                .joinToString("\\n") { it.text().trim() },\n            chapters, row("updated"), row("status"),\n            row("category"), row("wordCount"),\n            latest.ifBlank { chapters.lastOrNull()?.name ?: "" })\n    }\n\n    private fun sortChapters(raw: List<Chapter>): List<Chapter> {\n        val volRe = Regex("第\\\\s*([0-9零〇一二两三四五六七八九十百千万]+)\\\\s*卷")\n        val chRe = Regex("第\\\\s*([0-9零〇一二两三四五六七八九十百千万]+)\\\\s*章")\n        var last = 0\n        var any = false\n        val keyed = raw.mapIndexed { index, ch ->\n            val vol = volRe.find(ch.name)?.groupValues?.get(1)\n                ?.let { cnNum(it) } ?: 1\n            val num = chRe.find(ch.name)?.groupValues?.get(1)\n                ?.let { cnNum(it) }\n            if (num != null) {\n                any = true\n                last = num\n            }\n            val chapter = when {\n                num == null && (ch.name.contains("序章") ||\n                    ch.name.contains("楔子")) -> 0\n                num != null -> num\n                else -> last\n            }\n            Triple(vol, chapter, index) to ch\n        }\n        return if (any) {\n            keyed.sortedWith(\n                compareBy({ it.first.first }, { it.first.second },\n                    { it.first.third })).map { it.second }\n        } else {\n            raw\n        }\n    }\n\n    fun parseContent(html: String): Pair<String, String?> {\n        val content = obj("content")\n        val doc = Jsoup.parse(html)\n        val selectors = content.optJSONArray("selectors")\n        var con: Element? = null\n        if (selectors != null) {\n            for (i in 0 until selectors.length()) {\n                con = doc.selectFirst(selectors.optString(i))\n                if (con != null) break\n            }\n        }\n        val conEl = con ?: return "" to null\n        val filters = content.optJSONArray("filters")\n        if (filters != null) {\n            for (i in 0 until filters.length()) {\n                val sel = filters.optString(i)\n                if (sel.isNotBlank()) conEl.select(sel).remove()\n            }\n        }\n        val h1 = conEl.selectFirst(\n            content.optString("titleSelector"))?.text()?.trim() ?: ""\n        var paras = conEl.select(content.optString("paragraphSelector"))\n            .map { it.text().trim() }\n            .filter { it.isNotEmpty() && it != h1 }\n        if (paras.isEmpty()) {\n            paras = conEl.wholeText().lines()\n                .map { it.trim() }.filter { it.isNotEmpty() && it != h1 }\n        }\n        val nextRe = Regex(content.optString("nextPageTextPattern"))\n        val nextSelectors = content.optJSONArray("nextPageSelectors")\n        var next: String? = null\n        if (nextSelectors != null) {\n            for (i in 0 until nextSelectors.length()) {\n                val hit = doc.select(nextSelectors.optString(i))\n                    .firstOrNull { nextRe.matches(it.text().trim()) }\n                if (hit != null) {\n                    next = hit.attr("href").trim()\n                        .takeIf {\n                            it.isNotEmpty() &&\n                                !it.startsWith("javascript:") && it != "#"\n                        }?.let { abs(it) }\n                    break\n                }\n            }\n        }\n        return paras.joinToString("\\n\\n") to next\n    }\n\n    suspend fun listUrl(url: String): List<BookBrief> {\n        val html = fetcher(url, headers())\n        return withContext(Dispatchers.Default) { parseList(html) }\n    }\n\n    suspend fun contentPage(url: String): Pair<String, String?> {\n        val html = fetcher(url, headers())\n        return withContext(Dispatchers.Default) { parseContent(html) }\n    }\n\n    override suspend fun search(keyword: String): List<BookBrief> {\n        val template = obj("search").optString("urlTemplate")\n        val encoded = URLEncoder.encode(keyword.trim(), "UTF-8")\n            .replace("+", "%20")\n        val url = template.replace("{base}", base)\n            .replace("{keyword}", encoded)\n            .replace("{page}", "1")\n        return listUrl(url)\n    }\n\n    override suspend fun getDetail(bookUrl: String): BookDetail {\n        val html = fetcher(bookUrl, headers())\n        return withContext(Dispatchers.Default) { parseDetail(html) }\n    }\n\n    override suspend fun getToc(bookUrl: String): List<Chapter> =\n        getDetail(bookUrl).chapters\n\n    override suspend fun getContent(chapterUrl: String): String =\n        contentPage(chapterUrl).first\n}\n', 'avbox/app/src/main/assets/reading_rules/site_builtin_bqquge.json': '{"content":{"filters":[],"nextPageSelectors":[".prenext a","a"],"nextPageTextPattern":"^下一页[>»\\\\s]*$","paragraphSelector":"p","selectors":["div.con","#content",".content","div#chaptercontent"],"titleSelector":"h1"},"detail":{"fields":{"author":".booktxt p a","authorContains":"作者","cover":".bookdetail > img@data-src|.bookdetail > img@src","fieldRows":".booktxt p","intro":".des p","latestChapter":".newest h3 a","latestUrl":".newest h3 a@href","title":".booktxt h1"},"labels":{"category":"类别","status":"状态","updated":"更新","wordCount":"字数"}},"headers":{"Referer":"{base}/","User-Agent":"Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36"},"search":{"fields":{"author":".itemtxt p a","authorContains":"作者","bookUrl":".itemtxt h3 a@href","cover":"img@data-src|img@src","latestChapter":".itemtxt ul li a","spans":".itemtxt p span","title":".itemtxt h3 a","updated":".itemtxt ul li i"},"itemSelector":"div.item","urlTemplate":"{base}/so/{keyword}"},"site":{"encoding":"UTF-8","name":"笔趣阁","url":"https://www.bqquge.org"},"toc":{"fields":{"name":"@text","url":"@href"},"itemSelector":".dir li a","latestSelector":".newest h3 a"}}', 'avbox/app/src/test/java/com/github/avbox/osc/ui/reading/parser/RuleBookParserTest.kt': 'package com.github.avbox.osc.ui.reading.parser // [64v168]\n\nimport kotlinx.coroutines.runBlocking\nimport org.junit.Assert.assertEquals\nimport org.junit.Assert.assertTrue\nimport org.junit.Assert.fail\nimport org.junit.Test\n\n// [64v168] M1单测:规则加载覆盖+列表/详情/正文解析+搜索模板\nclass RuleBookParserTest {\n\n    private val ruleJson = """\n        {\n          "site": {"name": "笔趣阁", "url": "https://www.bqquge.org",\n            "encoding": "UTF-8"},\n          "search": {\n            "urlTemplate": "{base}/so/{keyword}",\n            "itemSelector": "div.item",\n            "fields": {\n              "title": ".itemtxt h3 a",\n              "bookUrl": ".itemtxt h3 a@href",\n              "author": ".itemtxt p a",\n              "authorContains": "作者",\n              "cover": "img@data-src|img@src",\n              "updated": ".itemtxt ul li i",\n              "spans": ".itemtxt p span",\n              "latestChapter": ".itemtxt ul li a"\n            }\n          },\n          "detail": {\n            "fields": {\n              "title": ".booktxt h1",\n              "author": ".booktxt p a",\n              "authorContains": "作者",\n              "cover": ".bookdetail > img@data-src|.bookdetail > img@src",\n              "intro": ".des p",\n              "fieldRows": ".booktxt p",\n              "latestChapter": ".newest h3 a",\n              "latestUrl": ".newest h3 a@href"\n            },\n            "labels": {"updated": "更新", "status": "状态",\n              "category": "类别", "wordCount": "字数"}\n          },\n          "toc": {\n            "itemSelector": ".dir li a",\n            "latestSelector": ".newest h3 a",\n            "fields": {"name": "@text", "url": "@href"}\n          },\n          "content": {\n            "selectors": ["div.con", "#content"],\n            "filters": [],\n            "paragraphSelector": "p",\n            "titleSelector": "h1",\n            "nextPageSelectors": [".prenext a", "a"],\n            "nextPageTextPattern": "^下一页[>»\\\\s]*$"\n          },\n          "headers": {"User-Agent": "UA-Test", "Referer": "{base}/"}\n        }\n    """.trimIndent()\n\n    private fun parser(\n        fetcher: suspend (String, Map<String, String>) -> String =\n            { _, _ -> "" }\n    ): RuleBookParser = RuleBookParser.loadRule(\n        ruleJson, "https://www.bqquge.org",\n        cnNum = { it.toIntOrNull() }, fetcher = fetcher)\n\n    @Test\n    fun loadRule_validRule_loads() {\n        parser()\n    }\n\n    @Test\n    fun loadRule_missingSection_throws() {\n        try {\n            RuleBookParser.loadRule(\n                """{"site": {}, "search": {}}""", "https://x.example")\n            fail("缺段应抛错,不许静默回退")\n        } catch (e: IllegalArgumentException) {\n            assertTrue(e.message!!.contains("detail"))\n            assertTrue(e.message!!.contains("toc"))\n            assertTrue(e.message!!.contains("content"))\n        }\n    }\n\n    @Test\n    fun loadRule_malformedJson_throws() {\n        try {\n            RuleBookParser.loadRule("{not json", "https://x.example")\n            fail("损坏JSON应抛错")\n        } catch (e: IllegalArgumentException) {\n            assertTrue(e.message!!.contains("损坏"))\n        }\n    }\n\n    @Test\n    fun loadRule_missingSearchTemplate_throws() {\n        val broken = ruleJson.replace(\n            "\\"urlTemplate\\": \\"{base}/so/{keyword}\\",", "")\n        try {\n            RuleBookParser.loadRule(broken, "https://www.bqquge.org")\n            fail("缺search.urlTemplate应抛错")\n        } catch (e: IllegalArgumentException) {\n            assertTrue(e.message!!.contains("search.urlTemplate"))\n        }\n    }\n\n    @Test\n    fun parseList_extractsAllFields() {\n        val html = "<div class=\\"item\\"><img data-src=\\"/c.jpg\\">" +\n            "<div class=\\"itemtxt\\"><h3><a href=\\"/book/1\\">测试书</a></h3>" +\n            "<p><a>作者：张三</a><span>玄幻</span><span>连载中</span></p>" +\n            "<ul><li><a>第2章</a><i>2026-01-01</i></li></ul></div></div>"\n        val books = parser().parseList(html)\n        assertEquals(1, books.size)\n        val b = books[0]\n        assertEquals("测试书", b.title)\n        assertEquals("张三", b.author)\n        assertEquals("https://www.bqquge.org/c.jpg", b.cover)\n        assertEquals("https://www.bqquge.org/book/1", b.url)\n        assertEquals("2026-01-01", b.updated)\n        assertEquals("连载中", b.status)\n        assertEquals("玄幻", b.category)\n        assertEquals("第2章", b.latestChapter)\n    }\n\n    @Test\n    fun parseDetail_extractsFieldsAndSortsToc() {\n        val html = "<div class=\\"bookdetail\\"><img src=\\"/c.jpg\\"></div>" +\n            "<div class=\\"booktxt\\"><h1>测试书</h1><p><a>作者：张三</a></p>" +\n            "<p>更新：2026-01-01</p><p>状态：连载中</p><p>类别：玄幻</p>" +\n            "<p>字数：100万</p></div><div class=\\"des\\"><p>简介</p></div>" +\n            "<div class=\\"newest\\"><h3><a href=\\"/book/1/3\\">第3章</a></h3></div>" +\n            "<div class=\\"dir\\"><ul>" +\n            "<li><a href=\\"/book/1/2\\">第2章</a></li>" +\n            "<li><a href=\\"/book/1/1\\">第1章</a></li>" +\n            "</ul></div>"\n        val d = parser().parseDetail(html)\n        assertEquals("测试书", d.title)\n        assertEquals("张三", d.author)\n        assertEquals("简介", d.intro)\n        assertEquals("2026-01-01", d.updated)\n        assertEquals("连载中", d.status)\n        assertEquals("玄幻", d.category)\n        assertEquals("100万", d.wordCount)\n        assertEquals("第3章", d.latestChapter)\n        assertEquals(\n            listOf("第1章", "第2章", "第3章"), d.chapters.map { it.name })\n    }\n\n    @Test\n    fun parseContent_extractsParagraphsAndNextPage() {\n        val html = "<div class=\\"con\\"><h1>第1章</h1>" +\n            "<p>第一段</p><p>第二段</p></div>" +\n            "<div class=\\"prenext\\"><a href=\\"/book/1/1_2\\">下一页</a></div>"\n        val (text, next) = parser().parseContent(html)\n        assertEquals("第一段\\n\\n第二段", text)\n        assertEquals("https://www.bqquge.org/book/1/1_2", next)\n    }\n\n    @Test\n    fun search_buildsUrlFromTemplateAndHeaders() = runBlocking {\n        var seenUrl = ""\n        var seenHeaders: Map<String, String> = emptyMap()\n        val p = parser { url, headers ->\n            seenUrl = url\n            seenHeaders = headers\n            ""\n        }\n        p.search("斗破 苍穹")\n        assertEquals(\n            "https://www.bqquge.org/so/" +\n                "%E6%96%97%E7%A0%B4%20%E8%8B%8D%E7%A9%B9", seenUrl)\n        assertEquals("UA-Test", seenHeaders["User-Agent"])\n        assertEquals("https://www.bqquge.org/", seenHeaders["Referer"])\n    }\n\n    @Test\n    fun parseList_adultFilterInjected() {\n        val html = "<div class=\\"item\\"><div class=\\"itemtxt\\">" +\n            "<h3><a href=\\"/book/9\\">拦截书</a></h3>" +\n            "<p><a>作者：李四</a></p></div></div>"\n        val p = RuleBookParser.loadRule(\n            ruleJson, "https://www.bqquge.org",\n            adultFilter = { title, _, _ -> title == "拦截书" })\n        assertEquals(0, p.parseList(html).size)\n    }\n}\n', 'avbox/tools/reading_parser_regression.py': '#!/usr/bin/env python3\n# [64v168] M1回归:真实书单同批书,老解析 vs 规则解析逐字段diff\n# 用法: python3 reading_parser_regression.py [--base https://www.bqquge.org]\n#       [--list-path /xuanhuan] [--books 5]\n#       [--rule avbox/app/src/main/assets/reading_rules/site_builtin_bqquge.json]\n# 成人拦截在App内由同一adultBook64注入两边,本脚本两边都不拦,只比解析字段\nimport argparse, json, re, sys, urllib.request\nfrom html.parser import HTMLParser\n\nVOID = {"img", "br", "hr", "input", "meta", "link", "source"}\n\nclass Node:\n    def __init__(self, tag, attrs, parent=None):\n        self.tag = tag; self.attrs = dict(attrs); self.parent = parent\n        self.children = []; self.texts = []\n    def text(self):\n        parts = []\n        def walk(n):\n            for t in n.texts: parts.append(t)\n            for c in n.children: walk(c)\n        walk(self)\n        return " ".join(" ".join(parts).split())\n    def whole_text(self):\n        parts = []\n        def walk(n):\n            for t in n.texts: parts.append(t)\n            for c in n.children: walk(c)\n        walk(self)\n        return "\\n".join(parts)\n    def descendants(self):\n        out = []\n        for c in self.children:\n            out.append(c); out.extend(c.descendants())\n        return out\n\nclass Dom(HTMLParser):\n    def __init__(self):\n        super().__init__(convert_charrefs=True)\n        self.root = Node("#root", []); self.stack = [self.root]\n    def handle_starttag(self, tag, attrs):\n        n = Node(tag, attrs, self.stack[-1])\n        self.stack[-1].children.append(n)\n        if tag not in VOID: self.stack.append(n)\n    def handle_startendtag(self, tag, attrs):\n        self.stack[-1].children.append(Node(tag, attrs, self.stack[-1]))\n    def handle_endtag(self, tag):\n        for i in range(len(self.stack) - 1, 0, -1):\n            if self.stack[i].tag == tag:\n                del self.stack[i:]; return\n    def handle_data(self, data):\n        if data.strip(): self.stack[-1].texts.append(data)\n\ndef parse_html(html):\n    d = Dom(); d.feed(html); return d.root\n\ndef match_simple(node, simple):\n    # 支持 tag / .class / #id / tag.class / tag#id 组合\n    m = re.fullmatch(r"([a-zA-Z][\\w-]*)?((?:[.#][\\w-]+)*)", simple)\n    if not m: raise ValueError("不支持的选择器: " + simple)\n    tag, rest = m.group(1), m.group(2) or ""\n    if tag and node.tag != tag.lower(): return False\n    classes = node.attrs.get("class", "").split()\n    for kind, name in re.findall(r"([.#])([\\w-]+)", rest):\n        if kind == "." and name not in classes: return False\n        if kind == "#" and node.attrs.get("id") != name: return False\n    return True\n\ndef select(root, selector):\n    # 支持后代(空格)与子代(>)组合\n    tokens = re.findall(r">|[^\\s>]+", selector.strip())\n    current = [root]\n    combinator = " "\n    for tok in tokens:\n        if tok == ">":\n            combinator = ">"; continue\n        nxt = []\n        for base in current:\n            pool = base.children if combinator == ">" else base.descendants()\n            for n in pool:\n                if match_simple(n, tok) and n not in nxt: nxt.append(n)\n        current = nxt; combinator = " "\n    return current\n\ndef select_first(root, selector):\n    hits = select(root, selector)\n    return hits[0] if hits else None\n\nBASE = "https://www.bqquge.org"\ndef abs_url(href):\n    h = (href or "").strip()\n    if not h: return ""\n    if h.startswith(("http:", "https:", "data:")): return h\n    if h.startswith("//"): return "https:" + h\n    if h.startswith("/"): return BASE + h\n    return BASE + "/" + h.lstrip("/")\n\nCN = {"零":0,"〇":0,"一":1,"二":2,"两":2,"三":3,"四":4,"五":5,"六":6,"七":7,"八":8,"九":9}\ndef cn_num(s):\n    s = s.strip()\n    if s.isdigit(): return int(s)\n    units = {"十":10,"百":100,"千":1000}\n    total = section = num = 0; seen = False\n    for ch in s:\n        if ch in CN: num = CN[ch]; seen = True\n        elif ch in units:\n            section += (num or 1) * units[ch]; num = 0; seen = True\n        elif ch == "万":\n            section += num; total += section * 10000; section = num = 0; seen = True\n        else: return None\n    return total + section + num if seen else None\n\ndef sort_chapters(raw):\n    vol_re = re.compile(r"第\\s*([0-9零〇一二两三四五六七八九十百千万]+)\\s*卷")\n    ch_re = re.compile(r"第\\s*([0-9零〇一二两三四五六七八九十百千万]+)\\s*章")\n    last = 0; any_ch = False; keyed = []\n    for i, (name, url) in enumerate(raw):\n        vm = vol_re.search(name); cm = ch_re.search(name)\n        vol = cn_num(vm.group(1)) if vm else 1\n        num = cn_num(cm.group(1)) if cm else None\n        if num is not None: any_ch = True; last = num\n        if num is None and ("序章" in name or "楔子" in name): chapter = 0\n        elif num is not None: chapter = num\n        else: chapter = last\n        keyed.append(((vol or 1, chapter, i), (name, url)))\n    if any_ch:\n        keyed.sort(key=lambda x: x[0])\n        return [c for _, c in keyed]\n    return raw\n\n# ---- 老解析:逐行对照 ReadingHomeActivity parseList64/parseDetail64/parseContent64 ----\ndef legacy_list(html):\n    doc = parse_html(html); out = []\n    for item in select(doc, "div.item"):\n        a = select_first(item, ".itemtxt h3 a")\n        if a is None: continue\n        title = a.text().strip()\n        if not title: continue\n        author = ""\n        for el in select(item, ".itemtxt p a"):\n            if "作者" in el.text():\n                author = el.text().split("作者", 1)[1].strip().lstrip(":： ").strip()\n                break\n        img = select_first(item, "img")\n        cover = abs_url((img.attrs.get("data-src") or img.attrs.get("src") or "") if img else "")\n        upd_el = select_first(item, ".itemtxt ul li i")\n        spans = [e.text().strip() for e in select(item, ".itemtxt p span")]\n        status = next((s for s in spans if "连载" in s or "完结" in s), "")\n        category = next((s for s in spans if s != status), "")\n        latest_el = select_first(item, ".itemtxt ul li a")\n        out.append({"title": title, "author": author, "cover": cover,\n                    "url": abs_url(a.attrs.get("href", "")),\n                    "updated": upd_el.text().strip() if upd_el else "",\n                    "status": status, "category": category, "wordCount": "",\n                    "latestChapter": latest_el.text().strip() if latest_el else ""})\n    seen = set(); dedup = []\n    for b in out:\n        if b["url"] not in seen: seen.add(b["url"]); dedup.append(b)\n    return dedup\n\ndef legacy_detail(html):\n    doc = parse_html(html)\n    t = select_first(doc, ".booktxt h1")\n    author = ""\n    for el in select(doc, ".booktxt p a"):\n        if "作者" in el.text():\n            author = el.text().split("作者", 1)[1].strip().lstrip(":： ").strip()\n            break\n    img = select_first(doc, ".bookdetail > img")\n    cover = abs_url((img.attrs.get("data-src") or img.attrs.get("src") or "") if img else "")\n    intro = "\\n".join(e.text().strip() for e in select(doc, ".des p"))\n    rows = [e.text().strip() for e in select(doc, ".booktxt p")]\n    def field(label):\n        for r in rows:\n            if r.startswith(label):\n                return r[len(label):].strip().lstrip(":： ").strip()\n        return ""\n    latest_el = select_first(doc, ".newest h3 a")\n    latest = latest_el.text().strip() if latest_el else ""\n    seen = set(); raw = []\n    for a in select(doc, ".dir li a"):\n        u = abs_url(a.attrs.get("href", ""))\n        if u not in seen: seen.add(u); raw.append((a.text().strip(), u))\n    for a in select(doc, ".newest h3 a"):\n        u = abs_url(a.attrs.get("href", ""))\n        if u not in seen: seen.add(u); raw.append((a.text().strip(), u))\n    chapters = sort_chapters(raw)\n    return {"title": t.text().strip() if t else "", "author": author,\n            "cover": cover, "intro": intro,\n            "chapters": [{"name": n, "url": u} for n, u in chapters],\n            "updated": field("更新"), "status": field("状态"),\n            "category": field("类别"), "wordCount": field("字数"),\n            "latestChapter": latest or (chapters[-1][0] if chapters else "")}\n\ndef legacy_content(html):\n    doc = parse_html(html); con = None\n    for sel in ["div.con", "#content", ".content", "div#chaptercontent"]:\n        con = select_first(doc, sel)\n        if con is not None: break\n    if con is None: return {"text": "", "next": None}\n    h1_el = select_first(con, "h1")\n    h1 = h1_el.text().strip() if h1_el else ""\n    paras = [e.text().strip() for e in select(con, "p")]\n    paras = [p for p in paras if p and p != h1]\n    if not paras:\n        paras = [ln.strip() for ln in con.whole_text().splitlines()]\n        paras = [p for p in paras if p and p != h1]\n    nxt_re = re.compile(r"^下一页[>»\\s]*$")\n    nxt = None\n    for sel in [".prenext a", "a"]:\n        hit = next((e for e in select(doc, sel) if nxt_re.match(e.text().strip())), None)\n        if hit is not None:\n            href = hit.attrs.get("href", "").strip()\n            if href and not href.startswith("javascript:") and href != "#":\n                nxt = abs_url(href)\n            break\n    return {"text": "\\n\\n".join(paras), "next": nxt}\n\n# ---- 规则解析:对照 RuleBookParser.kt,选择器全部来自规则JSON ----\nclass RuleParser:\n    def __init__(self, rule):\n        self.rule = rule\n    def field(self, root, spec):\n        for alt in spec.split("|"):\n            sel, _, attr = alt.partition("@")\n            sel, attr = sel.strip(), attr.strip()\n            el = root if not sel else select_first(root, sel)\n            if el is None: continue\n            v = el.text().strip() if attr in ("", "text") else el.attrs.get(attr, "").strip()\n            if v: return v\n        return ""\n    def author(self, root, fields):\n        contains = fields.get("authorContains", "")\n        for el in select(root, fields.get("author", "")):\n            if contains in el.text():\n                return el.text().split(contains, 1)[1].strip().lstrip(":： ").strip()\n        return ""\n    def parse_list(self, html):\n        search = self.rule["search"]; f = search["fields"]\n        doc = parse_html(html); out = []\n        for item in select(doc, search["itemSelector"]):\n            title = self.field(item, f["title"])\n            if not title: continue\n            spans = [e.text().strip() for e in select(item, f["spans"])]\n            status = next((s for s in spans if "连载" in s or "完结" in s), "")\n            category = next((s for s in spans if s != status), "")\n            out.append({"title": title, "author": self.author(item, f),\n                        "cover": abs_url(self.field(item, f["cover"])),\n                        "url": abs_url(self.field(item, f["bookUrl"])),\n                        "updated": self.field(item, f["updated"]),\n                        "status": status, "category": category, "wordCount": "",\n                        "latestChapter": self.field(item, f["latestChapter"])})\n        seen = set(); dedup = []\n        for b in out:\n            if b["url"] not in seen: seen.add(b["url"]); dedup.append(b)\n        return dedup\n    def parse_detail(self, html):\n        f = self.rule["detail"]["fields"]; labels = self.rule["detail"]["labels"]\n        doc = parse_html(html)\n        rows = [e.text().strip() for e in select(doc, f["fieldRows"])]\n        def row(key):\n            label = labels.get(key, "")\n            for r in rows:\n                if r.startswith(label):\n                    return r[len(label):].strip().lstrip(":： ").strip()\n            return ""\n        toc = self.rule["toc"]; tf = toc["fields"]\n        seen = set(); raw = []\n        for a in select(doc, toc["itemSelector"]):\n            u = abs_url(self.field(a, tf["url"]))\n            if u not in seen:\n                seen.add(u); raw.append((self.field(a, tf["name"]), u))\n        latest_sel = toc.get("latestSelector", "")\n        if latest_sel:\n            for a in select(doc, latest_sel):\n                u = abs_url(a.attrs.get("href", ""))\n                if u not in seen:\n                    seen.add(u); raw.append((a.text().strip(), u))\n        chapters = sort_chapters(raw)\n        latest = self.field(doc, f["latestChapter"])\n        intro = "\\n".join(e.text().strip() for e in select(doc, f["intro"]))\n        return {"title": self.field(doc, f["title"]),\n                "author": self.author(doc, f),\n                "cover": abs_url(self.field(doc, f["cover"])),\n                "intro": intro,\n                "chapters": [{"name": n, "url": u} for n, u in chapters],\n                "updated": row("updated"), "status": row("status"),\n                "category": row("category"), "wordCount": row("wordCount"),\n                "latestChapter": latest or (chapters[-1][0] if chapters else "")}\n    def parse_content(self, html):\n        content = self.rule["content"]; doc = parse_html(html); con = None\n        for sel in content["selectors"]:\n            con = select_first(doc, sel)\n            if con is not None: break\n        if con is None: return {"text": "", "next": None}\n        for sel in content.get("filters", []):\n            if sel.strip():\n                for el in select(con, sel):\n                    if el.parent: el.parent.children.remove(el)\n        h1_el = select_first(con, content["titleSelector"])\n        h1 = h1_el.text().strip() if h1_el else ""\n        paras = [e.text().strip() for e in select(con, content["paragraphSelector"])]\n        paras = [p for p in paras if p and p != h1]\n        if not paras:\n            paras = [ln.strip() for ln in con.whole_text().splitlines()]\n            paras = [p for p in paras if p and p != h1]\n        nxt_re = re.compile(content["nextPageTextPattern"])\n        nxt = None\n        for sel in content["nextPageSelectors"]:\n            hit = next((e for e in select(doc, sel) if nxt_re.match(e.text().strip())), None)\n            if hit is not None:\n                href = hit.attrs.get("href", "").strip()\n                if href and not href.startswith("javascript:") and href != "#":\n                    nxt = abs_url(href)\n                break\n        return {"text": "\\n\\n".join(paras), "next": nxt}\n\ndef diff(path, a, b, out):\n    if type(a) is not type(b):\n        out.append(f"{path}: 类型 {type(a).__name__} != {type(b).__name__}"); return\n    if isinstance(a, dict):\n        for k in sorted(set(a) | set(b)):\n            if k not in a: out.append(f"{path}.{k}: 老缺失 新={b[k]!r:.120}")\n            elif k not in b: out.append(f"{path}.{k}: 新缺失 老={a[k]!r:.120}")\n            else: diff(f"{path}.{k}", a[k], b[k], out)\n    elif isinstance(a, list):\n        if len(a) != len(b):\n            out.append(f"{path}: 长度 老{len(a)} != 新{len(b)}")\n        for i, (x, y) in enumerate(zip(a, b)):\n            diff(f"{path}[{i}]", x, y, out)\n    elif a != b:\n        out.append(f"{path}: 老={a!r:.160} 新={b!r:.160}")\n\ndef fetch(url):\n    req = urllib.request.Request(url, headers={\n        "User-Agent": "Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36",\n        "Referer": BASE + "/"})\n    with urllib.request.urlopen(req, timeout=30) as resp:\n        raw = resp.read()\n    for enc in ("utf-8", "gb18030"):\n        try: return raw.decode(enc)\n        except UnicodeDecodeError: continue\n    return raw.decode("utf-8", "replace")\n\ndef main():\n    global BASE\n    ap = argparse.ArgumentParser()\n    ap.add_argument("--base", default=BASE)\n    ap.add_argument("--list-path", default="/xuanhuan")\n    ap.add_argument("--books", type=int, default=5)\n    ap.add_argument("--rule", default="avbox/app/src/main/assets/reading_rules/site_builtin_bqquge.json")\n    args = ap.parse_args()\n    BASE = args.base.rstrip("/")\n    with open(args.rule, encoding="utf-8") as fh:\n        rule = json.load(fh)\n    rp = RuleParser(rule)\n    diffs = []\n    list_html = fetch(BASE + args.list_path)\n    old_list, new_list = legacy_list(list_html), rp.parse_list(list_html)\n    diff("list", old_list, new_list, diffs)\n    print(f"列表页 {args.list_path}: 老{len(old_list)}本 新{len(new_list)}本")\n    books = old_list[:args.books]\n    if not books:\n        print("FAIL 列表为空,无法回归"); return 1\n    for book in books:\n        detail_html = fetch(book["url"])\n        old_d, new_d = legacy_detail(detail_html), rp.parse_detail(detail_html)\n        diff(f"detail[{book[\'title\']}]", old_d, new_d, diffs)\n        print(f"详情 {book[\'title\']}: 章节{len(old_d[\'chapters\'])}")\n        if old_d["chapters"]:\n            ch = old_d["chapters"][0]\n            content_html = fetch(ch["url"])\n            old_c, new_c = legacy_content(content_html), rp.parse_content(content_html)\n            diff(f"content[{book[\'title\']}/{ch[\'name\']}]", old_c, new_c, diffs)\n            print(f"正文 {book[\'title\']} {ch[\'name\']}: {len(old_c[\'text\'])}字 next={old_c[\'next\']}")\n    if diffs:\n        print(f"FAIL 逐字段diff {len(diffs)}处:")\n        for d in diffs[:50]: print("  " + d)\n        return 1\n    print(f"PASS 同批{len(books)}本 列表/详情/正文逐字段diff为空")\n    return 0\n\nif __name__ == "__main__":\n    sys.exit(main())\n'}
+for path168, content168 in files168.items():
+    fp168 = pathlib.Path(path168)
+    fp168.parent.mkdir(parents=True, exist_ok=True)
+    fp168.write_text(content168, encoding="utf-8", newline="\n")
+rule168 = json.loads(files168["avbox/app/src/main/assets/reading_rules/site_builtin_bqquge.json"])
+for sec168 in ("site", "search", "detail", "toc", "content"):
+    if sec168 not in rule168: die168("规则JSON缺段 " + sec168)
+# 8 单测依赖注入(dependencies块第一行)
+gradle168 = pathlib.Path("avbox/app/build.gradle.kts")
+if not gradle168.exists(): die168("缺失avbox/app/build.gradle.kts")
+g168 = gradle168.read_text(encoding="utf-8")
+if "[64v168]" not in g168:
+    if g168.count("dependencies {") < 1: die168("gradle dependencies锚点缺失")
+    g168 = g168.replace("dependencies {", "dependencies {\n    testImplementation(\"junit:junit:4.13.2\") // [64v168] 单测\n    testImplementation(\"org.json:json:20240303\") // [64v168] 规则加载单测", 1)
+    gradle168.write_text(g168, encoding="utf-8", newline="\n")
+# 9 终态断言
+for k168 in ("initParser168", "parserLegacyManual168", "novelList168", "老解析手动切回", "· v168", "[64v168]"):
+    if s.count(k168) < 1: die168(k168 + " 缺失")
+for old168 in ("parser167()", "RULE_BQQUGE167", "parserLegacy167"):
+    if old168 in s: die168("旧残留 " + old168)
+for ln in s.splitlines():
+    if "[64v168]" in ln:
+        c = ln.split("[64v168]", 1)[1]
+        if re.search(r"[{}()]", c): die168("注释吞代码 " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die168("非法#行 " + ln.strip()[:100])
+imp168 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp168) != len(set(imp168)): die168("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b):
+        die168("括号不平衡 " + a + b + " " + str(s.count(a)) + "/" + str(s.count(b)))
+for m168 in re.finditer(r"\.padding\(([^)]*)\)", s):
+    a168 = m168.group(1)
+    if ("horizontal" in a168 or "vertical" in a168) and re.search(r"\b(start|top|end|bottom)\s*=", a168):
+        die168("padding混参 " + a168[:100])
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v168] OK")
+PY64V168
