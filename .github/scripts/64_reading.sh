@@ -30996,3 +30996,264 @@ for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v138] OK")
 PY64V138
+
+# === 64 v139 进页骨架重做:暖奶油分层微光+发现/详情真实布局,撤三列灰块 [64v139] ===
+python3 << 'PY64V139'
+import pathlib, sys, re
+def die139(m):
+    print("[64v139] FAIL: " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die139("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v139]" in s:
+    print("[64v139] 已应用，跳过"); sys.exit(0)
+if "[64v138]" not in s: die139("前置64v138未应用")
+def rep139(old, new, cnt=1):
+    global s
+    got = s.count(old)
+    if got != cnt: die139("锚点不符 实际" + str(got) + " 期望" + str(cnt) + " : " + old[:90])
+    s = s.replace(old, new)
+
+# 1) 微光动画 import
+rep139("import androidx.compose.animation.core.tween // [64v65]\n",
+       "import androidx.compose.animation.core.tween // [64v65]\n"
+       "import androidx.compose.animation.core.LinearEasing // [64v139] 骨架微光匀速扫过\n"
+       "import androidx.compose.animation.core.RepeatMode // [64v139]\n"
+       "import androidx.compose.animation.core.animateFloat // [64v139]\n"
+       "import androidx.compose.animation.core.infiniteRepeatable // [64v139]\n"
+       "import androidx.compose.animation.core.rememberInfiniteTransition // [64v139]\n")
+
+# 2) 骨架组件:暖奶油分层(卡面浮起+金描边+暖棕影)+微光横扫;发现/详情各按真实布局
+skel139 = '''
+// [64v139] 骨架单块:暖奶油底+微光横扫,深色走深棕
+@Composable
+private fun ReadingBone139(modifier: Modifier, dark139: Boolean, phase139: Float,
+    shape139: androidx.compose.ui.graphics.Shape) {
+    val base139 = if (dark139) Color(0xFF3A2D20) else Color(0xFFE9DCC4)
+    val hi139 = if (dark139) Color(0xFF57432E) else Color(0xFFFFF6E6)
+    val c139 = phase139 * 1.7f - 0.35f
+    val a139 = (c139 - 0.28f).coerceIn(0f, 1f)
+    val b139 = c139.coerceIn(0f, 1f)
+    val d139 = (c139 + 0.28f).coerceIn(0f, 1f)
+    Box(modifier = modifier.clip(shape139).background(Brush.linearGradient(
+        a139 to base139, b139 to hi139, d139 to base139)))
+}
+
+// [64v139] 进页骨架:整页奶油渐变+单层暖金光晕,卡面白金分层浮起
+@Composable
+private fun ReadingSkeleton139(detail139: Boolean) {
+    val dark139 = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val trans139 = rememberInfiniteTransition(label = "skel139")
+    val phase139 by trans139.animateFloat(initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart), label = "skelPhase139")
+    val card139 = if (dark139) listOf(Color(0xFF2E241A), Color(0xFF241B12))
+        else listOf(Color(0xFFFFFDF8), Color(0xFFF7E8CF))
+    val edge139 = Brush.linearGradient(listOf(
+        Color.White.copy(alpha = if (dark139) 0.18f else 0.9f),
+        Color(0xFFD9A85C).copy(alpha = 0.55f)))
+    Column(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(
+        if (dark139) listOf(Color(0xFF241B12), Color(0xFF1E160F))
+        else listOf(Color(0xFFFDF9F3), Color(0xFFFAF3E8),
+            Color(0xFFF6ECDD), Color(0xFFF2E4D2))))
+        .padding(horizontal = ReadingPageSpacing64)) {
+        Spacer(modifier = Modifier.height(ReadingPageSpacing64))
+        if (detail139) {
+            Row(modifier = Modifier.fillMaxWidth()) {
+                ReadingBone139(Modifier.width(ReadingBaseSpacing64 * 26)
+                    .aspectRatio(ReadingCoverAspectRatio64)
+                    .shadow(ReadingBaseSpacing64 * 3, RoundedCornerShape(ReadingBaseSpacing64 * 3),
+                        ambientColor = Color(0xFF8C5A2B), spotColor = Color(0xFF8C5A2B))
+                    .border(ReadingBaseSpacing64 / 4, edge139,
+                        RoundedCornerShape(ReadingBaseSpacing64 * 3)),
+                    dark139, phase139, RoundedCornerShape(ReadingBaseSpacing64 * 3))
+                Spacer(modifier = Modifier.width(ReadingPageSpacing64))
+                Column(modifier = Modifier.weight(1f)) {
+                    ReadingBone139(Modifier.fillMaxWidth(0.85f)
+                        .height(ReadingBaseSpacing64 * 6), dark139, phase139, CircleShape)
+                    Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                    ReadingBone139(Modifier.fillMaxWidth(0.5f)
+                        .height(ReadingBaseSpacing64 * 4), dark139, phase139, CircleShape)
+                    Spacer(modifier = Modifier.height(ReadingCompactSpacing64))
+                    ReadingBone139(Modifier.fillMaxWidth(0.65f)
+                        .height(ReadingBaseSpacing64 * 4), dark139, phase139, CircleShape)
+                }
+            }
+            Spacer(modifier = Modifier.height(ReadingPageSpacing64))
+            Row(modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(ReadingContentSpacing64)) {
+                ReadingBone139(Modifier.weight(1f).height(ReadingBaseSpacing64 * 12),
+                    dark139, phase139, CircleShape)
+                ReadingBone139(Modifier.weight(1f).height(ReadingBaseSpacing64 * 12),
+                    dark139, phase139, CircleShape)
+            }
+            Spacer(modifier = Modifier.height(ReadingPageSpacing64))
+            repeat(4) {
+                ReadingBone139(Modifier.fillMaxWidth(if (it == 3) 0.6f else 1f)
+                    .height(ReadingBaseSpacing64 * 4), dark139, phase139, CircleShape)
+                Spacer(modifier = Modifier.height(ReadingCompactSpacing64))
+            }
+            Spacer(modifier = Modifier.height(ReadingCompactSpacing64))
+            repeat(5) {
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().height(ReadingBaseSpacing64 * 13)) {
+                    ReadingBone139(Modifier.fillMaxWidth(0.72f)
+                        .height(ReadingBaseSpacing64 * 4), dark139, phase139, CircleShape)
+                }
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()) {
+                ReadingBone139(Modifier.weight(1f).height(ReadingBaseSpacing64 * 11)
+                    .shadow(ReadingCompactSpacing64, CircleShape,
+                        ambientColor = Color(0xFF8C5A2B), spotColor = Color(0xFF8C5A2B))
+                    .border(ReadingBaseSpacing64 / 4, edge139, CircleShape),
+                    dark139, phase139, CircleShape)
+                Spacer(modifier = Modifier.width(ReadingContentSpacing64))
+                ReadingBone139(Modifier.width(ReadingBaseSpacing64 * 11)
+                    .height(ReadingBaseSpacing64 * 11)
+                    .border(ReadingBaseSpacing64 / 4, edge139, CircleShape),
+                    dark139, phase139, CircleShape)
+            }
+            Spacer(modifier = Modifier.height(ReadingPageSpacing64))
+            Row(modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(ReadingErrorSpacing64)) {
+                repeat(4) { i139 ->
+                    Column {
+                        ReadingBone139(Modifier.width(ReadingBaseSpacing64 * 11)
+                            .height(ReadingBaseSpacing64 * 5), dark139, phase139, CircleShape)
+                        Spacer(modifier = Modifier.height(ReadingCompactSpacing64))
+                        Box(modifier = Modifier.width(ReadingBaseSpacing64 * 6)
+                            .height(ReadingBaseSpacing64 / 2)
+                            .clip(CircleShape)
+                            .background(if (i139 == 0) ReadingShelfOrange83
+                                else Color.Transparent))
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(ReadingPageSpacing64))
+            Box(modifier = Modifier.fillMaxWidth().height(ReadingBaseSpacing64 * 13)
+                .shadow(ReadingContentSpacing64, RoundedCornerShape(ReadingBaseSpacing64 * 4),
+                    ambientColor = Color(0xFF8C5A2B), spotColor = Color(0xFF8C5A2B))
+                .clip(RoundedCornerShape(ReadingBaseSpacing64 * 4))
+                .background(Brush.linearGradient(card139))
+                .border(ReadingBaseSpacing64 / 4, edge139,
+                    RoundedCornerShape(ReadingBaseSpacing64 * 4))
+                .padding(ReadingPageSpacing64)) {
+                ReadingBone139(Modifier.fillMaxWidth(0.55f)
+                    .height(ReadingBaseSpacing64 * 4)
+                    .align(Alignment.CenterStart), dark139, phase139, CircleShape)
+            }
+            Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+            Box(modifier = Modifier.fillMaxWidth().height(ReadingBaseSpacing64 * 42)
+                .shadow(ReadingBaseSpacing64 * 5, RoundedCornerShape(ReadingBaseSpacing64 * 5),
+                    ambientColor = Color(0xFF8C5A2B), spotColor = Color(0xFF8C5A2B))
+                .clip(RoundedCornerShape(ReadingBaseSpacing64 * 5))
+                .background(Brush.linearGradient(card139))
+                .border(ReadingBaseSpacing64 / 4, edge139,
+                    RoundedCornerShape(ReadingBaseSpacing64 * 5))
+                .padding(ReadingPageSpacing64)) {
+                Column(modifier = Modifier.fillMaxWidth(0.62f)) {
+                    ReadingBone139(Modifier.width(ReadingBaseSpacing64 * 16)
+                        .height(ReadingBaseSpacing64 * 7), dark139, phase139, CircleShape)
+                    Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+                    ReadingBone139(Modifier.fillMaxWidth()
+                        .height(ReadingBaseSpacing64 * 7), dark139, phase139, CircleShape)
+                    Spacer(modifier = Modifier.height(ReadingCompactSpacing64))
+                    ReadingBone139(Modifier.fillMaxWidth(0.7f)
+                        .height(ReadingBaseSpacing64 * 4), dark139, phase139, CircleShape)
+                    Spacer(modifier = Modifier.height(ReadingPageSpacing64))
+                    ReadingBone139(Modifier.width(ReadingBaseSpacing64 * 24)
+                        .height(ReadingBaseSpacing64 * 11), dark139, phase139, CircleShape)
+                }
+                ReadingBone139(Modifier.width(ReadingBaseSpacing64 * 19)
+                    .aspectRatio(ReadingCoverAspectRatio64)
+                    .align(Alignment.CenterEnd)
+                    .shadow(ReadingContentSpacing64, RoundedCornerShape(ReadingBaseSpacing64 * 3),
+                        ambientColor = Color(0xFF8C5A2B), spotColor = Color(0xFF8C5A2B))
+                    .border(ReadingBaseSpacing64 / 4, edge139,
+                        RoundedCornerShape(ReadingBaseSpacing64 * 3)),
+                    dark139, phase139, RoundedCornerShape(ReadingBaseSpacing64 * 3))
+            }
+            Spacer(modifier = Modifier.height(ReadingPageSpacing64))
+            Row(modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(ReadingCompactSpacing64)) {
+                repeat(5) {
+                    ReadingBone139(Modifier.weight(1f).height(ReadingBaseSpacing64 * 9)
+                        .border(ReadingBaseSpacing64 / 4, edge139, CircleShape),
+                        dark139, phase139, CircleShape)
+                }
+            }
+            Spacer(modifier = Modifier.height(ReadingPageSpacing64))
+            ReadingBone139(Modifier.width(ReadingBaseSpacing64 * 24)
+                .height(ReadingBaseSpacing64 * 6), dark139, phase139, CircleShape)
+            Spacer(modifier = Modifier.height(ReadingContentSpacing64))
+            Row(modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(ReadingContentSpacing64)) {
+                repeat(3) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        ReadingBone139(Modifier.fillMaxWidth()
+                            .aspectRatio(ReadingCoverAspectRatio64)
+                            .shadow(ReadingCompactSpacing64,
+                                RoundedCornerShape(ReadingBaseSpacing64 * 3),
+                                ambientColor = Color(0xFF8C5A2B),
+                                spotColor = Color(0xFF8C5A2B))
+                            .border(ReadingBaseSpacing64 / 4, edge139,
+                                RoundedCornerShape(ReadingBaseSpacing64 * 3)),
+                            dark139, phase139, RoundedCornerShape(ReadingBaseSpacing64 * 3))
+                        Spacer(modifier = Modifier.height(ReadingCompactSpacing64))
+                        ReadingBone139(Modifier.fillMaxWidth(0.85f)
+                            .height(ReadingBaseSpacing64 * 4), dark139, phase139, CircleShape)
+                        Spacer(modifier = Modifier.height(ReadingBaseSpacing64))
+                        ReadingBone139(Modifier.fillMaxWidth(0.55f)
+                            .height(ReadingBaseSpacing64 * 3), dark139, phase139, CircleShape)
+                    }
+                }
+            }
+        }
+    }
+}
+
+'''
+rep139("// [64v123] 全部第二页:单分区网格行,每排可见4本超4左滑看更多\n",
+       skel139 + "// [64v123] 全部第二页:单分区网格行,每排可见4本超4左滑看更多\n")
+
+# 3) 撤三列灰块骨架,换真实布局骨架(详情/发现分开)
+rep139("""                    LazyVerticalGrid(columns = GridCells.Fixed(3),
+                    modifier = Modifier.fillMaxSize().padding(ReadingPageSpacing64),
+                    horizontalArrangement = Arrangement.spacedBy(ReadingContentSpacing64),
+                    verticalArrangement = Arrangement.spacedBy(ReadingPageSpacing64)) {
+                    items(9, key = { it }) {
+                        Column {
+                            Box(modifier = Modifier.fillMaxWidth().aspectRatio(ReadingCoverAspectRatio64)
+                                .clip(RoundedCornerShape(ReadingCoverCorner64))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh))
+                            Spacer(modifier = Modifier.height(ReadingCompactSpacing64))
+                            Box(modifier = Modifier.fillMaxWidth().height(ReadingContentSpacing64)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh))
+                        }
+                    }
+                }""",
+"""                    ReadingSkeleton139(detail139 = screen == "detail") // [64v139] 暖奶油分层微光真实布局骨架""")
+
+rep139('" · v138", // [64v138]',
+       '" · v139", // [64v139] // [64v138]')
+rep139("[64v137][64v138]\n", "[64v137][64v138][64v139]\n")
+
+for k in ["ReadingSkeleton139", "ReadingBone139", "rememberInfiniteTransition",
+          "暖奶油分层微光真实布局骨架", "· v139"]:
+    if s.count(k) < 1: die139(k + " 缺失")
+if "items(9, key = { it })" in s: die139("三列灰块骨架残留")
+for ln in s.splitlines():
+    if "[64v139]" in ln and re.search(r"//.*[)}]\s*$", ln):
+        die139("注释吞闭合: " + ln.strip()[:100])
+    if ln.lstrip().startswith("#"):
+        die139("非法#行: " + ln.strip()[:100])
+imp139 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp139) != len(set(imp139)): die139("import重复")
+for a, b in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(b): die139("括号不平衡 " + a + b)
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v139] OK")
+PY64V139
