@@ -41246,6 +41246,13 @@ sub182 = (
 "                        mutableStateOf(remoteSubUrl182) }\n"
 "                    var subMsg182 by remember {\n"
 "                        mutableStateOf(\"\") }\n"
+"                    val subStatus182 = \"当前远程规则 \" +\n"
+"                        remoteRuleJsons182.size + \" 条\" +\n"
+"                        if (remoteSubAt182 > 0L)\n"
+"                            \"，上次拉取 \" +\n"
+"                            java.text.SimpleDateFormat(\"MM-dd HH:mm\")\n"
+"                                .format(java.util.Date(remoteSubAt182))\n"
+"                        else \"，还没拉取过\"\n"
 "                    Column(modifier = Modifier.fillMaxSize()\n"
 "                        .background(paper157(dark182))\n"
 "                        .verticalScroll(rememberScrollState())\n"
@@ -41268,16 +41275,7 @@ sub182 = (
 "                                Text(\"订阅地址：规则JSON数组\") },\n"
 "                            modifier = Modifier.fillMaxWidth())\n"
 "                        Spacer(Modifier.height(12.dp))\n"
-"                        Text(\"当前远程规则 \" +\n"
-"                            remoteRuleJsons182.size + \" 条\" +\n"
-"                            (if (remoteSubAt182 > 0L)\n"
-"                                \"，上次拉取 \" +\n"
-"                                java.text.SimpleDateFormat(\n"
-"                                    \"MM-dd HH:mm\")\n"
-"                                    .format(java.util.Date(\n"
-"                                        remoteSubAt182))\n"
-"                            else \"，还没拉取过\"),\n"
-"                            fontSize = 14.sp,\n"
+"                        Text(subStatus182, fontSize = 14.sp,\n"
 "                            color = ink157(dark182))\n"
 "                        Spacer(Modifier.height(8.dp))\n"
 "                        Text(\"域名按host精确匹配，去www前缀，\" +\n"
@@ -41335,10 +41333,7 @@ rep182("(i == 2 && (tab == 4 || tab == 5)) // [64v181] 源页调试页归设置"
        "(i == 2 && (tab == 4 || tab == 5 || tab == 6)) // [64v182] 订阅页归设置",
        "底栏选中182")
 # 7 调试页显示命中层级
-rep182("                            Text(\"解析调试\",\n",
-       "                            Text(\"解析调试 · 当前源\" +\n"
-"                                ruleLayer182(BASE64), // [64v182] 命中层级\n",
-       "调试层级")
+# 调试标题不改,层级看源列表与订阅页 [64v182]
 # 8 版本标记
 rep182('" 部 · v181"', '" 部 · v182"', "页眉版本")
 # 9 host纯函数进BookParser.kt+单测扩断言
