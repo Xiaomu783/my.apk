@@ -41096,3 +41096,290 @@ p.write_text(s, encoding="utf-8", newline="\n")
 t.write_text(ts, encoding="utf-8", newline="\n")
 print("[64v181] OK")
 PY64V181
+
+# === 64 v182 M4远程规则订阅:订阅URL拉取/host精确匹配/远程覆盖内置/调试可见 [64v182] ===
+python3 << 'PY64V182'
+import pathlib, re, sys
+def die182(m): print("[64v182] " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die182("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v182]" in s:
+    print("[64v182] 已应用，跳过"); sys.exit(0)
+if "[64v181]" not in s: die182("前置64v181未应用")
+def rep182(old, new, name, cnt=1):
+    global s
+    if s.count(old) != cnt:
+        die182(name + "锚点数 " + str(s.count(old)) + " 期望 " + str(cnt))
+    s = s.replace(old, new)
+# 1 M4助手:host精确匹配(去www,子域不算同站)/缓存/拉取/远程解析器
+helpers182 = (
+"// [64v182] M4远程规则:host精确匹配去www前缀子域不算同站\n"
+"private var remoteRuleJsons182: List<String> = emptyList()\n"
+"private var remoteSubUrl182: String = \"\"\n"
+"private var remoteSubAt182: Long = 0L\n"
+"private fun host182(url182: String): String =\n"
+"    com.github.avbox.osc.ui.reading.parser.hostOf182(url182)\n"
+"private fun parseRemote182(text182: String): List<String> {\n"
+"    val arr182 = org.json.JSONArray(text182)\n"
+"    val out182 = mutableListOf<String>()\n"
+"    for (i182 in 0 until arr182.length()) {\n"
+"        val obj182 = arr182.getJSONObject(i182)\n"
+"        val site182 = obj182.optJSONObject(\"site\")\n"
+"            ?: error(\"第\" + (i182 + 1) + \"条规则缺site段\")\n"
+"        if (host182(site182.optString(\"url\")).isEmpty())\n"
+"            error(\"第\" + (i182 + 1) + \"条规则site.url无效\")\n"
+"        RuleBookParser.loadRule(obj182.toString(),\n"
+"            site182.optString(\"url\"))\n"
+"        out182.add(obj182.toString())\n"
+"    }\n"
+"    return out182\n"
+"}\n"
+"private fun loadRemoteCache182(context: Context) {\n"
+"    try {\n"
+"        val prefs182 = context.getSharedPreferences(\n"
+"            \"reading64\", Context.MODE_PRIVATE)\n"
+"        remoteSubUrl182 =\n"
+"            prefs182.getString(\"ruleSubUrl182\", \"\") ?: \"\"\n"
+"        remoteSubAt182 = prefs182.getLong(\"ruleSubAt182\", 0L)\n"
+"        val cached182 =\n"
+"            prefs182.getString(\"ruleSubJson182\", \"\") ?: \"\"\n"
+"        if (cached182.isNotBlank())\n"
+"            remoteRuleJsons182 = parseRemote182(cached182)\n"
+"    } catch (e182: Exception) {\n"
+"        remoteRuleJsons182 = emptyList()\n"
+"    }\n"
+"    if (remoteSubUrl182.isNotBlank()) {\n"
+"        kotlinx.coroutines.CoroutineScope(\n"
+"            kotlinx.coroutines.Dispatchers.IO).launch {\n"
+"            try { refreshRemote182(context) } catch (e182: Exception) { }\n"
+"        }\n"
+"    }\n"
+"}\n"
+"private suspend fun refreshRemote182(context: Context): String {\n"
+"    if (remoteSubUrl182.isBlank()) error(\"还没填订阅地址\")\n"
+"    val text182 = fetchWithHeaders168(remoteSubUrl182, emptyMap())\n"
+"    val rules182 = parseRemote182(text182)\n"
+"    remoteRuleJsons182 = rules182\n"
+"    remoteSubAt182 = System.currentTimeMillis()\n"
+"    context.getSharedPreferences(\"reading64\", Context.MODE_PRIVATE)\n"
+"        .edit()\n"
+"        .putString(\"ruleSubUrl182\", remoteSubUrl182)\n"
+"        .putString(\"ruleSubJson182\", text182)\n"
+"        .putLong(\"ruleSubAt182\", remoteSubAt182)\n"
+"        .apply()\n"
+"    return \"已拉取 \" + rules182.size + \" 条远程规则\"\n"
+"}\n"
+"private fun remoteRuleFor182(url182: String): String? {\n"
+"    val host182 = host182(url182)\n"
+"    if (host182.isEmpty()) return null\n"
+"    return remoteRuleJsons182.firstOrNull { json182 ->\n"
+"        val site182 = org.json.JSONObject(json182)\n"
+"            .optJSONObject(\"site\")\n"
+"        site182 != null &&\n"
+"            host182(site182.optString(\"url\")) == host182\n"
+"    }\n"
+"}\n"
+"private fun remoteParser182(url182: String): RuleBookParser? {\n"
+"    val json182 = remoteRuleFor182(url182) ?: return null\n"
+"    return RuleBookParser.loadRule(json182, origin181(url182),\n"
+"        adultFilter = { t182, a182, c182 ->\n"
+"            adultBook64(t182, a182, c182) },\n"
+"        cnNum = { cnNum64(it) },\n"
+"        fetcher = { u182, h182 -> fetchWithHeaders168(u182, h182) })\n"
+"}\n"
+"private fun ruleLayer182(url182: String): String = when {\n"
+"    remoteRuleFor182(url182) != null -> \"远程规则\"\n"
+"    url182.contains(\"bqquge.org\") -> \"规则\"\n"
+"    else -> \"兜底\"\n"
+"}\n")
+rep182("private fun origin181(url181: String): String {",
+       helpers182 + "private fun origin181(url181: String): String {",
+       "M4助手")
+# 2 路由优先级:手动老解析>远程>内置>兜底
+rep182("    hasRule169(url168) ->\n"
+       "        ruleParser168().listUrl(url168).map { it.toBook64() }\n",
+       "    remoteParser182(url168) != null -> // [64v182] 远程覆盖\n"
+       "        remoteParser182(url168)!!.listUrl(url168)\n"
+       "            .map { it.toBook64() }\n"
+       "    hasRule169(url168) ->\n"
+       "        ruleParser168().listUrl(url168).map { it.toBook64() }\n",
+       "列表远程路由")
+rep182("    } else if (hasRule169(BASE64)) {\n"
+       "        ruleParser168().search(keyword168).map { it.toBook64() }\n",
+       "    } else if (remoteParser182(BASE64) != null) { // [64v182]\n"
+       "        remoteParser182(BASE64)!!.search(keyword168)\n"
+       "            .map { it.toBook64() }\n"
+       "    } else if (hasRule169(BASE64)) {\n"
+       "        ruleParser168().search(keyword168).map { it.toBook64() }\n",
+       "搜索远程路由")
+rep182("    hasRule169(url168) ->\n"
+       "        ruleParser168().getDetail(url168).toDetail64()\n",
+       "    remoteParser182(url168) != null -> // [64v182] 远程覆盖\n"
+       "        remoteParser182(url168)!!.getDetail(url168).toDetail64()\n"
+       "    hasRule169(url168) ->\n"
+       "        ruleParser168().getDetail(url168).toDetail64()\n",
+       "详情远程路由")
+rep182("    hasRule169(url168) -> ruleParser168().contentPage(url168)\n",
+       "    remoteParser182(url168) != null -> // [64v182] 远程覆盖\n"
+       "        remoteParser182(url168)!!.contentPage(url168)\n"
+       "    hasRule169(url168) -> ruleParser168().contentPage(url168)\n",
+       "正文远程路由")
+# 3 启动加载缓存+自动拉取
+rep182("remember { initParser168(context);",
+       "remember { initParser168(context); loadRemoteCache182(context); // [64v182] 远程缓存\n",
+       "启动加载远程")
+# 4 设置解析组加规则订阅入口
+rep182("                        DesignRow157(\"解析调试\", \"贴网址测规则/兜底\", dark157) { tab = 5 } // [64v181]\n",
+       "                        DesignRow157(\"解析调试\", \"贴网址测规则/兜底\", dark157) { tab = 5 } // [64v181]\n"
+       "                        DesignRow157(\"规则订阅\", \"远程规则覆盖内置\", dark157) { tab = 6 } // [64v182]\n",
+       "订阅入口")
+# 5 源列表标记走层级
+rep182("if (src166.url166.contains(\"bqquge.org\")) \"规则\" else \"兜底\"",
+       "ruleLayer182(src166.url166) // [64v182] 层级标记",
+       "源层级标记")
+# 6 订阅页tab=6:锚调试页分支前插入
+sub182 = (
+"                    6 -> { // [64v182] M4规则订阅页\n"
+"                        var subUrl182 by remember {\n"
+"                            mutableStateOf(remoteSubUrl182) }\n"
+"                        var subMsg182 by remember {\n"
+"                            mutableStateOf(\"\") }\n"
+"                        Column(Modifier.fillMaxSize()\n"
+"                            .verticalScroll(rememberScrollState())\n"
+"                            .padding(16.dp)) {\n"
+"                            Row(verticalAlignment =\n"
+"                                Alignment.CenterVertically) {\n"
+"                                Text(\"←\", fontSize = 22.sp,\n"
+"                                    color = ink157,\n"
+"                                    modifier = Modifier.clickable {\n"
+"                                        tab = 3 })\n"
+"                                Spacer(Modifier.width(12.dp))\n"
+"                                Text(\"规则订阅\", fontSize = 24.sp,\n"
+"                                    fontWeight = FontWeight.Bold,\n"
+"                                    color = ink157)\n"
+"                            }\n"
+"                            Spacer(Modifier.height(16.dp))\n"
+"                            OutlinedTextField(\n"
+"                                value = subUrl182,\n"
+"                                onValueChange = { subUrl182 = it },\n"
+"                                placeholder = {\n"
+"                                    Text(\"订阅地址：规则JSON数组\") },\n"
+"                                modifier = Modifier.fillMaxWidth())\n"
+"                            Spacer(Modifier.height(12.dp))\n"
+"                            Text(\"当前远程规则 \" +\n"
+"                                remoteRuleJsons182.size + \" 条\" +\n"
+"                                (if (remoteSubAt182 > 0L)\n"
+"                                    \"，上次拉取 \" +\n"
+"                                    java.text.SimpleDateFormat(\n"
+"                                        \"MM-dd HH:mm\")\n"
+"                                        .format(java.util.Date(\n"
+"                                            remoteSubAt182))\n"
+"                                else \"，还没拉取过\"),\n"
+"                                fontSize = 14.sp, color = ink157)\n"
+"                            Spacer(Modifier.height(8.dp))\n"
+"                            Text(\"域名按host精确匹配，去www前缀，\" +\n"
+"                                \"子域不算同站；远程覆盖内置，\" +\n"
+"                                \"清掉远程回退内置/兜底。\",\n"
+"                                fontSize = 13.sp, color = ink157)\n"
+"                            Spacer(Modifier.height(16.dp))\n"
+"                            Row(Modifier.fillMaxWidth()) {\n"
+"                                Button(onClick = {\n"
+"                                    remoteSubUrl182 =\n"
+"                                        subUrl182.trim()\n"
+"                                    subMsg182 = \"拉取中…\"\n"
+"                                    scope.launch {\n"
+"                                        subMsg182 = try {\n"
+"                                            refreshRemote182(context)\n"
+"                                        } catch (e182: Exception) {\n"
+"                                            \"拉取失败：\" +\n"
+"                                                humanMsg169(e182) +\n"
+"                                                \"（旧规则保留）\"\n"
+"                                        }\n"
+"                                    }\n"
+"                                }, modifier = Modifier.weight(1f)) {\n"
+"                                    Text(\"保存并刷新\")\n"
+"                                }\n"
+"                                Spacer(Modifier.width(8.dp))\n"
+"                                OutlinedButton(onClick = {\n"
+"                                    remoteRuleJsons182 =\n"
+"                                        emptyList()\n"
+"                                    remoteSubAt182 = 0L\n"
+"                                    context.getSharedPreferences(\n"
+"                                        \"reading64\",\n"
+"                                        Context.MODE_PRIVATE).edit()\n"
+"                                        .remove(\"ruleSubJson182\")\n"
+"                                        .remove(\"ruleSubAt182\")\n"
+"                                        .apply()\n"
+"                                    subMsg182 =\n"
+"                                        \"已清远程，回退内置/兜底\"\n"
+"                                }, modifier = Modifier.weight(1f)) {\n"
+"                                    Text(\"清远程规则\")\n"
+"                                }\n"
+"                            }\n"
+"                            if (subMsg182.isNotEmpty()) {\n"
+"                                Spacer(Modifier.height(12.dp))\n"
+"                                Text(subMsg182, fontSize = 14.sp,\n"
+"                                    color = ink157)\n"
+"                            }\n"
+"                        }\n"
+"                    }\n")
+rep182("                    5 -> { // [64v181] M3解析调试页\n",
+       sub182 + "                    5 -> { // [64v181] M3解析调试页\n",
+       "订阅页")
+# 7 调试页显示命中层级
+rep182("                            Text(\"解析调试\",\n",
+       "                            Text(\"解析调试 · 当前源\" +\n"
+"                                ruleLayer182(BASE64), // [64v182] 命中层级\n",
+       "调试层级")
+# 8 版本标记
+rep182('" 部 · v181"', '" 部 · v182"', "页眉版本")
+# 9 host纯函数进BookParser.kt+单测扩断言
+bp182 = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/parser/BookParser.kt")
+if not bp182.exists(): die182("缺失BookParser.kt")
+b182 = bp182.read_text(encoding="utf-8")
+if "hostOf182" not in b182:
+    b182 += (
+"\n// [64v182] host精确匹配去www前缀子域不算同站\n"
+"internal fun hostOf182(url182: String): String = try {\n"
+"    val uri182 = java.net.URI(\n"
+"        if (url182.contains(\"://\")) url182\n"
+"        else \"https://\" + url182)\n"
+"    (uri182.host ?: \"\").lowercase().removePrefix(\"www.\")\n"
+"} catch (e182: Exception) { \"\" }\n")
+    bp182.write_text(b182, encoding="utf-8", newline="\n")
+tp182 = pathlib.Path("avbox/app/src/test/java/com/github/avbox/osc/ui/reading/parser/RuleBookParserTest.kt")
+if not tp182.exists(): die182("缺失RuleBookParserTest.kt")
+ts182 = tp182.read_text(encoding="utf-8")
+anchor182 = "        assertEquals(1, changed181.size)"
+if ts182.count(anchor182) != 1: die182("单测锚点数 " + str(ts182.count(anchor182)))
+ts182 = ts182.replace(anchor182, anchor182 + "\n"
+"        // [64v182] host精确匹配去www子域不算同站\n"
+"        assertEquals(\"bqquge.org\",\n"
+"            hostOf182(\"https://www.bqquge.org/book/1\"))\n"
+"        assertEquals(\"bqquge.org\", hostOf182(\"bqquge.org\"))\n"
+"        assertEquals(\"m.bqquge.org\",\n"
+"            hostOf182(\"https://m.bqquge.org/\"))\n"
+"        assertEquals(\"\", hostOf182(\"\"))")
+tp182.write_text(ts182, encoding="utf-8", newline="\n")
+# 10 终态断言与扫描
+for k182 in ("规则订阅", "refreshRemote182", "remoteParser182",
+             "ruleLayer182", "hostOf182", "· v182", "[64v182]"):
+    if s.count(k182) < 1: die182(k182 + " 缺失")
+for ln in s.splitlines():
+    if "[64v182]" in ln:
+        c = ln.split("[64v182]", 1)[1]
+        if re.search(r"[{}()]", c): die182("注释吞代码 " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die182("非法#行 " + ln.strip()[:100])
+imp182 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp182) != len(set(imp182)): die182("import重复")
+for a, bb in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(bb):
+        die182("括号不平衡 " + a + bb + " " + str(s.count(a)) + "/" + str(s.count(bb)))
+for m182 in re.finditer(r"\.padding\(([^)]*)\)", s):
+    a182 = m182.group(1)
+    if ("horizontal" in a182 or "vertical" in a182) and re.search(r"\b(start|top|end|bottom)\s*=", a182):
+        die182("padding混参 " + a182[:100])
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v182] OK")
+PY64V182
