@@ -41429,6 +41429,23 @@ r = r.replace(old_r,
     '                            .replace("site", "站点").replace("search", "搜索")\n'
     '                            .replace("detail", "详情").replace("toc", "目录")\n'
     '                            .replace("content", "正文") }')
+# 6 单测断言同步人话段名
+tp = pathlib.Path("avbox/app/src/test/java/com/github/avbox/osc/ui/reading/parser/RuleBookParserTest.kt")
+if not tp.exists(): die183("缺失RuleBookParserTest")
+t = tp.read_text(encoding="utf-8")
+for old_t, new_t in [
+    ('assertTrue(e.message!!.contains("detail"))',
+     'assertTrue(e.message!!.contains("详情")) // [64v183]'),
+    ('assertTrue(e.message!!.contains("toc"))',
+     'assertTrue(e.message!!.contains("目录"))'),
+    ('assertTrue(e.message!!.contains("content"))',
+     'assertTrue(e.message!!.contains("正文"))'),
+    ('assertTrue(e.message!!.contains("search.urlTemplate"))',
+     'assertTrue(e.message!!.contains("搜索地址模板"))'),
+]:
+    if t.count(old_t) != 1: die183("单测锚点数 " + old_t + " " + str(t.count(old_t)))
+    t = t.replace(old_t, new_t)
+tp.write_text(t, encoding="utf-8", newline="\n")
 p.write_text(s, encoding="utf-8", newline="\n")
 rp.write_text(r, encoding="utf-8", newline="\n")
 print("[64v183] OK")
