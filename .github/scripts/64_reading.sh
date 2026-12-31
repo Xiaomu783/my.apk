@@ -39237,3 +39237,277 @@ p.write_text(s, encoding="utf-8", newline="\n")
 t.write_text(ts, encoding="utf-8", newline="\n")
 print("[64v171] OK")
 PY64V171
+
+# === 64 v172 M2修目录启发式与源校验跳转 [64v172] ===
+python3 << 'PY64V172'
+import pathlib, re, sys
+def die172(m): print("[64v172] " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+h = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParser.kt")
+t = pathlib.Path("avbox/app/src/test/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParserTest.kt")
+for f172 in (p, h, t):
+    if not f172.exists(): die172("缺失" + str(f172))
+s = p.read_text(encoding="utf-8")
+hs = h.read_text(encoding="utf-8")
+ts = t.read_text(encoding="utf-8")
+if "[64v172]" in s and "[64v172]" in hs and "[64v172]" in ts:
+    print("[64v172] 已应用，跳过"); sys.exit(0)
+if "[64v171]" not in s: die172("前置64v171未应用")
+if "[64v172]" in s or "[64v172]" in hs or "[64v172]" in ts:
+    die172("部分命中，拒绝写入")
+def rep172(txt, old, new, name, cnt=1):
+    if txt.count(old) != cnt:
+        die172(name + "锚点数 " + str(txt.count(old)) + " 期望 " + str(cnt))
+    return txt.replace(old, new)
+def span172(txt, pat, new, name):
+    out, n = re.subn(pat, lambda m: new, txt, count=1, flags=re.S)
+    if n != 1: die172(name + "跨度数 " + str(n) + " 期望 1")
+    return out
+
+# 1 目录启发式:按书id分组防最新章节模块碎片化,容器兜底认无章号目录,目录页跟随
+hs = rep172(hs, '"|分类|全部文章|完结|连载|书架|登录|注册|上一章|下一章" +',
+    '"|分类|全部文章|完结|连载|书架|登录|注册|上一章|下一章|散文|诗词|诗歌" + // [64v172]',
+    "分类词扩充")
+hs = rep172(hs, "    private fun stripComments169(node: Node) {",
+    r'''    private val categoryUrlRe172 = Regex(
+        "/(sort|category|categories|classify|fenlei|channel)(/|_|-|\\?|$)" +
+            "|[?&](classid|typeid|sortid)=") // [64v172] 分类页不冒充书
+
+    private fun stripComments169(node: Node) {''',
+    "分类地址正则")
+hs = rep172(hs, """            val url = abs169(a, "href")
+            if (url.isEmpty() || !url.any { it.isDigit() }) continue""",
+    """            val url = abs169(a, "href")
+            if (url.isEmpty() || !url.any { it.isDigit() }) continue
+            if (categoryUrlRe172.containsMatchIn(url)) continue // [64v172]""",
+    "列表滤分类页")
+toc172 = r'''    // [64v172] 目录按书id分组防最新章节模块碎片化并容器兜底
+    private fun tocKey172(url: String): String {
+        val path = url.substringAfter("://").substringAfter("/", "")
+        val seg = path.split('/').firstOrNull { s172 ->
+            s172.any { it.isDigit() } } ?: return url
+        val m172 = Regex("\\d+").find(seg) ?: return url
+        return seg.substring(0, m172.range.first) + m172.value
+    }
+
+    private fun sortedToc172(best: List<Chapter>): List<Chapter> {
+        val numbered = best.map { ch ->
+            val num = chapterRe169.find(ch.name)?.groupValues
+                ?.getOrNull(1)?.let { cnNum(it) }
+            num to ch
+        }
+        val withNum = numbered.count { it.first != null }
+        return if (withNum >= best.size / 2 && withNum >= 2) {
+            numbered.sortedBy { it.first ?: Int.MAX_VALUE }
+                .map { it.second }
+        } else {
+            best
+        }
+    }
+
+    fun parseToc169(doc: Document): List<Chapter> {
+        val seen = HashSet<String>()
+        val all = ArrayList<Chapter>()
+        for (a in doc.select("a[href]")) {
+            val name = a.text().trim()
+            if (!chapterRe169.containsMatchIn(name)) continue
+            val url = abs169(a, "href")
+            if (url.isEmpty() || !seen.add(url)) continue
+            all.add(Chapter(name, url))
+        }
+        val best = all.groupBy { tocKey172(it.url) }.values
+            .maxByOrNull { it.size } ?: emptyList()
+        if (best.size >= 3) return sortedToc172(best)
+        var boxBest: List<Chapter> = emptyList()
+        for (el in doc.select("ul,ol,dl,div,section,td")) {
+            val seenBox = HashSet<String>()
+            val links = ArrayList<Chapter>()
+            for (a in el.select("a[href]")) {
+                val name = a.text().trim()
+                if (name.length !in 2..40) continue
+                if (navRe169.containsMatchIn(name)) continue
+                val url = abs169(a, "href")
+                if (url.isEmpty() || !url.any { it.isDigit() }) continue
+                if (categoryUrlRe172.containsMatchIn(url)) continue
+                if (!seenBox.add(url)) continue
+                links.add(Chapter(name, url))
+            }
+            if (links.size < 5) continue
+            val top = links.groupBy { tocKey172(it.url) }.values
+                .maxByOrNull { it.size } ?: continue
+            if (top.size >= 5 && top.size * 2 >= links.size &&
+                top.size > boxBest.size) boxBest = top
+        }
+        return if (boxBest.size > best.size) sortedToc172(boxBest)
+            else sortedToc172(best)
+    }
+
+    fun findTocUrl172(html: String, pageUrl: String): String? {
+        val doc = clean169(html, pageUrl)
+        for (a in doc.select("a[href]")) {
+            val name = a.text().trim().replace(" ", "")
+            if (name !in setOf("全部章节", "章节目录", "查看目录",
+                    "完整目录", "目录列表", "目录", "全部目录")) continue
+            if (a.attr("href").trim().startsWith("#")) continue
+            val url = abs169(a, "href")
+            if (url.isNotEmpty() && url != pageUrl) return url
+        }
+        return null
+    }
+
+'''
+hs = span172(hs, r"    // \[64v169\] 第三步找目录:.*?\n    fun parseDetail169",
+    toc172 + "    fun parseDetail169", "目录函数重写")
+detail172 = r'''    override suspend fun getDetail(bookUrl: String): BookDetail {
+        val html = fetcher(bookUrl, headers169())
+        val detail = withContext(Dispatchers.Default) {
+            parseDetail169(html, bookUrl)
+        }
+        if (detail.chapters.size >= 3) return detail
+        val tocUrl = withContext(Dispatchers.Default) {
+            findTocUrl172(html, bookUrl)
+        } ?: return detail
+        val tocHtml = fetcher(tocUrl, headers169())
+        val chapters = withContext(Dispatchers.Default) {
+            parseToc169(clean169(tocHtml, tocUrl))
+        }
+        return if (chapters.size > detail.chapters.size) {
+            detail.copy(chapters = chapters,
+                latestChapter = chapters.lastOrNull()?.name
+                    ?: detail.latestChapter)
+        } else {
+            detail
+        }
+    }
+
+'''
+hs = span172(hs, r"    override suspend fun getDetail\(bookUrl: String\): BookDetail \{.*?\n    override suspend fun getToc",
+    detail172 + "    override suspend fun getToc", "详情跟随目录页")
+
+# 2 源校验:裸域/www与http/https变体都试,跳转后存最终源站(ptwxz类)
+check172 = r'''// [64v172] 源校验试变体并认跳转最终站,裸域打不开不误杀
+private suspend fun resolveSrc172(url166: String): String? =
+    withContext(Dispatchers.IO) {
+        val host172 = hostSrc166(url166)
+        val path172 = url166.substringAfter("://")
+            .substringAfter("/", "").let {
+                if (it.isEmpty()) "" else "/" + it }
+        val hosts172 = if (host172.startsWith("www."))
+            listOf(host172, host172.removePrefix("www."))
+            else listOf(host172, "www." + host172)
+        val variants172 = LinkedHashSet<String>()
+        for (scheme172 in listOf("https", "http")) {
+            for (h172 in hosts172) {
+                variants172.add(scheme172 + "://" + h172 + path172)
+            }
+        }
+        var found172: String? = null
+        for (v172 in variants172) {
+            if (found172 != null) break
+            try {
+                val req172 = Request.Builder()
+                    .url(v172.trimEnd('/') + "/")
+                    .header("User-Agent",
+                        "Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36")
+                    .build()
+                http64.newCall(req172).execute().use { resp172 ->
+                    if (resp172.code in 200..499) {
+                        val final172 = resp172.request.url
+                        found172 = if (final172.host == hostSrc166(v172)) {
+                            v172
+                        } else {
+                            final172.scheme + "://" + final172.host
+                        }
+                    }
+                }
+            } catch (e172: Exception) {
+                found172 = null
+            }
+        }
+        found172
+    }
+'''
+s = span172(s, r"private suspend fun checkSrc166\(url166: String\): Boolean =.*?\n// \[64v26\] ReadingComicMeta64",
+    check172 + "// [64v26] ReadingComicMeta64", "源校验重写")
+s = rep172(s, """                                                        val ok166 =
+                                                            checkSrc166(u166)""",
+    """                                                        val resolved166 =
+                                                            resolveSrc172(u166) // [64v172]""",
+    "校验调用点")
+s = rep172(s, "                                                        if (!ok166) {",
+    "                                                        if (resolved166 == null) { // [64v172]",
+    "校验判空")
+s = rep172(s, """                                                                        hostSrc166(u166)
+                                                                    }, u166)""",
+    """                                                                        hostSrc166(resolved166)
+                                                                    }, resolved166) // [64v172]""",
+    "存最终源站")
+
+# 3 单测扩断言不新增用例数:容器目录与分类页过滤
+ts = rep172(ts, "package com.github.avbox.osc.ui.reading.parser // [64v169]",
+    "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172]",
+    "单测标记")
+ts = rep172(ts, "    @Test\n    fun detailWithoutTocFailsExplicitly() {",
+    r'''        val boxHtml172 = "<html><body><h1>容器书</h1>" +
+            "<p><a href='/other/7/9.html'>第9章 别书最新</a></p><ul>" +
+            "<li><a href='/book/9/1.html'>火影世界</a></li>" +
+            "<li><a href='/book/9/2.html'>赤红色的头发</a></li>" +
+            "<li><a href='/book/9/3.html'>林风的意识海</a></li>" +
+            "<li><a href='/book/9/4.html'>波风水门的决定</a></li>" +
+            "<li><a href='/book/9/5.html'>你愿意拜我为师吗</a></li>" +
+            "</ul></body></html>"
+        val boxDetail172 = parser169().parseDetail169(
+            boxHtml172, "https://example.com/book/9/")
+        assertEquals(5, boxDetail172.chapters.size)
+        assertEquals("火影世界", boxDetail172.chapters[0].name)
+    }
+
+    @Test
+    fun detailWithoutTocFailsExplicitly() {''',
+    "容器目录断言")
+# 上面插入多了一个闭合:原toc测试函数闭合在插入点前,需去掉重复闭合
+ts = rep172(ts, "        assertTrue(detail.inferred)\n    }\n\n        val boxHtml172",
+    "        assertTrue(detail.inferred)\n        val boxHtml172",
+    "容器断言并入原用例")
+ts = rep172(ts, """            "<a href='/xuanhuan/'>玄幻小说</a>" +""",
+    """            "<a href='/xuanhuan/'>玄幻小说</a>" +
+            "<a href='/sort/9/1.html'>散文诗词</a>" + // [64v172]""",
+    "分类页过滤断言")
+
+# 4 版本标记
+s = rep172(s, '[64v168][64v169][64v170][64v171]\n',
+    '[64v168][64v169][64v170][64v171][64v172]\n', "包行标记")
+s = rep172(s, '" 部 · v171"', '" 部 · v172"', "页眉版本")
+hs = rep172(hs, "package com.github.avbox.osc.ui.reading.parser // [64v169]",
+    "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172]",
+    "引擎标记")
+
+# 5 终态断言与扫描
+for k172 in ("· v172", "[64v172]", "resolveSrc172"):
+    if s.count(k172) < 1: die172(k172 + " 缺失")
+for k172 in ("tocKey172", "findTocUrl172", "categoryUrlRe172", "[64v172]"):
+    if hs.count(k172) < 1: die172(k172 + " 缺失")
+if ts.count("@Test") != 5: die172("单测数变化 " + str(ts.count("@Test")))
+if "checkSrc166" in s: die172("旧校验残留")
+for ln in s.splitlines() + hs.splitlines() + ts.splitlines():
+    if "[64v172]" in ln:
+        c = ln.split("[64v172]", 1)[1]
+        if re.search(r"[{}()]", c): die172("注释吞代码 " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die172("非法#行 " + ln.strip()[:100])
+imp172 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp172) != len(set(imp172)): die172("import重复")
+for txt172 in (s, hs, ts):
+    for a, bb in [("{", "}"), ("(", ")"), ("[", "]")]:
+        if txt172.count(a) != txt172.count(bb):
+            die172("括号不平衡 " + a + bb + " " +
+                str(txt172.count(a)) + "/" + str(txt172.count(bb)))
+for m172 in re.finditer(r"\.padding\(([^)]*)\)", s):
+    a172 = m172.group(1)
+    if ("horizontal" in a172 or "vertical" in a172) and re.search(
+            r"\b(start|top|end|bottom)\s*=", a172):
+        die172("padding混参 " + a172[:100])
+p.write_text(s, encoding="utf-8", newline="\n")
+h.write_text(hs, encoding="utf-8", newline="\n")
+t.write_text(ts, encoding="utf-8", newline="\n")
+print("[64v172] OK")
+PY64V172
