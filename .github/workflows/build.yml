@@ -205,9 +205,9 @@ jobs:
           grep -h "<testsuite " app/build/test-results/testDebugUnitTest/*.xml || exit 1
           python3 - <<'PY'
           import glob, os, sys, xml.etree.ElementTree as ET
-          EXPECT_TOTAL = 1508
+          EXPECT_TOTAL = 1513
           EXPECT_SKIPPED = 3
-          EXPECT_SUITES = 193
+          EXPECT_SUITES = 194
           known = {
               "com.github.avbox.osc.player.PlaybackTimeoutsTest.nonIsoSession_keepsTwentySeconds",
               "com.github.avbox.osc.player.engine.MediaSourcesTest.inferContentType_byFileName",
