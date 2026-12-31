@@ -39178,3 +39178,62 @@ for m170 in re.finditer(r"\.padding\(([^)]*)\)", s):
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v170] OK")
 PY64V170
+
+# === 64 v171 修兜底单测样本过短 [64v171] ===
+python3 << 'PY64V171'
+import pathlib, re, sys
+def die171(m): print("[64v171] " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+t = pathlib.Path("avbox/app/src/test/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParserTest.kt")
+if not p.exists(): die171("缺失ReadingHomeActivity")
+if not t.exists(): die171("缺失HeuristicBookParserTest")
+s = p.read_text(encoding="utf-8")
+ts = t.read_text(encoding="utf-8")
+if "[64v171]" in s and "[64v171]" in ts:
+    print("[64v171] 已应用，跳过"); sys.exit(0)
+if "[64v170]" not in s: die171("前置64v170未应用")
+if "[64v171]" in s or "[64v171]" in ts: die171("部分命中，拒绝写入")
+def rep171(old, new, name):
+    global ts
+    if ts.count(old) != 1:
+        die171(name + "锚点数 " + str(ts.count(old)) + " 期望 1")
+    ts = ts.replace(old, new)
+# 1 样本正文132字低于密度容器200字门槛,扩到六段264字贴近真实章节
+rep171('''            "<p>" + para + "</p><p>" + para + "</p>" +
+            "<p>" + para + "</p></div></body></html>"''',
+       '''            "<p>" + para + "</p><p>" + para + "</p>" +
+            "<p>" + para + "</p><p>" + para + "</p>" +
+            "<p>" + para + "</p><p>" + para + "</p>" +
+            "</div></body></html>" // [64v171]''',
+       "兜底样本扩段")
+# 2 版本标记
+def reps171(old, new, name):
+    global s
+    if s.count(old) != 1:
+        die171(name + "锚点数 " + str(s.count(old)) + " 期望 1")
+    s = s.replace(old, new)
+reps171('[64v168][64v169][64v170]\n', '[64v168][64v169][64v170][64v171]\n', "包行标记")
+reps171('" 部 · v170"', '" 部 · v171"', "页眉版本")
+# 3 终态断言与扫描
+for k171 in ("· v171", "[64v171]"):
+    if s.count(k171) < 1: die171(k171 + " 缺失")
+if ts.count("+ para +") != 6:
+    die171("样本段数 " + str(ts.count("+ para +")) + " 期望6")
+for ln in s.splitlines() + ts.splitlines():
+    if "[64v171]" in ln:
+        c = ln.split("[64v171]", 1)[1]
+        if re.search(r"[{}()]", c): die171("注释吞代码 " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die171("非法#行 " + ln.strip()[:100])
+imp171 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp171) != len(set(imp171)): die171("import重复")
+for a, bb in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(bb):
+        die171("括号不平衡 " + a + bb + " " + str(s.count(a)) + "/" + str(s.count(bb)))
+for m171 in re.finditer(r"\.padding\(([^)]*)\)", s):
+    a171 = m171.group(1)
+    if ("horizontal" in a171 or "vertical" in a171) and re.search(r"\b(start|top|end|bottom)\s*=", a171):
+        die171("padding混参 " + a171[:100])
+p.write_text(s, encoding="utf-8", newline="\n")
+t.write_text(ts, encoding="utf-8", newline="\n")
+print("[64v171] OK")
+PY64V171
