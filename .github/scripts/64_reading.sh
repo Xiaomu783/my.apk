@@ -38965,3 +38965,163 @@ for m168 in re.finditer(r"\.padding\(([^)]*)\)", s):
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v168] OK")
 PY64V168
+# === 64 v169 M2智能兜底:清洗/密度/目录/推断标记/断网人话 [64v169] ===
+python3 << 'PY64V169'
+import pathlib, re, sys
+def die169(m): print("[64v169] " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die169("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v169]" in s:
+    print("[64v169] 已应用，跳过"); sys.exit(0)
+if "[64v168]" not in s: die169("前置64v168未应用")
+def rep169(old, new, name, cnt=1):
+    global s
+    if s.count(old) != cnt:
+        die169(name + "锚点数 " + str(s.count(old)) + " 期望 " + str(cnt))
+    s = s.replace(old, new)
+# 1 import兜底引擎
+rep169('import com.github.avbox.osc.ui.reading.parser.RuleBookParser\n',
+       'import com.github.avbox.osc.ui.reading.parser.RuleBookParser\n'
+       'import com.github.avbox.osc.ui.reading.parser.HeuristicBookParser\n',
+       "heuristic import")
+# 2 Book64/Detail64推断标记字段
+rep169('val wordCount: String = "", val latestChapter: String = "", val kind: String = "")',
+       'val wordCount: String = "", val latestChapter: String = "", val kind: String = "", val inferred: Boolean = false) // [64v169]',
+       "推断字段", cnt=2)
+rep169('    wordCount, latestChapter)\nprivate fun BookDetail.toDetail64()',
+       '    wordCount, latestChapter, inferred = inferred)\nprivate fun BookDetail.toDetail64()',
+       "列表推断映射")
+rep169('    updated, status, category, wordCount, latestChapter)\n',
+       '    updated, status, category, wordCount, latestChapter, inferred = inferred)\n',
+       "详情推断映射")
+# 3 路由:规则站走规则引擎,无规则站走智能兜底,手动开关仍最高优先
+adapter169 = (
+'// [64v169] M2路由:有规则站走规则引擎,无规则走智能兜底标推断\n'
+'private fun heuristicParser169(): HeuristicBookParser =\n'
+'    HeuristicBookParser(BASE64,\n'
+'        adultFilter = { t169, a169, c169 -> adultBook64(t169, a169, c169) },\n'
+'        cnNum = { cnNum64(it) },\n'
+'        fetcher = { url169, headers169 ->\n'
+'            fetchWithHeaders168(url169, headers169)\n'
+'        })\n'
+'private fun hasRule169(url169: String): Boolean =\n'
+'    url169.contains("bqquge.org")\n'
+'private fun humanMsg169(e169: Throwable): String {\n'
+'    val m169 = e169.message ?: ""\n'
+'    return when {\n'
+'        e169 is java.net.SocketTimeoutException ->\n'
+'            "网络连接超时，请检查网络后重试"\n'
+'        e169 is java.net.UnknownHostException ||\n'
+'            e169 is java.net.ConnectException ||\n'
+'            m169.contains("connection closed", true) ||\n'
+'            m169.contains("failed to connect", true) ||\n'
+'            m169.contains("Unable to resolve host", true) ->\n'
+'            "网络连接失败，请检查网络后重试"\n'
+'        e169 is javax.net.ssl.SSLException ->\n'
+'            "网络连接失败（证书异常），请检查网络后重试"\n'
+'        e169 is java.io.IOException ->\n'
+'            "网络连接失败，请检查网络后重试"\n'
+'        m169.isNotBlank() -> m169\n'
+'        else -> "网络错误，请重试"\n'
+'    }\n'
+'}\n')
+rep169('private suspend fun novelList168(url168: String): List<Book64> =\n'
+       '    if (parserLegacyManual168) parseListBg64(fetch64(url168))\n'
+       '    else ruleParser168().listUrl(url168).map { it.toBook64() }\n',
+       adapter169 +
+       'private suspend fun novelList168(url168: String): List<Book64> = when {\n'
+       '    parserLegacyManual168 -> parseListBg64(fetch64(url168))\n'
+       '    hasRule169(url168) ->\n'
+       '        ruleParser168().listUrl(url168).map { it.toBook64() }\n'
+       '    else -> heuristicParser169().listUrl169(url168)\n'
+       '        .map { it.toBook64() }\n'
+       '}\n',
+       "列表路由")
+rep169('    } else {\n'
+       '        ruleParser168().search(keyword168).map { it.toBook64() }\n'
+       '    }\n',
+       '    } else if (hasRule169(BASE64)) {\n'
+       '        ruleParser168().search(keyword168).map { it.toBook64() }\n'
+       '    } else {\n'
+       '        heuristicParser169().search(keyword168)\n'
+       '            .map { it.toBook64() }\n'
+       '    }\n',
+       "搜索路由")
+rep169('private suspend fun novelDetail168(url168: String): Detail64 =\n'
+       '    if (parserLegacyManual168) parseDetailBg64(fetch64(url168))\n'
+       '    else ruleParser168().getDetail(url168).toDetail64()\n',
+       'private suspend fun novelDetail168(url168: String): Detail64 = when {\n'
+       '    parserLegacyManual168 -> parseDetailBg64(fetch64(url168))\n'
+       '    hasRule169(url168) ->\n'
+       '        ruleParser168().getDetail(url168).toDetail64()\n'
+       '    else -> heuristicParser169().getDetail(url168).toDetail64()\n'
+       '}\n',
+       "详情路由")
+rep169('): Pair<String, String?> =\n'
+       '    if (parserLegacyManual168) parseContentBg64(fetch64(url168))\n'
+       '    else ruleParser168().contentPage(url168)\n',
+       '): Pair<String, String?> = when {\n'
+       '    parserLegacyManual168 -> parseContentBg64(fetch64(url168))\n'
+       '    hasRule169(url168) -> ruleParser168().contentPage(url168)\n'
+       '    else -> heuristicParser169().contentPage169(url168)\n'
+       '}\n',
+       "正文路由")
+# 4 断网报错翻人话:全部错误展示走humanMsg169
+rep169('(e.message ?: "网络错误")', 'humanMsg169(e)', "错误人话", cnt=11)
+# 5 推断展示:详情meta行加推断,源管理标规则/推断
+rep169('metaLine64(d.wordCount,\n                                        "共" + d.chapters.size + "章",\n                                        d.status).isNotEmpty())',
+       'metaLine64(d.wordCount, "共" + d.chapters.size + "章", d.status, if (d.inferred) "推断" else "").isNotEmpty())',
+       "详情推断展示1")
+rep169('metaLine64(d.wordCount,\n                                            "共" + d.chapters.size + "章",\n                                            d.status),',
+       'metaLine64(d.wordCount, "共" + d.chapters.size + "章", d.status, if (d.inferred) "推断" else ""), // [64v169]',
+       "详情推断展示2")
+rep169('Text(hostSrc166(src166.url166),',
+       'Text(hostSrc166(src166.url166) +\n                                            if (srcComic166) ""\n                                            else if (src166.url166.contains("bqquge.org")) " · 规则"\n                                            else " · 推断", // [64v169]',
+       "源规则推断标记")
+rep169('Text("切换后按新源重新加载发现页；解析按原站结构，镜像站可用，结构不同的站可能抓不到书。",',
+       'Text("切换后按新源重新加载发现页；有规则的源按规则解析，无规则的源走智能兜底（标推断），抓不到会明确报错。", // [64v169]',
+       "源页说明")
+# 6 版本标记
+rep169('[64v167][64v168]\n', '[64v167][64v168][64v169]\n', "包行标记")
+rep169('" 部 · v168"', '" 部 · v169"', "页眉版本")
+# 7 独立文件:兜底引擎+单测;接口加inferred字段
+bp = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/parser/BookParser.kt")
+if not bp.exists(): die169("缺失BookParser.kt")
+b = bp.read_text(encoding="utf-8")
+if 'val inferred: Boolean = false' not in b:
+    if b.count('val latestChapter: String = ""\n)') != 2:
+        die169("BookParser字段锚点数 " + str(b.count('val latestChapter: String = ""')))
+    b = b.replace('val latestChapter: String = ""\n)',
+                  'val latestChapter: String = "",\n    val inferred: Boolean = false // [64v169] 推断标记\n)')
+bp.write_text(b, encoding="utf-8", newline="\n")
+files169 = {
+ 'avbox/app/src/main/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParser.kt': 'package com.github.avbox.osc.ui.reading.parser // [64v169]\n\nimport java.net.URLEncoder\nimport kotlinx.coroutines.Dispatchers\nimport kotlinx.coroutines.withContext\nimport org.jsoup.Jsoup\nimport org.jsoup.nodes.Comment\nimport org.jsoup.nodes.Document\nimport org.jsoup.nodes.Element\nimport org.jsoup.nodes.Node\n\n// [64v169] M2智能兜底:无规则站四步(清洗/密度找正文/章链接找目录/失败明说)\n// 结果inferred=true标推断,与规则命中区分;抓不到抛明确错误,不拿错数据充数\nclass HeuristicBookParser(\n    private val base: String,\n    private val adultFilter: (String, String, String) -> Boolean =\n        { _, _, _ -> false },\n    private val cnNum: (String) -> Int? = { it.toIntOrNull() },\n    private val fetcher: suspend (String, Map<String, String>) -> String =\n        { _, _ -> error("HeuristicBookParser未注入fetcher") }\n) : BookParser {\n\n    private val chapterRe169 = Regex(\n        "第\\\\s*([0-9零〇一二两三四五六七八九十百千万]+)\\\\s*[章节回]" +\n            "|序章|楔子|番外|引子|尾声")\n    private val navRe169 = Regex(\n        "玄幻|武侠|都市|言情|历史|军事|科幻|灵异|网游|同人|首页|排行" +\n            "|分类|全部文章|完结|连载|书架|登录|注册|上一章|下一章" +\n            "|上一页|下一页|返回目录|加入书签|推荐阅读|最新章节|小说$")\n\n    private fun stripComments169(node: Node) {\n        for (child in node.childNodes().toList()) {\n            if (child is Comment) child.remove()\n            else stripComments169(child)\n        }\n    }\n\n    // [64v169] 第一步清洗:删script/style/注释等非内容节点\n    private fun clean169(html: String, pageUrl: String): Document {\n        val doc = Jsoup.parse(html, pageUrl)\n        doc.select("script,style,noscript,iframe,svg,form").remove()\n        stripComments169(doc)\n        return doc\n    }\n\n    private fun abs169(a: Element, attr: String): String {\n        val v = a.absUrl(attr).trim()\n        if (v.isNotEmpty()) return v\n        val raw = a.attr(attr).trim()\n        return when {\n            raw.isEmpty() || raw.startsWith("javascript:") ||\n                raw == "#" -> ""\n            raw.startsWith("http:") || raw.startsWith("https:") -> raw\n            raw.startsWith("//") -> "https:" + raw\n            raw.startsWith("/") -> base + raw\n            else -> base + "/" + raw.trimStart(\'/\')\n        }\n    }\n\n    fun parseList169(html: String, pageUrl: String): List<BookBrief> {\n        val doc = clean169(html, pageUrl)\n        val seen = HashSet<String>()\n        val out = ArrayList<BookBrief>()\n        for (a in doc.select("a[href]")) {\n            val title = a.text().trim()\n                .ifBlank { a.attr("title").trim() }\n            if (title.length !in 2..30) continue\n            if (chapterRe169.containsMatchIn(title)) continue\n            if (navRe169.containsMatchIn(title)) continue\n            val url = abs169(a, "href")\n            if (url.isEmpty() || !url.any { it.isDigit() }) continue\n            if (!seen.add(url)) continue\n            val parent = a.parent()\n            val grand = parent?.parent()\n            val coverEl = parent?.selectFirst("img")\n                ?: grand?.selectFirst("img")\n            val cover = coverEl?.let {\n                abs169(it, "data-src").ifBlank { abs169(it, "src") }\n            } ?: ""\n            val around = grand?.text() ?: parent?.text() ?: ""\n            val author = Regex("作者[:：]\\\\s*([^\\\\s|/]{1,20})")\n                .find(around)?.groupValues?.get(1) ?: ""\n            out.add(BookBrief(title, author, cover, url,\n                inferred = true))\n        }\n        return out.filterNot {\n            adultFilter(it.title, it.author, it.category)\n        }\n    }\n\n    // [64v169] 第三步找目录:第X章链接按同目录分组,最大组为本书目录\n    fun parseToc169(doc: Document): List<Chapter> {\n        val seen = HashSet<String>()\n        val all = ArrayList<Chapter>()\n        for (a in doc.select("a[href]")) {\n            val name = a.text().trim()\n            if (!chapterRe169.containsMatchIn(name)) continue\n            val url = abs169(a, "href")\n            if (url.isEmpty() || !seen.add(url)) continue\n            all.add(Chapter(name, url))\n        }\n        if (all.isEmpty()) return emptyList()\n        val grouped = all.groupBy {\n            it.url.substringBeforeLast(\'/\', it.url)\n        }\n        val best = grouped.values.maxByOrNull { it.size } ?: all\n        val numbered = best.map { ch ->\n            val num = chapterRe169.find(ch.name)?.groupValues\n                ?.getOrNull(1)?.let { cnNum(it) }\n            num to ch\n        }\n        val withNum = numbered.count { it.first != null }\n        return if (withNum >= best.size / 2 && withNum >= 2) {\n            numbered.sortedBy { it.first ?: Int.MAX_VALUE }\n                .map { it.second }\n        } else {\n            best\n        }\n    }\n\n    fun parseDetail169(html: String, pageUrl: String): BookDetail {\n        val doc = clean169(html, pageUrl)\n        val chapters = parseToc169(doc)\n        if (chapters.isEmpty()) {\n            error("智能兜底没找到目录：该站章节链接不符合" +\n                "「第X章」格式，可能需要补规则")\n        }\n        val ogTitle = doc.selectFirst("meta[property=og:title]")\n            ?.attr("content")?.trim() ?: ""\n        val h1 = doc.selectFirst("h1")?.text()?.trim() ?: ""\n        val title = h1.ifBlank { ogTitle }.ifBlank {\n            doc.title().split(Regex("[_\\\\-|]")).firstOrNull()\n                ?.trim() ?: ""\n        }\n        val bodyText = doc.body()?.text() ?: ""\n        val author = doc.selectFirst("meta[property=og:novel:author]")\n            ?.attr("content")?.trim()?.ifBlank { null }\n            ?: Regex("作者[:：]\\\\s*([^\\\\s|/]{1,20})")\n                .find(bodyText)?.groupValues?.get(1) ?: ""\n        val coverEl = doc.selectFirst("meta[property=og:image]")\n        val cover = coverEl?.let { abs169(it, "content") }\n            ?: doc.selectFirst("img")?.let {\n                abs169(it, "data-src").ifBlank { abs169(it, "src") }\n            } ?: ""\n        val intro = doc.selectFirst("meta[name=description]")\n            ?.attr("content")?.trim()?.ifBlank { null }\n            ?: doc.select("p").map { it.text().trim() }\n                .filter { it.length >= 30 }\n                .maxByOrNull { it.length } ?: ""\n        return BookDetail(title, author, cover, intro, chapters,\n            latestChapter = chapters.lastOrNull()?.name ?: "",\n            inferred = true)\n    }\n\n    // [64v169] 第二步找正文:文本密度最高容器(段落多/文本长/链接密度低)\n    fun parseContent169(html: String, pageUrl: String): Pair<String, String?> {\n        val doc = clean169(html, pageUrl)\n        var best: Element? = null\n        var bestScore = 0.0\n        for (el in doc.select("div,article,section,main,td,body")) {\n            val text = el.text()\n            if (text.length < 200) continue\n            val linkLen = el.select("a").sumOf { it.text().length }\n            val density = 1.0 - minOf(\n                linkLen.toDouble() / text.length, 1.0)\n            val paras = el.select("p").count {\n                it.text().trim().length > 10\n            }\n            val score = text.length * density + paras * 200.0\n            if (score > bestScore) {\n                bestScore = score\n                best = el\n            }\n        }\n        val con = best ?: error(\n            "智能兜底没找到正文：页面文本太少或结构特殊，" +\n                "可能需要补规则")\n        var paras = con.select("p").map { it.text().trim() }\n            .filter { it.length > 10 }\n        if (paras.size < 2) {\n            paras = con.wholeText().lines().map { it.trim() }\n                .filter { it.length > 10 }\n        }\n        paras = paras.filterNot { navRe169.matches(it) }\n        val text = paras.joinToString("\\n\\n")\n        if (text.length < 100) {\n            error("智能兜底正文太短（" + text.length +\n                "字），可能抓错了区域，需要补规则")\n        }\n        val next = doc.select("a[href]")\n            .firstOrNull { it.text().trim() == "下一页" }\n            ?.let { abs169(it, "href") }\n            ?.takeIf { it.isNotEmpty() }\n        return text to next\n    }\n\n    private fun headers169(): Map<String, String> = mapOf(\n        "User-Agent" to\n            "Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile " +\n            "Safari/537.36",\n        "Referer" to base + "/")\n\n    suspend fun listUrl169(url: String): List<BookBrief> {\n        val html = fetcher(url, headers169())\n        val list = withContext(Dispatchers.Default) {\n            parseList169(html, url)\n        }\n        if (list.isEmpty()) {\n            error("智能兜底没抓到书单：该站列表结构特殊，" +\n                "可能需要补规则")\n        }\n        return list\n    }\n\n    suspend fun contentPage169(url: String): Pair<String, String?> {\n        val html = fetcher(url, headers169())\n        return withContext(Dispatchers.Default) {\n            parseContent169(html, url)\n        }\n    }\n\n    override suspend fun search(keyword: String): List<BookBrief> {\n        val encoded = URLEncoder.encode(keyword.trim(), "UTF-8")\n            .replace("+", "%20")\n        val templates = listOf(\n            "/so/", "/search?q=", "/search?keyword=", "/s/")\n        var lastError: Exception? = null\n        for (t in templates) {\n            try {\n                val list = listUrl169(base + t + encoded)\n                if (list.isNotEmpty()) return list\n            } catch (e: Exception) {\n                lastError = e\n            }\n        }\n        error("智能兜底搜索失败：试了" + templates.size +\n            "种搜索地址都没抓到书（" +\n            (lastError?.message ?: "无结果") + "）")\n    }\n\n    override suspend fun getDetail(bookUrl: String): BookDetail {\n        val html = fetcher(bookUrl, headers169())\n        return withContext(Dispatchers.Default) {\n            parseDetail169(html, bookUrl)\n        }\n    }\n\n    override suspend fun getToc(bookUrl: String): List<Chapter> =\n        getDetail(bookUrl).chapters\n\n    override suspend fun getContent(chapterUrl: String): String =\n        contentPage169(chapterUrl).first\n}\n',
+ 'avbox/app/src/test/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParserTest.kt': 'package com.github.avbox.osc.ui.reading.parser // [64v169]\n\nimport org.junit.Assert.assertEquals\nimport org.junit.Assert.assertTrue\nimport org.junit.Assert.fail\nimport org.junit.Test\n\n// [64v169] M2智能兜底单测:清洗/密度/目录/失败明说/推断标记\nclass HeuristicBookParserTest {\n\n    private fun parser169() = HeuristicBookParser(\n        base = "https://example.com")\n\n    @Test\n    fun contentPicksDensestContainerAndStripsScript() {\n        val para = "这是一段足够长的正文内容，用来验证密度选择。" +\n            "主人公走进了山门，看见了远处的云海翻腾不止。"\n        val html = "<html><body>" +\n            "<div class=\'nav\'><a href=\'/1\'>首页</a>" +\n            "<a href=\'/2\'>排行</a></div>" +\n            "<div class=\'text\'><script>var x=\'脚本垃圾\';</script>" +\n            "<p>" + para + "</p><p>" + para + "</p>" +\n            "<p>" + para + "</p></div></body></html>"\n        val (text, _) = parser169().parseContent169(\n            html, "https://example.com/book/1/1.html")\n        assertTrue(text.contains("主人公走进了山门"))\n        assertTrue(!text.contains("脚本垃圾"))\n    }\n\n    @Test\n    fun tocGroupsSameBookAndSortsByChapter() {\n        val html = "<html><body><h1>测试书</h1><ul>" +\n            "<li><a href=\'/book/9/3.html\'>第3章 丙</a></li>" +\n            "<li><a href=\'/book/9/1.html\'>第1章 甲</a></li>" +\n            "<li><a href=\'/book/9/2.html\'>第2章 乙</a></li>" +\n            "<li><a href=\'/other/1.html\'>第1章 别的书</a></li>" +\n            "</ul></body></html>"\n        val detail = parser169().parseDetail169(\n            html, "https://example.com/book/9/")\n        assertEquals(3, detail.chapters.size)\n        assertEquals("第1章 甲", detail.chapters[0].name)\n        assertEquals("第3章 丙", detail.chapters[2].name)\n        assertTrue(detail.inferred)\n    }\n\n    @Test\n    fun detailWithoutTocFailsExplicitly() {\n        try {\n            parser169().parseDetail169(\n                "<html><body><h1>无目录书</h1></body></html>",\n                "https://example.com/book/1/")\n            fail("应抛明确错误")\n        } catch (e: IllegalStateException) {\n            assertTrue(e.message!!.contains("没找到目录"))\n        }\n    }\n\n    @Test\n    fun contentTooShortFailsExplicitly() {\n        try {\n            parser169().parseContent169(\n                "<html><body><div>太短了</div></body></html>",\n                "https://example.com/book/1/1.html")\n            fail("应抛明确错误")\n        } catch (e: IllegalStateException) {\n            assertTrue(e.message!!.contains("没找到正文"))\n        }\n    }\n\n    @Test\n    fun listMarksInferredAndSkipsNav() {\n        val html = "<html><body>" +\n            "<a href=\'/xuanhuan/\'>玄幻小说</a>" +\n            "<div><a href=\'/book/123/\'>山海异闻录</a>" +\n            "<span>作者：张三</span></div>" +\n            "</body></html>"\n        val list = parser169().parseList169(\n            html, "https://example.com/")\n        assertEquals(1, list.size)\n        assertEquals("山海异闻录", list[0].title)\n        assertTrue(list[0].inferred)\n    }\n}\n',
+}
+for path169, content169 in files169.items():
+    fp169 = pathlib.Path(path169)
+    fp169.parent.mkdir(parents=True, exist_ok=True)
+    fp169.write_text(content169, encoding="utf-8", newline="\n")
+# 8 终态断言与扫描
+for k169 in ("HeuristicBookParser", "hasRule169", "humanMsg169",
+             "网络连接失败，请检查网络后重试", "· v169", "[64v169]"):
+    if s.count(k169) < 1: die169(k169 + " 缺失")
+if 'e.message ?: "网络错误"' in s: die169("错误文案残留")
+for ln in s.splitlines():
+    if "[64v169]" in ln:
+        c = ln.split("[64v169]", 1)[1]
+        if re.search(r"[{}()]", c): die169("注释吞代码 " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die169("非法#行 " + ln.strip()[:100])
+imp169 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp169) != len(set(imp169)): die169("import重复")
+for a, bb in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(bb):
+        die169("括号不平衡 " + a + bb + " " + str(s.count(a)) + "/" + str(s.count(bb)))
+for m169 in re.finditer(r"\.padding\(([^)]*)\)", s):
+    a169 = m169.group(1)
+    if ("horizontal" in a169 or "vertical" in a169) and re.search(r"\b(start|top|end|bottom)\s*=", a169):
+        die169("padding混参 " + a169[:100])
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v169] OK")
+PY64V169
