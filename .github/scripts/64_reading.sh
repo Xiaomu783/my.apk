@@ -39511,3 +39511,149 @@ h.write_text(hs, encoding="utf-8", newline="\n")
 t.write_text(ts, encoding="utf-8", newline="\n")
 print("[64v172] OK")
 PY64V172
+
+# === 64 v173 M2修lwxs分类冒充目录与信息页跟随目录 [64v173] ===
+python3 << 'PY64V173'
+import pathlib, re, sys
+def die173(m): print("[64v173] " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+h = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParser.kt")
+t = pathlib.Path("avbox/app/src/test/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParserTest.kt")
+for f173 in (p, h, t):
+    if not f173.exists(): die173("缺失" + str(f173))
+s = p.read_text(encoding="utf-8")
+hs = h.read_text(encoding="utf-8")
+ts = t.read_text(encoding="utf-8")
+if "[64v173]" in s and "[64v173]" in hs and "[64v173]" in ts:
+    print("[64v173] 已应用，跳过"); sys.exit(0)
+if "[64v172]" not in s: die173("前置64v172未应用")
+if "[64v173]" in s or "[64v173]" in hs or "[64v173]" in ts:
+    die173("部分命中，拒绝写入")
+def rep173(txt, old, new, name, cnt=1):
+    if txt.count(old) != cnt:
+        die173(name + "锚点数 " + str(txt.count(old)) + " 期望 " + str(cnt))
+    return txt.replace(old, new)
+
+# 1 分类地址与分类词:leibie类拼音分类页不进书单
+hs = rep173(hs, '"|分类|全部文章|完结|连载|书架|登录|注册|上一章|下一章|散文|诗词|诗歌" + // [64v172]',
+    '"|分类|全部文章|完结|连载|书架|登录|注册|上一章|下一章|散文|诗词|诗歌|侦探|推理|魔法|修真|动漫|恐怖|其他类型" + // [64v172][64v173]',
+    "分类词扩充173")
+hs = rep173(hs, '"/(sort|category|categories|classify|fenlei|channel)(/|_|-|\\\\?|$)" +',
+    '"/(sort|category|categories|classify|fenlei|leibie|channel|list|type)(/|_|-|\\\\?|$)" + // [64v173]',
+    "分类地址正则173")
+
+# 2 目录页跟随认开始阅读类入口:信息页无目录靠它进目录页
+hs = rep173(hs, '''            if (name !in setOf("全部章节", "章节目录", "查看目录",
+                    "完整目录", "目录列表", "目录", "全部目录")) continue''',
+    '''            if (name !in setOf("全部章节", "章节目录", "查看目录",
+                    "完整目录", "目录列表", "目录", "全部目录",
+                    "开始阅读", "全文阅读", "立即阅读", "阅读全文")) continue // [64v173]''',
+    "目录入口扩充173")
+
+# 3 详情:信息页空目录先放行跟随,分类页明说不冒充书,标题去后缀
+hs = rep173(hs, '''        val chapters = parseToc169(doc)
+        if (chapters.isEmpty()) {
+            error("智能兜底没找到目录：该站章节链接不符合" +
+                "「第X章」格式，可能需要补规则")
+        }''',
+    '''        val chapters = parseToc169(doc)
+        if (chapters.isEmpty() &&
+            findTocUrl172(html, pageUrl) == null) {
+            error("智能兜底没找到目录：该站章节链接不符合" +
+                "「第X章」格式，可能需要补规则")
+        } // [64v173]''',
+    "信息页空目录放行173")
+hs = rep173(hs, '''        val title = h1.ifBlank { ogTitle }.ifBlank {
+            doc.title().split(Regex("[_\\\\-|]")).firstOrNull()
+                ?.trim() ?: ""
+        }''',
+    '''        val title = h1.ifBlank { ogTitle }.ifBlank {
+            doc.title().split(Regex("[_\\\\-|]")).firstOrNull()
+                ?.trim() ?: ""
+        }.replace(Regex("全文免费阅读|最新章节|全文阅读$"), "")
+            .trim() // [64v173]''',
+    "标题去后缀173")
+hs = rep173(hs, '''        return BookDetail(title, author, cover, intro, chapters,''',
+    '''        if (chapters.size < 3 &&
+            (categoryUrlRe172.containsMatchIn(pageUrl) ||
+                title.endsWith("小说") || title.endsWith("小说列表") ||
+                intro.contains("txt全本下载") ||
+                intro.contains("为广大"))) {
+            error("智能兜底打开的是分类页不是书：" +
+                "请从书单点具体书名，或补该站规则")
+        } // [64v173]
+        return BookDetail(title, author, cover, intro, chapters,''',
+    "分类页明说173")
+
+# 4 单测扩断言不新增用例数:leibie分类过滤与信息页跟随入口与分类页明说
+ts = rep173(ts, "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172]",
+    "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172][64v173]",
+    "单测标记173")
+ts = rep173(ts, '''            "<a href='/sort/9/1.html'>散文诗词</a>" + // [64v172]''',
+    '''            "<a href='/sort/9/1.html'>散文诗词</a>" +
+            "<a href='/leibie5_1.html'>侦探推理</a>" + // [64v172][64v173]''',
+    "leibie过滤断言173")
+ts = rep173(ts, '''        assertEquals(5, boxDetail172.chapters.size)
+        assertEquals("火影世界", boxDetail172.chapters[0].name)''',
+    '''        assertEquals(5, boxDetail172.chapters.size)
+        assertEquals("火影世界", boxDetail172.chapters[0].name)
+        val infoHtml173 = "<html><head><title>烟雨楼全文免费阅读</title></head>" +
+            "<body><p>作者：一夕烟雨</p>" +
+            "<a href='/shu/79821/'>开始阅读</a></body></html>"
+        val infoDetail173 = parser169().parseDetail169(
+            infoHtml173, "https://example.com/info-79821.html")
+        assertEquals("烟雨楼", infoDetail173.title)
+        assertEquals(0, infoDetail173.chapters.size)
+        assertEquals("https://example.com/shu/79821/",
+            parser169().findTocUrl172(infoHtml173,
+                "https://example.com/info-79821.html"))
+        try {
+            parser169().parseDetail169(
+                "<html><head><meta name='description' " +
+                    "content='乐文小说为广大侦探推理小说爱好者提供txt全本下载'>" +
+                    "</head><body><h1>侦探推理小说</h1>" +
+                    "<a href='/shu/79821/1.html'>第4511章 拿回</a>" +
+                    "</body></html>",
+                "https://example.com/leibie5_1.html")
+            fail("分类页应明说")
+        } catch (e: IllegalStateException) {
+            assertTrue(e.message!!.contains("分类页不是书"))
+        }''',
+    "信息页与分类页断言173")
+
+# 5 版本标记
+s = rep173(s, '[64v168][64v169][64v170][64v171][64v172]\n',
+    '[64v168][64v169][64v170][64v171][64v172][64v173]\n', "包行标记173")
+s = rep173(s, '" 部 · v172"', '" 部 · v173"', "页眉版本173")
+hs = rep173(hs, "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172]",
+    "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172][64v173]",
+    "引擎标记173")
+
+# 6 终态断言与扫描
+for k173 in ("· v173", "[64v173]"):
+    if s.count(k173) < 1: die173(k173 + " 缺失")
+for k173 in ("leibie", "开始阅读", "分类页不是书", "[64v173]"):
+    if hs.count(k173) < 1: die173(k173 + " 缺失")
+if ts.count("@Test") != 5: die173("单测数变化 " + str(ts.count("@Test")))
+for ln in s.splitlines() + hs.splitlines() + ts.splitlines():
+    if "[64v173]" in ln:
+        c = ln.split("[64v173]", 1)[1]
+        if re.search(r"[{}()]", c): die173("注释吞代码 " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die173("非法#行 " + ln.strip()[:100])
+imp173 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp173) != len(set(imp173)): die173("import重复")
+for txt173 in (s, hs, ts):
+    for a, bb in [("{", "}"), ("(", ")"), ("[", "]")]:
+        if txt173.count(a) != txt173.count(bb):
+            die173("括号不平衡 " + a + bb + " " +
+                str(txt173.count(a)) + "/" + str(txt173.count(bb)))
+for m173 in re.finditer(r"\.padding\(([^)]*)\)", s):
+    a173 = m173.group(1)
+    if ("horizontal" in a173 or "vertical" in a173) and re.search(
+            r"\b(start|top|end|bottom)\s*=", a173):
+        die173("padding混参 " + a173[:100])
+p.write_text(s, encoding="utf-8", newline="\n")
+h.write_text(hs, encoding="utf-8", newline="\n")
+t.write_text(ts, encoding="utf-8", newline="\n")
+print("[64v173] OK")
+PY64V173
