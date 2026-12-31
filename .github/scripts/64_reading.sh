@@ -41385,3 +41385,51 @@ for m182 in re.finditer(r"\.padding\(([^)]*)\)", s):
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v182] OK")
 PY64V182
+
+# === 64 v183 残余批一:报错人话/源副标题同步标记/清远程清地址 [64v183] ===
+python3 << 'PY64V183'
+import pathlib, sys
+def die183(m): print("[64v183] " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+rp = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/parser/RuleBookParser.kt")
+if not p.exists() or not rp.exists(): die183("缺失目标文件")
+s = p.read_text(encoding="utf-8")
+r = rp.read_text(encoding="utf-8")
+if "[64v183]" in s:
+    print("[64v183] 已应用，跳过"); sys.exit(0)
+if "[64v182]" not in s: die183("前置64v182未应用")
+def rep183(old, new, name):
+    global s
+    if s.count(old) != 1:
+        die183(name + "锚点数 " + str(s.count(old)) + " 期望 1")
+    s = s.replace(old, new)
+# 1 调试页报错走人话翻译(域名解析不了等)
+rep183('"失败: " + (e181.message\n                                    ?: e181.toString())',
+       '"失败: " + humanMsg169(e181) // [64v183] 报错人话',
+       "调试报错")
+# 2 源副标题跟层级标记同步:远程规则/规则/推断
+rep183('if (srcComic166) ""\n                                            else if (src166.url166.contains("bqquge.org")) " · 规则"\n                                            else " · 推断", // [64v169]',
+       'if (srcComic166) ""\n                                            else " · " + ruleLayer182(src166.url166)\n                                                .replace("兜底", "推断"), // [64v183] 副标题同步标记 // [64v169]',
+       "源副标题")
+# 3 清远程一并清输入框与订阅地址
+rep183('subMsg182 = "已清远程，回退内置/兜底"',
+       'subUrl182 = "" // [64v183] 清地址残留\n                                remoteSubUrl182 = ""\n                                subMsg182 = "已清远程，回退内置/兜底"',
+       "清远程")
+# 5 页脚版本号
+rep183('" 部 · v182"', '" 部 · v183"', "页脚版本")
+# 4 规则缺失段名翻人话
+old_r = '"解析规则缺失: " + missing.joinToString(",")'
+if r.count(old_r) != 1: die183("规则缺失锚点数 " + str(r.count(old_r)))
+r = r.replace(old_r,
+    '"解析规则缺失: " + missing.joinToString("、") { // [64v183] 段名人话\n'
+    '                        it.replace("search.urlTemplate", "搜索地址模板")\n'
+    '                            .replace("search.itemSelector", "搜索条目选择器")\n'
+    '                            .replace("toc.itemSelector", "目录条目选择器")\n'
+    '                            .replace("content.selectors", "正文选择器")\n'
+    '                            .replace("site", "站点").replace("search", "搜索")\n'
+    '                            .replace("detail", "详情").replace("toc", "目录")\n'
+    '                            .replace("content", "正文") }')
+p.write_text(s, encoding="utf-8", newline="\n")
+rp.write_text(r, encoding="utf-8", newline="\n")
+print("[64v183] OK")
+PY64V183
