@@ -40732,8 +40732,7 @@ s = rep181(s,
     "import androidx.compose.material3.LinearWavyProgressIndicator // [64v180] 主体搜索进度条\n"
     "import androidx.compose.ui.platform.LocalClipboardManager // [64v181] 导出复制\n"
     "import androidx.compose.ui.text.AnnotatedString // [64v181]\n"
-    "import org.json.JSONArray // [64v181] 导出规则\n"
-    "import org.json.JSONObject // [64v181] 临时选择器改规则\n",
+    "import com.github.avbox.osc.ui.reading.parser.BookParser // [64v181] 调试接口\n",
     "调试import181")
 
 # 2 调试助手:临时选择器走内存改JSON重建引擎,接口不动
@@ -40748,7 +40747,7 @@ private fun origin181(url181: String): String {
 private fun debugRuleJson181(url181: String, sel181: List<String>): String {
     val base181 = ruleJson168 ?: error(
         "解析规则未加载: " + (ruleLoadError168 ?: "未初始化"))
-    val root181 = JSONObject(base181)
+    val root181 = org.json.JSONObject(base181)
     val origin181 = origin181(url181)
     root181.put("version", 1)
     root181.put("updatedAt", System.currentTimeMillis())
@@ -40761,7 +40760,7 @@ private fun debugRuleJson181(url181: String, sel181: List<String>): String {
         .put("title", sel181[2])
     root181.getJSONObject("toc").put("itemSelector", sel181[3])
     root181.getJSONObject("content").put("selectors",
-        JSONArray().put(sel181[4]))
+        org.json.JSONArray().put(sel181[4]))
     return root181.toString(2)
 }
 private fun debugParser181(mode181: Int, url181: String,
