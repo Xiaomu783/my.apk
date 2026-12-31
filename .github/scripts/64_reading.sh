@@ -41358,7 +41358,7 @@ if "hostOf182" not in b182:
 tp182 = pathlib.Path("avbox/app/src/test/java/com/github/avbox/osc/ui/reading/parser/RuleBookParserTest.kt")
 if not tp182.exists(): die182("缺失RuleBookParserTest.kt")
 ts182 = tp182.read_text(encoding="utf-8")
-anchor182 = "        assertEquals(1, changed181.size)"
+anchor182 = "        assertEquals(1, p181.parseList(html181).size) // [64v181]"
 if ts182.count(anchor182) != 1: die182("单测锚点数 " + str(ts182.count(anchor182)))
 ts182 = ts182.replace(anchor182, anchor182 + "\n"
 "        // [64v182] host精确匹配去www子域不算同站\n"
