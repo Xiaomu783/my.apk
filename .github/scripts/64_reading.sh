@@ -41523,3 +41523,68 @@ hp.write_text(h, encoding="utf-8", newline="\n")
 tp.write_text(t, encoding="utf-8", newline="\n")
 print("[64v184] OK")
 PY64V184
+
+# === 64 v185 残余批三:兜底封面data-original优先+占位图跳过 [64v185] ===
+python3 << 'PY64V185'
+import pathlib, sys
+def die185(m): print("[64v185] " + m, file=sys.stderr); sys.exit(1)
+hp = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParser.kt")
+tp = pathlib.Path("avbox/app/src/test/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParserTest.kt")
+ap = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not hp.exists() or not tp.exists() or not ap.exists(): die185("缺失目标文件")
+h = hp.read_text(encoding="utf-8")
+t = tp.read_text(encoding="utf-8")
+a = ap.read_text(encoding="utf-8")
+if "[64v185]" in h:
+    print("[64v185] 已应用，跳过"); sys.exit(0)
+if "[64v184]" not in h: die185("前置64v184未应用")
+# 1 占位图文件名集合(末段匹配,可扩展)+封面取值助手
+helper185 = (
+    "    // [64v185] 通用占位图文件名集合,按URL末段匹配\n"
+    "    private val placeholderCover185 = setOf(\n"
+    "        \"novel.png\", \"nopic.gif\", \"nopic.png\", \"no-cover.png\",\n"
+    "        \"nocover.png\", \"default.jpg\", \"default.png\",\n"
+    "        \"placeholder.png\", \"blank.gif\")\n"
+    "    private fun coverOf185(el185: org.jsoup.nodes.Element?): String {\n"
+    "        if (el185 == null) return \"\"\n"
+    "        for (attr185 in listOf(\"data-original\", \"data-src\", \"src\")) {\n"
+    "            val v185 = abs169(el185, attr185)\n"
+    "            if (v185.isBlank()) continue\n"
+    "            val file185 = v185.substringBefore(\"?\")\n"
+    "                .substringAfterLast(\"/\").lowercase()\n"
+    "            if (file185 in placeholderCover185) continue\n"
+    "            return v185\n"
+    "        }\n"
+    "        return \"\"\n"
+    "    }\n"
+)
+anchor185 = "    // [64v184] 伪书判定"
+if h.count(anchor185) != 1: die185("助手锚点数 " + str(h.count(anchor185)))
+h = h.replace(anchor185, helper185 + anchor185)
+# 2 parseList169封面取值换助手(只动兜底,笔趣阁规则路径不动)
+old185 = ("            val cover = coverEl?.let {\n"
+          "                abs169(it, \"data-src\").ifBlank { abs169(it, \"src\") }\n"
+          "            } ?: \"\"")
+if h.count(old185) != 1: die185("封面锚点数 " + str(h.count(old185)))
+h = h.replace(old185,
+    "            val cover = coverOf185(coverEl) // [64v185] 真封面优先占位跳过")
+# 3 页脚版本号
+if a.count('" 部 · v184"') != 1: die185("页脚锚点数 " + str(a.count('" 部 · v184"')))
+a = a.replace('" 部 · v184"', '" 部 · v185"')
+# 4 单测样本:真书带data-original真图+src占位,断言取真图
+old_t185 = '"<a href=\'/book/456/\'>反馈之书</a>" +'
+if t.count(old_t185) != 1: die185("单测锚点数 " + str(t.count(old_t185)))
+t = t.replace(old_t185,
+    '"<div><img data-original=\'https://img.example.com/real123.jpg\'" +\n'
+    '            " src=\'/static/images/novel.png\'>" +\n'
+    '            "<a href=\'/book/456/\'>反馈之书</a></div>" + // [64v185]')
+old_a185 = "        assertEquals(2, list.size) // [64v184] 伪书全滤,带反馈二字的真书保留"
+if t.count(old_a185) != 1: die185("单测断言锚点数 " + str(t.count(old_a185)))
+t = t.replace(old_a185, old_a185 +
+    '\n        assertEquals("https://img.example.com/real123.jpg",\n'
+    '            list[1].cover) // [64v185] data-original真图优先于占位src')
+hp.write_text(h, encoding="utf-8", newline="\n")
+tp.write_text(t, encoding="utf-8", newline="\n")
+ap.write_text(a, encoding="utf-8", newline="\n")
+print("[64v185] OK")
+PY64V185
