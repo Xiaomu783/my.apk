@@ -40357,3 +40357,128 @@ h.write_text(hs, encoding="utf-8", newline="\n")
 t.write_text(ts, encoding="utf-8", newline="\n")
 print("[64v177] OK")
 PY64V177
+
+# === 64 v178 目录页与书页模块合并去重不再比大小 [64v178] ===
+python3 << 'PY64V178'
+import pathlib, re, sys
+def die178(m): print("[64v178] " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+h = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParser.kt")
+t = pathlib.Path("avbox/app/src/test/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParserTest.kt")
+for f178 in (p, h, t):
+    if not f178.exists(): die178("缺失" + str(f178))
+s = p.read_text(encoding="utf-8")
+hs = h.read_text(encoding="utf-8")
+ts = t.read_text(encoding="utf-8")
+if "[64v178]" in s and "[64v178]" in hs and "[64v178]" in ts:
+    print("[64v178] 已应用，跳过"); sys.exit(0)
+if "[64v177]" not in s or "[64v177]" not in hs or "[64v177]" not in ts:
+    die178("前置64v177未完整应用")
+if "[64v178]" in s or "[64v178]" in hs or "[64v178]" in ts:
+    die178("部分命中，拒绝写入")
+def rep178(txt, old, new, name, cnt=1):
+    if txt.count(old) != cnt:
+        die178(name + "锚点数 " + str(txt.count(old)) + " 期望 " + str(cnt))
+    return txt.replace(old, new)
+
+# 真因:书页最新模块与目录页第一页同为十八章,原判断目录页章数
+# 大于书页才采用,等大时目录页整页被丢,分页不启动缺前段章节。
+# 本块目录页与书页合并去重,去重键为绝对地址,按章号数值排序,
+# 分页防死循环与推断标记沿用原逻辑不改。
+
+# 1 合并小函数,挂在目录分页链之前
+hs = rep178(hs, '''    // [64v175] 目录分页链合并去重,上限三十页防死循环''',
+    '''    // [64v178] 目录合并去重键用绝对地址,排序按章号数值
+    internal fun mergeToc178(first: List<Chapter>,
+        second: List<Chapter>): List<Chapter> {
+        val seen178 = HashSet<String>()
+        val merged178 = ArrayList<Chapter>()
+        for (ch178 in first + second) {
+            val key178 = ch178.url.trim().substringBefore('#')
+            if (key178.isNotEmpty() && seen178.add(key178)) {
+                merged178.add(ch178)
+            }
+        }
+        return sortedToc172(merged178)
+    }
+
+    // [64v175] 目录分页链合并去重,上限三十页防死循环''',
+    "目录合并函数178")
+
+# 2 目录页采用改合并,不再比大小,分页起点切到目录页
+hs = rep178(hs, '''                if (tocChapters.size > chapters.size) {
+                    chapters = tocChapters
+                    curHtml = tocHtml
+                    curUrl = tocUrl
+                }''',
+    '''                // [64v178] 目录页与书页模块合并,不比大小丢页
+                chapters = mergeToc178(chapters, tocChapters)
+                curHtml = tocHtml
+                curUrl = tocUrl''',
+    "目录合并采用178")
+
+# 3 单测扩断言不新增用例数:等大两段合并首尾齐且数值排序
+ts = rep178(ts, '''        assertTrue(parser169().searchTemplates177
+            .contains("/search?kw="))''',
+    '''        assertTrue(parser169().searchTemplates177
+            .contains("/search?kw="))
+        val detailCh178 = (20..37).map {
+            Chapter("第" + it + "章",
+                "https://example.com/n1/c" + it)
+        }
+        val tocCh178 = (1..18).map {
+            Chapter("第" + it + "章",
+                "https://example.com/n1/c" + it)
+        }
+        val merged178 = parser169().mergeToc178(
+            detailCh178, tocCh178 + tocCh178.first())
+        assertEquals(36, merged178.size) // [64v178] 等大合并去重
+        assertEquals("第1章", merged178.first().name)
+        assertEquals("第2章", merged178[1].name)
+        assertEquals("第10章", merged178[9].name)
+        assertEquals("第37章", merged178.last().name)''',
+    "单测目录合并断言178")
+
+# 4 版本标记
+s = rep178(s, '[64v175][64v176][64v177]\n',
+    '[64v175][64v176][64v177][64v178]\n', "包行标记178")
+s = rep178(s, '" 部 · v177"', '" 部 · v178"', "页眉版本178")
+hs = rep178(hs, "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172][64v173][64v174][64v175][64v176][64v177]",
+    "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172][64v173][64v174][64v175][64v176][64v177][64v178]",
+    "引擎标记178")
+ts = rep178(ts, "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172][64v173][64v174][64v175][64v176][64v177]",
+    "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172][64v173][64v174][64v175][64v176][64v177][64v178]",
+    "单测标记178")
+
+# 5 终态断言与扫描
+for k178 in ("· v178", "[64v178]"):
+    if k178 not in s: die178(k178 + " 缺失")
+for k178 in ("mergeToc178", "collectTocPages175", "[64v178]"):
+    if k178 not in hs: die178(k178 + " 缺失")
+for k178 in ("merged178", "[64v178]"):
+    if k178 not in ts: die178(k178 + " 缺失")
+if "if (tocChapters.size > chapters.size)" in hs:
+    die178("旧比大小丢页残留")
+if ts.count("@Test") != 5: die178("单测数变化 " + str(ts.count("@Test")))
+for ln in s.splitlines() + hs.splitlines() + ts.splitlines():
+    if "[64v178]" in ln:
+        c = ln.split("[64v178]", 1)[1]
+        if re.search(r"[{}()]", c): die178("注释吞代码 " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die178("非法#行 " + ln.strip()[:100])
+imp178 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp178) != len(set(imp178)): die178("import重复")
+for txt178 in (s, hs, ts):
+    for a, bb in [("{", "}"), ("(", ")"), ("[", "]")]:
+        if txt178.count(a) != txt178.count(bb):
+            die178("括号不平衡 " + a + bb + " " +
+                str(txt178.count(a)) + "/" + str(txt178.count(bb)))
+for m178 in re.finditer(r"\.padding\(([^)]*)\)", s):
+    a178 = m178.group(1)
+    if ("horizontal" in a178 or "vertical" in a178) and re.search(
+            r"\b(start|top|end|bottom)\s*=", a178):
+        die178("padding混参 " + a178[:100])
+p.write_text(s, encoding="utf-8", newline="\n")
+h.write_text(hs, encoding="utf-8", newline="\n")
+t.write_text(ts, encoding="utf-8", newline="\n")
+print("[64v178] OK")
+PY64V178
