@@ -39657,3 +39657,68 @@ h.write_text(hs, encoding="utf-8", newline="\n")
 t.write_text(ts, encoding="utf-8", newline="\n")
 print("[64v173] OK")
 PY64V173
+
+# === 64 v174 单测门禁抖动重触发标记 [64v174] ===
+python3 << 'PY64V174'
+import pathlib, re, sys
+def die174(m): print("[64v174] " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+h = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParser.kt")
+t = pathlib.Path("avbox/app/src/test/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParserTest.kt")
+for f174 in (p, h, t):
+    if not f174.exists(): die174("缺失" + str(f174))
+s = p.read_text(encoding="utf-8")
+hs = h.read_text(encoding="utf-8")
+ts = t.read_text(encoding="utf-8")
+if "[64v174]" in s and "[64v174]" in hs and "[64v174]" in ts:
+    print("[64v174] 已应用，跳过"); sys.exit(0)
+if "[64v173]" not in s or "[64v173]" not in hs or "[64v173]" not in ts:
+    die174("前置64v173未完整应用")
+if "[64v174]" in s or "[64v174]" in hs or "[64v174]" in ts:
+    die174("部分命中，拒绝写入")
+def rep174(txt, old, new, name, cnt=1):
+    if txt.count(old) != cnt:
+        die174(name + "锚点数 " + str(txt.count(old)) + " 期望 " + str(cnt))
+    return txt.replace(old, new)
+
+# v173构建实证:debug包BUILD SUCCESSFUL,HeuristicBookParserTest五例与
+# RuleBookParserTest九例全过;全量门禁红因Robolectric运行时下载
+# IOException使PlayerErrorTipTextTest与RetryPolicyHttpStatusTest两套件
+# 各塌成classMethod一例,总数1513变1501,新增失败二,非阅读代码缺陷。
+# 本块只升标记重触发构建,不改逻辑不改单测数,不冒充修复下载抖动。
+# 真修复在build.yml缓存与不完整重试,属用户网页端改动不在本脚本范围。
+s = rep174(s, '[64v168][64v169][64v170][64v171][64v172][64v173]\n',
+    '[64v168][64v169][64v170][64v171][64v172][64v173][64v174]\n', "包行标记174")
+s = rep174(s, '" 部 · v173"', '" 部 · v174"', "页眉版本174")
+hs = rep174(hs, "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172][64v173]",
+    "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172][64v173][64v174]",
+    "引擎标记174")
+ts = rep174(ts, "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172][64v173]",
+    "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172][64v173][64v174]",
+    "单测标记174")
+
+for k174 in ("· v174", "[64v174]", "leibie", "分类页不是书"):
+    if k174 not in s and k174 not in hs: die174(k174 + " 缺失")
+if ts.count("@Test") != 5: die174("单测数变化 " + str(ts.count("@Test")))
+for ln in s.splitlines() + hs.splitlines() + ts.splitlines():
+    if "[64v174]" in ln:
+        c = ln.split("[64v174]", 1)[1]
+        if re.search(r"[{}()]", c): die174("注释吞代码 " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die174("非法#行 " + ln.strip()[:100])
+imp174 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp174) != len(set(imp174)): die174("import重复")
+for txt174 in (s, hs, ts):
+    for a, bb in [("{", "}"), ("(", ")"), ("[", "]")]:
+        if txt174.count(a) != txt174.count(bb):
+            die174("括号不平衡 " + a + bb + " " +
+                str(txt174.count(a)) + "/" + str(txt174.count(bb)))
+for m174 in re.finditer(r"\.padding\(([^)]*)\)", s):
+    a174 = m174.group(1)
+    if ("horizontal" in a174 or "vertical" in a174) and re.search(
+            r"\b(start|top|end|bottom)\s*=", a174):
+        die174("padding混参 " + a174[:100])
+p.write_text(s, encoding="utf-8", newline="\n")
+h.write_text(hs, encoding="utf-8", newline="\n")
+t.write_text(ts, encoding="utf-8", newline="\n")
+print("[64v174] OK")
+PY64V174
