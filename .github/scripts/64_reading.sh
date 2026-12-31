@@ -40482,3 +40482,128 @@ h.write_text(hs, encoding="utf-8", newline="\n")
 t.write_text(ts, encoding="utf-8", newline="\n")
 print("[64v178] OK")
 PY64V178
+
+# === 64 v179 目录入口优先于开始阅读宽匹配 [64v179] ===
+python3 << 'PY64V179'
+import pathlib, re, sys
+def die179(m): print("[64v179] " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+h = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParser.kt")
+t = pathlib.Path("avbox/app/src/test/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParserTest.kt")
+for f179 in (p, h, t):
+    if not f179.exists(): die179("缺失" + str(f179))
+s = p.read_text(encoding="utf-8")
+hs = h.read_text(encoding="utf-8")
+ts = t.read_text(encoding="utf-8")
+if "[64v179]" in s and "[64v179]" in hs and "[64v179]" in ts:
+    print("[64v179] 已应用，跳过"); sys.exit(0)
+if "[64v178]" not in s or "[64v178]" not in hs or "[64v178]" not in ts:
+    die179("前置64v178未完整应用")
+if "[64v179]" in s or "[64v179]" in hs or "[64v179]" in ts:
+    die179("部分命中，拒绝写入")
+def rep179(txt, old, new, name, cnt=1):
+    if txt.count(old) != cnt:
+        die179(name + "锚点数 " + str(txt.count(old)) + " 期望 " + str(cnt))
+    return txt.replace(old, new)
+
+# 真因:书页开始阅读排在章节目录前且指向最新章节正文页,原找入口
+# 按页面顺序取第一个命中,把正文页当目录页,真目录页没抓到。
+# 本块分两遍,第一遍宽匹配含目录字样,第二遍才认开始阅读类,
+# lwxs只有开始阅读的信息页第二遍照样进目录不回归。
+
+# 1 目录入口函数两遍优先级
+hs = rep179(hs, '''    fun findTocUrl172(html: String, pageUrl: String): String? {
+        val doc = clean169(html, pageUrl)
+        for (a in doc.select("a[href]")) {
+            val name = a.text().trim().replace(" ", "")
+            if (name !in setOf("全部章节", "章节目录", "查看目录",
+                    "完整目录", "目录列表", "目录", "全部目录",
+                    "开始阅读", "全文阅读", "立即阅读", "阅读全文")) continue // [64v173]
+            if (a.attr("href").trim().startsWith("#")) continue
+            val url = abs169(a, "href")
+            if (url.isNotEmpty() && url != pageUrl) return url
+        }
+        return null
+    }''',
+    '''    fun findTocUrl172(html: String, pageUrl: String): String? {
+        val doc = clean169(html, pageUrl)
+        // [64v179] 第一遍宽匹配含目录字样,防入口文案变体漏抓
+        for (a in doc.select("a[href]")) {
+            val name = a.text().trim().replace(" ", "")
+            if (name.length > 12) continue
+            if (!name.contains("目录") &&
+                name !in setOf("全部章节", "完整章节")) continue
+            if (a.attr("href").trim().startsWith("#")) continue
+            val url = abs169(a, "href")
+            if (url.isNotEmpty() && url != pageUrl) return url
+        }
+        // [64v179] 第二遍才认开始阅读类,信息页靠它进目录
+        for (a in doc.select("a[href]")) {
+            val name = a.text().trim().replace(" ", "")
+            if (name !in setOf("开始阅读", "全文阅读",
+                    "立即阅读", "阅读全文")) continue
+            if (a.attr("href").trim().startsWith("#")) continue
+            val url = abs169(a, "href")
+            if (url.isNotEmpty() && url != pageUrl) return url
+        }
+        return null
+    }''',
+    "目录入口优先级179")
+
+# 2 单测扩断言不新增用例数:目录优先且只有开始阅读不回归
+ts = rep179(ts, '''        assertEquals("第37章", merged178.last().name)''',
+    '''        assertEquals("第37章", merged178.last().name)
+        val entryHtml179 = "<html><body>" +
+            "<a href='/n1/c37'>开始阅读</a>" +
+            "<a href='/n1/i'>小说章节目录</a></body></html>"
+        assertEquals("https://example.com/n1/i",
+            parser169().findTocUrl172(entryHtml179,
+                "https://example.com/n1")) // [64v179] 目录入口优先
+        val readOnly179 = "<html><body>" +
+            "<a href='/shu/79821/'>开始阅读</a></body></html>"
+        assertEquals("https://example.com/shu/79821/",
+            parser169().findTocUrl172(readOnly179,
+                "https://example.com/info-79821.html"))''',
+    "单测入口优先级断言179")
+
+# 3 版本标记
+s = rep179(s, '[64v176][64v177][64v178]\n',
+    '[64v176][64v177][64v178][64v179]\n', "包行标记179")
+s = rep179(s, '" 部 · v178"', '" 部 · v179"', "页眉版本179")
+hs = rep179(hs, "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172][64v173][64v174][64v175][64v176][64v177][64v178]",
+    "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172][64v173][64v174][64v175][64v176][64v177][64v178][64v179]",
+    "引擎标记179")
+ts = rep179(ts, "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172][64v173][64v174][64v175][64v176][64v177][64v178]",
+    "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172][64v173][64v174][64v175][64v176][64v177][64v178][64v179]",
+    "单测标记179")
+
+# 4 终态断言与扫描
+for k179 in ("· v179", "[64v179]"):
+    if k179 not in s: die179(k179 + " 缺失")
+for k179 in ("findTocUrl172", "第一遍宽匹配", "[64v179]"):
+    if k179 not in hs: die179(k179 + " 缺失")
+for k179 in ("entryHtml179", "readOnly179", "[64v179]"):
+    if k179 not in ts: die179(k179 + " 缺失")
+if ts.count("@Test") != 5: die179("单测数变化 " + str(ts.count("@Test")))
+for ln in s.splitlines() + hs.splitlines() + ts.splitlines():
+    if "[64v179]" in ln:
+        c = ln.split("[64v179]", 1)[1]
+        if re.search(r"[{}()]", c): die179("注释吞代码 " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die179("非法#行 " + ln.strip()[:100])
+imp179 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp179) != len(set(imp179)): die179("import重复")
+for txt179 in (s, hs, ts):
+    for a, bb in [("{", "}"), ("(", ")"), ("[", "]")]:
+        if txt179.count(a) != txt179.count(bb):
+            die179("括号不平衡 " + a + bb + " " +
+                str(txt179.count(a)) + "/" + str(txt179.count(bb)))
+for m179 in re.finditer(r"\.padding\(([^)]*)\)", s):
+    a179 = m179.group(1)
+    if ("horizontal" in a179 or "vertical" in a179) and re.search(
+            r"\b(start|top|end|bottom)\s*=", a179):
+        die179("padding混参 " + a179[:100])
+p.write_text(s, encoding="utf-8", newline="\n")
+h.write_text(hs, encoding="utf-8", newline="\n")
+t.write_text(ts, encoding="utf-8", newline="\n")
+print("[64v179] OK")
+PY64V179
