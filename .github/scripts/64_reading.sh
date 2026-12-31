@@ -40233,3 +40233,127 @@ h.write_text(hs, encoding="utf-8", newline="\n")
 t.write_text(ts, encoding="utf-8", newline="\n")
 print("[64v176] OK")
 PY64V176
+
+# === 64 v177 搜索模板补kw形态与发现页分类整词过滤 [64v177] ===
+python3 << 'PY64V177'
+import pathlib, re, sys
+def die177(m): print("[64v177] " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+h = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParser.kt")
+t = pathlib.Path("avbox/app/src/test/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParserTest.kt")
+for f177 in (p, h, t):
+    if not f177.exists(): die177("缺失" + str(f177))
+s = p.read_text(encoding="utf-8")
+hs = h.read_text(encoding="utf-8")
+ts = t.read_text(encoding="utf-8")
+if "[64v177]" in s and "[64v177]" in hs and "[64v177]" in ts:
+    print("[64v177] 已应用，跳过"); sys.exit(0)
+if "[64v176]" not in s or "[64v176]" not in hs or "[64v176]" not in ts:
+    die177("前置64v176未完整应用")
+if "[64v177]" in s or "[64v177]" in hs or "[64v177]" in ts:
+    die177("部分命中，拒绝写入")
+def rep177(txt, old, new, name, cnt=1):
+    if txt.count(old) != cnt:
+        die177(name + "锚点数 " + str(txt.count(old)) + " 期望 " + str(cnt))
+    return txt.replace(old, new)
+
+# 真因一:ddxstxt类站搜索地址是查询参数kw形态,原四种模板全404搜不到。
+# 真因二:qimao类平台站发现页导航分类链接被当书单,分类词整词精确
+# 匹配过滤,书名含这些词但不整词相等的不误伤。
+
+# 1 分类整词集合与搜索模板单源,挂在分类地址正则之后
+hs = rep177(hs, '''            "|[?&](classid|typeid|sortid)=") // [64v172] 分类页不冒充书''',
+    '''            "|[?&](classid|typeid|sortid)=") // [64v172] 分类页不冒充书
+    // [64v177] 导航分类整词集合,整词相等才滤不误伤带词书名
+    private val navExact177 = setOf(
+        "搜索", "剧本征集", "女生原创", "男生原创", "总裁豪门",
+        "种田经商", "宫闱宅斗", "古代言情", "现代言情", "玄幻奇幻",
+        "武侠仙侠", "都市生活", "历史军事", "科幻灵异", "游戏竞技",
+        "悬疑推理", "青春校园", "耽美同人", "短篇小说", "完结小说",
+        "连载小说", "热门小说", "最新小说", "小说排行", "小说分类",
+        "全部小说", "书城", "书库", "排行榜", "作家专区", "投稿",
+        "征文活动")
+    // [64v177] 搜索地址模板单源,补kw查询参数形态惠及一类站
+    internal val searchTemplates177 = listOf(
+        "/so/", "/search?q=", "/search?keyword=",
+        "/s?kw=", "/search?kw=", "/s/")''',
+    "整词集合与搜索模板177")
+
+# 2 列表过滤加整词判定,紧跟原导航词判定之后
+hs = rep177(hs, '''            if (navRe169.containsMatchIn(title)) continue''',
+    '''            if (navRe169.containsMatchIn(title)) continue
+            if (title in navExact177) continue // [64v177]''',
+    "列表整词过滤177")
+
+# 3 搜索改用模板单源
+hs = rep177(hs, '''        val templates = listOf(
+            "/so/", "/search?q=", "/search?keyword=", "/s/")''',
+    '''        val templates = searchTemplates177 // [64v177]''',
+    "搜索模板单源177")
+
+# 4 单测扩断言不新增用例数:整词滤掉,带词书名保留,kw模板在列
+ts = rep177(ts, '''        assertEquals(1, list.size)
+        assertEquals("山海异闻录", list[0].title)
+        assertTrue(list[0].inferred)''',
+    '''        assertEquals(1, list.size)
+        assertEquals("山海异闻录", list[0].title)
+        assertTrue(list[0].inferred)
+        val navHtml177 = "<html><body>" +
+            "<a href='/shuku/1'>总裁豪门</a>" +
+            "<a href='/shuku/2'>搜索</a>" +
+            "<div><a href='/book/456/'>总裁豪门小娇妻</a></div>" +
+            "</body></html>"
+        val navList177 = parser169().parseList169(
+            navHtml177, "https://example.com/")
+        assertEquals(1, navList177.size) // [64v177] 分类整词滤掉
+        assertEquals("总裁豪门小娇妻", navList177[0].title)
+        assertTrue(parser169().searchTemplates177
+            .contains("/s?kw=")) // [64v177] kw搜索模板
+        assertTrue(parser169().searchTemplates177
+            .contains("/search?kw="))''',
+    "单测整词与模板断言177")
+
+# 5 版本标记
+s = rep177(s, '[64v174][64v175][64v176]\n',
+    '[64v174][64v175][64v176][64v177]\n', "包行标记177")
+s = rep177(s, '" 部 · v176"', '" 部 · v177"', "页眉版本177")
+hs = rep177(hs, "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172][64v173][64v174][64v175][64v176]",
+    "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172][64v173][64v174][64v175][64v176][64v177]",
+    "引擎标记177")
+ts = rep177(ts, "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172][64v173][64v174][64v175][64v176]",
+    "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172][64v173][64v174][64v175][64v176][64v177]",
+    "单测标记177")
+
+# 6 终态断言与扫描
+for k177 in ("· v177", "[64v177]"):
+    if k177 not in s: die177(k177 + " 缺失")
+for k177 in ("navExact177", "searchTemplates177", "/s?kw=",
+        "/search?kw=", "[64v177]"):
+    if k177 not in hs: die177(k177 + " 缺失")
+for k177 in ("navList177", "总裁豪门小娇妻", "[64v177]"):
+    if k177 not in ts: die177(k177 + " 缺失")
+if '"/so/", "/search?q=", "/search?keyword=", "/s/")' in hs:
+    die177("旧搜索模板残留")
+if ts.count("@Test") != 5: die177("单测数变化 " + str(ts.count("@Test")))
+for ln in s.splitlines() + hs.splitlines() + ts.splitlines():
+    if "[64v177]" in ln:
+        c = ln.split("[64v177]", 1)[1]
+        if re.search(r"[{}()]", c): die177("注释吞代码 " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die177("非法#行 " + ln.strip()[:100])
+imp177 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp177) != len(set(imp177)): die177("import重复")
+for txt177 in (s, hs, ts):
+    for a, bb in [("{", "}"), ("(", ")"), ("[", "]")]:
+        if txt177.count(a) != txt177.count(bb):
+            die177("括号不平衡 " + a + bb + " " +
+                str(txt177.count(a)) + "/" + str(txt177.count(bb)))
+for m177 in re.finditer(r"\.padding\(([^)]*)\)", s):
+    a177 = m177.group(1)
+    if ("horizontal" in a177 or "vertical" in a177) and re.search(
+            r"\b(start|top|end|bottom)\s*=", a177):
+        die177("padding混参 " + a177[:100])
+p.write_text(s, encoding="utf-8", newline="\n")
+h.write_text(hs, encoding="utf-8", newline="\n")
+t.write_text(ts, encoding="utf-8", newline="\n")
+print("[64v177] OK")
+PY64V177
