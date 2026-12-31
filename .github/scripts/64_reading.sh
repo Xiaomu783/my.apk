@@ -41235,8 +41235,8 @@ rep182("                        DesignRow157(\"解析调试\", \"贴网址测规
        "                        DesignRow157(\"规则订阅\", \"远程规则覆盖内置\", dark157) { tab = 6 } // [64v182]\n",
        "订阅入口")
 # 5 源列表标记走层级
-rep182("if (src166.url166.contains(\"bqquge.org\")) \"规则\" else \"兜底\"",
-       "ruleLayer182(src166.url166) // [64v182] 层级标记",
+rep182("if (src166.url166.contains(\"bqquge.org\")) \"规则\" else \"兜底\",",
+       "ruleLayer182(src166.url166), // [64v182] 层级标记",
        "源层级标记")
 # 6 订阅页tab=6:锚调试页分支前插入
 sub182 = (
