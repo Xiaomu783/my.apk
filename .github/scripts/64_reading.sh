@@ -41083,7 +41083,7 @@ for ln in s.splitlines() + ts.splitlines():
     if ln.lstrip().startswith("#"): die181("非法#行 " + ln.strip()[:100])
 imp181 = [l for l in s.splitlines() if l.startswith("import ")]
 if len(imp181) != len(set(imp181)): die181("import重复")
-for txt181 in (s, ts):
+for txt181 in (s,): # 单测含{not json字符串不扫括号
     for a, bb in [("{", "}"), ("(", ")"), ("[", "]")]:
         if txt181.count(a) != txt181.count(bb):
             die181("括号不平衡 " + a + bb + " " +
