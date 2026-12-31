@@ -41588,3 +41588,82 @@ tp.write_text(t, encoding="utf-8", newline="\n")
 ap.write_text(a, encoding="utf-8", newline="\n")
 print("[64v185] OK")
 PY64V185
+
+# === 64 v186 批三补:lwxs封面兄弟节点认链接/alt+详情标题剥作者后缀 [64v186] ===
+python3 << 'PY64V186'
+import pathlib, sys
+def die186(m): print("[64v186] " + m, file=sys.stderr); sys.exit(1)
+hp = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParser.kt")
+tp = pathlib.Path("avbox/app/src/test/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParserTest.kt")
+ap = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not hp.exists() or not tp.exists() or not ap.exists(): die186("缺失目标文件")
+h = hp.read_text(encoding="utf-8")
+t = tp.read_text(encoding="utf-8")
+a = ap.read_text(encoding="utf-8")
+if "[64v186]" in h:
+    print("[64v186] 已应用，跳过"); sys.exit(0)
+if "[64v185]" not in h: die186("前置64v185未应用")
+# 1 封面元素查找:祖先内认链接地址相等或alt等于书名的img
+helper186 = (
+    "    // [64v186] 封面在兄弟节点时向上认链接/alt,不抓隔壁书\n"
+    "    private fun coverEl186(a186: org.jsoup.nodes.Element,\n"
+    "        title186: String, url186: String):\n"
+    "        org.jsoup.nodes.Element? {\n"
+    "        var node186 = a186.parent()\n"
+    "        var depth186 = 0\n"
+    "        while (node186 != null && depth186 < 4) {\n"
+    "            for (img186 in node186.select(\"img\")) {\n"
+    "                val link186 = img186.parent()\n"
+    "                    ?.takeIf { it.tagName() == \"a\" }\n"
+    "                    ?.let { abs169(it, \"href\") } ?: \"\"\n"
+    "                if (link186 == url186 ||\n"
+    "                    img186.attr(\"alt\").trim() == title186)\n"
+    "                    return img186\n"
+    "            }\n"
+    "            node186 = node186.parent()\n"
+    "            depth186++\n"
+    "        }\n"
+    "        return a186.parent()?.selectFirst(\"img\")\n"
+    "            ?: a186.parent()?.parent()?.selectFirst(\"img\")\n"
+    "    }\n"
+)
+anchor186 = "    // [64v185] 通用占位图文件名集合"
+if h.count(anchor186) != 1: die186("助手锚点数 " + str(h.count(anchor186)))
+h = h.replace(anchor186, helper186 + anchor186)
+old186 = ("            val coverEl = parent?.selectFirst(\"img\")\n"
+          "                ?: grand?.selectFirst(\"img\")")
+if h.count(old186) != 1: die186("封面点锚点数 " + str(h.count(old186)))
+h = h.replace(old186,
+    "            val coverEl = coverEl186(a, title, url) // [64v186]")
+# 2 详情标题只剥末尾作者段,上限20字
+old_t186 = '.replace(Regex("全文免费阅读|最新章节|全文阅读$"), "")'
+if h.count(old_t186) != 1: die186("标题锚点数 " + str(h.count(old_t186)))
+h = h.replace(old_t186, old_t186 +
+    '\n            .replace(Regex("作者[:：][^\\\\s]{1,20}$"), "") // [64v186] 剥末尾作者段')
+# 3 页脚版本号
+if a.count('" 部 · v185"') != 1: die186("页脚锚点数 " + str(a.count('" 部 · v185"')))
+a = a.replace('" 部 · v185"', '" 部 · v186"')
+# 4 单测样本:lwxs式兄弟封面结构
+old_s186 = '"<a href=\'/book/456/\'>反馈之书</a></div>" + // [64v185]'
+if t.count(old_s186) != 1: die186("单测锚点数 " + str(t.count(old_s186)))
+t = t.replace(old_s186, old_s186 +
+    '\n            "<div class=\'item\'><div class=\'image\'>" + // [64v186]\n'
+    '            "<a href=\'https://example.com/info-789.html\'>" +\n'
+    '            "<img src=\'https://img.example.com/lwxs789.jpg\'" +\n'
+    '            " alt=\'兄弟封面书\'></a></div>" +\n'
+    '            "<dl><dt><a href=\'https://example.com/info-789.html\'>" +\n'
+    '            "兄弟封面书</a></dt></dl></div>" +')
+old_a186 = "        assertEquals(2, list.size) // [64v184] 伪书全滤,带反馈二字的真书保留"
+if t.count(old_a186) != 1: die186("单测断言锚点数 " + str(t.count(old_a186)))
+t = t.replace(old_a186,
+    "        assertEquals(3, list.size) // [64v186] 含兄弟封面书")
+old_c186 = '            list[1].cover) // [64v185] data-original真图优先于占位src'
+if t.count(old_c186) != 1: die186("单测封面断言锚点数 " + str(t.count(old_c186)))
+t = t.replace(old_c186, old_c186 +
+    '\n        assertEquals("https://img.example.com/lwxs789.jpg",\n'
+    '            list[2].cover) // [64v186] 兄弟节点封面认链接')
+hp.write_text(h, encoding="utf-8", newline="\n")
+tp.write_text(t, encoding="utf-8", newline="\n")
+ap.write_text(a, encoding="utf-8", newline="\n")
+print("[64v186] OK")
+PY64V186
