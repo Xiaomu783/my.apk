@@ -1,0 +1,140 @@
+[
+  {
+    "content": {
+      "filters": [],
+      "nextPageSelectors": [
+        ".prenext a",
+        "a"
+      ],
+      "nextPageTextPattern": "^ä¸ä¸é¡µ[>Â»\\s]*$",
+      "paragraphSelector": "p",
+      "selectors": [
+        "div.con",
+        "#content",
+        ".content",
+        "div#chaptercontent"
+      ],
+      "titleSelector": "h1"
+    },
+    "detail": {
+      "fields": {
+        "author": ".booktxt p a",
+        "authorContains": "ä½è",
+        "cover": ".bookdetail > img@data-src|.bookdetail > img@src",
+        "fieldRows": ".booktxt p",
+        "intro": ".des p",
+        "latestChapter": ".newest h3 a",
+        "latestUrl": ".newest h3 a@href",
+        "title": ".booktxt h1"
+      },
+      "labels": {
+        "category": "ç±»å«",
+        "status": "ç¶æ",
+        "updated": "æ´æ°",
+        "wordCount": "å­æ°"
+      }
+    },
+    "headers": {
+      "Referer": "{base}/",
+      "User-Agent": "Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36"
+    },
+    "search": {
+      "fields": {
+        "author": ".itemtxt p a",
+        "authorContains": "ä½è",
+        "bookUrl": ".itemtxt h3 a@href",
+        "cover": "img@data-src|img@src",
+        "latestChapter": ".itemtxt ul li a",
+        "spans": ".itemtxt p span",
+        "title": ".itemtxt h3 a",
+        "updated": ".itemtxt ul li i"
+      },
+      "itemSelector": "div.nope",
+      "urlTemplate": "{base}/so/{keyword}"
+    },
+    "site": {
+      "encoding": "UTF-8",
+      "name": "ç¬è¶£é",
+      "url": "https://www.bqquge.org"
+    },
+    "toc": {
+      "fields": {
+        "name": "@text",
+        "url": "@href"
+      },
+      "itemSelector": ".dir li a",
+      "latestSelector": ".newest h3 a"
+    },
+    "version": 1,
+    "updatedAt": 1798715958946
+  },
+  {
+    "content": {
+      "filters": [],
+      "nextPageSelectors": [
+        ".prenext a",
+        "a"
+      ],
+      "nextPageTextPattern": "^ä¸ä¸é¡µ[>Â»\\s]*$",
+      "paragraphSelector": "p",
+      "selectors": [
+        "div.con",
+        "#content",
+        ".content",
+        "div#chaptercontent"
+      ],
+      "titleSelector": "h1"
+    },
+    "detail": {
+      "fields": {
+        "author": ".booktxt p a",
+        "authorContains": "ä½è",
+        "cover": ".bookdetail > img@data-src|.bookdetail > img@src",
+        "fieldRows": ".booktxt p",
+        "intro": ".des p",
+        "latestChapter": ".newest h3 a",
+        "latestUrl": ".newest h3 a@href",
+        "title": ".booktxt h1"
+      },
+      "labels": {
+        "category": "ç±»å«",
+        "status": "ç¶æ",
+        "updated": "æ´æ°",
+        "wordCount": "å­æ°"
+      }
+    },
+    "headers": {
+      "Referer": "{base}/",
+      "User-Agent": "Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36"
+    },
+    "search": {
+      "fields": {
+        "author": ".author a",
+        "authorContains": "ä½è",
+        "bookUrl": ".title a@href",
+        "cover": "img@data-src|img@src",
+        "latestChapter": ".itemtxt ul li a",
+        "spans": ".itemtxt p span",
+        "title": ".title a",
+        "updated": ".itemtxt ul li i"
+      },
+      "itemSelector": ".hot_sale",
+      "urlTemplate": "{base}/s?kw={keyword}"
+    },
+    "site": {
+      "name": "www.ddxstxt.com",
+      "url": "https://www.ddxstxt.com",
+      "encoding": "UTF-8"
+    },
+    "toc": {
+      "fields": {
+        "name": "@text",
+        "url": "@href"
+      },
+      "itemSelector": ".dir li a",
+      "latestSelector": ".newest h3 a"
+    },
+    "version": 1,
+    "updatedAt": 1798715958946
+  }
+]
