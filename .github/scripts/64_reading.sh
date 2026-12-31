@@ -39125,3 +39125,56 @@ for m169 in re.finditer(r"\.padding\(([^)]*)\)", s):
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v169] OK")
 PY64V169
+
+# === 64 v170 修inferred构建红:Detail64补字段Shelf64撤误加 [64v170] ===
+python3 << 'PY64V170'
+import pathlib, re, sys
+def die170(m): print("[64v170] " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die170("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v170]" in s:
+    print("[64v170] 已应用，跳过"); sys.exit(0)
+if "[64v169]" not in s: die170("前置64v169未应用")
+def rep170(old, new, name, cnt=1):
+    global s
+    if s.count(old) != cnt:
+        die170(name + "锚点数 " + str(s.count(old)) + " 期望 " + str(cnt))
+    s = s.replace(old, new)
+# 1 Detail64补inferred:v169两处替换落在Book64与Shelf64,Detail64尾行不同漏加
+rep170('    val latestChapter: String = "", val kind: String = "")\nprivate fun metaLine64',
+       '    val latestChapter: String = "", val kind: String = "", val inferred: Boolean = false) // [64v170]\nprivate fun metaLine64',
+       "Detail64推断字段")
+# 2 Shelf64撤误加inferred:书架模型不带推断标记
+rep170('    val updated: String = "", val status: String = "", val category: String = "",\n'
+       '    val wordCount: String = "", val latestChapter: String = "", val kind: String = "", val inferred: Boolean = false) // [64v169]\n'
+       'private data class History64',
+       '    val updated: String = "", val status: String = "", val category: String = "",\n'
+       '    val wordCount: String = "", val latestChapter: String = "", val kind: String = "") // [64v169][64v170]\n'
+       'private data class History64',
+       "Shelf64撤推断字段")
+# 3 版本标记
+rep170('[64v168][64v169]\n', '[64v168][64v169][64v170]\n', "包行标记")
+rep170('" 部 · v169"', '" 部 · v170"', "页眉版本")
+# 4 终态断言与扫描:三模型inferred口径锁死
+for k170 in ("· v170", "[64v170]"):
+    if s.count(k170) < 1: die170(k170 + " 缺失")
+if s.count("val inferred: Boolean = false") != 2:
+    die170("inferred字段数 " + str(s.count("val inferred: Boolean = false")) + " 期望2")
+for ln in s.splitlines():
+    if "[64v170]" in ln:
+        c = ln.split("[64v170]", 1)[1]
+        if re.search(r"[{}()]", c): die170("注释吞代码 " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die170("非法#行 " + ln.strip()[:100])
+imp170 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp170) != len(set(imp170)): die170("import重复")
+for a, bb in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(bb):
+        die170("括号不平衡 " + a + bb + " " + str(s.count(a)) + "/" + str(s.count(bb)))
+for m170 in re.finditer(r"\.padding\(([^)]*)\)", s):
+    a170 = m170.group(1)
+    if ("horizontal" in a170 or "vertical" in a170) and re.search(r"\b(start|top|end|bottom)\s*=", a170):
+        die170("padding混参 " + a170[:100])
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v170] OK")
+PY64V170
