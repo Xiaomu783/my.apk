@@ -41450,3 +41450,76 @@ p.write_text(s, encoding="utf-8", newline="\n")
 rp.write_text(r, encoding="utf-8", newline="\n")
 print("[64v183] OK")
 PY64V183
+
+# === 64 v184 残余批二:兜底伪书过滤作者/联系反馈/搜索页/作者路径 [64v184] ===
+python3 << 'PY64V184'
+import pathlib, sys
+def die184(m): print("[64v184] " + m, file=sys.stderr); sys.exit(1)
+hp = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParser.kt")
+tp = pathlib.Path("avbox/app/src/test/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParserTest.kt")
+if not hp.exists() or not tp.exists(): die184("缺失目标文件")
+h = hp.read_text(encoding="utf-8")
+t = tp.read_text(encoding="utf-8")
+if "[64v184]" in h:
+    print("[64v184] 已应用，跳过"); sys.exit(0)
+# 1 伪书判定助手:整词精确/路径段精确,不做裸子串
+helper184 = (
+    "    // [64v184] 伪书判定:作者链/联系反馈整词/搜索页路径+参数/作者路径段\n"
+    "    private val pseudoExact184 = setOf(\n"
+    "        \"联系我们\", \"联系方式\", \"联系本站\", \"意见反馈\",\n"
+    "        \"反馈\", \"问题反馈\", \"联系客服\")\n"
+    "    private fun isPseudo184(title: String, url: String): Boolean {\n"
+    "        if (title.startsWith(\"作者：\") ||\n"
+    "            title.startsWith(\"作者:\")) return true\n"
+    "        if (title in pseudoExact184) return true\n"
+    "        val path184 = url.substringAfter(\"://\")\n"
+    "            .substringAfter(\"/\", \"\").substringBefore(\"?\")\n"
+    "            .substringBefore(\"#\")\n"
+    "        val segs184 = path184.split('/').filter { it.isNotEmpty() }\n"
+    "        if (segs184.any { it in setOf(\n"
+    "                \"cdn-cgi\", \"zuozhe\", \"author\", \"authors\") })\n"
+    "            return true\n"
+    "        val query184 = url.substringAfter(\"?\", \"\")\n"
+    "            .substringBefore(\"#\")\n"
+    "        val last184 = segs184.lastOrNull() ?: \"\"\n"
+    "        val hasKw184 = query184.split('&').any {\n"
+    "            it.startsWith(\"kw=\") || it.startsWith(\"keyword=\") ||\n"
+    "                it.startsWith(\"searchkey=\") }\n"
+    "        if (last184 in setOf(\"s\", \"search\", \"search.php\") &&\n"
+    "            hasKw184) return true\n"
+    "        if (segs184.firstOrNull() == \"so\" &&\n"
+    "            segs184.size >= 2) return true\n"
+    "        return false\n"
+    "    }\n"
+)
+anchor184 = "    fun parseList169(html: String, pageUrl: String): List<BookBrief> {"
+if h.count(anchor184) != 1: die184("parseList169锚点数 " + str(h.count(anchor184)))
+h = h.replace(anchor184, helper184 + anchor184)
+# 2 parseList169内接过滤(只落兜底,不碰规则引擎)
+old184 = "            if (categoryUrlRe172.containsMatchIn(url)) continue // [64v172]"
+if h.count(old184) != 1: die184("过滤点锚点数 " + str(h.count(old184)))
+h = h.replace(old184, old184 +
+    "\n            if (isPseudo184(title, url)) continue // [64v184] 伪书过滤")
+# 3 页脚版本号
+ap = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+a = ap.read_text(encoding="utf-8")
+if a.count('" 部 · v183"') != 1: die184("页脚锚点数 " + str(a.count('" 部 · v183"')))
+a = a.replace('" 部 · v183"', '" 部 · v184"')
+ap.write_text(a, encoding="utf-8", newline="\n")
+# 4 单测样本扩伪书链,仍只出真书(不新增用例,期望值不变)
+old_t184 = '"<span>作者：张三</span></div>" +'
+if t.count(old_t184) != 1: die184("单测锚点数 " + str(t.count(old_t184)))
+t = t.replace(old_t184, old_t184 +
+    '\n            "<a href=\'/s?kw=%E5%BC%A0%E4%B8%89\'>作者：张三</a>" + // [64v184]\n'
+    '            "<a href=\'/cdn-cgi/l/email-protection#640d\'>联系顶点小说</a>" +\n'
+    '            "<a href=\'/cdn-cgi/l/email-protection#94fd\'>反馈</a>" +\n'
+    '            "<a href=\'/zuozhe/张三9\'>张三的书</a>" +\n'
+    '            "<a href=\'/book/456/\'>反馈之书</a>" +')
+old_a184 = "        assertEquals(1, list.size)"
+if t.count(old_a184) != 1: die184("单测断言锚点数 " + str(t.count(old_a184)))
+t = t.replace(old_a184,
+    "        assertEquals(2, list.size) // [64v184] 伪书全滤,带反馈二字的真书保留")
+hp.write_text(h, encoding="utf-8", newline="\n")
+tp.write_text(t, encoding="utf-8", newline="\n")
+print("[64v184] OK")
+PY64V184
