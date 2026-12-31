@@ -40607,3 +40607,96 @@ h.write_text(hs, encoding="utf-8", newline="\n")
 t.write_text(ts, encoding="utf-8", newline="\n")
 print("[64v179] OK")
 PY64V179
+
+# === 64 v180 搜索反馈照主体波浪进度条 [64v180] ===
+python3 << 'PY64V180'
+import pathlib, re, sys
+def die180(m): print("[64v180] " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not p.exists(): die180("缺失ReadingHomeActivity")
+s = p.read_text(encoding="utf-8")
+if "[64v180]" in s:
+    print("[64v180] 已应用，跳过"); sys.exit(0)
+if "[64v179]" not in s: die180("前置64v179未应用")
+def rep180(txt, old, new, name, cnt=1):
+    if txt.count(old) != cnt:
+        die180(name + "锚点数 " + str(txt.count(old)) + " 期望 " + str(cnt))
+    return txt.replace(old, new)
+
+# 真因:加载圈只在列表为空时显示,有旧书时点搜索无任何反馈。
+# 照主体搜索SearchListScreens参数:列表顶部全宽波浪进度条,
+# 左右16上下12,旧结果保留;空列表保留主体加载圈不双显。
+
+# 1 波浪进度条import,主体同款组件
+s = rep180(s,
+    "import androidx.compose.material3.ContainedLoadingIndicator // [64v140] 主体加载样式\n",
+    "import androidx.compose.material3.ContainedLoadingIndicator // [64v140] 主体加载样式\n"
+    "import androidx.compose.material3.LinearWavyProgressIndicator // [64v180] 主体搜索进度条\n",
+    "波浪条import180")
+
+# 2 搜索按钮搜索中态,防重复点
+s = rep180(s, '''                            Text("搜索", color = accent157,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clickable { search() }
+                                    .padding(8.dp))''',
+    '''                            Text(if (loading && searching)
+                                    "搜索中" else "搜索",
+                                color = accent157,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clickable {
+                                        if (!loading) search() }
+                                    .padding(8.dp)) // [64v180]''',
+    "搜索按钮态180")
+
+# 3 列表顶部波浪进度条,有旧列表时显示
+s = rep180(s, '''                            contentPadding = PaddingValues(
+                                bottom = 24.dp)) {
+                            if (shownBooks64.isEmpty()) item(
+                                key = "discover-empty157") {''',
+    '''                            contentPadding = PaddingValues(
+                                bottom = 24.dp)) {
+                            if (loading && searching &&
+                                shownBooks64.isNotEmpty()) item(
+                                key = "discover-searching180") {
+                                LinearWavyProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp,
+                                            vertical = 12.dp))
+                            } // [64v180] 主体搜索反馈
+                            if (shownBooks64.isEmpty()) item(
+                                key = "discover-empty157") {''',
+    "列表波浪条180")
+
+# 4 版本标记
+s = rep180(s, '[64v176][64v177][64v178][64v179]\n',
+    '[64v176][64v177][64v178][64v179][64v180]\n', "包行标记180")
+s = rep180(s, '" 部 · v179"', '" 部 · v180"', "页眉版本180")
+
+# 5 终态断言与扫描
+for k180 in ("LinearWavyProgressIndicator", "discover-searching180",
+             "搜索中", "· v180", "[64v180]"):
+    if k180 not in s: die180(k180 + " 缺失")
+for ln in s.splitlines():
+    if "[64v180]" in ln:
+        c = ln.split("[64v180]", 1)[1]
+        if re.search(r"[{}()]", c): die180("注释吞代码 " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die180("非法#行 " + ln.strip()[:100])
+imp180 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp180) != len(set(imp180)): die180("import重复")
+for a, bb in [("{", "}"), ("(", ")"), ("[", "]")]:
+    if s.count(a) != s.count(bb):
+        die180("括号不平衡 " + a + bb + " " +
+            str(s.count(a)) + "/" + str(s.count(bb)))
+for m180 in re.finditer(r"\.padding\(([^)]*)\)", s):
+    a180 = m180.group(1)
+    if ("horizontal" in a180 or "vertical" in a180) and re.search(
+            r"\b(start|top|end|bottom)\s*=", a180):
+        die180("padding混参 " + a180[:100])
+p.write_text(s, encoding="utf-8", newline="\n")
+print("[64v180] OK")
+PY64V180
