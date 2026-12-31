@@ -39722,3 +39722,514 @@ h.write_text(hs, encoding="utf-8", newline="\n")
 t.write_text(ts, encoding="utf-8", newline="\n")
 print("[64v174] OK")
 PY64V174
+
+# === 64 v175 目录分页跟随与信息页完整目录 [64v175] ===
+python3 << 'PY64V175'
+import pathlib, re, sys
+def die175(m): print("[64v175] " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+h = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParser.kt")
+t = pathlib.Path("avbox/app/src/test/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParserTest.kt")
+for f175 in (p, h, t):
+    if not f175.exists(): die175("缺失" + str(f175))
+s = p.read_text(encoding="utf-8")
+hs = h.read_text(encoding="utf-8")
+ts = t.read_text(encoding="utf-8")
+if "[64v175]" in s and "[64v175]" in hs and "[64v175]" in ts:
+    print("[64v175] 已应用，跳过"); sys.exit(0)
+if "[64v174]" not in s or "[64v174]" not in hs or "[64v174]" not in ts:
+    die175("前置64v174未完整应用")
+if "[64v175]" in s or "[64v175]" in hs or "[64v175]" in ts:
+    die175("部分命中，拒绝写入")
+def rep175(txt, old, new, name, cnt=1):
+    if txt.count(old) != cnt:
+        die175(name + "锚点数 " + str(txt.count(old)) + " 期望 " + str(cnt))
+    return txt.replace(old, new)
+
+# 真因实证:lwxs信息页挂十章模块,旧getDetail已有三章就直接返回,
+# 从不跟开始阅读进shu目录页,用户只看到一页十章且中间缺章。
+# 目录页本身分页时下一页也不跟,同样只拿第一页。
+# 本块:目录入口无条件跟随取更多者,分页下一页链合并去重上限三十页。
+
+next175 = '''    // [64v175] 目录分页下一页入口识别
+    fun findTocNextUrl175(html: String, pageUrl: String): String? {
+        val doc = clean169(html, pageUrl)
+        for (a in doc.select("a[href]")) {
+            val name = a.text().trim().replace(" ", "")
+                .replace("\\u00bb", "").replace("\\u203a", "")
+            if (name !in setOf("下一页", "下页", "下一頁",
+                    "更多章节", "查看更多章节", "查看全部章节",
+                    "展开全部章节", "加载更多章节")) continue
+            if (a.attr("href").trim().startsWith("#")) continue
+            val url = abs169(a, "href")
+            if (url.isNotEmpty() && url != pageUrl) return url
+        }
+        return null
+    }
+
+'''
+hs = rep175(hs, "    fun parseDetail169(html: String, pageUrl: String): BookDetail {",
+    next175 + "    fun parseDetail169(html: String, pageUrl: String): BookDetail {",
+    "分页入口函数175")
+
+old_detail175 = '''    override suspend fun getDetail(bookUrl: String): BookDetail {
+        val html = fetcher(bookUrl, headers169())
+        val detail = withContext(Dispatchers.Default) {
+            parseDetail169(html, bookUrl)
+        }
+        if (detail.chapters.size >= 3) return detail
+        val tocUrl = withContext(Dispatchers.Default) {
+            findTocUrl172(html, bookUrl)
+        } ?: return detail
+        val tocHtml = fetcher(tocUrl, headers169())
+        val chapters = withContext(Dispatchers.Default) {
+            parseToc169(clean169(tocHtml, tocUrl))
+        }
+        return if (chapters.size > detail.chapters.size) {
+            detail.copy(chapters = chapters,
+                latestChapter = chapters.lastOrNull()?.name
+                    ?: detail.latestChapter)
+        } else {
+            detail
+        }
+    }'''
+new_detail175 = '''    // [64v175] 目录分页链合并去重,上限三十页防死循环
+    private suspend fun collectTocPages175(
+        startHtml: String, startUrl: String,
+        initial: List<Chapter>): List<Chapter> {
+        var chapters = initial
+        var curHtml = startHtml
+        var curUrl = startUrl
+        val visited = HashSet<String>()
+        visited.add(curUrl)
+        var pages = 0
+        while (pages < 30) {
+            val next = withContext(Dispatchers.Default) {
+                findTocNextUrl175(curHtml, curUrl)
+            } ?: break
+            if (!visited.add(next)) break
+            val nextHtml = try {
+                fetcher(next, headers169())
+            } catch (e: Exception) {
+                if (chapters.isEmpty()) throw e
+                break
+            }
+            val pageChapters = withContext(Dispatchers.Default) {
+                parseToc169(clean169(nextHtml, next))
+            }
+            val seen = chapters.map { it.url }.toHashSet()
+            val fresh = pageChapters.filter { seen.add(it.url) }
+            if (fresh.isEmpty()) break
+            chapters = sortedToc172(chapters + fresh)
+            curHtml = nextHtml
+            curUrl = next
+            pages++
+        }
+        return chapters
+    }
+
+    override suspend fun getDetail(bookUrl: String): BookDetail {
+        val html = fetcher(bookUrl, headers169())
+        val detail = withContext(Dispatchers.Default) {
+            parseDetail169(html, bookUrl)
+        }
+        var chapters = detail.chapters
+        var curHtml = html
+        var curUrl = bookUrl
+        // [64v175] 信息页只挂十章模块,目录入口必须跟随取完整目录
+        val tocUrl = withContext(Dispatchers.Default) {
+            findTocUrl172(html, bookUrl)
+        }
+        if (tocUrl != null && tocUrl != bookUrl) {
+            val tocHtml = try {
+                fetcher(tocUrl, headers169())
+            } catch (e: Exception) {
+                if (chapters.isEmpty()) throw e
+                null
+            }
+            if (tocHtml != null) {
+                val tocChapters = withContext(Dispatchers.Default) {
+                    parseToc169(clean169(tocHtml, tocUrl))
+                }
+                if (tocChapters.size > chapters.size) {
+                    chapters = tocChapters
+                    curHtml = tocHtml
+                    curUrl = tocUrl
+                }
+            }
+        }
+        chapters = collectTocPages175(curHtml, curUrl, chapters)
+        return if (chapters.size > detail.chapters.size) {
+            detail.copy(chapters = chapters,
+                latestChapter = chapters.lastOrNull()?.name
+                    ?: detail.latestChapter)
+        } else {
+            detail
+        }
+    }'''
+hs = rep175(hs, old_detail175, new_detail175, "getDetail完整目录175")
+
+old_test175 = '''        assertEquals("https://example.com/shu/79821/",
+            parser169().findTocUrl172(infoHtml173,
+                "https://example.com/info-79821.html"))'''
+new_test175 = old_test175 + '''
+        val pageHtml175 = "<html><body>" +
+            "<a href='/book/9/'>上一页</a>" +
+            "<a href='/book/9_2.html'>下一页</a></body></html>"
+        assertEquals("https://example.com/book/9_2.html",
+            parser169().findTocNextUrl175(pageHtml175,
+                "https://example.com/book/9/"))'''
+ts = rep175(ts, old_test175, new_test175, "单测分页断言175")
+
+s = rep175(s, '[64v173][64v174]\n', '[64v173][64v174][64v175]\n',
+    "包行标记175")
+s = rep175(s, '" 部 · v174"', '" 部 · v175"', "页眉版本175")
+hs = rep175(hs, "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172][64v173][64v174]",
+    "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172][64v173][64v174][64v175]",
+    "引擎标记175")
+ts = rep175(ts, "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172][64v173][64v174]",
+    "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172][64v173][64v174][64v175]",
+    "单测标记175")
+
+for k175 in ("· v175", "[64v175]", "findTocNextUrl175",
+        "collectTocPages175", "信息页只挂十章模块"):
+    if k175 not in s and k175 not in hs and k175 not in ts:
+        die175(k175 + " 缺失")
+if "if (detail.chapters.size >= 3) return detail" in hs:
+    die175("旧三章早返回残留")
+if ts.count("@Test") != 5: die175("单测数变化 " + str(ts.count("@Test")))
+for ln in s.splitlines() + hs.splitlines() + ts.splitlines():
+    if "[64v175]" in ln:
+        c = ln.split("[64v175]", 1)[1]
+        if re.search(r"[{}()]", c): die175("注释吞代码 " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die175("非法#行 " + ln.strip()[:100])
+imp175 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp175) != len(set(imp175)): die175("import重复")
+for txt175 in (s, hs, ts):
+    for a, bb in [("{", "}"), ("(", ")"), ("[", "]")]:
+        if txt175.count(a) != txt175.count(bb):
+            die175("括号不平衡 " + a + bb + " " +
+                str(txt175.count(a)) + "/" + str(txt175.count(bb)))
+for m175 in re.finditer(r"\.padding\(([^)]*)\)", s):
+    a175 = m175.group(1)
+    if ("horizontal" in a175 or "vertical" in a175) and re.search(
+            r"\b(start|top|end|bottom)\s*=", a175):
+        die175("padding混参 " + a175[:100])
+p.write_text(s, encoding="utf-8", newline="\n")
+h.write_text(hs, encoding="utf-8", newline="\n")
+t.write_text(ts, encoding="utf-8", newline="\n")
+print("[64v175] OK")
+PY64V175
+
+# === 64 v176 总数按抓全目录统计与进度按章节身份重映射 [64v176] ===
+python3 << 'PY64V176'
+import pathlib, re, sys
+def die176(m): print("[64v176] " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+h = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParser.kt")
+t = pathlib.Path("avbox/app/src/test/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParserTest.kt")
+for f176 in (p, h, t):
+    if not f176.exists(): die176("缺失" + str(f176))
+s = p.read_text(encoding="utf-8")
+hs = h.read_text(encoding="utf-8")
+ts = t.read_text(encoding="utf-8")
+if "[64v176]" in s and "[64v176]" in hs and "[64v176]" in ts:
+    print("[64v176] 已应用，跳过"); sys.exit(0)
+if "[64v175]" not in s or "[64v175]" not in hs or "[64v175]" not in ts:
+    die176("前置64v175未完整应用")
+if "[64v176]" in s or "[64v176]" in hs or "[64v176]" in ts:
+    die176("部分命中，拒绝写入")
+def rep176(txt, old, new, name, cnt=1):
+    if txt.count(old) != cnt:
+        die176(name + "锚点数 " + str(txt.count(old)) + " 期望 " + str(cnt))
+    return txt.replace(old, new)
+
+# 真因:信息页十章模块时总数显共十章与最新章矛盾,进度只存目录下标,
+# 读第一百七十八章存下标六,按钮按下标加一显继续阅读第七章,
+# 目录抓全后旧下标还会指向真第七章。本块总数按抓全去重目录统计,
+# 未抓全明说已抓章数,进度存章节地址与章名并按身份重映射旧存档。
+
+helpers176 = '''
+// [64v176] 章号解析与总数口径和进度身份重映射
+private fun chapterNo176(name: String): Int? =
+    Regex("第 *([0-9零〇一二两三四五六七八九十百千万]+) *章")
+        .find(name)?.groupValues?.get(1)?.let { cnNum64(it) }
+private fun totalLabel176(d: Detail64): String {
+    if (d.chapters.isEmpty()) return ""
+    val nums176 = d.chapters.mapNotNull { chapterNo176(it.first) }
+    val max176 = maxOf(nums176.maxOrNull() ?: 0,
+        chapterNo176(d.latestChapter) ?: 0)
+    val min176 = nums176.minOrNull() ?: 1
+    val incomplete176 = nums176.isNotEmpty() && (min176 > 1 ||
+        max176 > d.chapters.size ||
+        nums176.distinct().size < max176 - min176 + 1)
+    return if (incomplete176) "已抓" + d.chapters.size.toString() + "章"
+        else "共" + d.chapters.size.toString() + "章"
+}
+private fun continueLabel176(d: Detail64, savedIdx: Int): String {
+    val ch176 = d.chapters.getOrNull(savedIdx) ?: return "开始阅读"
+    val no176 = chapterNo176(ch176.first)
+    return if (no176 != null) "继续阅读 第" + no176 + "章"
+        else "继续阅读"
+}
+private fun remapSaved176(chapters: List<Pair<String, String>>,
+    savedIdx: Int, savedUrl: String, savedTitle: String): Int {
+    if (chapters.isEmpty()) return -1
+    if (savedUrl.isNotBlank()) {
+        val byUrl176 = chapters.indexOfFirst { it.second == savedUrl }
+        if (byUrl176 >= 0) return byUrl176
+    }
+    if (savedTitle.isNotBlank()) {
+        val byTitle176 = chapters.indexOfFirst { it.first == savedTitle }
+        if (byTitle176 >= 0) return byTitle176
+        val no176 = chapterNo176(savedTitle)
+        if (no176 != null) {
+            val byNo176 = chapters.indexOfFirst {
+                chapterNo176(it.first) == no176 }
+            if (byNo176 >= 0) return byNo176
+        }
+    }
+    return if (savedIdx in chapters.indices) savedIdx else -1
+}
+'''
+s = rep176(s, '''private fun metaLine64(vararg parts: String): String =
+    parts.map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" · ")''',
+    '''private fun metaLine64(vararg parts: String): String =
+    parts.map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" · ")''' + helpers176,
+    "总数进度助手176")
+
+s = rep176(s, "    var savedPos64 by remember { mutableStateOf(0) }",
+    """    var savedPos64 by remember { mutableStateOf(0) }
+    var savedChapterUrl176 by remember { mutableStateOf("") } // [64v176] 进度章节身份
+    var savedChapterTitle176 by remember { mutableStateOf("") } // [64v176] 进度章名身份""",
+    "进度身份状态176")
+
+s = rep176(s, '            ed.remove("chapter:" + it).remove("pos:" + it).remove("time:" + it)',
+    '''            ed.remove("chapter:" + it).remove("pos:" + it).remove("time:" + it)
+                .remove("chapterUrl:" + it).remove("chapterTitle:" + it) // [64v176]''',
+    "进度清理身份176")
+
+s = rep176(s, '''        savedChapterIdx64 = prefInt42(prefs, "chapter:" + book.url, -1)
+        savedPos64 = prefInt42(prefs, "pos:" + book.url, 0)''',
+    '''        savedChapterIdx64 = prefInt42(prefs, "chapter:" + book.url, -1)
+        savedPos64 = prefInt42(prefs, "pos:" + book.url, 0)
+        savedChapterUrl176 =
+            prefStr42(prefs, "chapterUrl:" + book.url, "") ?: ""
+        savedChapterTitle176 =
+            (prefStr42(prefs, "chapterTitle:" + book.url, "") ?: "")
+                .ifBlank { history64.firstOrNull {
+                    it.url == book.url }?.chapterTitle ?: "" } // [64v176] 旧存档借历史章名''',
+    "进度身份加载176")
+
+old_else176 = "                } else detail = d"
+new_else176 = '''                } else {
+                    // [64v176] 目录抓全后按章节身份重映射旧下标存档
+                    val oldSaved176 = savedChapterIdx64
+                    val hist176 = history64.firstOrNull {
+                        it.url == book.url }
+                    if (pendingUrl64 == book.url &&
+                        pendingChapter64 >= 0) {
+                        val pendingTitle176 = if (hist176 != null &&
+                            pendingChapter64 == hist176.chapterIdx &&
+                            pendingChapter64 != oldSaved176)
+                            hist176.chapterTitle
+                            else savedChapterTitle176
+                        pendingChapter64 = remapSaved176(d.chapters,
+                            pendingChapter64,
+                            if (pendingTitle176 ==
+                                savedChapterTitle176)
+                                savedChapterUrl176 else "",
+                            pendingTitle176)
+                    }
+                    val remapped176 = remapSaved176(d.chapters,
+                        oldSaved176, savedChapterUrl176,
+                        savedChapterTitle176)
+                    if (remapped176 >= 0) {
+                        savedChapterIdx64 = remapped176
+                        d.chapters.getOrNull(remapped176)?.let {
+                            savedChapterUrl176 = it.second
+                            savedChapterTitle176 = it.first
+                        }
+                        prefs.edit()
+                            .putInt("chapter:" + book.url, remapped176)
+                            .putString("chapterUrl:" + book.url,
+                                savedChapterUrl176)
+                            .putString("chapterTitle:" + book.url,
+                                savedChapterTitle176).apply()
+                        if (hist176 != null) saveHistory64(
+                            history64.map {
+                                if (it.url == book.url) it.copy(
+                                    chapterIdx = remapped176,
+                                    chapterTitle =
+                                        savedChapterTitle176
+                                            .ifBlank { it.chapterTitle })
+                                else it })
+                    }
+                    if (shelf64.any { it.url == book.url })
+                        saveShelf64(shelf64.map {
+                            if (it.url == book.url) it.copy(
+                                total = d.chapters.size,
+                                latestChapter = d.latestChapter
+                                    .ifBlank { it.latestChapter })
+                            else it })
+                    detail = d
+                }'''
+s = rep176(s, old_else176, new_else176, "详情重映射176")
+
+s = rep176(s, "    LaunchedEffect(detail, pendingChapter64, pendingUrl64, currentBookUrl, screen, loading) {",
+    '''    // [64v176] 进度落盘同步章节身份,目录变化后仍认同一章
+    LaunchedEffect(detail, savedChapterIdx64, currentBookUrl, screen) {
+        val d176 = detail ?: return@LaunchedEffect
+        if (currentBookUrl.isEmpty() || screen !in
+            setOf("detail", "reader", "comicReader"))
+            return@LaunchedEffect
+        val ch176 = d176.chapters.getOrNull(savedChapterIdx64)
+            ?: return@LaunchedEffect
+        savedChapterUrl176 = ch176.second
+        savedChapterTitle176 = ch176.first
+        prefs.edit().putInt("chapter:" + currentBookUrl,
+            savedChapterIdx64)
+            .putString("chapterUrl:" + currentBookUrl, ch176.second)
+            .putString("chapterTitle:" + currentBookUrl, ch176.first)
+            .apply()
+    }
+    LaunchedEffect(detail, pendingChapter64, pendingUrl64, currentBookUrl, screen, loading) {''',
+    "进度身份落盘176")
+
+s = rep176(s, '"共" + d.chapters.size + "章"', "totalLabel176(d)",
+    "详情总数176", cnt=2)
+
+s = rep176(s, '''                                        savedChapterIdx64 in
+                                            d.chapters.indices ->
+                                            "继续阅读 第" +
+                                                (savedChapterIdx64 + 1) + "章"''',
+    '''                                        savedChapterIdx64 in
+                                            d.chapters.indices ->
+                                            continueLabel176(d,
+                                                savedChapterIdx64) // [64v176]''',
+    "继续阅读章号176")
+
+old_pct176 = '''                    fun pct157(e157: Shelf64): Int {
+                        val idx157 = prefInt42(prefs,
+                            "chapter:" + e157.url, -1)
+                        val pos163 = prefInt42(prefs,
+                            "pos:" + e157.url, 0) // [64v163]
+                        return if (e157.total > 0 && idx157 >= 0 &&
+                            (idx157 > 0 || pos163 > 0))
+                            ((idx157 + 1) * 100 / e157.total)
+                                .coerceIn(1, 100) else -1
+                    }'''
+new_pct176 = '''                    fun pct157(e157: Shelf64): Int {
+                        val idx157 = prefInt42(prefs,
+                            "chapter:" + e157.url, -1)
+                        val pos163 = prefInt42(prefs,
+                            "pos:" + e157.url, 0) // [64v163]
+                        val title176 = (prefStr42(prefs,
+                            "chapterTitle:" + e157.url, "") ?: "")
+                            .ifBlank { history64.firstOrNull {
+                                it.url == e157.url }
+                                ?.chapterTitle ?: "" }
+                        val num176 = chapterNo176(title176)
+                            ?: (idx157 + 1) // [64v176] 百分比按真实章号
+                        return if (e157.total > 0 && idx157 >= 0 &&
+                            (idx157 > 0 || pos163 > 0) &&
+                            num176 in 1..e157.total)
+                            (num176 * 100 / e157.total)
+                                .coerceIn(1, 100) else -1
+                    }'''
+s = rep176(s, old_pct176, new_pct176, "书架进度176")
+
+old_prog176 = '''                    fun progress158(e158: History64): Int {
+                        val total158 = shelfByUrl158[e158.url]?.total ?: 0
+                        return if (total158 > 0)
+                            ((e158.chapterIdx + 1) * 100 / total158)
+                                .coerceIn(0, 100) else -1
+                    }'''
+new_prog176 = '''                    fun progress158(e158: History64): Int {
+                        val total158 = shelfByUrl158[e158.url]?.total ?: 0
+                        val num176 = chapterNo176(e158.chapterTitle)
+                            ?: (e158.chapterIdx + 1) // [64v176] 按真实章号
+                        return if (total158 > 0 &&
+                            num176 in 1..total158)
+                            (num176 * 100 / total158)
+                                .coerceIn(0, 100) else -1
+                    }'''
+s = rep176(s, old_prog176, new_prog176, "历史进度176")
+
+hs = rep176(hs, "    override suspend fun getDetail(bookUrl: String): BookDetail {",
+    '''    // [64v176] 总数按抓全分页并去重后的目录统计
+    fun finalChapters176(chapters: List<Chapter>): List<Chapter> =
+        chapters.distinctBy { it.url }
+
+    override suspend fun getDetail(bookUrl: String): BookDetail {''',
+    "目录去重函数176")
+
+old_ret176 = '''        chapters = collectTocPages175(curHtml, curUrl, chapters)
+        return if (chapters.size > detail.chapters.size) {
+            detail.copy(chapters = chapters,
+                latestChapter = chapters.lastOrNull()?.name
+                    ?: detail.latestChapter)
+        } else {
+            detail
+        }'''
+new_ret176 = '''        chapters = finalChapters176(
+            collectTocPages175(curHtml, curUrl, chapters))
+        return if (chapters.isNotEmpty()) {
+            detail.copy(chapters = chapters,
+                latestChapter = chapters.lastOrNull()?.name
+                    ?: detail.latestChapter)
+        } else {
+            detail
+        }'''
+hs = rep176(hs, old_ret176, new_ret176, "总数回写176")
+
+old_test176 = '''        assertEquals("https://example.com/book/9_2.html",
+            parser169().findTocNextUrl175(pageHtml175,
+                "https://example.com/book/9/"))'''
+new_test176 = old_test176 + '''
+        assertEquals(2, parser169().finalChapters176(listOf(
+            Chapter("第172章 甲", "https://example.com/book/9/172.html"),
+            Chapter("第178章 乙", "https://example.com/book/9/178.html"),
+            Chapter("第178章 乙", "https://example.com/book/9/178.html")
+        )).size) // [64v176] 总数去重'''
+ts = rep176(ts, old_test176, new_test176, "单测总数断言176")
+
+s = rep176(s, '[64v174][64v175]\n', '[64v174][64v175][64v176]\n',
+    "包行标记176")
+s = rep176(s, '" 部 · v175"', '" 部 · v176"', "页眉版本176")
+hs = rep176(hs, "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172][64v173][64v174][64v175]",
+    "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172][64v173][64v174][64v175][64v176]",
+    "引擎标记176")
+ts = rep176(ts, "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172][64v173][64v174][64v175]",
+    "package com.github.avbox.osc.ui.reading.parser // [64v169][64v172][64v173][64v174][64v175][64v176]",
+    "单测标记176")
+
+for k176 in ("· v176", "[64v176]", "totalLabel176", "continueLabel176",
+        "remapSaved176", "chapterUrl:", "finalChapters176", "已抓"):
+    if k176 not in s and k176 not in hs and k176 not in ts:
+        die176(k176 + " 缺失")
+if '"共" + d.chapters.size + "章"' in s: die176("旧总数口径残留")
+if "(savedChapterIdx64 + 1)" in s: die176("旧继续阅读下标残留")
+if ts.count("@Test") != 5: die176("单测数变化 " + str(ts.count("@Test")))
+for ln in s.splitlines() + hs.splitlines() + ts.splitlines():
+    if "[64v176]" in ln:
+        c = ln.split("[64v176]", 1)[1]
+        if re.search(r"[{}()]", c): die176("注释吞代码 " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die176("非法#行 " + ln.strip()[:100])
+imp176 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp176) != len(set(imp176)): die176("import重复")
+for txt176 in (s, hs, ts):
+    for a, bb in [("{", "}"), ("(", ")"), ("[", "]")]:
+        if txt176.count(a) != txt176.count(bb):
+            die176("括号不平衡 " + a + bb + " " +
+                str(txt176.count(a)) + "/" + str(txt176.count(bb)))
+for m176 in re.finditer(r"\.padding\(([^)]*)\)", s):
+    a176 = m176.group(1)
+    if ("horizontal" in a176 or "vertical" in a176) and re.search(
+            r"\b(start|top|end|bottom)\s*=", a176):
+        die176("padding混参 " + a176[:100])
+p.write_text(s, encoding="utf-8", newline="\n")
+h.write_text(hs, encoding="utf-8", newline="\n")
+t.write_text(ts, encoding="utf-8", newline="\n")
+print("[64v176] OK")
+PY64V176
