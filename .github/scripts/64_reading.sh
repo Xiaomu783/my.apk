@@ -40700,3 +40700,400 @@ for m180 in re.finditer(r"\.padding\(([^)]*)\)", s):
 p.write_text(s, encoding="utf-8", newline="\n")
 print("[64v180] OK")
 PY64V180
+
+# === 64 v181 M3调试页贴网址选模式改选择器即刷导出规则 [64v181] ===
+python3 << 'PY64V181'
+import pathlib, re, sys
+def die181(m): print("[64v181] " + m, file=sys.stderr); sys.exit(1)
+p = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+t = pathlib.Path("avbox/app/src/test/java/com/github/avbox/osc/ui/reading/parser/RuleBookParserTest.kt")
+for f181 in (p, t):
+    if not f181.exists(): die181("缺失" + str(f181))
+s = p.read_text(encoding="utf-8")
+ts = t.read_text(encoding="utf-8")
+if "[64v181]" in s and "[64v181]" in ts:
+    print("[64v181] 已应用，跳过"); sys.exit(0)
+if "[64v180]" not in s: die181("前置64v180未应用")
+if "[64v181]" in s or "[64v181]" in ts: die181("部分命中，拒绝写入")
+def rep181(txt, old, new, name, cnt=1):
+    if txt.count(old) != cnt:
+        die181(name + "锚点数 " + str(txt.count(old)) + " 期望 " + str(cnt))
+    return txt.replace(old, new)
+
+# M3调试页:贴网址,自动/规则/兜底三模式,四能力分开测,结果树展示,
+# 改选择器即刷(内存改规则JSON后loadRule重建,不改引擎接口),
+# 导出JSON与M4远程订阅同格式(site/search/detail/toc/content/headers
+# 加version/updatedAt,loadRule忽略未知字段已核),本批不落盘不远程。
+# 源管理补标:小说源有规则标规则无规则标兜底,漫画未进引擎标未接入。
+
+# 1 import:JSON与剪贴板
+s = rep181(s,
+    "import androidx.compose.material3.LinearWavyProgressIndicator // [64v180] 主体搜索进度条\n",
+    "import androidx.compose.material3.LinearWavyProgressIndicator // [64v180] 主体搜索进度条\n"
+    "import androidx.compose.ui.platform.LocalClipboardManager // [64v181] 导出复制\n"
+    "import androidx.compose.ui.text.AnnotatedString // [64v181]\n"
+    "import org.json.JSONArray // [64v181] 导出规则\n"
+    "import org.json.JSONObject // [64v181] 临时选择器改规则\n",
+    "调试import181")
+
+# 2 调试助手:临时选择器走内存改JSON重建引擎,接口不动
+helpers181 = '''// [64v181] M3调试:改选择器只改内存规则JSON后loadRule重建,不改接口
+private fun origin181(url181: String): String {
+    val u181 = url181.trim()
+    val scheme181 = u181.substringBefore("://", "https")
+    val host181 = u181.substringAfter("://", u181)
+        .substringBefore("/").substringBefore("?")
+    return scheme181 + "://" + host181
+}
+private fun debugRuleJson181(url181: String, sel181: List<String>): String {
+    val base181 = ruleJson168 ?: error(
+        "解析规则未加载: " + (ruleLoadError168 ?: "未初始化"))
+    val root181 = JSONObject(base181)
+    val origin181 = origin181(url181)
+    root181.put("version", 1)
+    root181.put("updatedAt", System.currentTimeMillis())
+    root181.getJSONObject("site").put("url", origin181)
+        .put("name", origin181.substringAfter("://"))
+    root181.getJSONObject("search")
+        .put("itemSelector", sel181[0])
+        .getJSONObject("fields").put("title", sel181[1])
+    root181.getJSONObject("detail").getJSONObject("fields")
+        .put("title", sel181[2])
+    root181.getJSONObject("toc").put("itemSelector", sel181[3])
+    root181.getJSONObject("content").put("selectors",
+        JSONArray().put(sel181[4]))
+    return root181.toString(2)
+}
+private fun debugParser181(mode181: Int, url181: String,
+    sel181: List<String>): BookParser {
+    val origin181 = origin181(url181)
+    val useRule181 = mode181 == 1 ||
+        (mode181 == 0 && url181.contains("bqquge.org"))
+    return if (useRule181) RuleBookParser.loadRule(
+        debugRuleJson181(url181, sel181), origin181,
+        adultFilter = { t181, a181, c181 ->
+            adultBook64(t181, a181, c181) },
+        cnNum = { cnNum64(it) },
+        fetcher = { u181, h181 -> fetchWithHeaders168(u181, h181) })
+    else HeuristicBookParser(origin181,
+        adultFilter = { t181, a181, c181 ->
+            adultBook64(t181, a181, c181) },
+        cnNum = { cnNum64(it) },
+        fetcher = { u181, h181 -> fetchWithHeaders168(u181, h181) })
+}
+'''
+s = rep181(s, "private fun BookBrief.toBook64()",
+    helpers181 + "private fun BookBrief.toBook64()", "调试助手181")
+
+# 3 调试状态
+s = rep181(s,
+    "    var srcDel166 by remember { mutableStateOf<Src166?>(null) } // [64v166] 删除确认\n",
+    "    var srcDel166 by remember { mutableStateOf<Src166?>(null) } // [64v166] 删除确认\n"
+    "    var dbgUrl181 by remember { mutableStateOf(\"\") } // [64v181] 调试网址\n"
+    "    var dbgKw181 by remember { mutableStateOf(\"\") } // [64v181] 调试关键词\n"
+    "    var dbgMode181 by remember { mutableStateOf(0) } // [64v181] 0自动1规则2兜底\n"
+    "    var dbgSel181 by remember { mutableStateOf(listOf(\"div.item\", \".itemtxt h3 a\", \".booktxt h1\", \".dir li a\", \"div.con\")) } // [64v181] 选择器\n"
+    "    var dbgOut181 by remember { mutableStateOf(\"\") } // [64v181] 结果树\n"
+    "    var dbgBusy181 by remember { mutableStateOf(false) } // [64v181] 抓取中\n"
+    "    var dbgExport181 by remember { mutableStateOf(\"\") } // [64v181] 导出JSON\n",
+    "调试状态181")
+
+# 4 设置解析组加调试入口
+s = rep181(s, "                        // [64v165] 设置只留通用与来源\n",
+    "                        DesignRow157(\"解析调试\", \"贴网址测规则/兜底\", dark157) { tab = 5 } // [64v181]\n"
+    "                        // [64v165] 设置只留通用与来源\n",
+    "设置调试入口181")
+
+# 5 返回与底栏归设置
+s = rep181(s, "            tab == 4 -> tab = 2 // [64v166] 源页返回设置\n",
+    "            tab == 4 -> tab = 2 // [64v166] 源页返回设置\n"
+    "            tab == 5 -> tab = 2 // [64v181] 调试页返回设置\n",
+    "调试返回181")
+s = rep181(s,
+    "                        val sel157 = tab == i || (i == 1 && tab == 3) || (i == 2 && tab == 4) // [64v166] 源页归设置",
+    "                        val sel157 = tab == i || (i == 1 && tab == 3) || (i == 2 && (tab == 4 || tab == 5)) // [64v181] 源页调试页归设置",
+    "底栏选中181")
+
+# 6 源管理标规则/兜底/未接入
+s = rep181(s, "                                    if (src166.url166 == cur166) Text(\"当前\",",
+    "                                    Text(if (srcComic166) \"未接入\" else if (src166.url166.contains(\"bqquge.org\")) \"规则\" else \"兜底\", // [64v181] 源解析标记\n"
+    "                                        color = ink3_157(dark166),\n"
+    "                                        fontSize = 11.sp,\n"
+    "                                        modifier = Modifier.padding(end = 8.dp))\n"
+    "                                    if (src166.url166 == cur166) Text(\"当前\",",
+    "源标记181")
+
+# 7 调试页
+page181 = '''                tab == 5 -> ReadingChunk143 {
+                    val dark181 = bgIdx == 1
+                    val clip181 = LocalClipboardManager.current
+                    fun run181(kind181: Int) {
+                        val url181 = dbgUrl181.trim()
+                        if (url181.isBlank()) {
+                            dbgOut181 = "先贴网址"; return
+                        }
+                        dbgBusy181 = true
+                        dbgOut181 = "抓取中…"
+                        scope.launch {
+                            dbgOut181 = try {
+                                val parser181 = debugParser181(
+                                    dbgMode181, url181, dbgSel181)
+                                when (kind181) {
+                                    0 -> {
+                                        val list181 = parser181.search(
+                                            dbgKw181.trim())
+                                        "搜索结果 " + list181.size +
+                                            " 本" + list181.take(10)
+                                            .joinToString("") {
+                                                "\\n- " + it.title +
+                                                    " / " + it.author +
+                                                    if (it.inferred)
+                                                        " · 推断" else ""
+                                            }
+                                    }
+                                    1 -> {
+                                        val d181 = parser181
+                                            .getDetail(url181)
+                                        "详情: " + d181.title +
+                                            "\\n作者: " + d181.author +
+                                            "\\n章节: " +
+                                            d181.chapters.size + " 章" +
+                                            if (d181.inferred)
+                                                " · 推断" else "" +
+                                            "\\n首章: " +
+                                            (d181.chapters.firstOrNull()
+                                                ?.name ?: "无") +
+                                            "\\n末章: " +
+                                            (d181.chapters.lastOrNull()
+                                                ?.name ?: "无")
+                                    }
+                                    2 -> {
+                                        val toc181 = parser181
+                                            .getToc(url181)
+                                        "目录 " + toc181.size + " 章" +
+                                            toc181.take(5)
+                                                .joinToString("") {
+                                                    "\\n- " + it.name }
+                                    }
+                                    else -> {
+                                        val text181 = parser181
+                                            .getContent(url181)
+                                        "正文 " + text181.length +
+                                            " 字\\n" +
+                                            text181.take(300)
+                                    }
+                                }
+                            } catch (e181: Exception) {
+                                "失败: " + (e181.message
+                                    ?: e181.toString())
+                            }
+                            dbgBusy181 = false
+                        }
+                    }
+                    Column(modifier = Modifier.fillMaxSize()
+                        .background(paper157(dark181))
+                        .verticalScroll(rememberScrollState())
+                        .padding(bottom = 24.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(horizontal = 16.dp,
+                                    vertical = 14.dp)) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "返回",
+                                tint = ink2_157(dark181),
+                                modifier = Modifier.size(44.dp)
+                                    .clickable { tab = 2 }
+                                    .padding(11.dp))
+                            Text("解析调试",
+                                color = ink157(dark181), fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Serif)
+                        }
+                        OutlinedTextField(value = dbgUrl181,
+                            onValueChange = { dbgUrl181 = it },
+                            singleLine = true,
+                            placeholder = { Text(
+                                "贴网址：书页测详情/目录，章节页测正文") },
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(horizontal = 16.dp,
+                                    vertical = 5.dp))
+                        OutlinedTextField(value = dbgKw181,
+                            onValueChange = { dbgKw181 = it },
+                            singleLine = true,
+                            placeholder = { Text("搜索关键词") },
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(horizontal = 16.dp,
+                                    vertical = 5.dp))
+                        Row(modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = 16.dp,
+                                vertical = 9.dp)) {
+                            listOf("自动", "规则", "兜底")
+                                .forEachIndexed { i181, label181 ->
+                                    val on181 = dbgMode181 == i181
+                                    Box(contentAlignment =
+                                        Alignment.Center,
+                                        modifier = Modifier.weight(1f)
+                                            .border(1.dp,
+                                                line157(dark181),
+                                                RoundedCornerShape(7.dp))
+                                            .background(if (on181)
+                                                Color(0xFFDCE4E1)
+                                                else Color.Transparent)
+                                            .clickable {
+                                                dbgMode181 = i181
+                                            }.padding(vertical = 6.dp)) {
+                                        Text(label181, fontSize = 12.sp,
+                                            color = if (on181)
+                                                accent159(dark181)
+                                                else ink2_157(dark181))
+                                    }
+                                }
+                        }
+                        listOf("搜索条目选择器", "搜索书名选择器",
+                            "详情书名选择器", "目录条目选择器",
+                            "正文容器选择器")
+                            .forEachIndexed { i181, label181 ->
+                                OutlinedTextField(
+                                    value = dbgSel181[i181],
+                                    onValueChange = { v181 ->
+                                        dbgSel181 = dbgSel181
+                                            .toMutableList()
+                                            .also { it[i181] = v181 }
+                                    },
+                                    singleLine = true,
+                                    label = { Text(label181) },
+                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(horizontal = 16.dp,
+                                            vertical = 4.dp))
+                            }
+                        Row(modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = 16.dp,
+                                vertical = 9.dp)) {
+                            listOf("测搜索", "测详情", "测目录", "测正文")
+                                .forEachIndexed { i181, label181 ->
+                                    Box(contentAlignment =
+                                        Alignment.Center,
+                                        modifier = Modifier.weight(1f)
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(
+                                                accent159(dark181))
+                                            .clickable(
+                                                enabled = !dbgBusy181) {
+                                                run181(i181)
+                                            }.padding(vertical = 9.dp)) {
+                                        Text(label181, fontSize = 12.sp,
+                                            color = Color.White)
+                                    }
+                                }
+                        }
+                        if (dbgOut181.isNotEmpty()) Text(dbgOut181,
+                            color = ink157(dark181), fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(horizontal = 16.dp,
+                                    vertical = 8.dp))
+                        Row(modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = 16.dp,
+                                vertical = 9.dp)) {
+                            Box(contentAlignment = Alignment.Center,
+                                modifier = Modifier.weight(1f)
+                                    .border(1.dp, line157(dark181),
+                                        RoundedCornerShape(7.dp))
+                                    .clickable {
+                                        dbgExport181 = try {
+                                            debugRuleJson181(
+                                                dbgUrl181.trim()
+                                                    .ifBlank {
+                                                        "https://example.com" },
+                                                dbgSel181)
+                                        } catch (e181: Exception) {
+                                            "导出失败: " +
+                                                (e181.message ?: "")
+                                        }
+                                    }.padding(vertical = 9.dp)) {
+                                Text("导出规则 JSON", fontSize = 12.sp,
+                                    color = accent159(dark181))
+                            }
+                            if (dbgExport181.isNotEmpty()) Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.weight(1f)
+                                    .padding(start = 10.dp)
+                                    .border(1.dp, line157(dark181),
+                                        RoundedCornerShape(7.dp))
+                                    .clickable {
+                                        clip181.setText(AnnotatedString(
+                                            dbgExport181))
+                                        dbgOut181 = "已复制规则 JSON"
+                                    }.padding(vertical = 9.dp)) {
+                                Text("复制", fontSize = 12.sp,
+                                    color = accent159(dark181))
+                            }
+                        }
+                        if (dbgExport181.isNotEmpty())
+                            OutlinedTextField(value = dbgExport181,
+                                onValueChange = { dbgExport181 = it },
+                                minLines = 8,
+                                modifier = Modifier.fillMaxWidth()
+                                    .padding(horizontal = 16.dp,
+                                        vertical = 5.dp))
+                        Text("改选择器后重新点测即按新选择器抓取，无需重装；导出格式与远程规则订阅同套，本页不落盘生效。",
+                            color = ink3_157(dark181), fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                            modifier = Modifier.padding(
+                                horizontal = 16.dp, vertical = 10.dp))
+                    }
+                }
+'''
+s = rep181(s, "                tab == 4 -> ReadingChunk143 {",
+    page181 + "                tab == 4 -> ReadingChunk143 {", "调试页181")
+
+# 8 单测扩断言:导出格式version/updatedAt可加载,改选择器即生效
+ts = rep181(ts, "        assertEquals(0, p.parseList(html).size)",
+    """        assertEquals(0, p.parseList(html).size)
+        val exported181 = ruleJson
+            .replace("\\"site\\":", "\\"version\\": 1, " +
+                "\\"updatedAt\\": 1, \\"site\\":")
+            .replace("\\"div.item\\"", "\\"div.book\\"")
+        val p181 = RuleBookParser.loadRule(
+            exported181, "https://www.bqquge.org")
+        val html181 = "<div class=\\"book\\"><div class=\\"itemtxt\\">" +
+            "<h3><a href=\\"/book/9\\">调试书</a></h3>" +
+            "<p><a>作者：李四</a></p></div></div>"
+        assertEquals(1, p181.parseList(html181).size) // [64v181]""",
+    "单测导出格式181")
+
+# 9 版本标记
+s = rep181(s, "[64v176][64v177][64v178][64v179][64v180]\n",
+    "[64v176][64v177][64v178][64v179][64v180][64v181]\n", "包行标记181")
+s = rep181(s, '" 部 · v180"', '" 部 · v181"', "页眉版本181")
+ts = rep181(ts,
+    "package com.github.avbox.osc.ui.reading.parser // [64v168]",
+    "package com.github.avbox.osc.ui.reading.parser // [64v168][64v181]",
+    "单测标记181")
+
+# 10 终态断言与扫描
+for k181 in ("解析调试", "debugParser181", "debugRuleJson181",
+             "导出规则 JSON", "· v181", "[64v181]"):
+    if k181 not in s: die181(k181 + " 缺失")
+if "exported181" not in ts: die181("exported181 缺失")
+for ln in s.splitlines() + ts.splitlines():
+    if "[64v181]" in ln:
+        c = ln.split("[64v181]", 1)[1]
+        if re.search(r"[{}()]", c): die181("注释吞代码 " + ln.strip()[:120])
+    if ln.lstrip().startswith("#"): die181("非法#行 " + ln.strip()[:100])
+imp181 = [l for l in s.splitlines() if l.startswith("import ")]
+if len(imp181) != len(set(imp181)): die181("import重复")
+for txt181 in (s, ts):
+    for a, bb in [("{", "}"), ("(", ")"), ("[", "]")]:
+        if txt181.count(a) != txt181.count(bb):
+            die181("括号不平衡 " + a + bb + " " +
+                str(txt181.count(a)) + "/" + str(txt181.count(bb)))
+for m181 in re.finditer(r"\.padding\(([^)]*)\)", s):
+    a181 = m181.group(1)
+    if ("horizontal" in a181 or "vertical" in a181) and re.search(
+            r"\b(start|top|end|bottom)\s*=", a181):
+        die181("padding混参 " + a181[:100])
+p.write_text(s, encoding="utf-8", newline="\n")
+t.write_text(ts, encoding="utf-8", newline="\n")
+print("[64v181] OK")
+PY64V181
