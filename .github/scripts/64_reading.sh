@@ -42080,3 +42080,71 @@ hp.write_text(h, encoding="utf-8", newline="\n")
 ap.write_text(a, encoding="utf-8", newline="\n")
 print("[64v189] OK")
 PY64V189
+
+# === 64 v190 批五详情补全:简介页内优先meta广告宁空/更新时间原文首命中/字数无不占位 [64v190] ===
+python3 << 'PY64V190'
+import pathlib, sys
+def die190(m): print("[64v190] " + m, file=sys.stderr); sys.exit(1)
+hp = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParser.kt")
+ap = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+tp = pathlib.Path("avbox/app/src/test/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParserTest.kt")
+h = hp.read_text(encoding="utf-8")
+a = ap.read_text(encoding="utf-8")
+t = tp.read_text(encoding="utf-8")
+if "[64v190]" in h:
+    print("[64v190] 已应用，跳过"); sys.exit(0)
+if '" 部 · v189"' not in a: die190("前置64v189未应用")
+old190 = """        val intro = doc.selectFirst("meta[name=description]")
+            ?.attr("content")?.trim()?.ifBlank { null }
+            ?: doc.select("p").map { it.text().trim() }
+                .filter { it.length >= 30 }
+                .maxByOrNull { it.length } ?: \"\""""
+if h.count(old190) != 1: die190("简介锚点数 " + str(h.count(old190)))
+new190 = """        // [64v190] 简介页内段落优先,meta含广告语宁空勿假
+        val meta190 = doc.selectFirst("meta[name=description]")
+            ?.attr("content")?.trim() ?: ""
+        val metaAd190 = listOf("全文免费阅读", "最新章节",
+            "txt全本下载", "为广大").any { meta190.contains(it) }
+        val intro = doc.select("p").map { it.text().trim() }
+            .filter { it.length >= 30 }
+            .maxByOrNull { it.length }
+            ?: if (metaAd190) "" else meta190
+        // [64v190] 更新时间原文首命中不拼接,字数无则空不占位
+        val updated190 = Regex(
+            "更新时间[:：]\\\\s*([0-9]{4}[-/][0-9]{1,2}[-/]" +
+            "[0-9]{1,2}(?:\\\\s+[0-9]{1,2}:[0-9]{2}" +
+            "(?::[0-9]{2})?)?)")
+            .find(bodyText)?.groupValues?.get(1) ?: ""
+        val word190 = Regex("字数[:：]\\\\s*([0-9]+(?:\\\\.[0-9]+)?\\\\s*[万千]?)")
+            .find(bodyText)?.groupValues?.get(1)?.trim() ?: \"\""""
+h = h.replace(old190, new190)
+old_r190 = """        return BookDetail(title, author, cover, intro, chapters,
+            latestChapter = chapters.lastOrNull()?.name ?: "",
+            inferred = true)"""
+if h.count(old_r190) != 1: die190("返回锚点数 " + str(h.count(old_r190)))
+h = h.replace(old_r190, """        return BookDetail(title, author, cover, intro, chapters,
+            updated = updated190, wordCount = word190, // [64v190]
+            latestChapter = chapters.lastOrNull()?.name ?: "",
+            inferred = true)""")
+a = a.replace('" 部 · v189"', '" 部 · v190"')
+# 单测ddxstxt式样本
+old_t190 = "        val form188 = parser169().postForm188("
+if t.count(old_t190) != 1: die190("单测锚点数 " + str(t.count(old_t190)))
+t = t.replace(old_t190, """        val detail190 = parser169().parseDetail169( // [64v190]
+            "<html><head><meta name='description' " +
+            "content='某书最新章节全文免费阅读 广告语'></head><body>" +
+            "<h1>某书</h1><p>作者：张三 更新时间：2027-01-01 12:36:48</p>" +
+            "<p>这是一段足够长的简介内容，用来验证页内简介优先于meta广告语，长度超过三十个字没有问题。</p>" +
+            "<a href='/1.html'>第1章 开始</a>" +
+            "<a href='/2.html'>第2章 继续</a>" +
+            "<a href='/3.html'>第3章 结束</a></body></html>",
+            "https://example.com/book/1")
+        assertTrue(detail190.intro.contains("页内简介优先"))
+        assertEquals("2027-01-01 12:36:48", detail190.updated)
+        assertEquals("", detail190.wordCount)
+""" + old_t190)
+hp.write_text(h, encoding="utf-8", newline="\n")
+ap.write_text(a, encoding="utf-8", newline="\n")
+tp.write_text(t, encoding="utf-8", newline="\n")
+print("[64v190] OK")
+PY64V190
