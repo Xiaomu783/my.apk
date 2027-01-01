@@ -1,0 +1,112 @@
+[
+ {
+  "site": {
+   "name": "笔趣阁5",
+   "url": "http://m.b5200.net",
+   "encoding": "UTF-8"
+  },
+  "search": {
+   "fields": {
+    "title": "a:nth-of-type(2)",
+    "author": "a:nth-of-type(3)",
+    "bookUrl": "a:nth-of-type(2)@href",
+    "latestChapter": ".even:nth-of-type(1) a:nth-of-type(1)"
+   },
+   "urlTemplate": "{base}/modules/article/waps.php?keyword={keyword}",
+   "itemSelector": ".cover p"
+  },
+  "detail": {
+   "fields": {
+    "title": ".block_txt2 a:nth-of-type(2)",
+    "author": ".block_txt2 a:nth-of-type(3)",
+    "cover": ".block_img2 img@src",
+    "intro": ".intro_info",
+    "latestChapter": ".block_txt2 a:nth-of-type(5)"
+   },
+   "labels": {
+    "category": "类别",
+    "status": "状态",
+    "updated": "更新",
+    "wordCount": "字数"
+   }
+  },
+  "toc": {
+   "fields": {
+    "name": "a",
+    "url": "a@href"
+   },
+   "itemSelector": "-.chapter li"
+  },
+  "content": {
+   "selectors": [
+    "div.text"
+   ],
+   "paragraphSelector": "p",
+   "titleSelector": "h1",
+   "nextPageSelectors": [],
+   "nextPageTextPattern": "",
+   "filters": []
+  },
+  "headers": {
+   "Referer": "{base}/",
+   "User-Agent": "Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36"
+  },
+  "version": 1,
+  "updatedAt": 1798783464497
+ },
+ {
+  "site": {
+   "name": "笔趣阁6",
+   "url": "http://m.bbiquge.net",
+   "encoding": "UTF-8"
+  },
+  "search": {
+   "fields": {
+    "title": ".pt-name a",
+    "author": ".pt-info:nth-of-type(1) a",
+    "bookUrl": ".pt-name a@href",
+    "latestChapter": ".ptm-text-cut"
+   },
+   "urlTemplate": "http://m.bbiquge8.net/search.html?searchkey={keyword}",
+   "itemSelector": ".pt-novel"
+  },
+  "detail": {
+   "fields": {
+    "title": ".pt-name:nth-of-type(1) a",
+    "author": ".pt-info:nth-of-type(1) a",
+    "cover": ".baseinfo img@src",
+    "intro": ".intro",
+    "latestChapter": ".ptm-list-view-cell:nth-of-type(1)"
+   },
+   "labels": {
+    "category": "类别",
+    "status": "状态",
+    "updated": "更新",
+    "wordCount": "字数"
+   }
+  },
+  "toc": {
+   "fields": {
+    "name": "a",
+    "url": "a@href"
+   },
+   "itemSelector": ".ptm-list-view-cell"
+  },
+  "content": {
+   "selectors": [
+    ".chaptercontent p"
+   ],
+   "paragraphSelector": "p",
+   "titleSelector": "h1",
+   "nextPageSelectors": [],
+   "nextPageTextPattern": "",
+   "filters": []
+  },
+  "headers": {
+   "Referer": "{base}/",
+   "User-Agent": "Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36"
+  },
+  "version": 1,
+  "updatedAt": 1798783464498
+ }
+]
