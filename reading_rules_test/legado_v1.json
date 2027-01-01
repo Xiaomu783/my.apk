@@ -7,21 +7,26 @@
   },
   "search": {
    "fields": {
-    "title": "a:nth-of-type(2)",
     "author": "a:nth-of-type(3)",
-    "bookUrl": "a:nth-of-type(2)@href",
-    "latestChapter": ".even:nth-of-type(1) a:nth-of-type(1)"
+    "cover": ".__legado_none__@src",
+    "updated": ".__legado_none__",
+    "spans": ".__legado_none__",
+    "latestChapter": ".even:nth-of-type(1) a:nth-of-type(1)",
+    "title": "a:nth-of-type(2)",
+    "bookUrl": "a:nth-of-type(2)@href"
    },
    "urlTemplate": "{base}/modules/article/waps.php?keyword={keyword}",
    "itemSelector": ".cover p"
   },
   "detail": {
    "fields": {
-    "title": ".block_txt2 a:nth-of-type(2)",
     "author": ".block_txt2 a:nth-of-type(3)",
     "cover": ".block_img2 img@src",
     "intro": ".intro_info",
-    "latestChapter": ".block_txt2 a:nth-of-type(5)"
+    "fieldRows": ".__legado_none__",
+    "latestChapter": ".block_txt2 a:nth-of-type(5)",
+    "latestUrl": ".__legado_none__@href",
+    "title": ".block_txt2 a:nth-of-type(2)"
    },
    "labels": {
     "category": "类别",
@@ -51,8 +56,8 @@
    "Referer": "{base}/",
    "User-Agent": "Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36"
   },
-  "version": 3,
-  "updatedAt": 1798790768451
+  "version": 4,
+  "updatedAt": 1798801693639
  },
  {
   "site": {
@@ -62,21 +67,26 @@
   },
   "search": {
    "fields": {
-    "title": ".pt-name a",
     "author": ".pt-info:nth-of-type(1) a",
-    "bookUrl": ".pt-name a@href",
-    "latestChapter": ".ptm-text-cut"
+    "cover": ".__legado_none__@src",
+    "updated": ".__legado_none__",
+    "spans": ".__legado_none__",
+    "latestChapter": ".ptm-text-cut",
+    "title": ".pt-name a",
+    "bookUrl": ".pt-name a@href"
    },
    "urlTemplate": "http://m.bbiquge8.net/search.html?searchkey={keyword}",
    "itemSelector": ".pt-novel"
   },
   "detail": {
    "fields": {
-    "title": ".pt-name:nth-of-type(1) a",
     "author": ".pt-info:nth-of-type(1) a",
     "cover": ".baseinfo img@src",
     "intro": ".intro",
-    "latestChapter": ".ptm-list-view-cell:nth-of-type(1)"
+    "fieldRows": ".__legado_none__",
+    "latestChapter": ".ptm-list-view-cell:nth-of-type(1)",
+    "latestUrl": ".__legado_none__@href",
+    "title": ".pt-name:nth-of-type(1) a"
    },
    "labels": {
     "category": "类别",
@@ -106,7 +116,7 @@
    "Referer": "{base}/",
    "User-Agent": "Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36"
   },
-  "version": 3,
-  "updatedAt": 1798790768451
+  "version": 4,
+  "updatedAt": 1798801693640
  }
 ]
