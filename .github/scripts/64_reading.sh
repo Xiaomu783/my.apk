@@ -41974,3 +41974,109 @@ tp.write_text(t, encoding="utf-8", newline="\n")
 ap.write_text(a, encoding="utf-8", newline="\n")
 print("[64v188] OK")
 PY64V188
+
+# === 64 v189 POST手动跟跳:同路径重POST/异路径GET+去重防环+计入总上限 [64v189] ===
+python3 << 'PY64V189'
+import pathlib, sys
+def die189(m): print("[64v189] " + m, file=sys.stderr); sys.exit(1)
+hp = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParser.kt")
+ap = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+h = hp.read_text(encoding="utf-8")
+a = ap.read_text(encoding="utf-8")
+if "[64v189]" in a:
+    print("[64v189] 已应用，跳过"); sys.exit(0)
+if '" 部 · v188"' not in a: die189("前置64v188未应用")
+# 签名加deadline,3跳耗时计入25秒总上限
+old189 = """    private val postFetcher188: suspend (String,
+        Map<String, String>, Map<String, String>) -> String =
+        { _, _, _ -> error("未注入POST通道") } // [64v188]"""
+if h.count(old189) != 1: die189("签名锚点数 " + str(h.count(old189)))
+h = h.replace(old189, """    private val postFetcher188: suspend (String,
+        Map<String, String>, Map<String, String>, Long) -> String =
+        { _, _, _, _ -> error("未注入POST通道") } // [64v188][64v189]""")
+old_c189 = """                val html188 = postFetcher188(form188.first,
+                    headers169(), fields188)"""
+if h.count(old_c189) != 1: die189("调用锚点数 " + str(h.count(old_c189)))
+h = h.replace(old_c189, """                val html188 = postFetcher188(form188.first,
+                    headers169(), fields188,
+                    start188 + 25_000) // [64v189]""")
+# 接线两处加deadline参数
+old_w189 = """        postFetcher188 = { u188, h188, f188 ->
+            fetchPost188(u188, h188, f188) }) // [64v188]"""
+if a.count(old_w189) != 2: die189("接线锚点数 " + str(a.count(old_w189)))
+a = a.replace(old_w189, """        postFetcher188 = { u188, h188, f188, d189 ->
+            fetchPost188(u188, h188, f188, d189) }) // [64v188][64v189]""")
+# fetchPost188整段替换为手动跟跳
+start189 = a.find("// [64v188] POST表单通道")
+end189 = a.find("private fun ruleParser168()")
+if start189 < 0 or end189 < 0 or end189 <= start189:
+    die189("通道段定位失败")
+new189 = '''// [64v188][64v189] POST手动跟跳:仅主机不同路径相同才重POST,
+// 路径变了GET跟随,判定落URL;已访问去重+3跳上限两道闸
+private suspend fun fetchPost188(
+    url188: String, headers188: Map<String, String>,
+    fields188: Map<String, String>, deadline189: Long
+): String = withContext(Dispatchers.IO) {
+    val client189 = http64.newBuilder()
+        .followRedirects(false).build()
+    var cur189 = url188
+    var post189 = true
+    val visited189 = HashSet<String>()
+    var hops189 = 0
+    while (true) {
+        if (System.currentTimeMillis() > deadline189)
+            error("搜索超时，请稍后再试")
+        val key189 = (if (post189) "P" else "G") + cur189
+        if (!visited189.add(key189))
+            error("源站搜索跳转成环，请稍后再试")
+        val builder189 = Request.Builder().url(cur189)
+        if (post189) {
+            val form189 = FormBody.Builder()
+            for ((k189, v189) in fields188) form189.add(k189, v189)
+            builder189.post(form189.build())
+        }
+        for ((k189, v189) in headers188)
+            builder189.header(k189, v189)
+        val call189 = client189.newCall(builder189.build())
+        currentCoroutineContext()[Job]?.invokeOnCompletion {
+            if (it is CancellationException) call189.cancel()
+        }
+        val loc189 = call189.execute().use { resp189 ->
+            if (resp189.code in 301..303 ||
+                resp189.code == 307 || resp189.code == 308) {
+                return@use resp189.header("Location")
+            }
+            if (!resp189.isSuccessful)
+                error("HTTP " + resp189.code)
+            val body189 = decodeBody43(resp189)
+            if (body189.contains("请输入验证码") ||
+                body189.contains("人机验证") ||
+                body189.contains("安全验证") ||
+                body189.contains("访问过于频繁") ||
+                body189.contains("cf-chl") ||
+                body189.contains("Just a moment")) {
+                error("源站触发验证码/访问拦截，稍后再试")
+            }
+            return@withContext body189
+        }
+        if (loc189.isNullOrBlank())
+            error("源站搜索跳转异常，请稍后再试")
+        if (++hops189 > 3)
+            error("源站搜索跳转太多，请稍后再试")
+        val next189 = java.net.URL(
+            java.net.URL(cur189), loc189).toString()
+        // [64v189] 死规则:路径相同才重POST,路径变了GET跟随
+        post189 = post189 &&
+            java.net.URL(next189).path ==
+            java.net.URL(cur189).path
+        cur189 = next189
+    }
+    @Suppress("UNREACHABLE_CODE") ""
+}
+'''
+a = a[:start189] + new189 + a[end189:]
+a = a.replace('" 部 · v188"', '" 部 · v189"')
+hp.write_text(h, encoding="utf-8", newline="\n")
+ap.write_text(a, encoding="utf-8", newline="\n")
+print("[64v189] OK")
+PY64V189
