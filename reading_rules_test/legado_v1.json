@@ -2,7 +2,7 @@
  {
   "site": {
    "name": "笔趣阁5",
-   "url": "http://m.b5200.net",
+   "url": "https://m.bqg6.xyz",
    "encoding": "UTF-8"
   },
   "search": {
@@ -51,13 +51,13 @@
    "Referer": "{base}/",
    "User-Agent": "Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36"
   },
-  "version": 1,
-  "updatedAt": 1798783464497
+  "version": 2,
+  "updatedAt": 1798789751316
  },
  {
   "site": {
    "name": "笔趣阁6",
-   "url": "http://m.bbiquge.net",
+   "url": "https://www.bbiquge.net",
    "encoding": "UTF-8"
   },
   "search": {
@@ -106,7 +106,7 @@
    "Referer": "{base}/",
    "User-Agent": "Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36"
   },
-  "version": 1,
-  "updatedAt": 1798783464498
+  "version": 2,
+  "updatedAt": 1798789751316
  }
 ]
