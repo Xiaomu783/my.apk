@@ -35,7 +35,7 @@
     "name": "a",
     "url": "a@href"
    },
-   "itemSelector": "-.chapter li"
+   "itemSelector": ".chapter li"
   },
   "content": {
    "selectors": [
@@ -44,15 +44,15 @@
    "paragraphSelector": "p",
    "titleSelector": "h1",
    "nextPageSelectors": [],
-   "nextPageTextPattern": "",
+   "nextPageTextPattern": "^下一页[>»\\s]*$",
    "filters": []
   },
   "headers": {
    "Referer": "{base}/",
    "User-Agent": "Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36"
   },
-  "version": 2,
-  "updatedAt": 1798789751316
+  "version": 3,
+  "updatedAt": 1798790768451
  },
  {
   "site": {
@@ -99,14 +99,14 @@
    "paragraphSelector": "p",
    "titleSelector": "h1",
    "nextPageSelectors": [],
-   "nextPageTextPattern": "",
+   "nextPageTextPattern": "^下一页[>»\\s]*$",
    "filters": []
   },
   "headers": {
    "Referer": "{base}/",
    "User-Agent": "Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36"
   },
-  "version": 2,
-  "updatedAt": 1798789751316
+  "version": 3,
+  "updatedAt": 1798790768451
  }
 ]
