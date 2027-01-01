@@ -41667,3 +41667,117 @@ tp.write_text(t, encoding="utf-8", newline="\n")
 ap.write_text(a, encoding="utf-8", newline="\n")
 print("[64v186] OK")
 PY64V186
+
+# === 64 v187 目录双向开关:目录行常驻顶部+章节锚点恢复 [64v187] ===
+python3 << 'PY64V187'
+import pathlib, sys
+def die187(m): print("[64v187] " + m, file=sys.stderr); sys.exit(1)
+ap = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+if not ap.exists(): die187("缺失目标文件")
+a = ap.read_text(encoding="utf-8")
+if "[64v187]" in a:
+    print("[64v187] 已应用，跳过"); sys.exit(0)
+if '" 部 · v186"' not in a: die187("前置64v186未应用")
+# 1 状态:章节锚点+是否在最新端
+old187 = "    var descOrder by remember { mutableStateOf(false) }"
+if a.count(old187) != 1: die187("状态锚点数 " + str(a.count(old187)))
+a = a.replace(old187, old187 +
+    "\n    var tocAnchor187 by remember { mutableStateOf(-1) } // [64v187] 跳转前章节锚点"
+    "\n    var atLatest187 by remember { mutableStateOf(false) } // [64v187]")
+# 2 换书复位
+old_r187 = 'screen = "detail"; introOpen = false; descOrder = false'
+if a.count(old_r187) != 1: die187("复位锚点数 " + str(a.count(old_r187)))
+a = a.replace(old_r187, old_r187 +
+    "; tocAnchor187 = -1; atLatest187 = false // [64v187]")
+# 3 删头图内目录行(改常驻),保留空目录提示
+row187 = """                            if (detailTab120 == 0) {
+                                Row(verticalAlignment =
+                                    Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(horizontal = 16.dp,
+                                            vertical = 6.dp)) {
+                                    Text("目录", fontSize = 11.sp,
+                                        letterSpacing = 2.sp,
+                                        color = ink3_157(dark158),
+                                        modifier = Modifier.weight(1f))
+                                    Text(if (descOrder) "倒序" else "正序",
+                                        fontSize = 12.sp, color = accent157,
+                                        modifier = Modifier.clickable {
+                                            descOrder = !descOrder }
+                                            .padding(8.dp))
+                                    Text("到最新章", fontSize = 12.sp,
+                                        color = accent157,
+                                        modifier = Modifier.clickable {
+                                            scope.launch {
+                                                detailState.scrollToItem(
+                                                    if (descOrder) 1
+                                                    else d.chapters.size + 2)
+                                            }
+                                        }.padding(8.dp))
+                                }
+"""
+if a.count(row187) != 1: die187("目录行锚点数 " + str(a.count(row187)))
+a = a.replace(row187, "                            if (detailTab120 == 0) { // [64v187] 目录行改常驻\n")
+# 4 章节列表前插常驻目录行
+anchor187 = """                        if (detailTab120 == 0) {
+                        val shown = if (descOrder)"""
+if a.count(anchor187) != 1: die187("列表锚点数 " + str(a.count(anchor187)))
+sticky187 = """                        if (detailTab120 == 0) {
+                        stickyHeader(key = "toc-bar187") { // [64v187] 目录行常驻顶部
+                            Row(verticalAlignment =
+                                Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                                    .background(paper157(dark158))
+                                    .padding(horizontal = 16.dp,
+                                        vertical = 6.dp)) {
+                                Text("目录", fontSize = 11.sp,
+                                    letterSpacing = 2.sp,
+                                    color = ink3_157(dark158),
+                                    modifier = Modifier.weight(1f))
+                                Text(if (descOrder) "倒序" else "正序",
+                                    fontSize = 12.sp, color = accent157,
+                                    modifier = Modifier.clickable {
+                                        descOrder = !descOrder
+                                        tocAnchor187 = -1
+                                        atLatest187 = false }
+                                        .padding(8.dp))
+                                Text(if (atLatest187) "回到正序"
+                                    else "到最新章",
+                                    fontSize = 12.sp, color = accent157,
+                                    modifier = Modifier.clickable {
+                                        scope.launch {
+                                            if (atLatest187) {
+                                                val back187 =
+                                                    if (tocAnchor187 < 0) 2
+                                                    else 2 + if (descOrder)
+                                                        d.chapters.size - 1 -
+                                                            tocAnchor187
+                                                        else tocAnchor187
+                                                detailState
+                                                    .scrollToItem(back187)
+                                                atLatest187 = false
+                                            } else {
+                                                val fv187 = (detailState
+                                                    .firstVisibleItemIndex - 2)
+                                                    .coerceAtLeast(0)
+                                                tocAnchor187 =
+                                                    if (descOrder)
+                                                        d.chapters.size - 1 -
+                                                            fv187
+                                                    else fv187
+                                                detailState.scrollToItem(
+                                                    if (descOrder) 2
+                                                    else d.chapters.size + 1)
+                                                atLatest187 = true
+                                            }
+                                        }
+                                    }.padding(8.dp))
+                            }
+                        }
+                        val shown = if (descOrder)"""
+a = a.replace(anchor187, sticky187)
+# 5 页脚版本号
+a = a.replace('" 部 · v186"', '" 部 · v187"')
+ap.write_text(a, encoding="utf-8", newline="\n")
+print("[64v187] OK")
+PY64V187
