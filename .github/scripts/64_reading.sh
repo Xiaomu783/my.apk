@@ -41781,3 +41781,196 @@ a = a.replace('" 部 · v186"', '" 部 · v187"')
 ap.write_text(a, encoding="utf-8", newline="\n")
 print("[64v187] OK")
 PY64V187
+
+# === 64 v188 lwxs POST搜索:认post表单才启用+总耗时上限+人话报错 [64v188] ===
+python3 << 'PY64V188'
+import pathlib, sys
+def die188(m): print("[64v188] " + m, file=sys.stderr); sys.exit(1)
+hp = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParser.kt")
+tp = pathlib.Path("avbox/app/src/test/java/com/github/avbox/osc/ui/reading/parser/HeuristicBookParserTest.kt")
+ap = pathlib.Path("avbox/app/src/main/java/com/github/avbox/osc/ui/reading/ReadingHomeActivity.kt")
+for p188 in (hp, tp, ap):
+    if not p188.exists(): die188("缺失 " + str(p188))
+h = hp.read_text(encoding="utf-8")
+t = tp.read_text(encoding="utf-8")
+a = ap.read_text(encoding="utf-8")
+if "[64v188]" in h:
+    print("[64v188] 已应用，跳过"); sys.exit(0)
+if '" 部 · v187"' not in a: die188("前置64v187未应用")
+# 1 构造加可选POST通道
+old188 = """    private val fetcher: suspend (String, Map<String, String>) -> String =
+        { _, _ -> error("HeuristicBookParser未注入fetcher") }"""
+if h.count(old188) != 1: die188("构造锚点数 " + str(h.count(old188)))
+h = h.replace(old188, old188 + """,
+    private val postFetcher188: suspend (String,
+        Map<String, String>, Map<String, String>) -> String =
+        { _, _, _ -> error("未注入POST通道") } // [64v188]""")
+# 2 表单识别+搜索改版
+helper188 = '''
+    companion object {
+        // [64v188] 表单识别按站缓存,含无表单的负结果
+        private val formCache188 =
+            HashMap<String, Triple<String, String,
+                Map<String, String>>?>()
+    }
+    // [64v188] 只认页面真实method=post搜索表单,不盲试
+    internal fun postForm188(html188: String):
+        Triple<String, String, Map<String, String>>? {
+        val doc188 = Jsoup.parse(html188, base + "/")
+        for (form188 in doc188.select("form")) {
+            if (!form188.attr("method")
+                    .equals("post", true)) continue
+            val kw188 = form188.select("input[name]").firstOrNull {
+                val n188 = it.attr("name").lowercase()
+                n188 == "searchkey" || n188.contains("search") ||
+                    n188.contains("key") || // [64v188] searchkey精确命中
+                    n188 == "kw" || n188 == "q" || n188 == "wd"
+            } ?: continue
+            val action188 = abs169(form188, "action")
+                .ifBlank { base + "/" }
+            val hidden188 = form188.select("input[type=hidden]")
+                .associate { it.attr("name") to it.attr("value") }
+                .filterKeys { it.isNotBlank() }
+            return Triple(action188, kw188.attr("name"), hidden188)
+        }
+        return null
+    }
+'''
+anchor188 = "    override suspend fun search(keyword: String): List<BookBrief> {"
+if h.count(anchor188) != 1: die188("搜索锚点数 " + str(h.count(anchor188)))
+h = h.replace(anchor188, helper188 + "\n" + anchor188)
+old_s188 = """    override suspend fun search(keyword: String): List<BookBrief> {
+        val encoded = URLEncoder.encode(keyword.trim(), "UTF-8")
+            .replace("+", "%20")
+        val templates = searchTemplates177 // [64v177]
+        var lastError: Exception? = null
+        for (t in templates) {
+            try {
+                val list = listUrl169(base + t + encoded)
+                if (list.isNotEmpty()) return list
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        error("智能兜底搜索失败：试了" + templates.size +
+            "种搜索地址都没抓到书（" +
+            (lastError?.message ?: "无结果") + "）")
+    }"""
+if h.count(old_s188) != 1: die188("搜索体锚点数 " + str(h.count(old_s188)))
+new_s188 = """    override suspend fun search(keyword: String): List<BookBrief> {
+        // [64v188] GET+POST总耗时上限25秒,先认post表单再决定通道
+        val start188 = System.currentTimeMillis()
+        fun left188() = System.currentTimeMillis() - start188 < 25_000
+        var lastError: Exception? = null
+        try {
+            val form188 = if (formCache188.containsKey(base))
+                formCache188[base]
+            else {
+                val home188 = fetcher(base + "/", headers169())
+                postForm188(home188).also {
+                    formCache188[base] = it }
+            } // [64v188] 缓存命中不再抓首页
+            if (form188 != null && left188()) {
+                val fields188 = form188.third +
+                    (form188.second to keyword.trim())
+                val html188 = postFetcher188(form188.first,
+                    headers169(), fields188)
+                val list188 = withContext(Dispatchers.Default) {
+                    parseList169(html188, form188.first)
+                }
+                if (list188.isNotEmpty()) return list188
+                error("该站搜索没抓到书，换个书名试试")
+            }
+        } catch (e188: Exception) {
+            if (e188.message?.contains("没抓到书") == true)
+                throw e188
+            lastError = e188
+        }
+        val encoded = URLEncoder.encode(keyword.trim(), "UTF-8")
+            .replace("+", "%20")
+        for (t in searchTemplates177) { // [64v177]
+            if (!left188()) break
+            try {
+                val list = listUrl169(base + t + encoded)
+                if (list.isNotEmpty()) return list
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        error("该站搜索没抓到书，可能需要补规则" +
+            if (lastError?.message?.contains("404") == true)
+                "（源站搜索地址不存在）" else "")
+    }"""
+h = h.replace(old_s188, new_s188)
+# 3 Activity POST通道+接线
+old_i188 = "import okhttp3.Request"
+if a.count(old_i188) != 1: die188("import锚点数 " + str(a.count(old_i188)))
+a = a.replace(old_i188, old_i188 +
+    "\nimport okhttp3.FormBody // [64v188]")
+anchor_a188 = "private fun ruleParser168(): RuleBookParser {"
+if a.count(anchor_a188) != 1: die188("通道锚点数 " + str(a.count(anchor_a188)))
+post188 = """// [64v188] POST表单通道,超时/取消/解码/拦截口径同fetchWithHeaders168
+private suspend fun fetchPost188(
+    url188: String, headers188: Map<String, String>,
+    fields188: Map<String, String>
+): String = withContext(Dispatchers.IO) {
+    val form188 = FormBody.Builder()
+    for ((k188, v188) in fields188) form188.add(k188, v188)
+    val builder188 = Request.Builder().url(url188).post(form188.build())
+    for ((k188, v188) in headers188) builder188.header(k188, v188)
+    val call188 = http64.newCall(builder188.build())
+    currentCoroutineContext()[Job]?.invokeOnCompletion {
+        if (it is CancellationException) call188.cancel()
+    }
+    call188.execute().use { resp188 ->
+        if (!resp188.isSuccessful) error("HTTP " + resp188.code)
+        val body188 = decodeBody43(resp188)
+        if (body188.contains("请输入验证码") ||
+            body188.contains("人机验证") ||
+            body188.contains("安全验证") ||
+            body188.contains("访问过于频繁") ||
+            body188.contains("cf-chl") ||
+            body188.contains("Just a moment")) {
+            error("源站触发验证码/访问拦截，稍后再试")
+        }
+        body188
+    }
+}
+"""
+a = a.replace(anchor_a188, post188 + anchor_a188)
+old_w188 = """        fetcher = { url169, headers169 ->
+            fetchWithHeaders168(url169, headers169)
+        })"""
+if a.count(old_w188) != 1: die188("接线锚点数 " + str(a.count(old_w188)))
+a = a.replace(old_w188, """        fetcher = { url169, headers169 ->
+            fetchWithHeaders168(url169, headers169)
+        },
+        postFetcher188 = { u188, h188, f188 ->
+            fetchPost188(u188, h188, f188) }) // [64v188]""")
+old_d188 = """        fetcher = { u181, h181 -> fetchWithHeaders168(u181, h181) })"""
+if a.count(old_d188) != 2: die188("调试接线锚点数 " + str(a.count(old_d188)))
+parts188 = a.split(old_d188)
+a = parts188[0] + old_d188 + parts188[1] + """        fetcher = { u181, h181 -> fetchWithHeaders168(u181, h181) },
+        postFetcher188 = { u188, h188, f188 ->
+            fetchPost188(u188, h188, f188) }) // [64v188]""" + parts188[2]
+# 4 页脚版本号
+a = a.replace('" 部 · v187"', '" 部 · v188"')
+# 5 单测:lwxs表单识别
+old_t188 = "        assertTrue(parser169().searchTemplates177"
+if t.count(old_t188) < 1: die188("单测锚点数 " + str(t.count(old_t188)))
+t = t.replace(old_t188, """        val form188 = parser169().postForm188( // [64v188]
+            "<form method='post' action='/search.html'>" +
+            "<input name='searchkey' type='text'>" +
+            "<input type='hidden' name='searchtype' value='all'></form>")
+        assertEquals("https://example.com/search.html",
+            form188?.first)
+        assertEquals("searchkey", form188?.second)
+        assertEquals("all", form188?.third?.get("searchtype"))
+        assertEquals(null, parser169().postForm188(
+            "<form method='get' action='/s'><input name='kw'></form>"))
+""" + old_t188, 1)
+hp.write_text(h, encoding="utf-8", newline="\n")
+tp.write_text(t, encoding="utf-8", newline="\n")
+ap.write_text(a, encoding="utf-8", newline="\n")
+print("[64v188] OK")
+PY64V188
